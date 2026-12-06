@@ -63,6 +63,7 @@ def test_tool_search_prefers_names_and_keeps_input_schemas():
     found = search_tools(rows, 'artifact', 1)
     assert found[0]['name'] == 'artifact_search' and found[0]['inputSchema'] == {'type': 'object'}
     assert search_tools(rows, 'absent') == []
+    assert search_tools(rows, 'artifact_search', 1)[0]['name'] == 'artifact_search'
     for limit in (0, 2001, True):
         with pytest.raises(ValueError):
             search_tools(rows, limit=limit)

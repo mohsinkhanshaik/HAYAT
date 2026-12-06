@@ -161,6 +161,25 @@ def test_a_claim_that_is_not_about_the_question_is_not_evidence_for_it():
                                 "Compound interest is earned on both the principal and past interest.")
     # Arabic questions answered from English sources are not judged by English words.
     assert relevant_to_question("ما هو الربا", "Riba is an Arabic term for usury.")
+    # One shared word is not the subject (stress test, 2026-11-15).
+    lungs = "What happens when a lung has collapsed and the person is not breathing?"
+    assert not relevant_to_question(lungs, "My friend and I went to the store to buy grammar books yesterday.")
+    assert not relevant_to_question(lungs, "The old road bridge collapsed after the winter storm in 2019.")
+    assert relevant_to_question(lungs, "A collapsed lung can stop a person from breathing on that side.")
+    assert not relevant_to_question("What is the chemical symbol for gold?", "Gold prices rose on commodity markets today.")
+    assert relevant_to_question("What is the chemical symbol for gold?", "The chemical symbol for gold is Au.")
+    from app.research.claims import ClaimExtractor
+    from app.research.manager import ResearchManager
+    from app.research.models import SourceDocument
+    page = ("My friend and I went to the store to buy grammar books yesterday. "
+            "The old road bridge collapsed after the winter storm in 2019. "
+            "A collapsed lung can stop a person from breathing on that side.")
+    source = SourceDocument("https://example.org/lungs", "https://example.org/lungs", "Lungs", "example.org",
+                            page, "2026-11-15T00:00:00+00:00", 200, "text/html", "lungs", len(page), quality=.8)
+    kept = ClaimExtractor().extract(lungs, source, page)
+    assert kept and all("lung" in claim.text.lower() for claim in kept)
+    assert ResearchManager._relevant_excerpt(page, lungs) == "" or "lung" in ResearchManager._relevant_excerpt(page, lungs).lower()
+    assert "grammar" not in ResearchManager._relevant_excerpt(page, lungs).lower()
 
 
 def test_sources_list_only_cited_pages_and_keep_their_numbers():

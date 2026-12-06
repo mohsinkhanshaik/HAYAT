@@ -94,7 +94,7 @@ def test_the_model_is_told_to_reply_in_english_unless_arabic_was_asked_for(tmp_p
         name, model = "fake", "fake"
 
         def generate(self, messages, **kwargs):
-            seen.append(messages[0].content)
+            seen.append(" ".join(m.content for m in messages if m.role == "system"))
             return SimpleNamespace(content="ok", done_reason="stop", finish_reason="stop", tokens=1)
 
     memory = MemoryDatabase(tmp_path / "agent.db")

@@ -16,14 +16,24 @@ def blend(first: str, second: str, amount: float) -> str:
 
 def rounded(canvas: tk.Canvas, box: tuple[float, float, float, float], radius: float = 14,
             **options: Any) -> int:
+    """A rounded rectangle as a plain polygon whose corners are quarter circles of explicit points.
+
+    It was a 12-point outline smoothed by Tk (splinesteps=16), which Tk solved again into about 190 points on every
+    repaint of every panel, card and caption; the Home sphere's 30 rounded shapes cost about 15 ms of each frame
+    (measured 2026-11-21). Six points a corner look the same at these sizes and cost nothing to repaint.
+    """
     x, y, right, bottom = box
     r = min(radius, max(0, (right - x) / 2), max(0, (bottom - y) / 2))
-    return canvas.create_polygon(
-        x + r, y, right - r, y, right, y, right, y + r,
-        right, bottom - r, right, bottom, right - r, bottom,
-        x + r, bottom, x, bottom, x, bottom - r, x, y + r, x, y,
-        smooth=True, splinesteps=16, **options,
-    )
+    if r < 1:
+        return canvas.create_polygon(x, y, right, y, right, bottom, x, bottom, **options)
+    steps = 4 if r < 8 else 6
+    points: list[float] = []
+    for cx, cy, start in ((right - r, y + r, -90), (right - r, bottom - r, 0), (x + r, bottom - r, 90),
+                          (x + r, y + r, 180)):
+        for step in range(steps + 1):
+            angle = math.radians(start + 90 * step / steps)
+            points += (cx + r * math.cos(angle), cy + r * math.sin(angle))
+    return canvas.create_polygon(*points, **options)
 
 
 class DepthSurface(tk.Canvas):
@@ -412,11 +422,19 @@ class DepthNavigator(tk.Canvas):
         self._last_frame = now
         visible = self._visible()
         started = self._clock()
+        drew = False
         if changed and visible:
             self.redraw()
             self._rehover()
+            drew = True
         if visible and self._overlay(redrawn=changed):
-            busy = True
+            busy = drew = True
+        if drew:
+            # Tk paints new canvas items later, when it is idle, and painting the full brain in a large window cost
+            # several times as much as creating its items. Measured without it, a frame was always due again before
+            # the painting ended, so the rest of the interface (and any update() call) never caught up. Paint here,
+            # inside the measured frame, so the next frame waits for the real cost (found 2026-11-20).
+            self.update_idletasks()
         self._frame = self.after(self._next_frame_delay(self._clock() - started, busy), self._animate)
 
     #: The most of the interface thread that animation may take: a move the owner asked for, and idle spinning.

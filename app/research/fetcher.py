@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import math
+import random
 import threading
 import time
-import urllib.robotparser
+import urllib.robotparser  # noqa: F401 -- kept importable for subclasses that still build their own parsers
+from collections.abc import Callable
+from email.utils import parsedate_to_datetime
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -12,7 +17,63 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from app.research.robots import MAX_BYTES as ROBOTS_MAX_BYTES, RobotsRules
 from app.research.safety import validate_public_url
+
+#: How long a robots.txt verdict is kept (RFC 9309 2.4: no longer than 24 hours), and a failed read: retried soon.
+ROBOTS_TTL_SECONDS = 24 * 3600
+ROBOTS_RETRY_SECONDS = 120
+#: A publisher's Retry-After up to this long is waited out once inside the request; longer ones become a cooldown.
+SHORT_WAIT_SECONDS = 8.0
+#: A 429 that names no time: leave the host alone this long.
+DEFAULT_429_SECONDS = 30.0
+#: How much of an error page is kept to explain the refusal in the publisher's own words.
+SNIPPET_BYTES = 8 * 1024
+
+
+def retry_after_seconds(value: str | None, now: datetime | None = None) -> float | None:
+    """Retry-After as seconds from now: a number of seconds or an HTTP date (RFC 9110 10.2.3); None if absent."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text) if text.replace(".", "", 1).isdigit() else (
+            parsedate_to_datetime(text).astimezone(UTC) - (now or datetime.now(UTC))).total_seconds()
+    except (TypeError, ValueError, OverflowError, IndexError):
+        return None
+    return max(0.0, min(seconds, 10 * 365 * 86400)) if math.isfinite(seconds) else None
+
+
+class AccessRefused(httpx.HTTPStatusError):
+    """The publisher answered with an error status. Carries the start of what it said and the route it was said to,
+    so the refusal is explained (app/research/access.py) rather than reported as a bare status code."""
+
+    def __init__(self, message: str, *, request: httpx.Request, response: httpx.Response, snippet: str = "",
+                 route: str = "direct") -> None:
+        super().__init__(message, request=request, response=response)
+        self.snippet = snippet
+        self.route = route
+
+
+class RobotsDisallowed(PermissionError):
+    """robots.txt closes this address to HAYAT's agent, or could not be read (RFC 9309: then assume it is closed)."""
+
+    def __init__(self, url: str, rule: str = "", *, unreachable: bool = False) -> None:
+        super().__init__(f"robots.txt could not be read, so retrieval is treated as disallowed: {url}" if unreachable
+                         else f"robots.txt disallows retrieval: {url}")
+        self.url, self.rule, self.unreachable = url, rule, unreachable
+
+
+class PublisherCooldown(httpx.HTTPStatusError):
+    """No request was sent: the publisher asked HAYAT to wait (a Retry-After still running, or a Crawl-delay longer
+    than this request may take). Shaped like the 429 it stands for, so every caller that respects 429 respects it."""
+
+    def __init__(self, url: str, seconds: float, *, reason: str, status: int = 429) -> None:
+        request = httpx.Request("GET", url)
+        response = httpx.Response(status, headers={"retry-after": str(max(1, math.ceil(seconds)))}, request=request)
+        super().__init__(f"{urlsplit(url).hostname} asked automated readers to wait; {seconds:.0f} s left "
+                         f"({reason}). No request was sent.", request=request, response=response)
+        self.seconds, self.reason = seconds, reason
 
 
 class _NoTrackingCookies(DefaultCookiePolicy):
@@ -42,23 +103,43 @@ class PublicFetcher:
     #: The shortest ceiling for one whole download, however small the per-read timeout.
     MIN_DOWNLOAD_SECONDS = 60.0
 
-    def __init__(self, user_agent: str, timeout: float = 20, delay: float = 0.35, respect_robots: bool = True) -> None:
+    def __init__(self, user_agent: str, timeout: float = 20, delay: float = 0.35, respect_robots: bool = True,
+                 direct: Callable[[], bool] | None = None) -> None:
         self.user_agent = user_agent
         self.timeout = timeout
         self.delay = max(0.0, delay)
         self.respect_robots = respect_robots
+        #: When set and true, this fetcher connects directly even while HAYAT's Tor route is on. Only the public-camera
+        #: fetcher has one, bound to the owner's choice (app/privacy_masks.cameras_direct).
+        self._direct = direct
         self._http: httpx.Client | None = None
         self._route_version = -1
         self._last_request: dict[str, float] = {}
-        self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
+        #: Subclasses with their own robots handling (onion navigation) keep their parsers here.
+        self._robots: dict[str, object] = {}
+        #: origin -> (expires, rules): RFC 9309 rules, read once per origin at a time (one gate per origin).
+        self._robots_rules: dict[tuple, tuple[float, RobotsRules]] = {}
+        self._robots_gates: dict[tuple, threading.Lock] = {}
+        #: (route, host) -> (until, why): a publisher asked for a pause; nothing is sent there until it ends.
+        self._cooldowns: dict[tuple[str, str], tuple[float, str]] = {}
         self._lock = threading.Lock()
         self._client_lock = threading.Lock()
         self._request_route = threading.local()
 
-    def _checked_route_snapshot(self) -> tuple[str | None, int]:
+    def _route(self) -> tuple[str | None, int]:
+        """The route this fetcher uses now: HAYAT's, unless the owner let this one (public cameras) go direct.
+
+        A direct route gets its own version number, so switching the choice rebuilds the connection and a request
+        that straddles the switch is refused like any other route change."""
         from app.privacy_masks import ROUTE
 
-        current = ROUTE.snapshot()
+        proxy, version = ROUTE.snapshot()
+        if proxy is not None and self._direct is not None and self._direct():
+            return None, -version - 1
+        return proxy, version
+
+    def _checked_route_snapshot(self) -> tuple[str | None, int]:
+        current = self._route()
         expected = getattr(self._request_route, "snapshot", current)
         if current != expected:
             raise PermissionError("Privacy route changed during retrieval; start a new request.")
@@ -103,7 +184,7 @@ class PublicFetcher:
                     headers={"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml,application/json,application/pdf,text/plain;q=0.9,*/*;q=0.2"},
                 )
                 self._route_version = version
-            if ROUTE.snapshot() != (proxy, version):
+            if self._route() != (proxy, version):
                 raise PermissionError("Privacy route changed while creating the connection; start a new request.")
             return self._http
 
@@ -116,42 +197,206 @@ class PublicFetcher:
         if self._http is not None:
             self._http.close()
 
-    def _rate_limit(self, host: str) -> None:
+    def set_user_agent(self, value: str) -> None:
+        """A new identity (the owner added or removed a research contact): the next request uses it."""
+        with self._client_lock:
+            self.user_agent = value
+            if self._http is not None and self._route_version is not None:
+                self._http.close()
+                self._http = None
+
+    @property
+    def route_kind(self) -> str:
+        """"tor" or "direct": the route this thread's request uses now."""
+        return "tor" if self._route()[0] is not None else "direct"
+
+    def _rate_limit(self, host: str, spacing: float | None = None, wait_limit: float | None = None,
+                    url: str = "") -> None:
+        """Space requests to one host. A wait the publisher asked for (Crawl-delay, a policy delay) that is longer than
+        this request may take is not slept through: the request is refused before anything is sent."""
+        spacing = self.delay if spacing is None else spacing
         with self._lock:
             now = time.monotonic()
-            scheduled = max(now, self._last_request.get(host, 0.0) + self.delay)
+            scheduled = max(now, self._last_request.get(host, 0.0) + spacing)
+            if (spacing > self.delay and wait_limit is not None and scheduled - now > max(1.0, wait_limit)):
+                raise PublisherCooldown(url or f"https://{host}/", scheduled - now,
+                                        reason=f"it asks automated readers to wait {spacing:g} s between requests")
             self._last_request[host] = scheduled
         if scheduled > now:
             time.sleep(scheduled - now)
 
-    def _allowed_by_robots(self, url: str) -> bool:
-        if not self.respect_robots:
-            return True
+    def robots_rules(self, url: str) -> RobotsRules:
+        """This origin's robots.txt, read once and kept a day (a failed read is retried after two minutes)."""
+        url = self.validate_url(url)  # this method is also called directly by access diagnostics
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
+        key = self._robots_key(url)
         with self._lock:
-            parser = self._robots.get(origin)
-        if parser is None:
-            parser = urllib.robotparser.RobotFileParser()
-            parser.set_url(urljoin(origin, "/robots.txt"))
-            try:
-                response = self.client.get(parser.url, follow_redirects=False)
-                parser.parse(response.text.splitlines() if response.status_code < 400 else [])
-            except httpx.HTTPError:
-                parser.parse([])
+            entry = self._robots_rules.get(key)
+            if entry is not None and entry[0] > time.monotonic():
+                return entry[1]
+            gate = self._robots_gates.setdefault(key, threading.Lock())
+        with gate:                       # one read per origin, however many threads ask at once
             with self._lock:
-                self._robots[origin] = parser
-        return parser.can_fetch(self.user_agent, url)
+                entry = self._robots_rules.get(key)
+                if entry is not None and entry[0] > time.monotonic():
+                    return entry[1]
+            rules = self._read_robots(origin)
+            lifetime = ROBOTS_RETRY_SECONDS if rules.state == "unreachable" else ROBOTS_TTL_SECONDS
+            with self._lock:
+                self._robots_rules[key] = (time.monotonic() + lifetime, rules)
+        return rules
+
+    def _robots_key(self, url: str) -> tuple:
+        parts = urlsplit(url)
+        return (self._checked_route_snapshot(), f"{parts.scheme}://{parts.netloc}")
+
+    def _read_robots(self, origin: str) -> RobotsRules:
+        """RFC 9309 2.3.1: 2xx parsed; redirects followed (five at most); 4xx means no rules; a server error or no
+        answer means everything is disallowed until it can be read. A dropped connection is tried once more."""
+        from app.research.request_budget import request_timeout
+
+        address = urljoin(origin, "/robots.txt")
+        for hop in range(6):
+            response = None
+            for attempt in range(2):
+                try:
+                    timeout = request_timeout(self.timeout, kind="robots_http")
+                    with self.client.stream("GET", address, timeout=timeout, follow_redirects=False) as answer:
+                        body = b""
+                        if 200 <= answer.status_code < 300:
+                            for chunk in answer.iter_bytes():
+                                body += chunk
+                                if len(body) >= ROBOTS_MAX_BYTES:
+                                    break
+                        response = (answer.status_code, answer.headers.get("location"), body)
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError, httpx.RemoteProtocolError) as exc:
+                    if attempt == 1:
+                        return RobotsRules.unreachable(type(exc).__name__)
+                    time.sleep(.5)
+                except httpx.HTTPError as exc:
+                    return RobotsRules.unreachable(type(exc).__name__)
+            status, location, body = response
+            if status in {301, 302, 303, 307, 308}:
+                if not location or hop == 5:
+                    return RobotsRules.unavailable("too many redirects")
+                address = self.validate_url(urljoin(address, location))
+                continue
+            if 200 <= status < 300:
+                return RobotsRules.parse(body)
+            if 400 <= status < 500:
+                return RobotsRules.unavailable(f"HTTP {status}")
+            return RobotsRules.unreachable(f"HTTP {status}")
+        return RobotsRules.unavailable("too many redirects")
+
+    def _allowed_by_robots(self, url: str) -> bool:
+        if not self.respect_robots or self._robots_waived():
+            return True
+        return self.robots_rules(url).verdict(self.user_agent, url)[0]
+
+    @staticmethod
+    def _robots_waived() -> bool:
+        """The owner chose not to apply robots.txt to research they ask for (app/research/access_routes.robots_waived)."""
+        try:
+            from app.research.access_routes import robots_waived
+            return robots_waived()
+        except Exception:   # an unreadable choice means robots.txt is obeyed
+            from app.logging import log_swallowed
+            log_swallowed(logging.getLogger(__name__), "reading the owner's robots.txt choice")
+            return False
+
+    def _robots_refusal(self, url: str) -> RobotsDisallowed:
+        """The refusal with the rule that decided it, when this class read the file (subclasses may not have)."""
+        key = self._robots_key(url)
+        with self._lock:
+            entry = self._robots_rules.get(key)
+        if entry is None:
+            return RobotsDisallowed(url)
+        rules = entry[1]
+        if rules.state == "unreachable":
+            return RobotsDisallowed(url, rules.detail, unreachable=True)
+        return RobotsDisallowed(url, rules.verdict(self.user_agent, url)[1])
+
+    def _host_delay(self, url: str, host: str) -> float:
+        """The spacing this host asks for: HAYAT's own, a publisher's documented rate, or its robots.txt Crawl-delay."""
+        spacing = self.delay
+        try:
+            from app.research.access_routes import host_delay
+            spacing = max(spacing, host_delay(host))
+        except Exception:   # a broken policy file never stops a read
+            from app.logging import log_swallowed
+            log_swallowed(logging.getLogger(__name__), "reading a host's access policy")
+        if self.respect_robots:
+            key = self._robots_key(url)
+            with self._lock:
+                entry = self._robots_rules.get(key)
+            crawl_delay = entry[1].crawl_delay(self.user_agent) if entry is not None else None
+            if crawl_delay:
+                spacing = max(spacing, crawl_delay)
+        return spacing
+
+    def cooldown(self, host: str) -> tuple[float, str] | None:
+        """(seconds left, why) while a publisher's requested pause for this host is running on this route."""
+        with self._lock:
+            entry = self._cooldowns.get((self.route_kind, host))
+        if entry is None:
+            return None
+        left = entry[0] - time.monotonic()
+        return (left, entry[1]) if left > 0 else None
+
+    def _set_cooldown(self, host: str, seconds: float, why: str) -> None:
+        with self._lock:
+            key = (self.route_kind, host)
+            until = time.monotonic() + seconds
+            if until > self._cooldowns.get(key, (0.0, ""))[0]:
+                self._cooldowns[key] = (until, why)
+
+    def _clear_cooldown(self, host: str) -> None:
+        with self._lock:
+            self._cooldowns.pop((self.route_kind, host), None)
+
+    def _refuse(self, response: httpx.Response, url: str) -> None:
+        """Raise the error answer as AccessRefused, keeping the start of the publisher's message. A rate limit leaves
+        the host alone for as long as the publisher asked (Retry-After, or GitHub-style rate-limit reset headers)."""
+        snippet = b""
+        try:
+            for chunk in response.iter_bytes():
+                snippet += chunk
+                if len(snippet) >= SNIPPET_BYTES:
+                    break
+        except httpx.HTTPError:
+            pass
+        status = response.status_code
+        host = urlsplit(url).hostname or ""
+        wait = retry_after_seconds(response.headers.get("retry-after"))
+        if response.headers.get("x-ratelimit-remaining") == "0" and status in {403, 429}:
+            try:
+                wait = max(wait or 0.0, float(response.headers.get("x-ratelimit-reset", "")) - time.time())
+            except ValueError:
+                pass
+        if status == 429 or (status == 503 and wait is not None) or (
+                status == 403 and response.headers.get("x-ratelimit-remaining") == "0"):
+            self._set_cooldown(host, wait if wait is not None else DEFAULT_429_SECONDS,
+                               f"HTTP {status}" + (" with Retry-After" if response.headers.get("retry-after") else ""))
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise AccessRefused(str(exc), request=exc.request, response=response,
+                                snippet=snippet[:SNIPPET_BYTES].decode("utf-8", "replace"), route=self.route_kind) from None
 
     def fetch(self, url: str, max_bytes: int = 4 * 1024 * 1024, accept: set[str] | None = None, request_headers: dict[str, str] | None = None,
               timeout: float | None = None, *, require_tor: bool = False) -> FetchedResource:
         """Recover transient GET failures within the original request time budget; every request joins the transfer log."""
+        from app.models.streaming import check_cancelled
         from app.transfers import transfers
-        from app.privacy_masks import ROUTE
 
+        check_cancelled()
+        if not getattr(self, "request_allowed", lambda: True)():
+            raise PermissionError("External research requests are disabled.")
         started = time.perf_counter()
         previous = getattr(self._request_route, "snapshot", None)
-        self._request_route.snapshot = ROUTE.snapshot()
+        self._request_route.snapshot = self._route()
         try:
             if require_tor and self._request_route.snapshot[0] is None:
                 raise PermissionError("This retrieval requires Tor; direct access is refused.")
@@ -176,10 +421,13 @@ class PublicFetcher:
 
     def _fetch_with_retries(self, url: str, max_bytes: int, accept: set[str] | None, request_headers: dict[str, str] | None,
                             timeout: float | None) -> FetchedResource:
+        from app.research.request_budget import request_timeout
+
         started = time.perf_counter()
-        deadline = started + (timeout if timeout is not None else self.timeout)
+        deadline = started + request_timeout(timeout if timeout is not None else self.timeout)
         for attempt in range(3):
             remaining = max(.001, deadline - time.perf_counter())
+            pause = .5 * (attempt + 1) + random.uniform(0, .25)     # backoff with jitter
             try:
                 resource = self._fetch_once(url, max_bytes, accept, request_headers, remaining)
                 resource.elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -188,34 +436,51 @@ class PublicFetcher:
                     httpx.ReadError, httpx.RemoteProtocolError):
                 if attempt == 2 or deadline - time.perf_counter() <= .5 * (attempt + 1):
                     raise
+            except PublisherCooldown:
+                raise                    # nothing was sent; the publisher's pause is still running
             except httpx.HTTPStatusError as exc:
-                # Respect publisher cooldowns (429/Retry-After) and do not retry
+                status = exc.response.status_code
+                wait = retry_after_seconds(exc.response.headers.get("retry-after"))
+                # A short pause the publisher asked for is waited out once, inside this request's time.
+                if (status in {429, 503} and wait is not None and wait <= SHORT_WAIT_SECONDS and attempt < 2
+                        and deadline - time.perf_counter() > wait + .5):
+                    self._clear_cooldown(urlsplit(str(exc.request.url)).hostname or "")
+                    time.sleep(wait)
+                    continue
+                # Otherwise respect publisher cooldowns (429/Retry-After) and do not retry
                 # access denials or invalid responses.
-                if (exc.response.status_code not in {502, 503, 504}
+                if (status not in {502, 503, 504}
                         or 'retry-after' in exc.response.headers or attempt == 2
                         or deadline - time.perf_counter() <= .5 * (attempt + 1)):
                     raise
-            time.sleep(.5 * (attempt + 1))
+            time.sleep(pause)
         raise RuntimeError('Public retrieval exhausted its attempts')
 
     def _fetch_once(self, url: str, max_bytes: int, accept: set[str] | None,
                     request_headers: dict[str, str] | None, timeout: float) -> FetchedResource:
         """`timeout` shortens one request, e.g. a liveness check that must not stall a reply."""
+        from app.research.request_budget import active, request_timeout
+
         current = self.validate_url(url)
         requested = current
         started = time.perf_counter()
         # httpx's timeouts are per read: a server trickling a few bytes at a time could hold a request for ever (a feed
         # refresh stalled 17 minutes on 2026-10-07, holding up every refresh behind it). The whole download gets a
         # ceiling too: several read timeouts, never under a minute.
-        ceiling = started + max(self.MIN_DOWNLOAD_SECONDS, 6 * (timeout or self.timeout))
+        ceiling = started + (timeout if active.get() else max(self.MIN_DOWNLOAD_SECONDS, 6 * timeout))
         redirects = 0
         while True:
+            remaining = request_timeout(max(.001, timeout - (time.perf_counter() - started)))
             if not self._allowed_by_robots(current):
-                raise PermissionError(f"robots.txt disallows retrieval: {current}")
+                raise self._robots_refusal(current)
             host = urlsplit(current).hostname or ""
-            self._rate_limit(host)
+            paused = self.cooldown(host)
+            if paused is not None:
+                raise PublisherCooldown(current, paused[0], reason=f"it answered {paused[1]} earlier")
+            self._rate_limit(host, self._host_delay(current, host), remaining, current)
+            remaining = request_timeout(max(.001, timeout - (time.perf_counter() - started)), kind="page_http")
             with self.client.stream("GET", current, headers=request_headers,
-                                    timeout=httpx.Timeout(timeout) if timeout else httpx.USE_CLIENT_DEFAULT) as response:
+                                    timeout=remaining) as response:
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location")
                     if not location or redirects >= 5:
@@ -231,6 +496,8 @@ class PublicFetcher:
                     continue
                 if response.status_code == 304:
                     return FetchedResource(requested, str(response.url), 304, {key.lower(): value for key, value in response.headers.items()}, b"", int((time.perf_counter() - started) * 1000), datetime.now(UTC).isoformat(), "")
+                if response.status_code >= 400:
+                    self._refuse(response, current)
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0].lower()
                 def accepted(pattern: str) -> bool:
@@ -248,6 +515,7 @@ class PublicFetcher:
                 chunks: list[bytes] = []
                 total = 0
                 for chunk in response.iter_bytes():
+                    request_timeout(remaining)
                     total += len(chunk)
                     if total > max_bytes:
                         raise ValueError(f"Response exceeds {max_bytes} byte limit.")

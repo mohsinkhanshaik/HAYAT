@@ -17,6 +17,7 @@ something else". Each search is now a job:
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import uuid
@@ -27,6 +28,30 @@ from typing import Any, Callable
 from app.logging import log_swallowed
 
 _log = logging.getLogger(__name__)
+
+
+#: A request for a written piece, not only an answer: "... and write a detailed 2,000 word report with sources".
+_LONG_FORM = re.compile(
+    r"(?i)\b(?:write|draft|produce|prepare|compose)\b[^.?!]{0,40}?\b(?:(?P<words>\d[\d,]{1,6})[- ]words?\s+)?"
+    r"(?:(?:detailed|full|long|in-depth|thorough|comprehensive)\s+)*(?P<kind>report|essay|article|paper|write-?up|"
+    r"white\s?paper)\b")
+
+
+def long_form_note(query: str) -> str:
+    """Said before a lookup's summary when he asked for a written piece: the summary is not that piece.
+
+    Live stress test, 2026-11-15: "Research the history of tea across five countries and write a detailed 2,000 word
+    report with sources" came back as "I finished looking up ..." and six snippets, as if that were the report."""
+    match = _LONG_FORM.search(" ".join(str(query or "").split()))
+    if not match:
+        return ""
+    size = f"{match['words'].replace(',', '')}-word " if match["words"] else ""
+    kind = match["kind"].lower()
+    first = (size or kind)
+    # "an essay", "an 800-word report", "a 2000-word report": the article goes by the sound of the next word.
+    vowel = first[0] in "aeiou" or re.match(r"8|11-|18-|11\d\d-|18\d\d-", first) is not None
+    return (f"You asked for {'an' if vowel else 'a'} {size}{kind}. What follows is a short summary of what the "
+            f"sources I could check support; I have not written the {kind} itself.")
 
 
 #: Search sources by their internal names, as the owner knows them.
@@ -96,9 +121,20 @@ def plain_source_errors(pairs) -> str:
     return " ".join(sentences)
 
 
+def access_section(result: Any) -> str:
+    """Which sources refused HAYAT, why, and what was read instead (app/research/access_routes.py), or ""."""
+    notes = (getattr(result, "trace", None) or {}).get("access") or []
+    if not notes:
+        return ""
+    from app.research.access_routes import access_lines
+
+    lines = access_lines(notes)
+    return ("Sources that refused HAYAT:\n" + "\n".join(f"- {line}" for line in lines)) if lines else ""
+
+
 def compose_answer(query: str, asked: str, result: Any) -> str:
     """The sourced answer, how far to trust it, and -- for a book -- where copies are catalogued."""
-    from app.research.catalogs import books_section, find_books, looks_like_a_book
+    from app.research.catalogs import books_section
     from app.research.verdict import verdict
 
     parts = [str(getattr(result, "answer", "") or "").strip()]
@@ -123,9 +159,46 @@ def compose_answer(query: str, asked: str, result: Any) -> str:
             parts.append('Unavailable or blocked sources:\n' + '\n'.join(str(item)[:400] for item in result.errors[:8]))
         parts.append('Public internet sources through Tor; onion-only discovery is a separate mode. No direct fallback was used.')
         return '\n\n'.join(part for part in parts if part)
-    if looks_like_a_book(query, asked):
-        parts.append(books_section(find_books(query)))
+    parts.append(books_section(getattr(result, "trace", {}).get("catalogue_results", [])))
     return "\n\n".join(part for part in parts if part)
+
+
+def diagnostics_text(job: Any) -> str:
+    result = getattr(job, "result", None)
+    if result is None:
+        return plain_errors(getattr(job, "error", "")) if getattr(job, "error", "") else "No run diagnostics available."
+    trace = getattr(result, "trace", {}) or {}
+    metrics = getattr(result, "metrics", None)
+    lines = [f"Outcome · {str(getattr(result, 'stop_reason', '')).replace('_', ' ')}"]
+    if metrics is not None:
+        lines.extend([
+            f"Elapsed {metrics.total_ms / 1000:.2f} s · {metrics.searches} index searches · "
+            f"{metrics.pages_retrieved} pages read · {metrics.cache_hits} cache hits",
+            f"{getattr(metrics, 'http_requests', 0)} measured HTTP attempts · "
+            f"{getattr(metrics, 'browser_navigations', 0)} browser navigations",
+            f"{metrics.claims_supported} directly supported · {metrics.claims_disputed} disputed · "
+            f"{metrics.claims_unsupported} unsupported claims",
+        ])
+        if getattr(metrics, "model_usage_reported", False):
+            lines.append(f"Model usage · {metrics.model_input_tokens} input and {metrics.model_output_tokens} output tokens")
+        elif metrics.model_calls:
+            lines.append("The local model did not report token usage.")
+    queries = [item.get("query", "") for item in trace.get("search_rounds", []) if isinstance(item, dict)]
+    gaps = list(getattr(result, "knowledge_gaps", ()) or ())
+    pages = []
+    for source in (getattr(result, "sources", ()) or ())[:12]:
+        # A source may be a SourceDocument or, in a result rebuilt from saved data, its dictionary.
+        url = (source.get("final_url") or source.get("url")) if isinstance(source, dict) else getattr(source, "final_url", "")
+        if url:
+            pages.append(str(url))
+    for label, items in (("Queries run", queries), ("Pages read", pages), ("Open questions", gaps),
+                         ("Retrieval issues", [plain_errors(str(error)) for error in getattr(result, "errors", [])[:8]])):
+        if items:
+            lines.extend(("", label, *(f"• {item}" for item in dict.fromkeys(items) if item)))
+    access = access_section(result)
+    if access:
+        lines.extend(("", access))
+    return "\n".join(lines)
 
 
 @dataclass
@@ -150,6 +223,9 @@ class ResearchJob:
     tor_web: bool = False
     _started: float = field(default_factory=time.monotonic, repr=False)
     _done: threading.Event = field(default_factory=threading.Event, repr=False)
+    _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    _context: Any = field(default=None, repr=False)
+    _delivering: bool = field(default=False, repr=False)
 
     @property
     def elapsed(self) -> float:
@@ -157,7 +233,7 @@ class ResearchJob:
 
     def to_dict(self) -> dict[str, Any]:
         data = {item.name: getattr(self, item.name) for item in fields(self)
-                if item.name not in ('result', '_started', '_done')}
+                if item.name not in ('result', '_started', '_done', '_cancel', '_context', '_delivering')}
         if self.person is not None:
             data['person'] = dict(self.person)
         if self.public_data is not None:
@@ -168,12 +244,15 @@ class ResearchJob:
 
 class ResearchJobs:
     def __init__(self, research: Callable[[], Any], *, deliver: Callable[[ResearchJob, str], None] | None = None,
-                 inline_seconds: float = 20.0, timeout_seconds: float = 180.0, keep: int = 30) -> None:
+                 inline_seconds: float = 20.0, timeout_seconds: float = 180.0, keep: int = 30,
+                 events=None, failures=None) -> None:
         self.research = research
         self.deliver = deliver or (lambda job, text: None)
         self.inline_seconds = inline_seconds
         self.timeout_seconds = timeout_seconds
         self.keep = keep
+        self.events = events
+        self.failures = failures
         self._jobs: list[ResearchJob] = []
         self._lock = threading.Lock()
         self._deliver_lock = threading.Lock()
@@ -190,6 +269,19 @@ class ResearchJobs:
                 callback(job)
             except Exception:
                 log_swallowed(_log, "notifying a research-job observer")
+
+    def _publish(self, event: str, job: ResearchJob) -> None:
+        if self.events is None:
+            return
+        from app.execution import current_context
+
+        context = current_context()
+        try:
+            self.events.publish(event, "research", {"job_id": job.job_id, "status": job.status, "count": job.sources,
+                                                    "query": "public research"},
+                                turn_id=context.turn_id, session_id=context.session_id, task_id=job.job_id)
+        except Exception:
+            log_swallowed(_log, "recording research job status")
 
     # ------------------------------------------------------------ jobs
     def start(self, query: str, *, asked: str = "", level: str = "normal", person: dict[str, str] | None = None,
@@ -214,16 +306,21 @@ class ResearchJobs:
         with self._lock:
             self._jobs.append(job)
             del self._jobs[:-self.keep]
-        threading.Thread(target=self._run, args=(job,), name=f"hayat-research-{job.job_id}", daemon=True).start()
-        threading.Thread(target=self._watch, args=(job,), name=f"hayat-research-watch-{job.job_id}", daemon=True).start()
+        from app.execution import current_context
+        context = current_context()
+        job._context = context
+        self._publish("RESEARCH_STARTED", job)
+        threading.Thread(target=self._run, args=(job, context), name=f"hayat-research-{job.job_id}", daemon=True).start()
+        threading.Thread(target=self._watch, args=(job, context), name=f"hayat-research-watch-{job.job_id}", daemon=True).start()
         self._changed(job)
         return job
 
-    def _run(self, job: ResearchJob) -> None:
+    def _run(self, job: ResearchJob, context=None) -> None:
         from app.execution import execution_scope
+        from app.models.streaming import private_answer_stream
 
         # Every page and search this job makes is tagged with it, so its report can say what was sent out.
-        with execution_scope(task_id=job.job_id):
+        with execution_scope(context=context, task_id=job.job_id), private_answer_stream(job._cancel):
             self._run_job(job)
 
     def _run_job(self, job: ResearchJob) -> None:
@@ -238,29 +335,48 @@ class ResearchJobs:
             elif job.public_data is not None:
                 result = manager.research_data(job.query, **job.public_data, level=job.level)
             else:
-                result = manager.research(job.query, level=job.level, remember=True)
+                from app.research.catalogs import looks_like_a_book
+
+                options = {"_catalog": True} if looks_like_a_book(job.query, job.asked) else {}
+                result = manager.research(job.query, level=job.level, remember=True, **options)
             if job.status == "cancelled":
                 return
-            job.result = result
-            job.answer = compose_answer(job.query, job.asked, result)
+            answer = compose_answer(job.query, job.asked, result)
             from app.outbound import describe as outbound_lines, summary as outbound_summary
 
-            sent = outbound_lines(outbound_summary(task_id=job.job_id))
-            if sent and job.answer:
-                job.answer = job.answer.rstrip() + "\n\n" + " ".join(sent)
-            job.confidence = float(getattr(result, "confidence", 0.0) or 0.0)
-            job.sources = len(getattr(result, "sources", []) or [])
-            complete = getattr(result, 'complete', None)
-            supported = complete is True if complete is not None else bool(job.answer)
-            job.status = 'done' if job.answer and supported else 'failed'
-            if job.status == 'failed':
-                job.error = '; '.join(str(item) for item in getattr(result, 'errors', [])[:2]) or 'The retrieved evidence did not establish a supported answer.'
+            activity = outbound_summary(task_id=job.job_id)
+            if activity.get("nothing_sent") and getattr(result, "sources", None):
+                sent = ["This research used public-source evidence."]
+            else:
+                sent = outbound_lines(activity)
+            with self._lock:
+                if job.status == "cancelled":
+                    return
+                job.result = result
+                job.answer = answer.rstrip() + "\n\n" + " ".join(sent) if sent and answer else answer
+                job.confidence = float(getattr(result, "confidence", 0.0) or 0.0)
+                job.sources = len(getattr(result, "sources", []) or [])
+                complete = getattr(result, 'complete', None)
+                supported = complete is True if complete is not None else bool(job.answer)
+                job.status = 'done' if job.answer and supported else 'failed'
+                if job.status == 'failed':
+                    job.error = '; '.join(str(item) for item in getattr(result, 'errors', [])[:2]) or 'The retrieved evidence did not establish a supported answer.'
+                    if self.failures is not None and getattr(result, "errors", None):
+                        from app.failures import FailureClass
+
+                        self.failures.record(stage="research_retrieval", service="research",
+                                             exception_message=job.error, failure_class=FailureClass.VERIFICATION_FAILED)
         except Exception as exc:
-            log_swallowed(_log, "running a background research job", level=logging.WARNING)
-            if job.status != "cancelled":
-                job.status, job.error = "failed", f"{type(exc).__name__}: {exc}"
+            with self._lock:
+                if job.status != "cancelled":
+                    log_swallowed(_log, "running a background research job", level=logging.WARNING)
+                    job.status, job.error = "failed", f"{type(exc).__name__}: {exc}"
+                    if self.failures is not None:
+                        self.failures.from_exception(exc, stage="research")
         finally:
             job.finished_at = datetime.now(UTC).isoformat()
+            if job.status != "cancelled":
+                self._publish("RESEARCH_RESULT", job)
             job._done.set()
             self._changed(job)
             if job.status != "cancelled" and not job.delivered and self._handed_off(job):
@@ -270,14 +386,15 @@ class ResearchJobs:
         """The turn stopped waiting (or was replaced), so the result needs its own message."""
         return job.elapsed >= self.inline_seconds or getattr(job, "_released", False)
 
-    def _watch(self, job: ResearchJob) -> None:
+    def _watch(self, job: ResearchJob, context=None) -> None:
         if job._done.wait(self.timeout_seconds):
             return
         if job.status == "running" and not job.overdue_noted:
+            from app.execution import execution_scope
             job.overdue_noted = True
-            self.deliver(job, f"I'm still searching for \"{job.query}\" -- it's been over "
-                              f"{int(self.timeout_seconds // 60)} minutes because the sources are slow. I'll keep at "
-                              "it and tell you as soon as I have something. Say \"cancel the search\" to stop it.")
+            with execution_scope(context=context, task_id=job.job_id):
+                self.deliver(job, f"I'm still searching for \"{job.query}\". "
+                                  "Say \"cancel the search\" to stop it.")
 
     def wait_inline(self, job: ResearchJob, *, still_wanted: Callable[[], bool] = lambda: True) -> bool:
         """Wait briefly for a quick answer. True when it is ready to be returned in the turn."""
@@ -308,16 +425,36 @@ class ResearchJobs:
 
     def _deliver(self, job: ResearchJob) -> None:
         # The job finishing and the turn giving up can race; one message only.
+        from app.execution import execution_scope
+
         with self._deliver_lock:
-            if job.delivered:
+            if job.delivered or job._delivering:
                 return
-            job.delivered = True
-        self.deliver(job, self.result_text(job))
+            job._delivering = True
+        delivered = False
+        try:
+            with execution_scope(context=job._context, task_id=job.job_id):
+                try:
+                    self.deliver(job, self.result_text(job))
+                except Exception as exc:
+                    if self.failures is not None:
+                        self.failures.from_exception(exc, stage="research_delivery", service="research")
+                    log_swallowed(_log, "dispatching the research result")
+                    return
+                delivered = True
+        finally:
+            with self._deliver_lock:
+                job.delivered = delivered
+                job._delivering = False
         self._changed(job)
 
     def result_text(self, job: ResearchJob) -> str:
         if job.status == "done":
-            return f"I finished looking up \"{job.query}\":\n\n{job.answer}"
+            note = long_form_note(job.asked)
+            return job.answer + ("\n\n" + note if note else "")
+        if job.result is not None and not (job.onion or job.tor_web):
+            if job.answer:
+                return job.answer
         if not job.sources:
             from app.research.network_diagnostics import failed_search_guidance
             guidance = failed_search_guidance(job.error, tor_required=job.onion or job.tor_web)
@@ -335,19 +472,29 @@ class ResearchJobs:
             return (f'No supported public-web answer through Tor was retrieved for "{job.query}".\n'
                     + (job.answer or plain_errors(job.error)) + '\nNo direct-network fallback was used. Try a more specific question or Browse search.')
         if job.sources and job.result is not None:
+            uncovered = (getattr(job.result, "trace", {}) or {}).get("uncovered_sections") or []
+            if uncovered and getattr(job.result, "claims", None):
+                return (f"Research {job.job_id} found evidence for part of \"{job.query}\". "
+                        f"Open questions include {', '.join(uncovered)}.\n\n{job.answer}")
             pages = ['- ' + str(source.final_url) + ' (retrieved ' + str(getattr(source, 'retrieved_at', 'unknown')) + ')'
                      for source in getattr(job.result, 'sources', [])[:8] if getattr(source, 'final_url', None)]
             return (f'I read {job.sources} source page(s) for "{job.query}", but could not establish a supported answer.\n\n'
                     + job.answer + ('\n\nPages actually read:\n' + '\n'.join(pages) if pages else '')
                     + '\n\nRetrieval is not a verified finding. Narrow the question or use search again.\nWhat went wrong: ' + plain_errors(job.error))
-        return (f"I couldn't find a reliable answer for \"{job.query}\". {plain_errors(job.error)} "
-                "Tell me more about what you're after, or say \"search again\" and I'll try different sources.")
+        refused = access_section(job.result) if job.result is not None else ""
+        if refused:
+            return (f"I couldn't find a reliable answer for \"{job.query}\".\n\n{refused}\n\n"
+                    "Tell me more about what you're after, or say \"search again\" and I'll try different sources.")
+        return "Research ended before a supported answer was available. See Searches for the error details."
 
     def cancel(self, job_id: str | None = None) -> ResearchJob | None:
-        job = self.get(job_id) if job_id else next((item for item in reversed(self._jobs) if item.status == "running"), None)
-        if job is None or job.status != "running":
-            return None
-        job.status = "cancelled"
+        with self._lock:
+            job = self.get(job_id) if job_id else next((item for item in reversed(self._jobs) if item.status == "running"), None)
+            if job is None or job.status != "running":
+                return None
+            job.status = "cancelled"
+            job._cancel.set()
+        self._publish("RESEARCH_RESULT", job)
         job.finished_at = datetime.now(UTC).isoformat()
         job._done.set()
         self._changed(job)
@@ -365,7 +512,7 @@ class ResearchJobs:
     def status_text(self) -> str:
         running = self.running()
         if running:
-            lines = [f"Still searching: \"{job.query}\" ({int(job.elapsed)} s so far)." for job in running]
+            lines = [f"Still searching: \"{job.query}\" ({job.job_id}, {int(job.elapsed)} s so far)." for job in running]
             return " ".join(lines) + " I'll tell you as soon as it's done."
         finished = [job for job in reversed(self._jobs) if job.status in {"done", "failed"}]
         if not finished:

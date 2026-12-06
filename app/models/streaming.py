@@ -56,6 +56,9 @@ class PublicTextFilter:
 
 
 _stream: ContextVar[tuple | None] = ContextVar("hayat_answer_stream", default=None)
+#: More events that stop the model calls made inside them, innermost last: the turn's own (set when the owner takes
+#: the request back or replaces it, app/turns.py) and the agent task's (its cancel_current(), app/agent/core.py).
+_scopes: ContextVar[tuple[threading.Event, ...]] = ContextVar("hayat_cancel_scopes", default=())
 
 
 @contextmanager
@@ -67,11 +70,88 @@ def answer_stream(callback, cancel: threading.Event):
         _stream.reset(token)
 
 
-def check_cancelled(cancel=None):
+@contextmanager
+def cancel_scope(event: threading.Event | None):
+    """Model calls made inside stop when `event` is set, exactly as they do for the answer stream's own event."""
+    if event is None:
+        yield
+        return
+    token = _scopes.set((*_scopes.get(), event))
+    try:
+        yield
+    finally:
+        _scopes.reset(token)
+
+
+def cancel_events(cancel: threading.Event | None = None) -> tuple[threading.Event, ...]:
+    """Every event that should stop a model call made here, captured now.
+
+    Threads do not inherit context variables, so a watcher on another thread is handed this tuple rather than
+    reading the context itself.
+    """
     active = _stream.get()
-    event = cancel if cancel is not None else active[1] if active else None
-    if event is not None and event.is_set():
+    events: list[threading.Event] = []
+    for event in (cancel, active[1] if active else None, *_scopes.get()):
+        if event is not None and all(event is not seen for seen in events):
+            events.append(event)
+    return tuple(events)
+
+
+def cancelled(events: tuple[threading.Event, ...]) -> bool:
+    return any(event.is_set() for event in events)
+
+
+def check_cancelled(cancel=None):
+    if cancelled(cancel_events(cancel)):
         raise GenerationCancelled("Response cancelled")
+
+
+#: httpx.post as httpx ships it. A replaced one is a test's stand-in, and is called as it is.
+_GENUINE_POST = httpx.post
+
+
+def post_cancellable(url: str, *, payload: dict, timeout, headers: dict | None = None):
+    """POST a generation request and return the response, stopping the moment a cancel event is set.
+
+    httpx.post waits for the server to finish: a plan the brain was writing ran on for ~20 s after the owner
+    pressed Stop (red-team audit 2026-11-22, A37: 23.4 s to stop). With a cancel event in scope the request goes
+    through a client that a watcher closes on cancel. That ends the wait at once and, because Ollama stops
+    generating when its client disconnects, frees the GPU for the next request too. Without one, nothing changes.
+    """
+    events = cancel_events()
+    extra = {"headers": headers} if headers else {}
+    if not events or httpx.post is not _GENUINE_POST:
+        if cancelled(events):
+            raise GenerationCancelled("Response cancelled")
+        return httpx.post(url, json=payload, timeout=timeout, trust_env=False, **extra)
+    if cancelled(events):
+        raise GenerationCancelled("Response cancelled")
+    finished = threading.Event()
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
+
+        def watch() -> None:
+            while not finished.wait(.05):
+                if cancelled(events):
+                    try:
+                        client.close()
+                    except Exception:
+                        log_swallowed(_log, "closing a cancelled model request")
+                    return
+
+        monitor = threading.Thread(target=watch, name="hayat-model-cancel", daemon=True)
+        monitor.start()
+        try:
+            response = client.post(url, json=payload, **extra)
+        except Exception as exc:
+            if cancelled(events):
+                raise GenerationCancelled("Response cancelled") from exc
+            raise
+        finally:
+            finished.set()
+            monitor.join(timeout=.2)
+    if cancelled(events):
+        raise GenerationCancelled("Response cancelled")
+    return response
 
 
 @contextmanager
@@ -86,7 +166,9 @@ def private_answer_stream(cancel=None):
         _stream.reset(token)
 
 
-def generate_answer(provider, messages, **kwargs):
+def generate_answer(provider, messages, *, stream: bool = True, **kwargs):
+    """One model answer within the provider's window; streamed to the active listener unless ``stream`` is False
+    (a reply that stopped at a calculation is redone unstreamed, so its call can run: app/models/computing.py)."""
     check_cancelled()
     if kwargs.get('response_schema') is None:
         kwargs.pop('response_schema', None)
@@ -108,11 +190,22 @@ def generate_answer(provider, messages, **kwargs):
         available = window - headroom - essential
         if available >= min(output, 256):
             output = min(output, available)
+        # The conversation itself before the answer's full allowance. Given everything the required messages left,
+        # the reply took ~3,000 tokens of an 8,192-token window (the app's default) and the prompt kept only its
+        # required part: the owner's own facts from ten turns back were dropped, and "who is my manager?" was
+        # answered with the owner's name (live stress test, 2026-11-15). The prompt keeps what it offers while the
+        # reply still has a working floor; a long answer that needs more continues in a follow-up call.
+        offered = sum(message_tokens(item) for item in messages)
+        floor = min(output, 1536)
+        if offered + floor + headroom <= window:
+            output = min(output, window - headroom - offered)
+        elif available > floor:
+            output = min(output, max(floor, available - 2048))
         messages = fit_model_messages(messages, window - output - headroom)
         kwargs['max_tokens'] = output
     active = _stream.get()
     check_cancelled()
-    if (active and kwargs.get('response_schema') is None
+    if (stream and active and kwargs.get('response_schema') is None
             and callable(getattr(provider, "generate_stream", None))):
         callback, cancel = active
         callback("start", f"{provider.name}/{getattr(provider, 'model', '')}")
@@ -128,7 +221,10 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
     """Consume a local stream after enforcing the request boundary."""
     from app.policy.cost import require_local_endpoint
     require_local_endpoint(provider.base_url)
-    check_cancelled(cancel)
+    # Captured here: the watcher below runs on its own thread, which cannot see this one's context.
+    events = cancel_events(cancel)
+    if cancelled(events):
+        raise GenerationCancelled("Response cancelled")
     endpoint = provider.base_url + ("/chat/completions" if compatible else "/api/chat")
     payload = dict(payload, stream=True)
     headers = provider.headers if compatible else {}
@@ -144,7 +240,7 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
 
             def watch_cancel():
                 while not stop_monitor.wait(.1):
-                    if cancel is not None and cancel.is_set():
+                    if cancelled(events):
                         try:
                             response.close()
                         except Exception:
@@ -155,7 +251,8 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
             monitor.start()
             try:
                 for line in response.iter_lines():
-                    check_cancelled(cancel)
+                    if cancelled(events):
+                        raise GenerationCancelled("Response cancelled")
                     if not line:
                         continue
                     if compatible:
@@ -203,11 +300,13 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
     except GenerationCancelled:
         raise
     except (httpx.HTTPError, ValueError, OSError) as exc:
-        check_cancelled(cancel)
+        if cancelled(events):
+            raise GenerationCancelled("Response cancelled") from exc
         raise ModelError("Local response stream failed", provider=provider.name, endpoint=endpoint) from exc
     finally:
         stop_monitor.set()
-    check_cancelled(cancel)
+    if cancelled(events):
+        raise GenerationCancelled("Response cancelled")
     if not done:
         raise ModelError("Local response stream ended before completion")
     tail = public.feed("", final=True)

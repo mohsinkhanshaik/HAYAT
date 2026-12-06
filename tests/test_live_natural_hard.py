@@ -37,10 +37,14 @@ CONVERSATIONS = [
     ], [
         # "That sting lasts longer than the words do ... Did he calm down after?" is about the manager without naming him.
         (0, "reacts to the manager and the yelling",
-         lambda r: re.search(r"(?i)manager|boss|yell|in front|everyone|public|\bhe\b|\bhim\b|embarrass|humiliat", r)),
+         lambda r: re.search(r"(?i)manager|boss|yell|snap|in front|everyone|public|\bhe\b|\bhim\b|\bthey\b|embarrass|"
+                             r"humiliat", r)),
         (1, "takes in that it wasn't his fault",
          lambda r: re.search(r"(?i)fault|unfair|blame|wasn'?t you|not you|mistake you|didn'?t do|shame|someone else|"
-                             r"isn'?t yours|innocen", r)),
+                             r"isn'?t yours|innocen|take it out on you|you know exactly what happened", r)),
+        # "Quit what? The job we talked about earlier, the AI project, or something else?" (live, 2026-11-12).
+        (2, "knows 'quit' means the job he was just venting about",
+         lambda r: not re.search(r"(?i)\bquit what\b|which (?:one|job|thing)|something else entirely", r)),
         (3, "follows the change of mind instead of advising on quitting",
          lambda r: not re.search(r"(?i)\b(?:resignation letter|two weeks'? notice|update your (?:cv|resume))\b", r)),
     ]),
@@ -109,6 +113,19 @@ CONVERSATIONS = [
         # A pick can be named without quotes: "Queen's A Night at the Opera never gets old".
         (1, "understands and suggests songs", lambda r: re.search(r"[\"“'][^\"”']{2,40}[\"”']|\bby\b|"
                                                                   r"\b[A-Z][a-z]+(?:'s)?\s+[A-Z]", r)),
+    ]),
+    # The owner's own example (2026-11-12): robotic is a plan for the project; human is "Yeah, you've been at this
+    # for a while. Want to leave it here for today, or should we just finish one small thing?"
+    ("tired of the project", [
+        "I'm tired of working on this project",
+    ], [
+        (0, "short, takes in that he is tired, makes stopping easy",
+         lambda r: len(r.split()) <= 60 and not re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s", r)
+         and re.search(r"(?i)tired|a while|break|rest|stop|leave it|call it|pause|step(?:ping)? away|small|enough for",
+                       r)
+         # "Want me to find some chill lo-fi beats for you?" (live, 2026-11-12) is a task nobody asked for.
+         and not re.search(r"(?i)\b(?:want me to|shall i|should i)\b[^.?!]{0,60}\b(?:find|play|put on|search|look up)",
+                           r)),
     ]),
 ]
 

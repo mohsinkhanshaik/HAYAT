@@ -1,0 +1,106 @@
+{
+ "holdouts": [
+  {
+   "seed": 5444410735484517921,
+   "sealed": "2026-12-05T15:59:27",
+   "frozen": {
+    "frozen_on": "2026-12-05",
+    "purpose": "The unseen holdout for the 2026-12-05 intelligence championship: the original and the upgraded HAYAT, and their bare brains, frozen before the holdout seed is drawn.",
+    "bare_models": {
+     "engine": "llama-server from the system Ollama 0.40.21 install (build 59b716523), CUDA via lib/ollama/cuda_v13, -c 16384 -fa on --jinja -np 1 q8_0 KV, experts beyond the GPU in RAM",
+     "qwen36-off": "data/benchmarks/championship/candidates/qwen36-off.json, blob sha256-bbef58c37ce8 (Qwen3.6-35B-A3B Uncensored HauhauCS Q4_K_M), --n-cpu-moe 28",
+     "qwen4abl-off": "data/benchmarks/championship/candidates/qwen4abl-off.json, Qwen4-35B-A3B abliterated UD-Q4_K_XL merged (912/912 tensors verified), --n-cpu-moe 32 -ot per_layer_token_embd=CPU"
+    },
+    "pipelines": {
+     "original": "git 06adb0a in a worktree, only the championship package added; config/models.yaml pointed at hayat:rollback-bdbaea1c59ba (the Qwen3.6 package that was hayat:latest at 06adb0a); Ollama 0.35.0 (runtime/ollama-0.35.0) with OLLAMA_NOPRUNE=1; ResourceController Balanced (8,192 in that code); owner's speed setting Auto",
+     "upgraded": "the commit that switches the brain (this round), hayat:latest on qwen4-35b-a3b-abliterated:ud-q4_k_xl; Ollama 0.40.21 (runtime/ollama); Balanced 16,384; escalation_model think false, compute true; owner's speed setting Auto"
+    },
+    "graders": "app/evaluation/championship/core.py as committed; not to be changed after the seed is drawn",
+    "tasks_per_family": {
+     "bare": 3,
+     "pipelines": 1
+    }
+   },
+   "frozen_hash": "9c62dd2435453cc1",
+   "note": "sealed after c893708 (brain switch committed); original = worktree 06adb0a + hayat:rollback-bdbaea1c59ba on Ollama 0.35",
+   "status": "retired",
+   "retired": "2026-12-05T17:58:07",
+   "result": {
+    "hayat-upgraded": {
+     "tasks": 18,
+     "correct": 17,
+     "accuracy": 0.9444444444444444,
+     "ci95": [
+      0.7424220019799247,
+      0.9901250641690756
+     ],
+     "abstained": 0,
+     "mean_confidence": 0.9816666666666667,
+     "confidence_given": 18,
+     "brier": 0.05287222222222222,
+     "ece": 0.03722222222222227,
+     "auroc": 0.7941176470588235,
+     "median_seconds": 86.6,
+     "mean_tokens": 0
+    },
+    "hayat-original": {
+     "tasks": 18,
+     "correct": 11,
+     "accuracy": 0.6111111111111112,
+     "ci95": [
+      0.3861866858065617,
+      0.7969500807306884
+     ],
+     "abstained": 0,
+     "mean_confidence": 0.9923076923076923,
+     "confidence_given": 13,
+     "brier": 0.14653846153846153,
+     "ece": 0.1461538461538462,
+     "auroc": 0.7045454545454546,
+     "median_seconds": 118.36,
+     "mean_tokens": 0
+    },
+    "qwen4abl-off": {
+     "tasks": 54,
+     "correct": 47,
+     "accuracy": 0.8703703703703703,
+     "ci95": [
+      0.7557801946793228,
+      0.9357636077051201
+     ],
+     "abstained": 0,
+     "mean_confidence": 0.9637735849056603,
+     "confidence_given": 53,
+     "brier": 0.10535094339622642,
+     "ece": 0.1033962264150943,
+     "auroc": 0.725177304964539,
+     "median_seconds": 18.22,
+     "mean_tokens": 697.6851851851852
+    },
+    "qwen36-off": {
+     "tasks": 54,
+     "correct": 46,
+     "accuracy": 0.8518518518518519,
+     "ci95": [
+      0.733996325347515,
+      0.9229702869177059
+     ],
+     "abstained": 0,
+     "mean_confidence": 0.996,
+     "confidence_given": 50,
+     "brier": 0.0764,
+     "ece": 0.07599999999999996,
+     "auroc": 0.6141304347826086,
+     "median_seconds": 23.34,
+     "mean_tokens": 1240.888888888889
+    }
+   },
+   "deviations": [
+    "original pipeline: the frozen engine (Ollama 0.35.0) could not read the rollback package's manifest, which the 0.40.21 rebuild had rewritten in the manifests-v2 layout; every turn answered 'main model unavailable' before any model saw a task. Those rows are kept apart (.test-runs/championship/hayat-original-holdout/invalid-setup-0.35-results.jsonl) and the original was run again on Ollama 0.40.21 (runtime/ollama), same code (worktree 06adb0a) and same package (hayat:rollback-bdbaea1c59ba). No other change; no holdout task was used for tuning.",
+    "verdict rule: tightened during the round to need McNemar p < 0.05 as well as the paired bootstrap interval; graders unchanged.",
+    "median_seconds: the four times above were computed as the upper of the two middle times (the summary's rule until 2026-12-05, fixed the same day) and are kept as computed. The true medians: hayat-original 104.62 s, hayat-upgraded 86.16 s, qwen36-off 22.8 s, qwen4abl-off 17.6 s. Correct counts, intervals, calibration and verdicts are unaffected.",
+    "evidence: every row of this holdout, the failed first attempt included, is archived with SHA-256 sums in data/benchmarks/championship/evidence/2026-12-05/ (tests/test_championship_evidence.py recomputes the results above from it). The failed attempt's rows were in the original's worktree (.test-runs/orig/AI/.test-runs/championship/hayat-original-holdout/), not the main .test-runs as first written."
+   ]
+  }
+ ]
+}

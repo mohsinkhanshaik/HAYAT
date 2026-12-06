@@ -15,7 +15,8 @@ _TOOLS = frozenset({"networking_save", "networking_list", "networking_detail", "
                     "networking_draft", "networking_revoke", "networking_delete", "networking_export",
                     "networking_restore", "public_contact_search", "face_enroll", "face_recognize",
                     "face_list_enrolled", "face_forget", "face_clear_all", "face_recognition_status",
-                    "local_image_inspect", "local_image_compare", "image_source_search", "image_source_check_page"})
+                    "local_image_inspect", "local_image_compare", "local_image_remove_background",
+                    "image_source_search", "image_source_check_page"})
 _SAFE_STRINGS = {"permission": {"ALLOW", "ASK", "DENY", "BUDGET", "LOCATION_PRIVACY"},
                  "status": {"running", "complete", "failed", "cancelled"},
                  "state": {"RUNNING", "COMPLETE", "FAILED", "CANCELLED"},

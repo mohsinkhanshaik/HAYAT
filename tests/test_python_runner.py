@@ -27,6 +27,19 @@ def test_execute_file_is_limited_to_the_project_even_when_another_root_is_allowe
         runner.execute_file(str(outsider))
 
 
+def test_generated_code_follows_the_project_root_when_it_moves_after_start(tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    permissions = PermissionManager({"default": "ALLOW", "permissions": {}, "protected_paths": []}, first)
+    runner = PythonRunner(permissions)
+    permissions.project_root = second.resolve()       # as the owner's settings or an evaluation can do
+    result = runner.execute_code("print(6 * 7)", keep_file=True)
+    assert result["exit_code"] == 0 and "42" in result["stdout"]
+    assert result["script"].startswith(str(second.resolve()))
+    assert not (first / "data").exists()
+
+
 def test_execute_project_file(tmp_path):
     script = tmp_path / "hello.py"
     script.write_text("print('ok')\n", encoding="utf-8")

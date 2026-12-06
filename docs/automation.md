@@ -1,5 +1,9 @@
 # Automation
 
+Timers, alarms and reminders ("remind me in 20 minutes to call Ana", "set an alarm for 7:30") are not scheduled
+jobs: they are said when due and never run as tasks. See [timers, alarms and reminders](timers-and-reminders.md).
+Scheduled jobs, below, run a goal through the agent.
+
 Job definitions persist in the SQLite `scheduled_jobs` table. Supported schedules are:
 
 - one-time ISO date/time;

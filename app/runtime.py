@@ -319,11 +319,18 @@ class Runtime:
         ordered = ["mode", "cost_mode", "router", "provider", "model", "conversation", "reasoning", "memory", "tools", "voice", "vision", "camera", "research", "learning", "evaluation", "training", "code_monitor", "active_task", "active_project", "internet", "storage"]
         return "AI Ready\n" + "\n".join(f"{name.replace('_', ' ').title()}: {values[name]}" for name in ordered)
 
-    def close(self) -> None:
-        """Attempt every cleanup; preserve crash evidence if any service fails."""
+    def close(self, reason: str = "") -> None:
+        """Attempt every cleanup; preserve crash evidence if any service fails.
+
+        The stop is recorded first (RUNTIME_STOPPING, with why), so "why did you shut down?" can be answered from the
+        record; a run that ends without one ended from outside (app/investigation.py, 2026-11-21)."""
         if self._closed:
             return
         self._closed = True
+        try:
+            self.events.publish("RUNTIME_STOPPING", "runtime", {"pid": os.getpid(), "reason": reason or "closed"})
+        except Exception:
+            log_swallowed(_log, "recording that the runtime is stopping")
         from app.models import local as local_models
         if getattr(self, "_service_recovery", None) is not None and local_models.SERVICE_RECOVERY is self._service_recovery:
             local_models.SERVICE_RECOVERY = None  # a closed runtime brings nothing back
@@ -344,7 +351,7 @@ class Runtime:
         teams = getattr(self, 'teams', None)
         if teams is not None:
             cleanup('worker teams', teams.cancel_all)
-        for name in ("colibri_service", "screen_reader", "voice", "event_triggers", "browser_extension", "code_monitor", "price_alerts", "job_watcher"):
+        for name in ("colibri_service", "screen_reader", "voice", "event_triggers", "browser_extension", "code_monitor", "price_alerts", "job_watcher", "reminders"):
             service = getattr(self, name, None)
             if service is not None:
                 cleanup(name, service.stop)
@@ -393,6 +400,21 @@ class Runtime:
         cleanup("events", self.events.close)
         if self.recovery is not None and not self.shutdown_errors:
             cleanup("recovery", self.recovery.mark_clean_exit)
+
+
+def close_with_reason(runtime: Any, reason: str) -> None:
+    """runtime.close(reason=...) for the real Runtime, and plain close() for stand-ins that take no reason."""
+    import inspect
+
+    close = runtime.close
+    try:
+        accepts = "reason" in inspect.signature(close).parameters
+    except (TypeError, ValueError):
+        accepts = False
+    if accepts:
+        close(reason=reason)
+    else:
+        close()
 
 
 def known_contacts(business, memory_path) -> str:
@@ -545,6 +567,13 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     business = BusinessLedger(memory.path.parent / "business.db",
                               storage.root / "data/artifacts/business", permissions, products=products)
     register_business_tools(registry, business)
+    # Countdown timers, alarms and reminders that really go off (app/reminders.py). Said through the assistant once
+    # the runtime exists (below); the store sits beside the other local ledgers.
+    from app.reminders import Reminders
+    from app.tools.reminders import register_reminder_tools
+
+    reminders = Reminders(memory.path.parent / "reminders.db", events=events)
+    register_reminder_tools(registry, reminders)
     from app.tools.product_workshop import register_product_workspace_tools
     register_product_workspace_tools(registry, products, filesystem, business)
     # Starting a business or service: ideas, launch plan, services, pricing, website, marketing kit.
@@ -570,6 +599,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     register_terminal_tools(registry)
     register_powershell_tools(registry)
     register_python_tools(registry)
+    from app.tools.arithmetic import register_arithmetic_tools
+
+    register_arithmetic_tools(registry)
     from app.safety.container_sandbox import register_container_sandbox_tools
     register_container_sandbox_tools(registry)
     register_lab_tools(registry, labs)
@@ -579,6 +611,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # The plain-language catalog of every area, so HAYAT can read its own powers while planning.
     from app.capabilities import register_capability_tools
     register_capability_tools(registry, lambda: runtime)
+    from app.avatar.chat import register_tools as register_avatar_tools
+    register_avatar_tools(registry, lambda: runtime)
     from app.self_knowledge import register_self_knowledge_tools
     register_self_knowledge_tools(registry, lambda: runtime)
     register_memory_tools(registry, memory)
@@ -605,6 +639,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     escalation = load_escalation(router) if use_model else Escalation()
     research_settings = {**settings.get("research", {}), "paid_search_allowed": cost_policy.paid_search_allowed}
     research = ResearchManager(research_settings, model)
+    research.external_access = lambda: not authority.privacy_mode and all(
+        permissions.check(category).decision.value != "DENY" for category in ("web_search", "public_web_read")
+    )
     public_documents = PublicDocumentLearner(research, memory, storage, scanner=downloads.scanner)
     retrieval = RetrievalIndex(memory, embeddings.active)
     register_research_tools(registry, research, public_documents)
@@ -618,6 +655,11 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         interval=intelligence_settings.get('tick_seconds', 60),
         extended=intelligence_settings.get('extended_sources', True), knowledge=research.knowledge)
     intelligence.model = model
+    # Public cameras get their own fetcher: it follows the privacy route unless the owner chose to let public cameras
+    # connect directly (app/privacy_masks.cameras_direct). Through Tor, 50 of 81 camera publishers refused or timed out.
+    from app.privacy_masks import cameras_direct
+    intelligence.camera_fetcher = PublicFetcher('HAYAT-PublicIntelligence/1.0', timeout=10, delay=.35,
+                                                direct=cameras_direct)
     # Camera catalogs HAYAT discovered and activated earlier become networks again.
     from app.intelligence.discovery import restore_discovered
     restore_discovered(memory.path.parent / "discovery.db", intelligence)
@@ -651,6 +693,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     accounts = AccountManager(secret_broker, memory.path.parent.parent / 'integrations' / 'accounts.json')
     accounts.email_sender = email  # an email login also sets up sending from chat and Business
     register_account_tools(registry, accounts, confirmations)
+    # Research may read through a signed-in account only where the owner allowed it (research_access_settings).
+    research.attach_accounts(accounts)
     # Jobs: public postings read and matched to the owner's CV; applications prepared automatically and
     # sent only after the owner confirms each one in the confirmation window (app/jobs/).
     from app.jobs.center import JobCenter
@@ -908,7 +952,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     skills = SkillRegistry(registry)
     if not safe_mode:
         skills.reload()
-    promoter = SkillPromoter(memory, skills.loader)
+    promoter = SkillPromoter(memory, skills.loader, tools=registry)
     scheduler = AgentScheduler(agent, JobRepository(memory))
     if settings.get("scheduler", {}).get("enabled", False) and not background_disabled:
         scheduler.start()
@@ -987,6 +1031,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
                                        classification_model or model, reasoning_model or model,
                                        retrieve_context, select_conversation_model)
     conversation.answer_model_name = intelligent_router.identity_model
+    # An ordinary reply carries only a summary of the runtime state; read just that, not the whole machine.
+    conversation.state_summary_supplier = lambda: {**state.summary(), "helper_roles": manager.roles()}
     conversation.tool_reference = lambda text: tool_reference(registry, tool_understanding, text)
     from app.capabilities import abilities_note
     conversation.abilities_supplier = lambda: abilities_note(registry.names())
@@ -1008,6 +1054,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # Only a configured classification model, never the brain by default: the
     # rules route almost everything, and a 35B call on each turn cost 5-9 s.
     intent_router = IntentRouter(classification_model)
+    intent_router.files_root = lambda: registry.permissions.project_root
     model_capabilities = ModelCapabilityRegistry(storage, router)
     evaluation = EvaluationManager()
     progress('services')
@@ -1130,7 +1177,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     ollama_settings = router.config.get("providers", {}).get("ollama", {})
     runtime.hayat_model = HayatModelManager(
         name=str((router.config.get("identity_model") or {}).get("model") or "hayat:latest"),
-        base_model=str((router.config.get("identity_model") or {}).get("base_model") or "qwen3.6-35b-a3b-uncensored:q4_k_m"),
+        base_model=str((router.config.get("identity_model") or {}).get("base_model") or "qwen4-35b-a3b-abliterated:ud-q4_k_xl"),
         base_url=str(ollama_settings.get("base_url", "http://localhost:11434")),
     )
     runtime.training_lifecycle = PrivateFineTuneLifecycle(training)
@@ -1199,7 +1246,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     conversation.dialogue_supplier = runtime.dialogue.brief
     register_dialogue_tools(registry, runtime.dialogue, lambda: runtime.session)
     register_ambition_tools(registry, runtime.dialogue)
-    runtime.investigator = Investigator(getattr(events, "path", None), storage.root / "data/logs", topics=runtime.topics)
+    runtime.investigator = Investigator(getattr(events, "path", None), storage.root / "data/logs",
+                                        topics=runtime.topics, event_bus=events)
+    conversation.events = events
     register_investigation_tools(registry, runtime.investigator, lambda: runtime.session)
     # Development stages assessed from measured records, never from a neuron count.
     from app.cognitive_development import CognitiveDevelopment, register_development_tools
@@ -1215,6 +1264,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     register_retention_tools(registry, runtime.retention)
     register_scorecard_tools(registry, runtime.scorecard)
     register_forecast_tools(registry, runtime.forecasts)
+    from app.usefulness import register_usefulness_tools
+    register_usefulness_tools(registry, lambda: runtime)
     # Research & advanced intelligence: robustness, code defence and model discovery (app/research_lab.py).
     from app.research_lab import install as install_research_lab
     install_research_lab(runtime, registry, memory.path.parent, events)
@@ -1277,10 +1328,17 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     from app.research.jobs import ResearchJobs
 
     research_settings = settings.get("research", {})
+    # A timer, alarm or reminder that goes off is said like a finished search: chat, terminal, voice. One that came due
+    # while HAYAT was closed is said now, at start.
+    runtime.reminders = reminders
+    reminders.deliver = lambda row, text: runtime.assistant.deliver_notice(row, text, kind="reminder")
+    if start_background_services and not background_disabled:
+        reminders.start()
     runtime.research_jobs = ResearchJobs(
         lambda: runtime.research, deliver=lambda job, text: runtime.assistant.deliver_notice(job, text),
         inline_seconds=float(research_settings.get("inline_wait_seconds", 20)),
         timeout_seconds=float(research_settings.get("job_timeout_seconds", 180)),
+        events=events, failures=failures,
     )
     # Temporary worker teams for multi-part goals (app/agents/team.py): designed
     # per goal, read-and-research tools only, reported back like a search job.
@@ -1308,7 +1366,15 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # Claimed before any work starts, so a task begun in this session and cut
     # off is attributable to this session rather than blamed on the last one.
     runtime.recovery = CrashRecovery(memory)
-    runtime.recovery.mark_started(session.session_id)
+    started = runtime.recovery.mark_started(session.session_id)
+    previous = started.get("previous") or {}
+    try:
+        # Until 2026-11-21 nothing recorded HAYAT's own starts and stops, so a shutdown could not be traced back.
+        events.publish("RUNTIME_STARTING", "runtime", {
+            "pid": os.getpid(), "previous_run_ended_cleanly": not started.get("unclean_shutdown"),
+            "previous_pid": previous.get("pid"), "previous_started_at": previous.get("started_at")})
+    except Exception:
+        log_swallowed(_log, "recording the runtime start")
     runtime.thoughts = ThoughtStream(events, enabled=bool(
         settings.get('thinking', {}).get('narrate', False)))
     repair_specialist = manager.specialists.get("repair")
@@ -1391,5 +1457,14 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # skills too; otherwise valid built-ins were silently skipped at startup.
     if not safe_mode:
         skills.reload()
+    # First-use costs (the router's patterns, the language identifier) paid in the background before the owner's
+    # first message; measured at about 0.3 s and 1 s of the first turns (app/warmup.py). Off under tests.
+    from app import warmup
+    runtime.warmup = warmup.start(runtime)
+    try:
+        events.publish("RUNTIME_READY", "runtime", {"pid": os.getpid(), "tools": len(registry.names()),
+                                                    "safe_mode": bool(safe_mode)})
+    except Exception:
+        log_swallowed(_log, "recording that the runtime is ready")
     progress('ready')
     return runtime

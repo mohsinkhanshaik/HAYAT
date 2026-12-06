@@ -29,7 +29,7 @@ def test_ambiguous_edits_and_binary_appends_do_not_change_files(editor, tmp_path
     path = tmp_path / 'notes.txt'
     path.write_text('same same', encoding='utf-8')
     read = editor.read_editable_file(str(path))
-    with pytest.raises(ValueError, match='Match count'):
+    with pytest.raises(ValueError, match='old_text occurs 2 times in notes.txt, not 1'):
         editor.edit_file(str(path), 'same', 'new', read['sha256'])
     assert path.read_text() == 'same same'
     binary = tmp_path / 'report.pdf'

@@ -298,6 +298,40 @@ def acknowledgement(text: str) -> str | None:
             "questions, or ask me to check again.")
 
 
+def offer_to_training(training: Any, row_id: int | None, rating: int, request: str, reply: str,
+                      answer: str = "") -> str | None:
+    """Give a verdict from the chat's reply bar to the training pipeline; returns what was filed, or None.
+
+    * Wrong, with the right answer typed into "What is the right answer?": a preference example (the reply he
+      rejected, the answer he gave), filed exactly like an explicit correction of a task, because the better reply
+      is his own words.
+    * Helpful: a candidate example, RAW. It waits in the Training view for "Keep for training": a thumbs-up says
+      the reply helped, not that he agreed to train on it. Only while private collection is switched on.
+    * Wrong without an answer gives nothing to learn from, and typed verdicts ("that's wrong", "I meant ...") are
+      not used: what follows them restates the question more often than it answers it.
+
+    Until 2026-11-15 no verdict reached the pipeline; it held 5 examples from real use against a gate of 1,000.
+    """
+    request, reply, answer = str(request or "").strip(), str(reply or "").strip(), str(answer or "").strip()
+    if training is None or not request or not reply:
+        return None
+    provenance = {"source": "owner_verdict", "feedback_id": row_id}
+    try:
+        if rating < 0 and answer and answer != reply:
+            training.add("preference", {"input": request[:2000], "bad_response": reply[:8000],
+                                        "good_response": answer[:8000], "reason": "owner marked the reply wrong"},
+                         provenance=provenance, verified=True)
+            return "preference"
+        if rating > 0 and getattr(training, "automatic_collection", False) \
+                and getattr(training, "private_data_enabled", False):
+            training.ingest("conversation", {"input": request[:2000], "response": reply[:8000]},
+                            provenance={**provenance, "source": "owner_verdict_helpful"})
+            return "candidate"
+    except Exception:
+        log_swallowed(_log, "offering a verdict to the training pipeline", level=logging.WARNING)
+    return None
+
+
 def record_from_message(memory: Any, session_id: str, text: str, *, misunderstood: bool = False) -> int | None:
     """Store a verdict on the previous reply in this session, if the message gives one."""
     found = verdict(text)

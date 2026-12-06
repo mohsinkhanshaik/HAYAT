@@ -17,7 +17,9 @@ Open **Studios → Connected AI**. In **Connections**, save your API key locally
 3. **Watch it work.** Long jobs (searches, videos, research) run in the background. HAYAT tells you it has
    started, keeps chatting, and reports back when it is done. The **Activity** tab shows every step it took.
 4. **Stay in control.** Anything that acts on the outside world (sending an email, posting, buying, signing in)
-   waits for your **Approve**. **Stop reply** ends the current answer; the red **Emergency stop** halts all work.
+   waits for your **Approve**. **Stop reply** ends the current answer at once; the red **Emergency stop** halts all
+   work. Asking something new while HAYAT is still answering (by voice, or from your phone) is fine: it waits its turn
+   and gets its own answer. Say "never mind" to stop what is running, or "no, I meant ..." to replace it.
 5. **Find any window.** **All features** lists every area below; **Studios ▾** opens the full windows; press
    **Ctrl+`** to switch between open windows; **What can HAYAT do?** answers from this same catalog.
 6. **When something fails,** HAYAT says what failed and why in plain words. Say "search again", "try again" or
@@ -76,6 +78,7 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 
 | Area | What it does |
 | --- | --- |
+| [My animated face and expressions](#avatar) | A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. Displayed emotions do not establish subjective feelings or consciousness. |
 | [Private networking](#networking) | Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public professional sources, organize contacts privately, prepare unsent introductions and track follow-ups. |
 | [Replica app studio](#replica) | Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers. |
 | [Invention and executive reasoning](#invention) | Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it. |
@@ -93,7 +96,7 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 | [Analyze text](#text-analysis) | Measure a text's readability, key words, tone and parts of speech, from pasted text or a file, on this computer. |
 | [Make images and videos](#media) | Create images, download and play videos in chat, edit clips, and create local preview links. |
 | [See through the camera and screen](#senses) | Look through the webcam or at your screen and say what is there, including reading text. |
-| [Image files and source evidence](#image-files) | Inspect technical image metadata, compare local duplicates and verify exact copies on public source pages. |
+| [Image files and source evidence](#image-files) | Inspect technical image metadata, compare local duplicates, make a plain background transparent and verify exact copies on public source pages. |
 | [Confirm it's really you](#owner-check) | Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows keeps the biometric and answers only yes or no; HAYAT never sees it, and only you are enrolled. |
 | [Recognise people you enrol](#people-recognition) | Recognise only the people you enrol with their consent, in your own photos, and flag faces you haven't enrolled. Sensitive templates use Windows account encryption; close ties stay unnamed. Nobody is looked up online. |
 | [Use apps and the computer](#computer) | Open and close programs, read a window, press its buttons and menus by name, type into its boxes, use the clipboard while you watch, list the devices plugged in, and find where the computer is. |
@@ -114,9 +117,28 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 | [Learn languages](#languages) | Learn to read, write, listen to and speak Arabic, read the Quran with Roman-English transliteration, and chat or hear replies in other languages. |
 | [Install apps and add-ons](#software) | Find and install programs, Python packages and AI models, after you say yes. |
 | [Connect other services](#connect) | Link services such as GitHub through connectors and MCP servers, with keys kept in the Windows credential store. |
-| [Automate and remind](#automation) | Set rules that react to events, and schedule jobs to run later or every day. |
+| [Automate and remind](#automation) | Countdown timers, alarms and reminders that go off when due, rules that react to events, and jobs that run later or every day. |
 | [Check itself and stay healthy](#health) | Check its own parts, models and resources, explain its tools, and back up its data. |
 | [Keep learning](#learning) | Learn new topics in the background while you are away, and review what it learned. |
+
+<a id="avatar"></a>
+
+### My animated face and expressions
+
+A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. Displayed emotions do not establish subjective feelings or consciousness.
+
+**How it works:** Open Studios > HAYAT's face (live, lip-synced), or its expression library. Ask for an expression, then say "reset your face" to return to automatic reactions.
+
+**Try saying:**
+
+- “Do you have a face?”
+- “Smile”
+- “Wink”
+- “Nod”
+- “Show your expressions”
+- “Reset your face”
+
+**Window:** Face expression library
 
 <a id="networking"></a>
 
@@ -364,13 +386,15 @@ Ask anything in your own words, in English, Hinglish, Hindi, Urdu, Arabic or Tel
 
 Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "Hayat" and "Jarvis", in English, Hindi, Urdu, Arabic and Telugu.
 
-**How it works:** Press Start voice below the chat. Hold Ctrl+Space to talk, or say "listen for Jarvis" and then just say "Jarvis, ..." or "Hayat, ...". Saying only the name gets "Yes?" and, if you were away, what happened.
+**How it works:** Press Start voice below the chat. Hold Ctrl+Space to talk, or say "listen for Jarvis" and then just say "Jarvis, ..." or "Hayat, ...". Saying only the name gets "Yes?" and, if you were away, what happened. Choose how it talks with "warm and conversational", "calm and professional" or "expressive and energetic", and teach a word with "pronounce Mohsin as Moh-sin". It knows your voice from other people's and from its own ("learn my voice", then "only listen to me"), stays out of conversations between other people, and saves news for a pause.
 
 **Try saying:**
 
 - “Start voice”
 - “Listen for Jarvis”
-- “Talk to me in Arabic”
+- “Always listen”
+- “Use the male voice”
+- “Calm and professional”
 - “Stop listening”
 
 **Window:** Voice settings
@@ -482,7 +506,7 @@ Look through the webcam or at your screen and say what is there, including readi
 
 ### Image files and source evidence
 
-Inspect technical image metadata, compare local duplicates and verify exact copies on public source pages.
+Inspect technical image metadata, compare local duplicates, make a plain background transparent and verify exact copies on public source pages.
 
 **How it works:** Open Studios → Local image tools for offline inspection/comparison. For publication evidence, use Searches → Image research, or provide a quoted local image path and a public page in chat. Hash discovery checks Wikimedia Commons only; it is not an exhaustive web search. Photos are not uploaded or used to identify people.
 
@@ -492,6 +516,7 @@ Inspect technical image metadata, compare local duplicates and verify exact copi
 - “Inspect local image "D:/photos/source.png"”
 - “Compare local images "D:/photos/source.png" and "D:/photos/copy.png"”
 - “Find image copies on the web for "D:/photos/source.png"”
+- “Remove the background from "D:/photos/product.png"”
 
 **Window:** Open local image tools
 
@@ -702,7 +727,7 @@ Measure how HAYAT holds up against noisy and deceptive input, review its own cod
 
 Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser.
 
-**How it works:** Tor covers HAYAT's own web reading: set it up once (21 MB), then mask HAYAT; it is remembered. The masked browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. No VPN app is installed; one that is connected is still checked for DNS and IPv6 leaks.
+**How it works:** Tor covers HAYAT's own web reading: set it up once (21 MB), then mask HAYAT; it is remembered. The masked browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. No VPN app is installed; one that is connected is still checked for DNS and IPv6 leaks. Public cameras can connect directly while the rest stays masked: many camera publishers refuse Tor.
 
 **Try saying:**
 
@@ -710,6 +735,7 @@ Layers that hide where your connection comes from, run by HAYAT itself: Tor and 
 - “Mask HAYAT with Tor”
 - “Open masked browser”
 - “Set up Tor”
+- “Let cameras connect directly”
 
 **Window:** Location privacy & masks
 
@@ -843,12 +869,15 @@ Link services such as GitHub through connectors and MCP servers, with keys kept 
 
 ### Automate and remind
 
-Set rules that react to events, and schedule jobs to run later or every day.
+Countdown timers, alarms and reminders that go off when due, rules that react to events, and jobs that run later or every day.
 
-**How it works:** Start with "Every ...", "Remind me ..." or "When ...".
+**How it works:** Say "Start a timer for 10 minutes", "Set an alarm for 7:30", "Remind me in 20 minutes to ...", "Every ..." or "When ...". What goes off is said in the chat, aloud and with a chime, while HAYAT runs.
 
 **Try saying:**
 
+- “Start a timer for 10 minutes called tea”
+- “Set an alarm for 7:30”
+- “Remind me in 20 minutes to call Ana”
 - “Remind me every day at 9 to drink water”
 - “Show my automation rules”
 - “When a download finishes, tell me”

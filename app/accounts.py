@@ -395,6 +395,7 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
         #: Seconds before the one repeat of a read whose connection failed (see `_call`).
         self.retry_pause = 0.4
         self._browsers: dict[str, dict[str, Any]] = {}  # browser sign-ins waiting: listener and link
+        self._browser_starts: set[str] = set()
 
     # ------------------------------------------------------------------ local records (no secrets)
     def _records(self) -> dict[str, Any]:
@@ -411,7 +412,16 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.path.with_suffix(".tmp")
             temporary.write_text(json.dumps(records, indent=2), encoding="utf-8")
-            temporary.replace(self.path)
+            # Windows indexers and antivirus readers can briefly hold a handle
+            # even though all reads by this manager share the same lock.
+            for attempt in range(6):
+                try:
+                    temporary.replace(self.path)
+                    return
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 5:
+                        raise
+                    time.sleep(.01 * (attempt + 1))
 
     @staticmethod
     def provider(key: str) -> Provider:
@@ -499,6 +509,7 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
                          "check_error": record.get("check_error", ""),
                          "check_kind": record.get("check_kind", "") if record.get("check_ok") is not True else "ok",
                          "browser_waiting": provider.key in self._browsers,
+                         "browser_progress": self.browser_status(provider.key),
                          "methods": [{"key": method, "label": METHOD_LABELS[method], "ready": ready[method]} for method in provider.methods],
                          "operations": [{"key": op.key, "label": op.label, "write": op.write,
                                          "fields": [{"name": name, "label": label, "required": required} for name, label, required in op.fields]}
@@ -581,6 +592,13 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
             self.broker.store(f"account.{key}", json.dumps(value), scopes=[f"account:{key}"])
         self._remember_credential_state(key, value)
         return value["access_token"]
+
+    def bearer(self, key: str) -> str:
+        """A valid access token for a read made on the owner's behalf, refreshed first when about to expire.
+
+        Only for callers that checked the owner's permission and the destination host themselves (research uses it
+        through app/research/access_routes.Credentials: owner-allowed accounts, GET only, the provider's API host)."""
+        return self._token(key)
 
     def _remember_credential_state(self, key: str, value: dict[str, Any]) -> None:
         """Persist only lifetime metadata already read by an authorized account request."""
@@ -810,6 +828,18 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
 
     # ------------------------------------------------------------------ way 2: the browser
     def sign_in_browser(self, key: str, timeout: float = SIGN_IN_SECONDS, server: str = "") -> dict[str, Any]:
+        """One pending sign-in per provider, including setup and token exchange."""
+        with self._lock:
+            if key in self._browser_starts:
+                raise RuntimeError("A browser sign-in for this account is already in progress. Continue it or cancel it first.")
+            self._browser_starts.add(key)
+        try:
+            return self._sign_in_browser(key, timeout, server)
+        finally:
+            with self._lock:
+                self._browser_starts.discard(key)
+
+    def _sign_in_browser(self, key: str, timeout: float, server: str) -> dict[str, Any]:
         """Open the provider's page and wait (up to five minutes) for it to come back to 127.0.0.1.
 
         While it waits, `browser_link` gives the sign-in address to open in any browser tab, `finish_browser_from_address`
@@ -979,6 +1009,24 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
             pending = self._browsers.get(key)
         return pending["link"] if pending else ""
 
+    def browser_status(self, key: str) -> dict[str, Any]:
+        """Progress only: never expose a code, state, token, verifier or sign-in URL."""
+        with self._lock:
+            pending = self._browsers.get(key)
+            starting = key in self._browser_starts
+        if not pending:
+            return {"phase": "starting" if starting else "idle"}
+        return pending["listener"].progress()
+
+    def wait_for_browser_verification(self, key: str) -> dict[str, Any]:
+        """The owner is completing CAPTCHA/MFA/consent in the provider's browser; keep this same attempt alive."""
+        with self._lock:
+            pending = self._browsers.get(key)
+        if not pending:
+            raise ValueError("No browser sign-in is waiting. Start sign-in again.")
+        pending["listener"].extend_for_verification(900)
+        return pending["listener"].progress()
+
     def finish_browser_from_address(self, key: str, address: str) -> bool:
         """When a tab cannot come back to this computer, the address it ended on carries the code: take it from there."""
         with self._lock:
@@ -1094,6 +1142,17 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
 
     def read(self, key: str, operation: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Run a read-only operation and return plain rows."""
+        if key == "auto_mail":
+            if operation != "inbox":
+                raise ValueError("Automatic mail selection only supports reading the inbox.")
+            records = self._records()
+            connected = [name for name in ("google", "microsoft") if (records.get(name) or {}).get("connected")]
+            if len(connected) > 1:
+                raise ValueError("Both Gmail and Outlook are connected. Say 'read my Gmail inbox' or 'read my Outlook inbox'.")
+            if not connected:
+                raise PermissionError("No Gmail or Outlook account is connected in HAYAT. Check Accounts & sign-in; never enter your password in chat.")
+            key = connected[0]
+            operation = "gmail_inbox" if key == "google" else "mail_inbox"
         op = self._operation(key, operation)
         if op.write:
             raise PermissionError("That operation sends or changes something: prepare it for your confirmation instead.")
@@ -1327,6 +1386,10 @@ class Loopback:
 
     def __init__(self, state: str, port: int = 0) -> None:
         self.state, self.code, self.error = state, None, None
+        self._wait_lock = threading.RLock()
+        self._created = time.monotonic()
+        self._deadline: float | None = None
+        self._verification = False
         self.done = threading.Event()
         self.finished = threading.Event()
         self.outcome = (False, "")
@@ -1372,6 +1435,10 @@ class Loopback:
             threading.Thread(target=server.serve_forever, name="hayat-sign-in", daemon=True).start()
 
     def feed(self, address: str, *, pasted: bool = False) -> bool:
+        with self._wait_lock:
+            return self._feed(address, pasted=pasted)
+
+    def _feed(self, address: str, *, pasted: bool = False) -> bool:
         """Take the provider's answer: the redirect itself, or the address a tab ended on, pasted by the owner.
 
         A pasted address from another sign-in is refused (ValueError) and the sign-in keeps waiting; a redirect
@@ -1394,18 +1461,44 @@ class Loopback:
         return bool(self.code)
 
     def cancel(self) -> None:
-        if not self.done.is_set():
-            self.error = "You cancelled the sign-in."
-            self.done.set()
+        with self._wait_lock:
+            if not self.done.is_set():
+                self.error = "You cancelled the sign-in."
+                self.done.set()
 
     def finish(self, ok: bool, text: str) -> None:
         """What the waiting tab shows: the real result of the exchange and check."""
         self.outcome = (ok, text)
         self.finished.set()
 
+    def extend_for_verification(self, seconds: float) -> None:
+        with self._wait_lock:
+            now = time.monotonic()
+            if self.done.is_set() or (self._deadline is not None and now >= self._deadline):
+                raise ValueError("This sign-in has already returned, expired or been cancelled. Check its result or start again.")
+            self._verification = True
+            # A bounded local wait; the provider can still expire its own authorization request.
+            self._deadline = min(self._created + 1800, max(self._deadline or now, now + max(0, seconds)))
+
+    def progress(self) -> dict[str, Any]:
+        with self._wait_lock:
+            phase = ("failed" if self.error else "exchanging" if self.code else
+                     "awaiting_human_verification" if self._verification else "awaiting_browser")
+            return {"phase": phase, "remaining_seconds": max(0, round(self._deadline - time.monotonic()))
+                    if self._deadline is not None else None,
+                    "human_action": "Complete verification and consent in the provider's browser. HAYAT resumes on its callback."}
+
     def wait(self, timeout: float) -> str:
-        if not self.done.wait(timeout):
-            raise TimeoutError("The sign-in was not finished within five minutes; start it again.")
+        with self._wait_lock:
+            self._deadline = max(self._deadline or 0, time.monotonic() + max(0, timeout))
+        while not self.done.is_set():
+            with self._wait_lock:
+                remaining = self._deadline - time.monotonic()
+                if remaining <= 0:
+                    self.error = "The sign-in wait expired; start sign-in again."
+                    self.done.set()
+                    raise TimeoutError(self.error)
+            self.done.wait(min(remaining, .2))
         if self.error or not self.code:
             raise PermissionError(self.error or "The provider returned no code.")
         return self.code
@@ -1492,7 +1585,7 @@ def register_account_tools(registry: Any, manager: AccountManager, gate: Any) ->
                       "files, YouTube channel and uploads, GitHub repositories, notifications and issues, LinkedIn profile, Notion "
                       "search, Slack and Discord channels, Bluesky and Mastodon timelines and notifications, Reddit inbox and "
                       "subreddits, Telegram messages to the bot, Facebook Page and Instagram posts, Threads posts.",
-                      obj({"provider": {"enum": keys}, "operation": {"type": "string", "maxLength": 40},
+                      obj({"provider": {"enum": [*keys, "auto_mail"]}, "operation": {"type": "string", "maxLength": 40},
                            "params": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 400}}},
                           ("provider", "operation")), "medium", "connector_read",
                       lambda provider, operation, params=None: manager.read(provider, operation, params))

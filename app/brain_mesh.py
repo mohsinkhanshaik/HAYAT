@@ -95,6 +95,16 @@ class BrainMesh:
         BrainEdge("invention", "cortex", "persistent rounds and experiment observations"),
         BrainEdge("cortex", "inquiry", "hard-question goal and model-call budget"),
         BrainEdge("inquiry", "dual_brain", "settled points and stated unknowns for the draft"),
+        # Real connections the map left out until 2026-11-21 (each one is a call in the code, not a drawing):
+        # app/learning/continuous.py researches its queue; app/runtime.py sets research.open_question to the
+        # learner's queue; the registry publishes every tool call's events; browser, MCP and connector tools reach
+        # out; app/voice/manager.py hands each transcript to the assistant.
+        BrainEdge("learning", "research", "queued topics settled with bounded public research"),
+        BrainEdge("research", "learning", "parts still unknown after two looks, queued for idle learning"),
+        BrainEdge("tools", "observability", "every call's start, finish and failure, with its id"),
+        BrainEdge("tools", "network", "browser, MCP and connector calls within their scopes"),
+        BrainEdge("perception", "interface", "spoken requests and live sensor state"),
+        BrainEdge("tools", "perception", "camera, screen and clipboard reads a planned step asked for"),
     )
 
     def __init__(self, runtime: Any, *, artifact: Path | None = None) -> None:

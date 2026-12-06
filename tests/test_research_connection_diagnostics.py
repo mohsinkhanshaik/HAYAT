@@ -144,10 +144,13 @@ def test_partial_evidence_remains_visible_despite_other_connection_failures():
                       error='ConnectError: [WinError 10061] actively refused', answer='Evidence insufficient.',
                       result=SimpleNamespace(sources=[SimpleNamespace(final_url='https://www.nist.gov/ai', retrieved_at='now')]))
     text = ResearchJobs(lambda: None).result_text(job)
-    assert 'I read 1 source page(s)' in text and 'https://www.nist.gov/ai' in text
+    from app.research.jobs import diagnostics_text
+
+    assert text == 'Evidence insufficient.'
+    assert 'https://www.nist.gov/ai' in diagnostics_text(job)
 
 
 def test_genuine_no_usable_results_keeps_evidence_failure_not_network_guess():
     assert failed_search_guidance('duckduckgo_html: no usable results') == ''
     job = ResearchJob('id', 'NIST AI', '', 'normal', 'now', status='failed', error='no usable results')
-    assert 'Tell me more' in ResearchJobs(lambda: None).result_text(job)
+    assert 'before a supported answer' in ResearchJobs(lambda: None).result_text(job)

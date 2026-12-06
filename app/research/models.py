@@ -154,6 +154,11 @@ class ResearchMetrics:
     claims_supported: int = 0
     claims_disputed: int = 0
     claims_unsupported: int = 0
+    http_requests: int = 0
+    browser_navigations: int = 0
+    model_input_tokens: int = 0
+    model_output_tokens: int = 0
+    model_usage_reported: bool = False
 
 
 @dataclass(slots=True)

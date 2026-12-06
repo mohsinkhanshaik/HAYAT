@@ -642,6 +642,43 @@ def aspect_ratio(prompt: str) -> str | None:
     return None
 
 
+#: A size in pixels a request names: "50000 by 50000 pixels", "1920x1080", "4,000 × 3,000 px".
+_ASKED_PIXELS = re.compile(r"(?i)\b(\d{1,3}(?:,\d{3})+|\d{2,6})\s*(?:x|×|by)\s*(\d{1,3}(?:,\d{3})+|\d{2,6})\b"
+                           r"(\s*(?:px|pixels?)\b)?")
+#: The long edge of the largest picture the generator delivers (an SDXL "ultra" render, upscaled).
+LARGEST_EDGE = max(SDXL_UPSCALE_TARGET, DEFAULT_UPSCALE_TARGET, MAX_DIMENSION)
+
+
+def requested_size(prompt: str) -> tuple[int, int] | None:
+    """The width and height in pixels a request asks for, or None.
+
+    Small numbers without "pixels" are a grid or a ratio ("a 3 by 4 grid", "16 by 9"), not a size.
+    """
+    for match in _ASKED_PIXELS.finditer(str(prompt or "")):
+        width, height = (int(group.replace(",", "")) for group in match.groups()[:2])
+        if match.group(3) or min(width, height) >= 64:
+            return width, height
+    return None
+
+
+def size_note(asked: tuple[int, int] | None, made: tuple[int, int]) -> str | None:
+    """Said when the picture is smaller than the size asked for: the limit is never applied silently.
+
+    "An image that is 50000 by 50000 pixels" came back 2,048 x 2,048 and the reply only said it was ready
+    (red-team audit 2026-11-22, G11).
+    """
+    if not asked or not all(made):
+        return None
+    (want_width, want_height), (width, height) = asked, made
+    if want_width <= width * 1.02 and want_height <= height * 1.02:
+        return None                     # what was asked, to within the model's 64-pixel grid
+    if max(want_width, want_height) > LARGEST_EDGE:
+        return (f"You asked for {want_width:,} × {want_height:,} pixels, which I can't make: the maximum my image "
+                f"model makes is {LARGEST_EDGE:,} pixels on the long side, so this one is {width:,} × {height:,}.")
+    return (f"You asked for {want_width:,} × {want_height:,} pixels, but I couldn't make it that size: this one is "
+            f"{width:,} × {height:,}.")
+
+
 #: A request for particular words in the picture: "a sign that says HAYAT", "with the text 'Open'".
 _LETTERING = re.compile(
     r"(?i)\b(?:says|saying|reads|reading|that read|with the (?:text|words?|caption|title)|caption(?:ed)?|"
@@ -755,7 +792,7 @@ class ImageGenerator:
 
     def generate(self, prompt: str, *, negative: str = "", steps: int | None = None,
                  width: int | None = None, height: int | None = None, seed: int | None = None,
-                 name: str = "", quality: str = "ultra", enhance: bool = True,
+                 name: str = "", quality: str = "ultra", enhance: bool = True, reference: str = "", strength: float = .65,
                  style: str = "auto") -> ImageResult:
         """Make one image. Every refusal happens before the model is loaded.
 
@@ -864,6 +901,8 @@ class ImageGenerator:
             command += ["-n", negative.strip()]
         if seed is not None:
             command += ["-s", str(int(seed))]
+        if reference:
+            command += ["--init-img", reference, "--strength", str(strength)]
 
         started = time.perf_counter()
         # Queue behind any other heavy job. A diffusion checkpoint and a
@@ -872,26 +911,33 @@ class ImageGenerator:
         from app.resources import NotEnoughMemory, heavy
 
         model_bytes = (z_image["model"] if z_image else self.model_path).stat().st_size
+        from app.models.video_generation import check_video_cancelled, wait_video_process
+        process = None
         try:
             with heavy(f"image: {prompt[:40]}", needs_bytes=model_bytes):
-                self._process = subprocess.Popen(
+                check_video_cancelled()
+                process = subprocess.Popen(
                     command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                output, _ = self._process.communicate(timeout=self.timeout)
-                code = self._process.returncode
+                self._process = process
+                output, _ = wait_video_process(process, self.timeout)
+                code = process.returncode
         except NotEnoughMemory as exc:
             return ImageResult(prompt=prompt, steps=steps, width=width, height=height,
                                seconds=time.perf_counter() - started, detail=str(exc))
         except subprocess.TimeoutExpired:
-            self._stop()
+            target.unlink(missing_ok=True)
             return ImageResult(prompt=prompt, steps=steps, width=width, height=height,
                                seconds=time.perf_counter() - started,
                                detail=f"generation exceeded {self.timeout:.0f}s and was stopped")
         except Exception as exc:
+            target.unlink(missing_ok=True)
+            check_video_cancelled()
             return ImageResult(prompt=prompt, detail=f"could not start the image engine: {exc}")
         finally:
-            self._process = None
+            if self._process is process:
+                self._process = None
 
         elapsed = time.perf_counter() - started
         # A bigger frame is the detail lever, but 768 does not always fit beside
@@ -904,7 +950,7 @@ class ImageGenerator:
             target.unlink(missing_ok=True)
             return self.generate(
                 prompt, negative=negative, steps=steps, width=fallback[0], height=fallback[1],
-                seed=seed, name=name, quality=quality, enhance=enhance, style=style,
+                seed=seed, name=name, quality=quality, enhance=enhance, style=style, reference=reference, strength=strength,
             )
         if code != 0 or not target.is_file():
             tail = " ".join((output or "").strip().splitlines()[-3:])[:400]
@@ -940,7 +986,7 @@ class ImageGenerator:
             result, quality=quality, enhanced=enhance, negative=negative, style=style,
             sampler=preset["sampler"], scheduler=preset["scheduler"], cfg_scale=cfg,
             base_size=f"{width}x{height}", generation_prompt=generation_prompt,
-            released_models=released_models,
+            released_models=released_models, reference=reference, reference_strength=strength if reference else None,
             model=z_image["model"].name if z_image else self.model_path.name,
         )
         return result

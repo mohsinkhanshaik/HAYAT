@@ -9,6 +9,7 @@ import json
 import sqlite3
 from contextlib import closing
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -179,13 +180,13 @@ def test_the_registry_holds_a_send_and_notes_a_stripped_photo(tmp_path):
 WINDOWS = {"value": "Allow",
            "apps": {"Microsoft.WindowsMaps_8wekyb3d8bbwe": {"Value": "Allow", "LastUsedTimeStop": 0},
                     "5319275A.WhatsAppDesktop_cv1g1gvanyjgm": {"Value": "Prompt"}},
-           "desktop": {"C:#Program Files#Adobe#Acrobat#AcroCEF.exe": {"LastUsedTimeStop": 134367192406116848}}}
+           "desktop": {"C:#Program Files#Adobe#Acrobat#AcroCEF.exe": {"LastUsedTimeStop": int((time.time() - 86400 + 11644473600) * 10_000_000)}}}
 
 
 def test_hayats_own_reads_are_named_as_hayat_not_flagged(tmp_path):
     windows = {"value": "Allow", "apps": {}, "desktop": {
-        "C:#Windows#System32#WindowsPowerShell#v1.0#powershell.exe": {"LastUsedTimeStop": 134367192406116848},
-        "C:#Windows#System32#netsh.exe": {"LastUsedTimeStop": 134367192406116848}}}
+        "C:#Windows#System32#WindowsPowerShell#v1.0#powershell.exe": {"LastUsedTimeStop": int((time.time() - 86400 + 11644473600) * 10_000_000)},
+        "C:#Windows#System32#netsh.exe": {"LastUsedTimeStop": int((time.time() - 86400 + 11644473600) * 10_000_000)}}}
     report = privacy(tmp_path, apps=lambda: lp.windows_location_apps(lambda base: windows)).check(scan_photos=False)
     texts = [row["what"] for row in report["findings"]]
     assert not any("these apps read your location" in text for text in texts)
@@ -195,7 +196,7 @@ def test_hayats_own_reads_are_named_as_hayat_not_flagged(tmp_path):
 def test_windows_apps_that_used_the_location_are_listed_with_when():
     result = lp.windows_location_apps(lambda base: WINDOWS)
     assert result["service"] == "Allow" and [row["app"] for row in result["used"]] == ["AcroCEF.exe"]
-    assert result["used"][0]["last_used"].startswith("2026-10-")
+    assert result["used"][0]["last_used"] == lp._filetime(WINDOWS["desktop"]["C:#Program Files#Adobe#Acrobat#AcroCEF.exe"]["LastUsedTimeStop"])
     assert {row["app"] for row in result["allowed"]} == {"WindowsMaps", "AcroCEF.exe"}
 
 

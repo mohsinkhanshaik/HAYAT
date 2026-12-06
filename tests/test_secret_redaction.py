@@ -249,3 +249,23 @@ def test_retrieval_index_refuses_credential_bearing_content(tmp_path):
     index = RetrievalIndex(database, None, project_root=tmp_path)
     assert index.upsert("note", "safe", "Safe", "This is a perfectly ordinary project note about testing.") is True
     assert index.upsert("note", "bad", "Bad", f"deployment guide {FIXTURES['jwt']} follow these steps carefully") is False
+
+
+def test_environment_secrets_are_remembered_until_the_environment_changes(monkeypatch):
+    """The interface redacts every label it updates; the scan is kept until any variable changes."""
+    from app.safety import sensitive
+
+    secret = "sk-test-0123456789abcdefghijklmnop"
+    monkeypatch.delenv("HAYAT_PROBE_API_KEY", raising=False)
+    assert secret not in sensitive.environment_secrets()
+    monkeypatch.setenv("HAYAT_PROBE_API_KEY", secret)
+    assert secret in sensitive.environment_secrets()                 # a new key is seen at once
+    first = sensitive.environment_secrets()
+    first.add("caller's own change")
+    assert "caller's own change" not in sensitive.environment_secrets()   # callers get their own copy
+    assert sensitive.redact_text(f"token {secret} end", extra_values=sensitive.environment_secrets())[0] \
+        .count(secret) == 0
+    monkeypatch.setenv("HAYAT_PROBE_API_KEY", "sk-test-changed-value-0123456789abcd")
+    assert secret not in sensitive.environment_secrets()             # a changed value replaces the old one
+    monkeypatch.delenv("HAYAT_PROBE_API_KEY")
+    assert not any(value.startswith("sk-test-") for value in sensitive.environment_secrets())

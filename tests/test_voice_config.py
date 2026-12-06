@@ -15,7 +15,8 @@ def test_voice_configuration_is_safe_and_local_first():
     # Piper rather than Windows SAPI: both keep audio on the machine, but only
     # one is this project's own. Speech no longer depends on the operating
     # system's stack or on spawning PowerShell per sentence.
-    assert voice["tts"]["provider"] == "piper"
+    # Kokoro since 2026-11-12, with Piper as the fallback and for other languages: both local open weights.
+    assert voice["tts"]["provider"] in {"kokoro", "piper"}
     assert voice["wake_word"]["enabled"] is False
     assert voice["privacy"]["retain_audio"] is False
     assert voice["privacy"]["log_transcriptions"] is False

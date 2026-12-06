@@ -681,23 +681,68 @@ def browser_sites(local: Path | None = None, roaming: Path | None = None) -> lis
     return found
 
 
-def photos_with_gps(folders: list[Path], limit: int = 600) -> dict[str, Any]:
-    """Photos in the owner's usual folders whose GPS tags would give away where they were taken."""
-    found, scanned = [], 0
-    for folder in folders:
-        if not folder.is_dir():
+#: Folders a photo walk never enters: code, packages, caches and program data, where an image is an icon or a test
+#: file, not a photo someone took. The owner's Desktop held 1.16 million files, most of them in such folders, and the
+#: check walked every one to find 354 images: 28 s of a whole core, still running after its window was closed (the
+#: red-team GUI audit's idle CPU of 84 % of a core, 2026-11-29).
+_NOT_PHOTO_FOLDERS = frozenset({
+    "node_modules", "site-packages", "dist-packages", "__pycache__", "venv", "env", "dist", "build", "target", "out",
+    "bin", "obj", "lib", "libs", "vendor", "packages", "appdata", "cache", "caches", "temp", "tmp", "logs",
+    "$recycle.bin", "system volume information", "windows", "program files", "program files (x86)", "programdata",
+})
+PHOTO_SUFFIXES = (".jpg", ".jpeg", ".tif", ".tiff", ".webp")
+#: How far a photo walk goes: folders below each of the owner's folders, entries looked at, seconds in all.
+PHOTO_WALK_DEPTH, PHOTO_WALK_ENTRIES, PHOTO_WALK_SECONDS = 4, 30_000, 4.0
+
+
+def photos_with_gps(folders: list[Path], limit: int = 600, *, depth: int = PHOTO_WALK_DEPTH,
+                    entries: int = PHOTO_WALK_ENTRIES, seconds: float = PHOTO_WALK_SECONDS) -> dict[str, Any]:
+    """Photos in the owner's usual folders whose GPS tags would give away where they were taken.
+
+    Shallow folders first, hidden folders and code, package and cache folders never; and the walk stops at `limit`
+    photos, `entries` files and folders looked at, or `seconds`, whichever comes first, and says which ("stopped").
+    """
+    from collections import deque
+
+    found: list[dict[str, str]] = []
+    scanned = looked = 0
+    stopped = None
+    started = time.monotonic()
+    shown = [str(folder) for folder in folders if folder.is_dir()]
+    waiting = deque((Path(folder), 0) for folder in folders if Path(folder).is_dir())
+    while waiting and stopped is None:
+        current, level = waiting.popleft()
+        try:
+            with os.scandir(current) as listing:
+                items = list(listing)
+        except OSError:
             continue
-        for path in folder.rglob("*"):
-            if scanned >= limit:
+        for item in items:
+            looked += 1
+            if looked > entries:
+                stopped = f"after looking at {entries:,} files and folders"
                 break
-            if path.suffix.lower() not in (".jpg", ".jpeg", ".tif", ".tiff", ".webp"):
+            if time.monotonic() - started > seconds:
+                stopped = f"after {seconds:g} seconds"
+                break
+            try:
+                folder = item.is_dir(follow_symlinks=False)
+            except OSError:
                 continue
+            if folder:
+                if level < depth and not item.name.startswith((".", "~")) and item.name.lower() not in _NOT_PHOTO_FOLDERS:
+                    waiting.append((Path(item.path), level + 1))
+                continue
+            if os.path.splitext(item.name)[1].lower() not in PHOTO_SUFFIXES:
+                continue
+            if scanned >= limit:
+                stopped = f"at {limit} photos"
+                break
             scanned += 1
-            position = photo_gps(path)
-            if position:
-                found.append({"path": str(path), "name": path.name})
-    return {"scanned": scanned, "limit": limit, "with_location": found[:50], "count": len(found),
-            "folders": [str(folder) for folder in folders if folder.is_dir()]}
+            if photo_gps(item.path):
+                found.append({"path": item.path, "name": item.name})
+    return {"scanned": scanned, "limit": limit, "with_location": found[:50], "count": len(found), "folders": shown,
+            "complete": stopped is None, "stopped": stopped}
 
 
 class LocationPrivacy:
@@ -779,6 +824,10 @@ class LocationPrivacy:
                              "where they were taken.",
                              "fix": "Share stripped copies: say \"remove the location from <photo>\". HAYAT strips photos it "
                                     "sends by itself."})
+        if photos and photos.get("stopped"):
+            findings.append({"level": "info", "what": f"The photo check looked at {photos['scanned']} photos and stopped "
+                             f"{photos['stopped']}: folders deeper down, and code or program folders, were not checked.",
+                             "fix": "Photos HAYAT sends have their GPS tags removed either way."})
         protections = [
             "Place names come from GeoNames on this computer; your coordinates are not sent anywhere to name the place."
             if self.places.available() else

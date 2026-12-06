@@ -272,8 +272,8 @@ def test_the_incident_is_investigated_from_the_records_with_every_claim_labelled
     assert [failure["ran_seconds"] for failure in result.failures] == [262.0, 131.0]
     text = result.to_dict()["text"]
     assert "memory was 98% full" in text and "events.db #75839" in text
-    assert "Nothing was repaired: the next request simply succeeded" in text
-    assert result.recovery["mechanism"] == "none_recorded" and result.recovery["next_model_reply"].startswith("2026-11-11T07:26:28")
+    assert "no recorded recovery verification" in text
+    assert result.recovery["mechanism"] == "none_recorded" and not result.recovery["next_model_reply"]
     assert "was last written before this window began" in text or "were last written before" in text
     statuses = {finding.status for finding in result.findings}
     assert {VERIFIED, HYPOTHESIS, NOT_RECORDED} <= statuses
@@ -391,9 +391,12 @@ def test_the_baseline_shows_what_the_measures_catch():
     assert relevance(MONEY_SUBJECT, "Company value and yearly revenue growth to become a billionaire by 2030") > 0.5
 
 
-def test_fix_it_after_a_reported_failure_is_investigated_not_demonstrated(tmp_path):
+def test_fix_it_after_a_reported_failure_is_investigated_not_demonstrated(tmp_path, monkeypatch):
     rt = _runtime(tmp_path)
     rt.investigator = Investigator(_incident_store(tmp_path / "events.db"), tmp_path / "no-logs")
+    investigate = rt.investigator.investigate
+    monkeypatch.setattr(rt.investigator, "investigate", lambda **kwargs: investigate(
+        **kwargs, now=datetime(2026, 11, 11, 7, 42, tzinfo=UTC)))
     from app.failures import FailureLog
 
     rt.failures = FailureLog()

@@ -17,6 +17,7 @@ and an ordinary chat message keeps its own words.
 from __future__ import annotations
 
 import difflib
+import functools
 import re
 
 #: Chat shorthand -> words.
@@ -55,7 +56,9 @@ _VOCABULARY = frozenset(VOCABULARY)
 _WORD = re.compile(r"[A-Za-z0-9&'-]+")
 
 
+@functools.lru_cache(maxsize=16384)
 def _fix_word(word: str) -> str:
+    # Cached: the similarity search was 38% of all routing time (profiled 2026-11-21), and chat repeats its words.
     lower = word.lower()
     if lower in SHORTHAND:
         return SHORTHAND[lower]

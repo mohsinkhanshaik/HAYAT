@@ -233,7 +233,7 @@ class FakeRepair:
         self.report = report
         self.goals = []
 
-    def repair(self, goal="", *, session=None, apply_changes=True):
+    def repair(self, goal="", *, session=None, apply_changes=True, authorized=False):
         self.goals.append((goal, apply_changes))
         return self.report
 

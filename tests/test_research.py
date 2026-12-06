@@ -149,7 +149,7 @@ def test_research_manager_runs_verifies_cites_and_remembers(tmp_path):
         result = manager.research("current Widget API documentation", "fast")
         assert result.complete
         assert len(result.sources) == 2
-        assert len(result.citations) == 2
+        assert len(result.citations) == 1 and "docs.example.com/widget" in result.citations[0]
         assert "[1]" in result.answer
         assert result.confidence > 0.5
         recalled = manager.knowledge.search("Widget safe mode")
@@ -234,10 +234,14 @@ def test_contradicting_evidence_is_visible():
         SourceDocument("https://one.example", "https://one.example", "One", "one.example", "", now, 200, "text/html", "1", 10, quality=0.8),
         SourceDocument("https://two.example", "https://two.example", "Two", "two.example", "", now, 200, "text/html", "2", 10, quality=0.8),
     ]
+    excerpts = ["Widget safe mode supports automatic recovery in version two.",
+                "Widget safe mode does not support automatic recovery in version two."]
+    for source, excerpt in zip(sources, excerpts):
+        source.text = excerpt
     claims, confidence = EvidenceVerifier().verify(
         "Widget safe mode support",
         sources,
-        ["Widget safe mode supports automatic recovery in version two.", "Widget safe mode does not support automatic recovery in version two."],
+        excerpts,
     )
     assert claims[0].contradictions
     assert claims[0].contradictions[0].stance == "contradicting"

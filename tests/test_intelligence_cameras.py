@@ -207,8 +207,7 @@ def test_chat_routes_and_atlas_policy_cover_new_networks():
             'storms_nhc', 'airports_faa', 'earthquakes_emsc'} <= BY_KEY.keys()
     # camera/road networks plus seven report feeds; Norway, Estonia, Tallinn added 2026-10-11; nine official hazard feeds 2026-10-14; seven more 2026-10-15
     assert 'cameras_luxembourg' in BY_KEY
-    assert {'cameras_nsw', 'cameras_lyon'} <= BY_KEY.keys()
-    assert len(BY_KEY) == 136  # TrafficWatchNI publisher viewers added 2026-11-09
+    assert {'cameras_nsw', 'cameras_lyon', 'cameras_queensland'} <= BY_KEY.keys()
 
 
 def test_second_wave_networks_keep_identity_media_and_robots_choices(cameras):

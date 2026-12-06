@@ -138,11 +138,13 @@ class ReplyFeedback:
             correction = answer.strip()
         runtime = self.gui.runtime
         try:
-            from app.owner_feedback import OwnerFeedback
+            from app.owner_feedback import OwnerFeedback, offer_to_training
 
             session = getattr(getattr(runtime, "session", None), "session_id", None)
-            OwnerFeedback.beside(runtime.memory).record(
+            row_id = OwnerFeedback.beside(runtime.memory).record(
                 rating, "right" if rating > 0 else "wrong", correction, bar.request, bar.reply, session)
+            # The verdict also counts toward the training corpus (a candidate, or with his answer a verified pair).
+            offer_to_training(getattr(runtime, "training", None), row_id, rating, bar.request, bar.reply, correction)
         except Exception:
             log_swallowed(_log, "saving reply feedback", level=logging.WARNING)
             bar.status.configure(text="Couldn't save that — try typing \"that's wrong\" instead.", fg=self.gui.ALERT)

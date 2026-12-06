@@ -34,6 +34,26 @@ def quantitative_answer(text: str) -> str | None:
     value = re.sub(r'(?i)^(?:calculate|compute|find|what is)\s+(?:the\s+)?', '', value)
     flags = re.I
     try:
+        match = re.fullmatch(
+            r'split (?:a |the )?([$£€₹]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)'
+            r'(?: (rupees?|dollars?|pounds?|euros?))? bill (?:between|among) (\d+) (?:people|persons)'
+            r' with (?:an? )?' + N + r'% tip(?: on top)?', value, flags)
+        if match:
+            symbol, amount, currency, people, percent = match.groups()
+            units = {'rupee': '₹', 'dollar': '$', 'pound': '£', 'euro': '€'}
+            named_symbol = units.get((currency or '').lower().rstrip('s'), '')
+            if symbol and named_symbol and symbol != named_symbol:
+                return None
+            symbol = symbol or named_symbol
+            bill, rate, count = _number(amount.replace(',', '')), _number(percent), _number(people)
+            if count < 1 or count > 10000 or rate > 100:
+                return None
+            tip = bill * rate / 100
+            total = bill + tip
+            return (f'Per person ≈ {symbol}{_decimal(total / count, 2)}.\n'
+                    f'Tip: {symbol}{_decimal(bill)} × {_decimal(rate)}% = {symbol}{_decimal(tip)}.\n'
+                    f'Total: {symbol}{_decimal(total)}; divide by {people} people.\n'
+                    'Calculated locally from your figures; each share rounded to two decimal places.')
         match = re.fullmatch(r'net worth (?:with|from) assets ([$£€₹]?)' + N + r' and liabilities ([$£€₹]?)' + N, value, flags)
         if match:
             symbol, assets, other, liabilities = match.groups()

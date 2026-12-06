@@ -28,9 +28,14 @@ class ResourceMode(StrEnum):
     ADAPTIVE = "adaptive"
 
 
+#: Balanced was 8,192 tokens. In the 2026-12-05 championship, run through the whole assistant in that window, 15 of 36
+#: hard answers were cut off before their end: ~3,500 tokens of HAYAT's instructions left the brain too little room,
+#: and the DEEP advisor was cut off too. HAYAT's brains since Qwen3.6 are hybrid models whose context cache lives in
+#: only 10 attention layers, so the doubled window is cheap: Qwen4 on this laptop, 8,192 -> 16,384 tokens, 6.7 -> 6.5
+#: GB of VRAM used (Ollama moves a little more to RAM), prompt reading 219 -> 218 tok/s, writing ~32 tok/s either way.
 PROFILES: dict[ResourceMode, dict[str, Any]] = {
     ResourceMode.ECO: {"keep_alive": "2m", "num_ctx": 4096},
-    ResourceMode.BALANCED: {"keep_alive": "10m", "num_ctx": 8192},
+    ResourceMode.BALANCED: {"keep_alive": "10m", "num_ctx": 16384},
     ResourceMode.PERFORMANCE: {"keep_alive": "30m", "num_ctx": 16384},
 }
 
@@ -128,6 +133,8 @@ class ResourceController:
                 log_swallowed(_log, "checking memory before preloading HAYAT's model")
                 admission = {}
             if admission.get("already_warm"):
+                threading.Thread(target=self._prime_conversation, args=(provider,), name="prompt-prime",
+                                 daemon=True).start()
                 return {"preloading": False, "model": model, "reason": "already loaded"}
             # The brain is preloaded whenever it fits the machine at all: Ollama spreads it over GPU and RAM, and a
             # momentary shortage of free RAM (other programs open) must not leave HAYAT cold and unable to answer.
@@ -142,12 +149,32 @@ class ResourceController:
                 post(f"{base_url}/api/generate", json=payload, timeout=180)
             except Exception:
                 log_swallowed(_log, "preloading HAYAT's answer model")
+                return
+            self._prime_conversation(provider)
 
         worker = threading.Thread(target=load, name="brain-preload", daemon=True)
         worker.start()
         if wait:
             worker.join(timeout=200)
         return {"preloading": True, "model": model, "num_ctx": payload["options"]["num_ctx"]}
+
+    def _prime_conversation(self, provider: Any) -> bool:
+        """Have the model server read the conversation prompt's fixed start now, before the owner's first message.
+
+        Its cache is empty when the service starts, so the first reply read the whole ~3,800-token prompt first (about
+        18 s on this machine); primed, it reads only its own ~700 tokens (live stress test, 2026-11-15)."""
+        starter = getattr(getattr(self.runtime, "conversation", None), "prompt_start", None)
+        if not callable(starter):
+            return False
+        try:
+            from app.models.prompt_cache import PRIMER
+
+            return PRIMER.prime_start(str(getattr(provider, "base_url", "") or ""), str(getattr(provider, "model", "")),
+                                      starter(), num_ctx=int(getattr(provider, "num_ctx", 0) or 8192),
+                                      keep_alive=getattr(provider, "keep_alive", "10m"))
+        except Exception:
+            log_swallowed(_log, "keeping the conversation prompt ready after the brain loaded")
+            return False
 
     def status(self) -> dict[str, Any]:
         profile = self._profile(self._mode)

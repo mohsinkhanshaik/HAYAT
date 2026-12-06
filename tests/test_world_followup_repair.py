@@ -230,8 +230,8 @@ def test_context_failure_retry_uses_the_failed_question_not_the_old_tool_task(tm
     assert 'Conditional explanation' in reply.display_response
     assert failure.recovery_attempted
     again = rt.assistant.handle('try again now')
-    assert calls == [FOLLOWUP, FOLLOWUP]
-    assert 'Conditional explanation' in again.display_response
+    assert calls == [FOLLOWUP]
+    assert 'complete replacement response was produced' in again.display_response
 
 
 def test_failure_from_another_session_is_not_replayed(tmp_path):

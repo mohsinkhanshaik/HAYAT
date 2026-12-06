@@ -5,7 +5,10 @@ import hashlib
 import math
 import re
 import sqlite3
+import threading
 import time
+from array import array
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -724,8 +727,9 @@ class MemoryDatabase:
         # the same regex work over hundreds of long chunks is redundant
         # and dominated recall latency for downloaded documents.
         row_token_sets = []
-        for row in rows:
-            row_tokens = set(tokenize(row["content"]))
+        scope = str(self.path)
+        row_features = [_row_features(scope, row) for row in rows]
+        for row, (row_tokens, _names, _vector) in zip(rows, row_features, strict=True):
             spelled = set(acronyms) & defined_acronyms(str(row["content"])) if acronyms else set()
             # A memory that spells an acronym out matches it as if it used it.
             row_token_sets.append((row_tokens | spelled, spelled))
@@ -735,14 +739,13 @@ class MemoryDatabase:
         frequency = {token: sum(token in row_tokens for row_tokens, _ in row_token_sets) for token in tokens}
         rarity = {token: math.log((len(rows) + 1) / (count + .5)) for token, count in frequency.items() if count}
         rarity_total = sum(rarity.values())
-        for row, (row_tokens, spelled) in zip(rows, row_token_sets):
+        for row, (row_tokens, spelled), (_tokens, names, vector) in zip(rows, row_token_sets, row_features, strict=True):
             lexical = (sum(rarity.get(token, 0.0) for token in tokens & row_tokens) / rarity_total
                        if rarity_total > 0 else 0.0)
-            vector = json.loads(row["vector_json"]) if row["vector_json"] else text_vector(row["content"])
             semantic = cosine_similarity(query_vector, vector)
             neural_compatible = neural_query is not None and row["neural_vector_json"] and row["neural_model"] == getattr(self.embedding_provider, "identifier", None)
-            neural = cosine_similarity(neural_query, json.loads(row["neural_vector_json"])) if neural_compatible else semantic
-            row_entities = set(re.findall(r"\b[A-Z][A-Za-z0-9_.-]+\b", row["content"]))
+            neural = cosine_similarity(neural_query, _row_neural_vector(scope, row)) if neural_compatible else semantic
+            row_entities = set(names)
             row_entities |= {entity for entity in query_entities if entity.lower() in spelled}
             entity = len(query_entities & row_entities) / max(1, len(query_entities)) if query_entities else 0.0
             try:
@@ -1026,6 +1029,33 @@ class MemoryDatabase:
             )
             return int(cursor.lastrowid)
 
+    def amend_recent_reply(self, session_id: str, edits: list[tuple[str, str]], *, since: str,
+                           rewrite: Any, note: dict[str, Any] | None = None) -> bool:
+        """Make the record show what was said: the latest assistant message of this session written at or after
+        ``since`` that contains one of ``edits``' sentences becomes ``rewrite(content, edits)``; ``note`` joins its
+        metadata. Used when a claim the execution record does not back was replaced after the reply was recorded
+        (app/execution_truth.py), so the next turn does not read the replaced claim as its own words."""
+        from app.safety.sensitive import redact_text
+
+        pairs = [(redact_text(old)[0], redact_text(new)[0] if new else "") for old, new in edits if old]
+        if not pairs:
+            return False
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT id, content, metadata_json FROM conversations WHERE session_id=? AND role='assistant' "
+                "AND timestamp>=? ORDER BY id DESC LIMIT 4", (session_id, since)).fetchall()
+            for row in rows:
+                content = str(row["content"] or "")
+                if not any(old in content for old, _ in pairs):
+                    continue
+                metadata = json.loads(row["metadata_json"] or "{}")
+                if note:
+                    metadata["execution_truth"] = note
+                db.execute("UPDATE conversations SET content=?, metadata_json=? WHERE id=?",
+                           (rewrite(content, pairs), json.dumps(metadata, default=str), row["id"]))
+                return True
+        return False
+
     def conversation_history(self, session_id: str, limit: int = 30) -> list[dict[str, Any]]:
         with self.connect() as db:
             rows = db.execute(
@@ -1033,6 +1063,48 @@ class MemoryDatabase:
                 (session_id, limit),
             ).fetchall()
         return [dict(row) | {"metadata": json.loads(row["metadata_json"])} for row in rows]
+
+    def owner_statements(self, words: list[str], *, exclude_session: str | None = None,
+                         limit: int = 12) -> list[dict[str, Any]]:
+        """The owner's own messages in other conversations that contain any of ``words``, oldest first.
+
+        "My gym is called FitLab", then in another chat "I switched gyms; I go to IronHouse now": asked later "which
+        gym do I go to?", only facts saved with "remember" were found and the answer was "I don't have your location
+        history" (benchmark, 2026-11-21). Newest last, so a later statement reads as replacing an earlier one.
+
+        Words are matched whole and in any form ("allergy" finds "I'm allergic to peanuts", "tall" finds "taller" but not
+        "install"; red-team audit M12/M22, 2026-11-22), and when more statements match than are kept, those matching
+        the most words are kept.
+        """
+        stems = [stem for stem in dict.fromkeys(word_stem(word) for word in words) if len(stem) >= 3][:6]
+        if not stems:
+            return []
+        clause = " OR ".join("lower(content) LIKE ?" for _ in stems)
+        values: list[Any] = [f"%{stem}%" for stem in stems]
+        session_filter = ""
+        if exclude_session:
+            session_filter = " AND session_id != ?"
+            values.append(exclude_session)
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT id,timestamp,session_id,content FROM conversations WHERE role='user' AND ("
+                + clause + ")" + session_filter + " ORDER BY id DESC LIMIT 400",  # noqa: S608 - placeholders only
+                values,
+            ).fetchall()
+            forgets = db.execute(
+                "SELECT id, content FROM conversations WHERE role='user' AND (lower(content) LIKE '%forget%' OR "
+                "lower(content) LIKE '%erase%' OR (lower(content) LIKE '%delete%' AND lower(content) LIKE '%memor%'))"
+            ).fetchall()
+        # The SQL finds candidates by substring; a word is a match only where it starts a word.
+        patterns = [re.compile(rf"(?i)(?<!\w){re.escape(stem)}") for stem in stems]
+        scored = []
+        for row in rows:
+            hits = sum(1 for pattern in patterns if pattern.search(str(row["content"] or "")))
+            if hits:
+                scored.append((hits, int(row["id"]), dict(row)))
+        kept = sorted(scored, key=lambda item: (-item[0], -item[1]))[:max(1, min(limit, 50))]
+        chosen = [row for _, _, row in sorted(kept, key=lambda item: item[1])]
+        return _without_forgotten(chosen, [dict(row) for row in forgets])
 
     def latest_session(self, max_age_seconds: float | None = None) -> dict[str, Any] | None:
         """The most recently active conversation, for resuming a thread.
@@ -1146,6 +1218,58 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+#: Words of a forget request that say how, not what: "please forget ... delete it from your memory".
+_FORGET_FRAME = frozenset("please forget forgot delete erase remove wipe from your memory memories everything about that "
+                          "this what just also with have said told remember them those these it's for good now the and "
+                          "but not you are was his her its our any all can did has had get got how why who out off own "
+                          "too yes may say see use way one two you're don't i'm".split())
+
+
+def word_stem(word: str) -> str:
+    """A word's stem, for finding it in other forms: "allergy", "allergic" and "allergies" are all "allerg".
+
+    Matched where a word starts, so "tall" finds "taller" and not "install". Crude on purpose: it only has to find
+    the owner's own statements again, and a stem is never shorter than three letters.
+    """
+    stem = re.sub(r"['’]s$", "", str(word or "").lower().strip("'’-.,;:!?\"“”()"))
+    for suffix in ("ies", "ing", "ed", "es", "ic", "y"):
+        if stem.endswith(suffix) and len(stem) - len(suffix) >= 4:
+            return stem[:-len(suffix)]
+    if stem.endswith("s") and not stem.endswith("ss") and len(stem) >= 4:
+        return stem[:-1]
+    return stem
+
+
+def _without_forgotten(rows: list[dict[str, Any]], forgets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Statements with every clause the owner later asked to forget taken out (and forget requests themselves).
+
+    "Remember that my locker code is 5008", then "Please forget my locker code": asked for the code, HAYAT answered
+    "I don't have it anymore (it was 5008)". Forgetting deleted the memory, but the statement still sat in the
+    conversation history that owner_statements searches (red-team audit, 2026-11-22). Only the clause naming what
+    was forgotten goes: "my gym locker is 17 and my bike lock code is 4521" keeps the locker after "forget the bike
+    lock code".
+    """
+    subjects = [(int(row["id"]), {word for word in re.findall(r"[a-z0-9']{3,}", str(row["content"]).lower())
+                                  if word not in _FORGET_FRAME})
+                for row in forgets]
+    subjects = [(at, words) for at, words in subjects if words]
+    forget_ids = {int(row["id"]) for row in forgets}
+    kept = []
+    for row in rows:
+        if int(row["id"]) in forget_ids:
+            continue
+        later = set().union(*(words for at, words in subjects if at > int(row["id"]))) if subjects else set()
+        if not later:
+            kept.append(row)
+            continue
+        clauses = re.split(r"(?i)\s*(?:[;,.]|\band\b|\bbut\b)\s*", str(row.get("content") or ""))
+        remaining = [clause for clause in clauses if clause.strip()
+                     and not later & set(re.findall(r"[a-z0-9']{3,}", clause.lower()))]
+        if remaining:
+            kept.append({**row, "content": " and ".join(remaining).strip() + "."})
+    return kept
+
+
 def _memory_digest(content: str) -> str:
     """Exact SHA-256 digest used to quarantine modified durable content."""
     return hashlib.sha256(str(content).encode("utf-8", "surrogatepass")).hexdigest()
@@ -1167,6 +1291,67 @@ def _trusted_for_automatic_links(source: str, metadata: dict[str, Any] | None) -
 
 def tokenize(text: str) -> list[str]:
     return [token for token in re.findall(r"[a-z0-9_]+", text.lower()) if len(token) > 1]
+
+
+_ENTITY = re.compile(r"\b[A-Z][A-Za-z0-9_.-]+\b")
+#: Memories whose text-derived features are kept between queries, and neural vectors kept (each ~6 KB as doubles).
+FEATURE_CACHE_LIMIT, NEURAL_CACHE_LIMIT = 6_000, 4_000
+#: Distinct words held across all cached memories. The owner's 902 memories held 92,000 (13 MB, 2026-11-15); one
+#: long pasted text alone had 6,468, so a count limit alone could not bound the memory this uses (~100 MB here).
+FEATURE_WORD_BUDGET = 1_500_000
+_FEATURES: OrderedDict = OrderedDict()
+_NEURAL: OrderedDict = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+_held = {"words": 0}
+
+
+def _cached(cache: OrderedDict, limit: int, key: tuple, make, words=lambda item: 0):
+    with _CACHE_LOCK:
+        found = cache.get(key)
+        if found is not None:
+            cache.move_to_end(key)
+            return found
+    made = make()
+    with _CACHE_LOCK:
+        if key not in cache:
+            cache[key] = made
+            _held["words"] += words(made)
+        while cache and (len(cache) > limit or _held["words"] > FEATURE_WORD_BUDGET):
+            _key, dropped = cache.popitem(last=False)
+            _held["words"] -= words(dropped)
+    return made
+
+
+def _row_features(scope: str, row: Any) -> tuple[frozenset[str], frozenset[str], array]:
+    """A memory's words, capitalised names and hashed vector, worked out once per (memory, exact content).
+
+    Recall used to tokenise every candidate's text, find its names with a regex and parse its stored vector on
+    every query: on the owner's memory (902 memories averaging 10,000 characters, measured 2026-11-15) that was
+    most of 374 ms per recall. All three follow from the content alone, and the key holds the content's SHA-256,
+    so edited content gets fresh features; content that no longer matches its digest is dropped before ranking
+    and never reaches this cache.
+    """
+    def make():
+        content = str(row["content"])
+        raw = row["vector_json"]
+        return (frozenset(tokenize(content)), frozenset(_ENTITY.findall(content)),
+                array("d", json.loads(raw) if raw else text_vector(content)))
+
+    return _cached(_FEATURES, FEATURE_CACHE_LIMIT, (scope, int(row["id"]), str(row["content_digest"] or "")), make,
+                   words=lambda item: len(item[0]))
+
+
+def _row_neural_vector(scope: str, row: Any) -> array:
+    """A memory's stored neural embedding, parsed once per (memory, content, embedding model)."""
+    key = (scope, int(row["id"]), str(row["content_digest"] or ""), str(row["neural_model"] or ""))
+    return _cached(_NEURAL, NEURAL_CACHE_LIMIT, key, lambda: array("d", json.loads(row["neural_vector_json"])))
+
+
+def clear_feature_cache() -> None:
+    with _CACHE_LOCK:
+        _FEATURES.clear()
+        _NEURAL.clear()
+        _held["words"] = 0
 
 
 def text_vector(text: str, dimensions: int = VECTOR_DIMENSIONS) -> list[float]:

@@ -10,7 +10,7 @@ video, track markets and jobs, and remember what matters — with a local langua
 [![Release](https://img.shields.io/github/v/release/mohsinkhanshaik/HAYAT)](https://github.com/mohsinkhanshaik/HAYAT/releases/latest)
 [![Checks](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml/badge.svg)](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-7%2C865-brightgreen)
+![Tests](https://img.shields.io/badge/tests-11%2C582-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Cost](https://img.shields.io/badge/API%20cost-%240-success)
@@ -35,6 +35,8 @@ video, track markets and jobs, and remember what matters — with a local langua
 - **Zero-cost.** No paid APIs, no subscriptions. Paid fallbacks are blocked by policy, not by promise.
 - **It acts, and proves it.** HAYAT runs real tools — files, browser, Windows apps, research, media — and only says
   something was done when the tool result shows it. Anything that touches the outside world waits for your approval.
+  It will not delete Windows' own files, format a drive or switch the computer's protection off, and code it writes
+  for itself is held to the same rules as its shell.
 - **It tells the truth about itself.** It says when it does not know, when a step failed and why, and cites the pages
   it read. Answers are plain language, never raw data dumps.
 - **One assistant, many surfaces.** Desktop app, voice, terminal and an authenticated web client share one runtime.
@@ -47,9 +49,9 @@ video, track markets and jobs, and remember what matters — with a local langua
 | **Voice** | Push-to-talk, hands-free, or wake words "Hayat" and "Jarvis"; local speech recognition and speech output |
 | **Research** | Background web research with cited sources, freshness and conflict checks; optional Tor and onion research |
 | **See** | Webcam and screen understanding, text reading (OCR), person detection, consent-only face enrollment |
-| **Use your computer** | Open and drive Windows apps by control name, browse websites, fill forms with your OK |
+| **Use your computer** | Open and drive Windows apps by control name, browse websites, fill forms with your OK; work on files you name by path (read, count, edit, zip and unzip) and check free disk space |
 | **Create** | Images (SDXL) and short local video clips, documents, PDFs and Word files, code |
-| **Remember** | Long-term memory with recall, a running picture of what you are working on, and lessons from past mistakes |
+| **Remember** | Long-term memory with recall, a running picture of what you are working on, and lessons from past mistakes; forgets what you ask it to forget |
 | **Work and money** | Job search with CV matching, business planning, invoices, a read-only Trade Center for crypto and stocks |
 | **World awareness** | Global intelligence: public cameras, hazards, weather, satellites and news on a live map |
 | **Privacy tools** | Tor masking, location-exposure checks, network guard, secret redaction, Windows Hello owner checks |
@@ -58,7 +60,7 @@ video, track markets and jobs, and remember what matters — with a local langua
 **Deep dive:** [HAYAT explained](docs/hayat-explained.md) covers how every part works inside — the 21-part brain,
 memory and its "DNA" association graph, 24/7 learning and self-upgrade, predictions and their measured track
 records, people and client search, jobs, markets, global intelligence, vision, media, voice, privacy and limits —
-with today's test results. The full list of 40 areas, each with words to say and the window to open, is in
+with today's test results. The full list of 42 areas, each with words to say and the window to open, is in
 **[How to use HAYAT](docs/how-to-use-hayat.md)**.
 
 ### A look inside
@@ -111,15 +113,43 @@ which runs well on an ordinary laptop. It prints which one it chose and why. To 
 
 HAYAT works with any Ollama model; see [models](docs/models.md).
 
+### How the brain is chosen
+
+Brains are compared in an intelligence championship of generated tasks nobody has seen before: logic grids,
+contradictions, routes, plans, counting, exact probability, bug fixes, program tracing, instructions planted in data,
+long documents, missing information and more, each answer checked by code. Every candidate answers the same tasks;
+differences are reported with a 95 % interval and McNemar's exact test; a final holdout is sealed before use, used once
+and retired.
+
+The December 2026 round, on one laptop (8 GB GPU, 48 GB memory):
+
+| Test | Before | After | Verdict |
+| --- | --- | --- | --- |
+| Whole assistant, never-seen holdout (18 tasks) | 11 | **17** | better, p = 0.031 |
+| Whole assistant, development tasks (36) | 19 | 33 | better, p = 0.001 |
+| The models alone, the same holdout (54 tasks) | 46 | 47 | no measurable difference |
+
+The gain came from the system around the model (room to answer, exact calculation, routing), not from a smarter
+model. The round chose Qwen4-35B-A3B (abliterated) for the development machine; the published HAYAT-35B-A3B package is
+still built on Qwen3.6, which scored the same on its own. HAYAT is not at frontier level, and the report says where
+the gap lies. Report, statistics, latency and limits: [championship report](docs/championship-2026-12-05.md). Every
+row behind it is in `data/benchmarks/championship/evidence/`, and
+`python scripts/championship.py report --evidence data/benchmarks/championship/evidence/2026-12-05 --labels ...`
+recomputes the tables.
+
 ## How it is built
 
 <img src="docs/images/brain.png" alt="Brain 5D: HAYAT's parts as a live 3D map with a timeline of what each one did" width="860">
 
 - **Python** desktop app (Tkinter), local **Ollama** for language and vision, **stable-diffusion.cpp** for media,
   **Playwright** for browsing and **Windows UI Automation** for apps.
-- 597 modules, about 166,000 lines, **7,865 automated tests** (7,738 run offline in about 20 minutes; 127 opt-in live checks
-  against real models and networks).
-- Every tool is registered with a permission class; every action is checked against its result before HAYAT claims it.
+- 794 modules, about 242,000 lines, **11,582 automated tests**. 11,410 run offline in about 25 minutes. The other 172
+  are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
+  files a fresh copy does not have.
+- Every tool is registered with a permission class and [certified](docs/certification.md) against its contracts
+  (who may run it, approvals, network loss, real services). What HAYAT says it did is held to the record of what ran
+  ([execution truth](docs/execution-truth.md)). Trusted skills carry their [provenance](docs/skills.md) and can be
+  rolled back.
 - Start reading at [architecture](docs/architecture.md) and the [technical tour](docs/technical-tour.md).
 
 ## Help make it more powerful

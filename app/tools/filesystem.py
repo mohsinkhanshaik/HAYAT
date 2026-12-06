@@ -10,6 +10,14 @@ from app.tools.registry import ToolRegistry
 if TYPE_CHECKING:
     from app.storage.manager import StorageManager
 
+
+def visible_name(name: str) -> str:
+    """A file name without its invisible format and control characters (right-to-left overrides, zero widths)."""
+    import unicodedata
+
+    return "".join(ch for ch in str(name) if unicodedata.category(ch) not in {"Cf", "Cc"})
+
+
 #: Resolved once: (body_font, bold_font, unicode_ok). The built-in Helvetica
 #: only covers Latin-1, so a PDF of anything with a bullet or a smart quote came
 #: out mangled. When a system TrueType font is present we register it and get
@@ -266,14 +274,19 @@ class FilesystemTools:
     FIND_SECONDS, FIND_FILES = 2.0, 60_000
 
     def find(self, name: str, want_folder: bool = False) -> list[Path]:
-        """Places a bare or misplaced name ("settings.yaml", "notes/plan.md") exists inside the allowed roots."""
+        """Places a bare or misplaced name ("settings.yaml", "notes/plan.md") exists inside the allowed roots.
+
+        The places that share the most of the path's end, so "files/deep/values.txt" finds "files/rt/T23/deep/values.txt".
+        Only a place ending in every part asked for was taken, so a long misplaced path found nothing, and the refusal
+        said the file was not "anywhere in the allowed folders" when it was (red-team audit T23, live 2026-11-29).
+        """
         import os
         import time
         wanted = Path(str(name).replace("\\", "/"))
-        parts = [part.lower() for part in wanted.parts if part not in (".", "")]
+        parts = [part.lower() for part in wanted.parts if part not in (".", "", "/", "\\") and not part.endswith(":\\")]
         if not parts:
             return []
-        started, seen, matches = time.monotonic(), 0, []
+        started, seen, matches, exact = time.monotonic(), 0, [], 0
         for root in self.permissions.allowed_roots():
             if not root.is_dir():
                 continue
@@ -284,14 +297,19 @@ class FilesystemTools:
                     if item.lower() != parts[-1]:
                         continue
                     candidate = Path(folder) / item
-                    tail = [part.lower() for part in candidate.parts[-len(parts):]]
-                    if tail == parts:
-                        matches.append(candidate)
-                if seen > self.FIND_FILES or time.monotonic() - started > self.FIND_SECONDS or len(matches) > 10:
+                    have = [part.lower() for part in candidate.parts]
+                    shared = 0
+                    while shared < min(len(parts), len(have)) and have[-1 - shared] == parts[-1 - shared]:
+                        shared += 1
+                    matches.append((shared, candidate))
+                    exact += shared == len(parts)
+                if (seen > self.FIND_FILES or time.monotonic() - started > self.FIND_SECONDS or exact > 10
+                        or len(matches) > 200):
                     break
-        unique = []
-        for match in matches:
-            if match not in unique:
+        best = max((shared for shared, _ in matches), default=0)
+        unique: list[Path] = []
+        for shared, match in matches:
+            if shared == best and match not in unique:
                 unique.append(match)
         return unique[:10]
 
@@ -303,6 +321,16 @@ class FilesystemTools:
             resolved = None
         if resolved is not None and resolved.exists():
             return resolved, ""
+        # The same name but for invisible characters: "report" + U+202E + "txt.exe" (a right-to-left override, shown as
+        # "reportexe.txt") could be listed but never read back, since no one can type what is not shown (red-team
+        # audit, 2026-11-22). Its real spelling is reported, because such a name disguises what the file is.
+        if resolved is not None and resolved.parent.is_dir():
+            wanted = visible_name(resolved.name)
+            twins = [item for item in resolved.parent.iterdir() if item.name != resolved.name
+                     and visible_name(item.name) == wanted]
+            if len(twins) == 1:
+                return twins[0], (f"{path} exists only under a name with hidden control characters, really spelled "
+                                  f"{twins[0].name!r}; such a name can disguise what kind of file it is")
         found = self.find(path, want_folder)
         if len(found) == 1:
             located = self._path(str(found[0]))
@@ -343,6 +371,8 @@ class FilesystemTools:
                 "path": self._display_path(item),
                 "type": "directory" if item.is_dir() else "file",
                 "size": item.stat().st_size if item.is_file() else None,
+                **({"hidden_characters": True, "real_name": ascii(item.name)}
+                   if visible_name(item.name) != item.name else {}),
             })
             if len(entries) >= limit:
                 truncated = True
@@ -350,11 +380,14 @@ class FilesystemTools:
         entries.sort(key=lambda value: value["path"].lower())
         return {"path": str(folder), "entries": entries, "count": len(entries), "truncated": truncated, **({"note": note} if note else {})}
 
-    def read_file(self, path: str, max_chars: int = MAX_READ_CHARS) -> dict[str, Any]:
+    def read_file(self, path: str, max_chars: int = MAX_READ_CHARS, start_line: int | None = None,
+                  end_line: int | None = None) -> dict[str, Any]:
         file_path, note = self._existing(path)
         if file_path.is_dir():
             raise IsADirectoryError(f"{self._display_path(file_path)} is a folder: list it with list_folder instead.")
         limit = min(max(1, int(max_chars)), self.MAX_READ_CHARS)
+        if start_line is not None or end_line is not None:
+            return self._read_lines(file_path, start_line, end_line, limit, note)
         chunks: list[str] = []
         total = 0
         truncated = False
@@ -367,7 +400,43 @@ class FilesystemTools:
                 total += len(piece)
             truncated = bool(handle.read(1))
         content = "".join(chunks)
+        # A settings or data file that does not parse is said to be damaged (app/structured_text.py, audit A30).
+        from app.structured_text import format_problem
+
+        problem = None if truncated else format_problem(file_path, content)
         return {"path": str(file_path), "content": content, "truncated": truncated, "size": file_path.stat().st_size,
+                **({"note": note} if note else {}), **({"format_problem": problem} if problem else {})}
+
+    def _read_lines(self, file_path: Path, start: int | None, end: int | None, limit: int,
+                    note: str | None) -> dict[str, Any]:
+        """Lines start..end (1-based, inclusive) of a text file of any length, read as a stream.
+
+        "What is on line 12345 of big.txt?" could not be answered: the whole-file read stops at its character limit
+        long before that line, and the brain answered from what it never saw (red-team audit, 2026-11-22).
+        """
+        first = max(1, int(start or 1))
+        last = int(end) if end is not None else first
+        if last < first:
+            raise ValueError(f"The line range {first} to {last} is backwards: the first line must come first.")
+        picked: list[str] = []
+        total = 0
+        count = 0
+        truncated = False
+        with file_path.open("r", encoding="utf-8", errors="replace") as handle:
+            for count, line in enumerate(handle, 1):
+                if count < first:
+                    continue
+                if count > last:
+                    break
+                if total + len(line) > limit:
+                    truncated = True
+                    break
+                picked.append(line)
+                total += len(line)
+        if count < first:
+            raise ValueError(f"{self._display_path(file_path)} has only {count} lines, so it has no line {first}.")
+        return {"path": str(file_path), "content": "".join(picked), "first_line": first,
+                "last_line": first + len(picked) - 1, "truncated": truncated, "size": file_path.stat().st_size,
                 **({"note": note} if note else {})}
 
     def write_file(self, path: str, content: str) -> dict[str, Any]:
@@ -540,8 +609,59 @@ class FilesystemTools:
         result = {"path": str(candidate), "size": stat.st_size, "modified": stat.st_mtime, "is_file": candidate.is_file(), "is_directory": candidate.is_dir()}
         if candidate.is_file() and stat.st_size <= 50 * 1024 * 1024:
             import hashlib
-            result["sha256"] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+
+            data = candidate.read_bytes()
+            result["sha256"] = hashlib.sha256(data).hexdigest()
+            # Counted, not estimated: "How many lines are in data.txt?" was answered by the brain from a glance at
+            # the text (red-team audit, 2026-11-22). Text only: a binary file has no lines worth counting.
+            if b"\x00" not in data[:8192]:
+                text = data.decode("utf-8", errors="replace")
+                result["lines"] = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+                result["words"] = len(text.split())
         return result
+
+    def zip_folder(self, path: str, destination: str) -> dict[str, Any]:
+        """Pack a folder (or one file) into a .zip archive inside the allowed roots."""
+        import zipfile
+
+        source = self._path(path)
+        target = self._path(destination, write=True)
+        if not source.exists():
+            raise FileNotFoundError(source)
+        members = [source] if source.is_file() else sorted(p for p in source.rglob("*")
+                                                           if p.is_file() and not self._ignored(p) and p != target)
+        self._ensure_capacity(sum(p.stat().st_size for p in members))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for member in members:
+                archive.write(member, member.name if source.is_file() else member.relative_to(source).as_posix())
+        return {"path": str(target), "files": len(members), "bytes": target.stat().st_size, "exists": target.exists()}
+
+    #: An archive larger than this when unpacked, or with more members, is refused (a "zip bomb").
+    MAX_UNZIPPED_BYTES = 500 * 1024 * 1024
+    MAX_UNZIPPED_FILES = 10_000
+
+    def extract_zip(self, path: str, destination: str) -> dict[str, Any]:
+        """Unpack a .zip archive into a folder inside the allowed roots; no member may land outside that folder."""
+        import zipfile
+
+        source = self._path(path)
+        folder = self._path(destination, write=True)
+        with zipfile.ZipFile(source) as archive:
+            infos = [info for info in archive.infolist() if not info.is_dir()]
+            if len(infos) > self.MAX_UNZIPPED_FILES or sum(i.file_size for i in infos) > self.MAX_UNZIPPED_BYTES:
+                raise ValueError("The archive unpacks to more files or bytes than allowed; it was not extracted.")
+            root = folder.resolve()
+            for info in infos:
+                landing = (root / info.filename).resolve()
+                if not landing.is_relative_to(root):
+                    raise PermissionError(f"The archive member {info.filename!r} would land outside {folder}; "
+                                          "nothing was extracted.")
+            self._ensure_capacity(sum(i.file_size for i in infos))
+            folder.mkdir(parents=True, exist_ok=True)
+            archive.extractall(folder, members=infos)
+        return {"path": str(folder), "files": [info.filename for info in infos][:200], "count": len(infos),
+                "exists": folder.exists()}
 
     def delete_file(self, path: str) -> dict[str, Any]:
         candidate = self._path(path, write=True)
@@ -559,7 +679,7 @@ def register_filesystem_tools(registry: ToolRegistry, storage: "StorageManager |
     tools = FilesystemTools(registry.permissions, storage)
     object_schema = lambda properties, required=None: {"type": "object", "properties": properties, "required": required or [], "additionalProperties": False}
     registry.register("list_folder", "List files and folders inside an allowed root.", object_schema({"path": {"type": "string"}, "recursive": {"type": "boolean"}, "max_entries": {"type": "integer", "minimum": 1, "maximum": 10000}}), "low", "filesystem_read", tools.list_folder)
-    registry.register("read_file", "Read a UTF-8 text file inside an allowed root.", object_schema({"path": {"type": "string"}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 1000000}}, ["path"]), "low", "filesystem_read", tools.read_file)
+    registry.register("read_file", "Read a UTF-8 text file inside an allowed root; start_line/end_line (1-based, inclusive) read just those lines of a file of any length.", object_schema({"path": {"type": "string"}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 1000000}, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}, ["path"]), "low", "filesystem_read", tools.read_file)
     registry.register("write_file", "Write a UTF-8 file inside an allowed root, creating parent folders.", object_schema({"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]), "medium", "filesystem_write_project", tools.write_file)
     registry.register("append_file", "Append UTF-8 text to a file in an allowed root.", object_schema({"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]), "medium", "filesystem_write_project", tools.append_file)
     registry.register("create_folder", "Create a folder inside an allowed root.", object_schema({"path": {"type": "string"}}, ["path"]), "low", "filesystem_write_project", tools.create_folder)
@@ -569,7 +689,9 @@ def register_filesystem_tools(registry: ToolRegistry, storage: "StorageManager |
     registry.register("move_file", "Move a file within allowed roots.", object_schema({"source": {"type": "string"}, "destination": {"type": "string"}}, ["source", "destination"]), "medium", "filesystem_write_project", tools.move_file)
     registry.register("search_files", "Find files by glob and optional text inside an allowed root.", object_schema({"path": {"type": "string"}, "pattern": {"type": "string"}, "contains": {"type": ["string", "null"]}, "max_matches": {"type": "integer", "minimum": 1, "maximum": 10000}}), "low", "filesystem_read", tools.search_files)
     registry.register("file_exists", "Check whether a path exists inside an allowed root.", object_schema({"path": {"type": "string"}}, ["path"]), "low", "filesystem_read", tools.file_exists)
-    registry.register("get_file_info", "Return size and timestamps for a path inside an allowed root.", object_schema({"path": {"type": "string"}}, ["path"]), "low", "filesystem_read", tools.get_file_info)
+    registry.register("get_file_info", "Return the size, modification time and SHA-256 of a path inside an allowed root, and the exact line and word counts of a text file.", object_schema({"path": {"type": "string"}}, ["path"]), "low", "filesystem_read", tools.get_file_info)
+    registry.register("zip_folder", "Pack a folder (or one file) into a .zip archive inside an allowed root.", object_schema({"path": {"type": "string"}, "destination": {"type": "string"}}, ["path", "destination"]), "medium", "filesystem_write_project", tools.zip_folder)
+    registry.register("extract_zip", "Unpack a .zip archive into a folder inside an allowed root; members that would land outside it are refused.", object_schema({"path": {"type": "string"}, "destination": {"type": "string"}}, ["path", "destination"]), "medium", "filesystem_write_project", tools.extract_zip)
     registry.register("delete_file", "Delete one file inside an allowed root. Authority still applies.", object_schema({"path": {"type": "string"}}, ["path"]), "high", "filesystem_delete", tools.delete_file)
     from app.tools.file_editing import register_editing_tools
     register_editing_tools(registry, tools)

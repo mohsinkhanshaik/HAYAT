@@ -216,6 +216,16 @@ def test_an_unrecognised_program_listening_externally_is_flagged(monkeypatch):
     assert "unrecognised" in finding.detail
 
 
+def test_one_listener_on_multiple_addresses_has_one_warning(monkeypatch):
+    rows = ('0.0.0.0|8080|same|42\n::|8080|same|42\n127.0.0.1|8080|same|42\n'
+            '192.168.0.10|8080|same|42\n192.168.0.11|8080|same|43')
+    monkeypatch.setattr(watch, "_powershell", lambda *args, **kwargs: rows)
+    findings = watch.listening_ports()
+    assert len(findings) == 3
+    assert findings[0].evidence["addresses"] == ["0.0.0.0", "::", "192.168.0.10"]
+    assert [item.severity for item in findings] == ["attention", "notice", "attention"]
+
+
 def test_a_loopback_listener_is_not_an_exposure(monkeypatch):
     monkeypatch.setattr(watch, "_powershell",
                         lambda command, timeout=25.0: "127.0.0.1|11434|ollama")

@@ -1,0 +1,15 @@
+{
+  "frozen_on": "2026-12-05",
+  "purpose": "The unseen holdout for the 2026-12-05 intelligence championship: the original and the upgraded HAYAT, and their bare brains, frozen before the holdout seed is drawn.",
+  "bare_models": {
+    "engine": "llama-server from the system Ollama 0.40.21 install (build 59b716523), CUDA via lib/ollama/cuda_v13, -c 16384 -fa on --jinja -np 1 q8_0 KV, experts beyond the GPU in RAM",
+    "qwen36-off": "data/benchmarks/championship/candidates/qwen36-off.json, blob sha256-bbef58c37ce8 (Qwen3.6-35B-A3B Uncensored HauhauCS Q4_K_M), --n-cpu-moe 28",
+    "qwen4abl-off": "data/benchmarks/championship/candidates/qwen4abl-off.json, Qwen4-35B-A3B abliterated UD-Q4_K_XL merged (912/912 tensors verified), --n-cpu-moe 32 -ot per_layer_token_embd=CPU"
+  },
+  "pipelines": {
+    "original": "git 06adb0a in a worktree, only the championship package added; config/models.yaml pointed at hayat:rollback-bdbaea1c59ba (the Qwen3.6 package that was hayat:latest at 06adb0a); Ollama 0.35.0 (runtime/ollama-0.35.0) with OLLAMA_NOPRUNE=1; ResourceController Balanced (8,192 in that code); owner's speed setting Auto",
+    "upgraded": "the commit that switches the brain (this round), hayat:latest on qwen4-35b-a3b-abliterated:ud-q4_k_xl; Ollama 0.40.21 (runtime/ollama); Balanced 16,384; escalation_model think false, compute true; owner's speed setting Auto"
+  },
+  "graders": "app/evaluation/championship/core.py as committed; not to be changed after the seed is drawn",
+  "tasks_per_family": {"bare": 3, "pipelines": 1}
+}

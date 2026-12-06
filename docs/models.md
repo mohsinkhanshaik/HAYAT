@@ -8,20 +8,22 @@ Default `ZERO-COST` policy exposes only local Ollama/LM Studio providers to runt
 
 ## Ollama
 
-`OllamaProvider` uses the native local endpoints `/api/tags`, `/api/show`, and `/api/chat`. Configure `OLLAMA_BASE_URL` and optionally `OLLAMA_MODEL`. HAYAT's own Ollama contains `hayat:latest`, its foundation `qwen3.6-35b-a3b-uncensored:q4_k_m` (also the vision and DEEP-mode model), the embedding-only `all-minilm:latest`, the previous foundation `qwen3.5:latest`, and the uncensored 27B model `hf.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF:Q4_K_M`. The active context follows the provider configuration and desktop resource mode; the budget reserves room for output and headroom within that window. Hardware memory estimates can reduce it further.
+`OllamaProvider` uses the native local endpoints `/api/tags`, `/api/show`, and `/api/chat`. Configure `OLLAMA_BASE_URL` and optionally `OLLAMA_MODEL`. Since 2026-12-05 HAYAT's own Ollama is version 0.40.21 (`runtime/ollama`; 0.35.0 is kept as `runtime/ollama-0.35.0`) and contains `hayat:latest`, its foundation `qwen4-35b-a3b-abliterated:ud-q4_k_xl` (also the vision and DEEP-mode model), the previous foundation `qwen3.6-35b-a3b-uncensored:q4_k_m` with the previous package as `hayat:rollback-bdbaea1c59ba`, the embedding models, the older `qwen3.5:latest`, and the uncensored 27B model `hf.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF:Q4_K_M`. The active context follows the provider configuration and desktop resource mode (Balanced is 16,384 tokens since 2026-12-05); the budget reserves room for output and headroom within that window. Hardware memory estimates can reduce it further. `OLLAMA_NOPRUNE=1` is part of HAYAT's runtime environment: Ollama 0.35 cannot read the manifests 0.40 writes and, starting once, deleted the new foundation's files as "unused".
+
+**Choosing the brain by measurement (2026-12-05).** [The intelligence championship](championship-2026-12-05.md) generates tasks nobody has seen, with answers computed in code or checked by hidden tests, and compares models on the same llama.cpp build and settings. Without thinking, on 108 tasks: Qwen3.6-35B-A3B Uncensored (the previous brain) 90, Qwen4-35B-A3B 95, Qwen4-35B-A3B abliterated 93 (no measurable cost from removing refusals); Qwen4 with the sandboxed calculation tool 102, the one measurable gain over the previous brain. Thinking did not help on these tasks (the previous brain ran out of room before answering; Qwen4 at low effort 47/54 against 49/54), so the DEEP advisor runs without thinking and with the calculation tool (`escalation_model.compute`, `app/models/computing.py`). Reasoning levels can be configured by name (`escalation_model.think: low|medium|high|xhigh|max`) for models that list them. On the unseen holdout the whole assistant answered 17 of 18 against the original's 11 (p = 0.031), while the two bare brains were level (47 against 46 of 54): the gain is the system around the brain. The Qwen4 foundation package drafts one token ahead (`draft_num_predict 1`, not Ollama's 4: 35.6 against 25.4 tokens/s) and reads prompts 1,024 tokens at a time (`num_batch 1024`); prompt priming pads by the model's batch (`app/models/prompt_cache.padding_words`). Short replies take a median 5.5 s (3.7 s on the previous brain, 8.2 s before these settings).
 
 ## HAYAT's own local model identity
 
 `models/hayat/Modelfile` builds `hayat:latest` from the already installed
-`qwen3.6-35b-a3b-uncensored:q4_k_m` instruction foundation. The package embeds HAYAT's direct-answer,
+`qwen4-35b-a3b-abliterated:ud-q4_k_xl` foundation (Qwen3.6-35B-A3B Uncensored until 2026-12-05). The package embeds HAYAT's direct-answer,
 runtime-truth, contradiction-aware memory, public-research, and authority
 contract. Vision remains a separately configured role served by
-`qwen3.6-35b-a3b-uncensored:q4_k_m` directly (not through the HAYAT wrapper); an identity wrapper does not create capabilities the selected
+`qwen4-35b-a3b-abliterated:ud-q4_k_xl` directly (not through the HAYAT wrapper); an identity wrapper does not create capabilities the selected
 foundation or runtime does not have. The model package reuses Ollama's existing
 foundation blob rather than training or duplicating a foundation from scratch.
 
 `escalation_model` in `config/models.yaml` names a larger advisor used only in
-DEEP mode: `qwen3.6-35b-a3b-uncensored:q4_k_m` with thinking enabled.
+DEEP mode: `qwen4-35b-a3b-abliterated:ud-q4_k_xl`, without thinking and with a sandboxed calculation tool (measured on the 2026-12-05 championship).
 Substantive DEEP turns consult it before HAYAT writes the reply;
 pleasantries skip it. When the advisor is unavailable, HAYAT answers directly.
 Advice is capped by `max_advice_tokens` (currently 4,000). `app/models/escalation.py` and `app/models/council.py`
@@ -56,7 +58,7 @@ The OpenAI adapter also uses the compatible models and chat-completions shape. S
 
 Native Anthropic Messages and Gemini `generateContent` REST adapters are implemented. Both normalize provider-specific function calls into the common `ModelResponse.tool_calls` shape, support model discovery, structured planner output, and base64 image input. Set their blank model and key variables in `.env`; no model name is invented by configuration.
 
-Vision is separately selected under `vision_model` in `config/models.yaml`, so a text planner and multimodal screen analyzer may use different providers. The current vision role uses Qwen3.6-35B-A3B Uncensored directly, sharing its foundation with the HAYAT identity model. Earlier Qwen 3.5/Gemma probes and the 0.0 s shared-weight vision reload measurement from 2026-10-03 are historical measurements, not the current role configuration. `AI_VISION_PROVIDER` can override that selection. Vision fails closed if the configured provider/model is unavailable.
+Vision is separately selected under `vision_model` in `config/models.yaml`, so a text planner and multimodal screen analyzer may use different providers. The current vision role uses Qwen4-35B-A3B abliterated directly (Qwen3.6-35B-A3B Uncensored until 2026-12-05), sharing its foundation with the HAYAT identity model. Earlier Qwen 3.5/Gemma probes and the 0.0 s shared-weight vision reload measurement from 2026-10-03 are historical measurements, not the current role configuration. `AI_VISION_PROVIDER` can override that selection. Vision fails closed if the configured provider/model is unavailable.
 
 Routing is configured in `config/models.yaml`. `AI_MODEL_PROVIDER=auto` prefers reachable local providers. Conversation, classification, reasoning, coding, research synthesis, and vision purposes have independent provider objects and environment overrides.
 

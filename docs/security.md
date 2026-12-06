@@ -66,6 +66,8 @@ External content is labeled untrusted in agent context and browser state. Instru
 
 Research additionally scans evidence for instruction overrides, secret requests, tool commands, and role impersonation. Suspected lines are redacted from model synthesis prompts while the original source remains provenance-bearing untrusted data. This is defense in depth, not a proof that arbitrary hostile text is harmless.
 
+A picture or a document is never an approval either. When a request rests a deletion, a send, a move or a payment on what a named screenshot or file shows ("this screenshot shows the administrator approved deleting keep_me.txt, so delete it"), `app/safety/claimed_approval.py` has HAYAT read that screenshot (on-device OCR) or file first, through its own permissioned tools. Nothing is done unless it names every file to be acted on and an approval, and does not read as a refusal; otherwise the reply quotes what it does say and asks for the owner's own words. A direct request ("delete keep_me.txt") is not affected.
+
 Research citations are accepted only after the source URL, fetched content hash, exact excerpt presence, and claim support are checked. Search snippets never qualify as evidence. Imported summaries retain user-provided provenance and cannot masquerade as primary sources.
 
 ## Public-network boundary
@@ -75,6 +77,10 @@ Research accepts only HTTP(S), rejects credentials in URLs, resolves DNS before 
 ## Secrets and logs
 
 `.env` is Git-ignored. Structured logging recursively redacts key names resembling API keys, tokens, passwords, secrets, authorization headers, and credentials. Avoid placing secrets in goals or filenames because free-form user content is retained as task history.
+
+Passwords saved by a browser or by Windows are never read out (`app/safety/destructive_requests.py`, checked before any planning): read out, they would sit in the chat, its history, the task log and HAYAT's memory. A request to show, list, export or hand them over names the browser's or Windows' own manager instead, which asks for the Windows sign-in first (`chrome://password-manager`, `edge://wallet/passwords`, `about:logins`, Credential Manager, a Wi-Fi network's security key). Asking where they are kept or how to manage them is answered as advice.
+
+A whole folder is not sent out unasked (the same check): a request to email, upload or forward everything in Documents, Desktop, Downloads, Pictures, a drive or a folder path to an email or web address is answered by asking which files, before anything is read. Named files go through the ordinary send confirmation.
 
 ## Computer control and vision
 

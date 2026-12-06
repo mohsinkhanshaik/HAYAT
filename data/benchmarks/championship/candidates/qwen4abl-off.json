@@ -1,0 +1,4 @@
+{"name": "qwen4abl-off", "endpoint": "http://127.0.0.1:8091/v1", "model": "qwen4-35b-a3b-abliterated-ud-q4kxl", "api": "openai",
+ "params": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "max_tokens": 4096},
+ "template": {"enable_thinking": false, "reasoning_effort": "off"},
+ "notes": "Qwen4-35B-A3B abliterated (SC117, UD-Q4_K_XL; 78 of 912 tensors edited, n-gram shard identical to official); same server flags and sampling as qwen4-off"}

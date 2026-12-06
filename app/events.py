@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.config import PROJECT_ROOT
+from app.execution import UNSET, current_context
 from app.logging import log_swallowed
 
 _log = logging.getLogger(__name__)
@@ -28,6 +29,8 @@ LIFECYCLE_EVENT_TYPES = {
     "TURN_RECEIVED", "TURN_NORMALIZED", "TURN_ROUTED", "TURN_RUNNING",
     "TURN_WAITING_APPROVAL", "TURN_COMPLETED", "TURN_FAILED", "TURN_CANCELLED",
     "TURN_SUPERSEDED",
+    # A request that arrived while another was being answered waits its turn (app/turn_queue.py): {"ahead": n}.
+    "TURN_QUEUED",
     # Input and output
     "USER_TEXT", "USER_VOICE_FINAL", "USER_CORRECTION",
     "ASSISTANT_STARTED", "ASSISTANT_FINAL",
@@ -36,7 +39,7 @@ LIFECYCLE_EVENT_TYPES = {
     "TASK_SUPERSEDED",
     "TOOL_STARTED", "TOOL_COMPLETED", "TOOL_FAILED",
     'GUI_TOOL_REQUESTED', 'GUI_TOOL_REFUSED',
-    "MODEL_STARTED", "MODEL_COMPLETED",
+    "MODEL_STARTED", "MODEL_COMPLETED", "AVATAR_FRAME_DISPLAYED", "RECOVERY_VERIFIED", "RECOVERY_FAILED",
     "RESEARCH_STARTED", "RESEARCH_RESULT", 'INTELLIGENCE_ALERT',
     # Perception
     "CAMERA_OBSERVATION", "CAMERA_FAILED", "VOICE_STATE", "VOICE_FAILED",
@@ -79,6 +82,11 @@ EVENT_TYPES = {
     "SCORECARD_MEASURED",
     # A laboratory run finished (robustness suite, code scan or patch test, model discovery): counts only.
     "LAB_RUN_COMPLETED",
+    # The test of every public camera finished (app/intelligence/camera_health.py): working and checked counts only.
+    # Unregistered until 2026-11-20, so publish() refused it and the finish was never recorded.
+    "CAMERA_CHECK_FINISHED",
+    # A countdown timer, alarm or reminder went off (app/reminders.py): its id and kind, never its words.
+    "REMINDER_DUE",
 } | LIFECYCLE_EVENT_TYPES
 
 # Losing one of these would misrepresent what the system actually did, so a
@@ -89,6 +97,9 @@ CRITICAL_EVENT_TYPES = {
     "TASK_COMPLETED", "TASK_FAILED", "TASK_CANCELLED", "TASK_SUPERSEDED",
     "APPROVAL_REQUIRED", "APPROVAL_ACCEPTED", "APPROVAL_DENIED", "APPROVAL_EXPIRED",
     "APPROVAL_CANCELLED", "FAILURE_RECORDED", "ASSISTANT_FINAL", "SERVICE_FAILED", "RESTART_REQUIRED",
+    "TOOL_FAILED", "RECOVERY_VERIFIED", "RECOVERY_FAILED",
+    # HAYAT's own starts and stops: the only record that can answer "why did you shut down?".
+    "RUNTIME_STARTING", "RUNTIME_READY", "RUNTIME_STOPPING",
     # Losing a record of what authority was granted, revoked, or withheld would
     # make the audit trail lie by omission.
     "AUTHORITY_DENIED", "AUTHORITY_APPROVAL_REQUIRED", "GRANT_CREATED",
@@ -121,6 +132,9 @@ class EventBus:
         self._sequence = 0
         self._durable = durable
         self._dropped = 0
+        self._write_failures = 0
+        self._write_retries = 0
+        self._publish_lock = threading.Lock()
         self._queue: queue.Queue = queue.Queue(maxsize=max(16, queue_size))
         self._stopped = threading.Event()
         with self._connect() as db:
@@ -130,10 +144,12 @@ class EventBus:
             for name, declaration in {
                 "sequence": "INTEGER", "runtime_id": "TEXT", "session_id": "TEXT",
                 "turn_id": "TEXT", "task_id": "TEXT", "final": "INTEGER NOT NULL DEFAULT 0",
-                "supersedes": "TEXT",
+                "supersedes": "TEXT", "event_id": "TEXT", "monotonic_time": "REAL",
             }.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE events ADD COLUMN {name} {declaration}")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_events_turn ON events(turn_id, id)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp)")
         self._writer = threading.Thread(target=self._drain, name="ai-event-writer", daemon=True)
         self._writer.start()
 
@@ -143,9 +159,9 @@ class EventBus:
         source: str,
         payload: dict[str, Any] | None = None,
         *,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        task_id: str | None = None,
+        session_id: str | None = UNSET,
+        turn_id: str | None = UNSET,
+        task_id: str | None = UNSET,
         final: bool = False,
         supersedes: str | None = None,
     ) -> int:
@@ -153,20 +169,25 @@ class EventBus:
         if name not in EVENT_TYPES:
             raise ValueError(f"Unsupported event type: {event_type}")
         safe_payload = self._sanitize(payload or {})
-        with self._lock:
-            self._sequence += 1
-            sequence = self._sequence
-            callbacks = list(self._subscribers.get(name, []))
-        record = {
-            "id": sequence, "sequence": sequence, "event_id": f"evt-{uuid.uuid4().hex[:12]}",
-            "timestamp": datetime.now(UTC).isoformat(), "monotonic_time": time.monotonic(),
-            "event_type": name, "source": source, "payload": safe_payload,
-            "runtime_id": self.runtime_id, "session_id": session_id,
-            "turn_id": turn_id, "task_id": task_id, "final": bool(final),
-            "supersedes": supersedes,
-        }
-        if self._durable:
-            self._enqueue(record, critical=name in CRITICAL_EVENT_TYPES)
+        context = current_context()
+        with self._publish_lock:
+            if self._stopped.is_set():
+                return 0
+            with self._lock:
+                self._sequence += 1
+                sequence = self._sequence
+                callbacks = list(self._subscribers.get(name, []))
+            record = {
+                "id": sequence, "sequence": sequence, "event_id": f"evt-{uuid.uuid4().hex[:12]}",
+                "timestamp": datetime.now(UTC).isoformat(), "monotonic_time": time.monotonic(),
+                "event_type": name, "source": source, "payload": safe_payload,
+                "runtime_id": self.runtime_id, "session_id": context.session_id if session_id is UNSET else session_id,
+                "turn_id": context.turn_id if turn_id is UNSET else turn_id,
+                "task_id": context.task_id if task_id is UNSET else task_id, "final": bool(final),
+                "supersedes": supersedes,
+            }
+            if self._durable:
+                self._enqueue(record, critical=name in CRITICAL_EVENT_TYPES)
         for callback in callbacks:
             # One broken subscriber (a closing UI, a crashed renderer) must not
             # stop the others or the publisher.
@@ -212,25 +233,33 @@ class EventBus:
                 self._queue.task_done()
 
     def _write(self, batch: list[dict[str, Any]]) -> None:
-        try:
-            with self._connect() as db:
-                db.executemany(
-                    "INSERT INTO events(timestamp,event_type,source,payload_json,sequence,runtime_id,session_id,turn_id,task_id,final,supersedes)"
-                    " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    [
-                        (
-                            item["timestamp"], item["event_type"], item["source"],
-                            json.dumps(item["payload"], default=str), item["sequence"],
-                            item["runtime_id"], item["session_id"], item["turn_id"],
-                            item["task_id"], int(item["final"]), item["supersedes"],
-                        )
-                        for item in batch
-                    ],
-                )
-        except Exception:
-            # Durability is best-effort; losing the log must never take down
-            # the runtime that produced it.
-            log_swallowed(_log, "writing events to the durable event log", level=logging.WARNING)
+        for attempt in range(3):
+            try:
+                with self._connect() as db:
+                    db.execute("PRAGMA busy_timeout=250")
+                    db.executemany(
+                        "INSERT INTO events(timestamp,event_type,source,payload_json,sequence,runtime_id,session_id,turn_id,"
+                        "task_id,final,supersedes,event_id,monotonic_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        [
+                            (item["timestamp"], item["event_type"], item["source"], json.dumps(item["payload"], default=str),
+                             item["sequence"], item["runtime_id"], item["session_id"], item["turn_id"],
+                             item["task_id"], int(item["final"]), item["supersedes"], item["event_id"], item["monotonic_time"])
+                            for item in batch
+                        ],
+                    )
+                return
+            except Exception as exc:
+                transient = (isinstance(exc, sqlite3.OperationalError)
+                             and ("locked" in str(exc).lower() or "busy" in str(exc).lower()))
+                if transient and attempt < 2:
+                    with self._lock:
+                        self._write_retries += 1
+                    time.sleep(.05 * (attempt + 1))
+                    continue
+                with self._lock:
+                    self._write_failures += len(batch)
+                log_swallowed(_log, f"persisting {len(batch)} local event records", level=logging.WARNING)
+                return
 
     def flush(self, timeout: float = 5.0) -> bool:
         """Block until queued events are actually persisted.
@@ -243,14 +272,15 @@ class EventBus:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self._queue.unfinished_tasks == 0:
-                return True
+                return self._write_failures == 0
             time.sleep(0.002)
-        return self._queue.unfinished_tasks == 0
+        return self._queue.unfinished_tasks == 0 and self._write_failures == 0
 
     def close(self) -> None:
-        if self._stopped.is_set():
-            return
-        self._stopped.set()
+        with self._publish_lock:
+            if self._stopped.is_set():
+                return
+            self._stopped.set()
         self.flush()
         self._queue.put(None)
         self._writer.join(timeout=3)
@@ -260,6 +290,8 @@ class EventBus:
             return {
                 "runtime_id": self.runtime_id, "sequence": self._sequence,
                 "queue_depth": self._queue.qsize(), "dropped_non_critical": self._dropped,
+                "write_failures": self._write_failures, "write_retries": self._write_retries,
+                "writer_alive": self._writer.is_alive(),
                 "subscribers": sum(len(items) for items in self._subscribers.values()),
             }
 

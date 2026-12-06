@@ -3,9 +3,9 @@
   "associations": 201,
   "queries": 100,
   "complete_linked_recall_rate": 1.0,
-  "mean_latency_ms": 45.504,
-  "p95_latency_ms": 48.459,
-  "maximum_latency_ms": 52.079,
+  "mean_latency_ms": 27.328,
+  "p95_latency_ms": 28.96,
+  "maximum_latency_ms": 142.797,
   "bounded_depth": 2,
   "passed": true
 }

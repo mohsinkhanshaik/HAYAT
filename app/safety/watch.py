@@ -153,14 +153,15 @@ def listening_ports() -> list[Finding]:
     output = _powershell(
         "Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object {"
         "  $p = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName;"
-        "  \"$($_.LocalAddress)|$($_.LocalPort)|$p\" }"
+        "  \"$($_.LocalAddress)|$($_.LocalPort)|$p|$($_.OwningProcess)\" }"
     )
-    findings: list[Finding] = []
+    listeners: dict[tuple[str, int, str, bool, str], Finding] = {}
     for line in output.splitlines():
         parts = line.strip().split("|")
-        if len(parts) != 3:
+        if len(parts) not in {3, 4}:
             continue
-        address, port, process = parts
+        address, port, process = parts[:3]
+        process_id = parts[3] if len(parts) == 4 else ""
         if not port.isdigit():
             continue
         number = int(port)
@@ -173,19 +174,26 @@ def listening_ports() -> list[Finding]:
         elif local_only:
             severity, detail = "notice", "listening for local connections only"
         elif name in _SYSTEM_PROCESSES or number >= _EPHEMERAL_PORT_FLOOR:
-            severity, detail = "notice", f"Windows service listening on {address}"
+            severity, detail = "notice", "Windows service listening"
         elif name in _EXPECTED:
-            severity, detail = "notice", f"known application listening on {address}"
+            severity, detail = "notice", "known application listening"
         else:
-            severity, detail = "attention", f"unrecognised program accepting connections on {address}"
+            severity, detail = "attention", "unrecognised program accepting connections"
 
-        findings.append(Finding(
+        key = (name, number, process_id or address, local_only, severity)
+        if key in listeners:
+            addresses = listeners[key].evidence["addresses"]
+            if address not in addresses:
+                addresses.append(address)
+            continue
+        listeners[key] = Finding(
             kind="listening_port", subject=f"{process or 'unknown'}:{port}",
             detail=detail, severity=severity,
-            evidence={"address": address, "port": number, "process": process,
+            evidence={"address": address, "addresses": [address], "port": number,
+                      "process": process, "pid": int(process_id) if process_id.isdigit() else None,
                       "local_only": local_only},
-        ))
-    return findings
+        )
+    return list(listeners.values())
 
 
 def autostart_entries() -> list[Finding]:

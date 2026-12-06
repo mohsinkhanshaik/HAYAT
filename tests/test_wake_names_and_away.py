@@ -7,34 +7,43 @@ from types import SimpleNamespace
 from app.voice.wakeword import WakeWordDetector
 
 
+def said(detector, text):
+    """The request after the name, compared by its words (the command keeps his own capitals and "?")."""
+    from app.voice.wakeword import _normalize
+
+    result = detector.extract_command(text)
+    return None if result is None else _normalize(result)
+
+
+
 def test_both_names_wake_it_with_or_without_a_greeting():
     wake = WakeWordDetector()
-    assert wake.extract_command("Jarvis, what's on today?") == "what's on today"
-    assert wake.extract_command("Hey Jarvis turn off the lights.") == "turn off the lights"
-    assert wake.extract_command("Hayat, play some music") == "play some music"
-    assert wake.extract_command("ok hayat what time is it") == "what time is it"
-    assert wake.extract_command("Hyatt, open notepad") == "open notepad"  # how Whisper writes "Hayat"
-    assert wake.extract_command("Jervis what's the weather") == "what's the weather"
-    assert wake.extract_command("Jarvis?") == ""  # the name alone: answer, then listen for the request
-    assert wake.extract_command("so anyway hey hayat remind me at five") == "remind me at five"
+    assert said(wake, "Jarvis, what's on today?") == "what's on today"
+    assert said(wake, "Hey Jarvis turn off the lights.") == "turn off the lights"
+    assert said(wake, "Hayat, play some music") == "play some music"
+    assert said(wake, "ok hayat what time is it") == "what time is it"
+    assert said(wake, "Hyatt, open notepad") == "open notepad"  # how Whisper writes "Hayat"
+    assert said(wake, "Jervis what's the weather") == "what's the weather"
+    assert said(wake, "Jarvis?") == ""  # the name alone: answer, then listen for the request
+    assert said(wake, "so anyway hey hayat remind me at five") == "remind me at five"
     assert wake.describe() == "Hayat or Jarvis"
 
 
 def test_a_name_mentioned_in_passing_does_not_wake_it():
     wake = WakeWordDetector()
-    assert wake.extract_command("I watched a film where jarvis runs the house") is None
-    assert wake.extract_command("we stayed at the hyatt last week") is None
-    assert wake.extract_command("ordinary conversation") is None
-    assert wake.extract_command("") is None
+    assert said(wake, "I watched a film where jarvis runs the house") is None
+    assert said(wake, "we stayed at the hyatt last week") is None
+    assert said(wake, "ordinary conversation") is None
+    assert said(wake, "") is None
 
 
 def test_configured_phrases_and_other_names_still_work():
     wake = WakeWordDetector("hey ai", ["hey we are"])
-    assert wake.extract_command("Hey AI, open Chrome") == "open chrome"
-    assert wake.extract_command("Hey we are, open Chrome") == "open chrome"
+    assert said(wake, "Hey AI, open Chrome") == "open chrome"
+    assert said(wake, "Hey we are, open Chrome") == "open chrome"
     friday = WakeWordDetector(names=["friday"])
-    assert friday.extract_command("Friday, lights on") == "lights on"
-    assert friday.extract_command("Jarvis, lights on") is None
+    assert said(friday, "Friday, lights on") == "lights on"
+    assert said(friday, "Jarvis, lights on") is None
 
 
 def test_wake_mode_and_names_are_remembered_on_this_computer(tmp_path):
@@ -84,13 +93,13 @@ def test_the_away_note_reports_only_what_the_records_hold():
 
 def test_the_names_work_in_hindi_urdu_arabic_and_telugu_script_and_with_hinglish_greetings():
     wake = WakeWordDetector()
-    assert wake.extract_command("हयात, आज मौसम कैसा है?") == "आज मौसम कैसा है"
-    assert wake.extract_command("حیات، آج کیا خبر ہے") == "آج کیا خبر ہے"
-    assert wake.extract_command("يا حياة ما الوقت الآن") == "ما الوقت الآن"
-    assert wake.extract_command("హయాత్ ఈరోజు వాతావరణం ఎలా ఉంది") == "ఈరోజు వాతావరణం ఎలా ఉంది"
-    assert wake.extract_command("suno hayat kya time hua") == "kya time hua"
-    assert wake.extract_command("अरे जार्विस लाइट बंद करो") == "लाइट बंद करो"
-    assert wake.extract_command("حیات؟") == ""
+    assert said(wake, "हयात, आज मौसम कैसा है?") == "आज मौसम कैसा है"
+    assert said(wake, "حیات، آج کیا خبر ہے") == "آج کیا خبر ہے"
+    assert said(wake, "يا حياة ما الوقت الآن") == "ما الوقت الآن"
+    assert said(wake, "హయాత్ ఈరోజు వాతావరణం ఎలా ఉంది") == "ఈరోజు వాతావరణం ఎలా ఉంది"
+    assert said(wake, "suno hayat kya time hua") == "kya time hua"
+    assert said(wake, "अरे जार्विस लाइट बंद करो") == "लाइट बंद करो"
+    assert said(wake, "حیات؟") == ""
 
 
 def test_calling_either_name_in_chat_is_answered_at_once_and_controls_reach_voice():

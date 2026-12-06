@@ -37,6 +37,16 @@ class VoicePreferences:
         names = data.get("wake_names")
         if isinstance(names, list) and all(isinstance(name, str) and name.strip() for name in names):
             kept["wake_names"] = [" ".join(name.lower().split()) for name in names][:6]
+        voice = data.get("voice")
+        if isinstance(voice, str) and voice.replace("_", "").replace("-", "").isalnum():
+            kept["voice"] = voice
+        if type(data.get("only_owner")) is bool:
+            kept["only_owner"] = data["only_owner"]
+        if data.get("style") in {"warm", "calm", "energetic"}:
+            kept["style"] = data["style"]
+        # The owner chose "always listen": voice starts at launch without asking (he can say "stop always listening").
+        if type(data.get("always_listen")) is bool:
+            kept["always_listen"] = data["always_listen"]
         return kept
 
     def save(self, **changes: Any) -> None:

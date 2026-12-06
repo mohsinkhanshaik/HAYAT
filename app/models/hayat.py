@@ -39,7 +39,7 @@ class HayatModelManager:
         # after the identity package is rebuilt on a new foundation.
         self.base_model = (
             str(base_model).strip() if base_model else
-            self._modelfile_base() or str(manifest.get("base_model") or "qwen3.6-35b-a3b-uncensored:q4_k_m")
+            self._modelfile_base() or str(manifest.get("base_model") or "qwen4-35b-a3b-abliterated:ud-q4_k_xl")
         )
         self.state_root = self.project_root / "data" / "models" / "hayat"
         self.build_record = self.state_root / "build.json"

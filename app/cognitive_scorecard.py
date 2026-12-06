@@ -305,6 +305,15 @@ _MIND_QUESTIONS = (
     ("forecast_ledger", r"(?i)\b(?:how\s+(?:accurate|good|often\s+right)\s+(?:are|were)\s+(?:your|ur)\s+(?:forecasts|predictions)"
                         r"|(?:which|what)\s+(?:of\s+)?(?:your\s+)?(?:forecasts|predictions)\s+(?:are|is)\s+due"
                         r"|(?:show|list)\s+(?:me\s+)?(?:your|ur)\s+(?:past\s+)?(?:forecasts|predictions))\b"),
+    # "How useful are you?" had no answer of its own (2026-11-21): every recorded measure together (app/usefulness.py).
+    ("usefulness_report", r"(?i)\b(?:how\s+(?:useful|helpful|beneficial|accurate)\s+(?:are|have)\s+(?:you|u)(?:\s+been)?"
+                          r"|how\s+often\s+are\s+(?:you|u)\s+(?:right|correct|wrong)"
+                          r"|(?:are|have)\s+(?:you|u)\s+(?:actually|really|been)\s+(?:useful|helpful|accurate|beneficial)"
+                          r"|how\s+good\s+are\s+(?:your|ur)\s+answers"
+                          # "how accurate are your answers?" went to the model (live check, 2026-11-21).
+                          r"|how\s+(?:accurate|useful|helpful|good|correct|trustworthy)\s+(?:are\s+(?:your|ur)\s+"
+                          r"(?:answers|replies|responses|advice)|have\s+(?:your|ur)\s+(?:answers|replies|responses|advice)"
+                          r"\s+been))(?!\w)"),
     ("memory_retention", r"(?i)\b(?:how\s+(?:well|much)\s+(?:do|can)\s+(?:you|u)\s+(?:remember|recall|retain)"
                          r"|(?:your|ur)\s+(?:memory\s+)?retention|what\s+are\s+you\s+forgetting)\b"),
     ("cognitive_scorecard", r"(?i)\b(?:(?:show|what(?:'s|\s+is))\s+(?:me\s+)?(?:your|ur|hayat'?s)\s+(?:cognitive\s+)?scorecard"

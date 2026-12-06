@@ -1,0 +1,38 @@
+# Candidate foundation (2026-12-05 championship): Qwen4-35B-A3B abliterated, Unsloth UD-Q4_K_XL quantisation.
+#
+# SC117's edit of the official Unsloth build: 78 of its 912 tensors (residual-stream write projections in layers
+# 8-33, routed experts included) have the refusal direction removed and are re-quantised to their original types;
+# the other 834 tensors and the whole n-gram table (shard 2) are byte-identical to the official files (same SHA-256 on
+# Hugging Face, so shard 2 is a hard link to the official one here). The maker reports refusals of 5-10 % on a
+# bilingual 100-prompt audit and a mean KL divergence of 0.037 on neutral text; the championship measures what the
+# edit costs in reasoning on HAYAT's own tasks (docs/championship-2026-12-05.md).
+#
+# HAYAT's brain has been uncensored since 2026-08 at the owner's request; HAYAT's own safety layer (the authority
+# gate, command policy, destructive-request refusal and confirmations) is what limits actions, not the model.
+#
+# Joined from its two shards by scripts/gguf_merge.py (byte for byte); needs Ollama 0.40.21 or later:
+#   $env:OLLAMA_HOST = "127.0.0.1:11436"; $env:OLLAMA_MODELS = "D:\AI\runtime\ollama-models"
+#   ..\..\runtime\ollama-0.40.21\ollama.exe create qwen4-35b-a3b-abliterated:ud-q4_k_xl -f qwen4-35b-a3b-abliterated.Modelfile
+FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-abliterated-ud-q4kxl\Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-merged.gguf
+FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-ud-q4kxl\mmproj-F16.gguf
+RENDERER qwen4
+PARSER qwen4
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+# Draft one token ahead with Qwen4's multi-token-prediction head, not Ollama's 4. Measured on this laptop
+# (2026-12-05, Ollama 0.40.21, medians of three 200-token answers): 4 drafts 25.4 tok/s (text) / 30.6 (code), 2 drafts
+# 33.6 / 37.3, 1 draft 35.6 / 37.3, drafting off 30.0. Positions 3 and 4 are accepted only ~19 % and ~5 % of the time,
+# and every rejected draft costs a pass through experts held in system RAM. Lossless: the main model checks each draft.
+PARAMETER draft_num_predict 1
+# Read prompts 1,024 tokens at a time instead of 512: the experts kept in system RAM are worked through once per batch,
+# so a typical ~800-token turn read in 2.5 s instead of 3.3 s (+80 MB of VRAM). HAYAT's prompt priming reads this value
+# and pads by one batch (app/models/prompt_cache.padding_words).
+PARAMETER num_batch 1024
+# Read the weights from the file as they are needed (memory-mapped) instead of copying all 37 GB into RAM. Ollama 0.40
+# turns mmap off by default; copied, this model (36.2 GB, 11.5 GB of it the rarely-touched n-gram table) filled the
+# laptop's 39.7 GB: 32.6 GB private, 0.9 GB free, ~1,700 pages/s to disk, agent tasks 5-10x slower. Mapped: 9.1 GB
+# private, ~4 GB free, generation ~25 tok/s (measured 2026-12-05).
+PARAMETER use_mmap true

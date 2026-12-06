@@ -245,3 +245,30 @@ def test_a_refinement_stays_with_the_answer_it_refines(tmp_path):
     other = ConversationTopics(tmp_path / "o.db")
     _plan, cheaper = _talk(other, ["Find me a laptop for coding", "something cheaper"])
     assert cheaper.relation == "continue"
+
+
+def test_a_short_reaction_stays_with_what_he_was_just_venting_about(tmp_path):
+    """Live 2026-11-12: "idk maybe I should just quit" after two messages about a manager became a new topic (chat
+    filler "idk" counted as a subject word), the manager talk was set aside, and the reply asked "Quit what?"."""
+    store = ConversationTopics(tmp_path / "t.db")
+    first, worst, quit_, nah = _talk(store, ["ugh my manager yelled at me in front of everyone today",
+                                             "and the worst part is it wasn't even my fault",
+                                             "idk maybe I should just quit",
+                                             "nah I'm not actually quitting, just annoyed"])
+    assert {worst.topic_id, quit_.topic_id, nah.topic_id} == {first.topic_id}
+    assert not quit_.set_aside
+    other = ConversationTopics(tmp_path / "o.db")
+    _dog, piano = _talk(other, ["I'm thinking of getting a dog", "what's the best way to learn piano as an adult?"])
+    assert piano.relation == "new_topic"
+
+
+def test_a_hinglish_or_elliptical_follow_up_stays_with_what_it_follows(tmp_path):
+    """Live 2026-11-12: "aur hindi mein?" ("and in Hindi?") after an Arabic translation became a new topic (Hindi
+    function words counted as its subject), and was answered "Hindi mein baat karein?"."""
+    store = ConversationTopics(tmp_path / "t.db")
+    first, follow = _talk(store, ["translate 'good morning, how are you?' into Arabic", "aur hindi mein?"])
+    assert follow.topic_id == first.topic_id and not follow.set_aside
+    other = ConversationTopics(tmp_path / "o.db")
+    code, change = _talk(other, ["write a python function that checks for a palindrome",
+                                 "now make it ignore punctuation too"])
+    assert change.topic_id == code.topic_id and change.relation == "continue"

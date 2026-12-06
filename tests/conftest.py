@@ -31,6 +31,40 @@ LIVE_DATA = (Path(__file__).resolve().parents[1] / "data").resolve()
 # Shared through the environment: this module can be imported twice (as
 # "conftest" by pytest and "tests.conftest" by helpers), and both must agree.
 SANDBOX = Path(os.environ.setdefault("HAYAT_TEST_SANDBOX", tempfile.mkdtemp(prefix="hayat-test-data-")))
+# Prompt priming (app/models/prompt_cache.py) sends background requests to the model server; unit tests use fake
+# servers, so it is on only for live runs against the real brain.
+os.environ.setdefault("HAYAT_PROMPT_PRIMING", "1" if os.environ.get("HAYAT_LIVE") == "1" else "0")
+
+
+# ------------------------------------------------------------- the owner's keys
+#
+# The owner's developer keys (traffic cameras, market data) live in the project's .env (app/keys.py), and
+# app.config.load_environment() -- run on every settings read -- copied them into the test process. From the first
+# test that read a setting, every later test saw the cameras networks the owner had connected: two camera tests that
+# expect no keyed network failed (2026-11-28, after the owner added a 511 Alberta key), and a test with a real
+# fetcher could have sent a real key to its provider. Unit tests never see the owner's keys; a test that needs one
+# sets it with monkeypatch.setenv. Live runs (HAYAT_LIVE=1) still read them.
+def _keep_owner_keys_out() -> None:
+    if os.environ.get("HAYAT_LIVE") == "1":
+        return
+    for name in [name for name in os.environ if name.startswith("HAYAT_KEY_")]:
+        del os.environ[name]
+    try:
+        import app.config as config
+        from dotenv import dotenv_values
+    except Exception:  # an environment without the settings module's dependencies
+        return
+
+    def load_environment() -> None:
+        """The project's .env without its HAYAT_KEY_* lines, never replacing what is already set."""
+        for name, value in dotenv_values(config.PROJECT_ROOT / ".env").items():
+            if value is not None and not name.startswith("HAYAT_KEY_") and name not in os.environ:
+                os.environ[name] = value
+
+    config.load_environment = load_environment
+
+
+_keep_owner_keys_out()
 _real_connect = getattr(sqlite3.connect, "real_connect", sqlite3.connect)
 
 
@@ -65,6 +99,52 @@ _guarded_connect.real_connect = _real_connect
 sqlite3.connect = _guarded_connect
 
 
+def _sandbox_the_skills_record() -> None:
+    """The skills record (app/skills/provenance.py) is a JSON file and a folder, not a database, so the guard above did
+    not move it: the first runtime a test built after it existed wrote data/skills/manifest.json and versions/ into the
+    owner's folder (2026-12-05). The record moves to the sandbox like a database; shipped skills are still read from
+    data/skills."""
+    try:
+        from app.skills import provenance
+    except Exception:  # an environment without the skills module's dependencies
+        return
+    real_init = provenance.SkillLedger.__init__
+    if getattr(real_init, "sandboxed", False):
+        return
+
+    def __init__(self, directory):
+        real_init(self, sandboxed(Path(directory)))
+
+    __init__.sandboxed = True
+    provenance.SkillLedger.__init__ = __init__
+
+
+_sandbox_the_skills_record()
+
+
+def _sandbox_the_transfer_log() -> None:
+    """The download log (app/transfers.py) is a JSON-lines file, so the guard above did not move it either: every
+    runtime a test built pointed it at data/logs/transfers.jsonl, and each full run added its fake model pulls and
+    test downloads to the owner's download history (2026-12-06: twelve test runs' rows in one day). It moves to the
+    sandbox like a database."""
+    try:
+        from app import transfers
+    except Exception:  # an environment without the transfer module's dependencies
+        return
+    real_use_file = transfers.use_file
+    if getattr(real_use_file, "sandboxed", False):
+        return
+
+    def use_file(path):
+        real_use_file(sandboxed(Path(path)))
+
+    use_file.sandboxed = True
+    transfers.use_file = use_file
+
+
+_sandbox_the_transfer_log()
+
+
 @pytest.fixture(autouse=True)
 def no_builtin_oauth_apps(monkeypatch):
     """Tests see no built-in app registrations, whatever the maintainer puts in config/oauth_apps.yaml or the
@@ -80,12 +160,43 @@ def no_builtin_oauth_apps(monkeypatch):
 def owner_account_records_stay_untouched():
     """The sandbox above redirects databases only. data/integrations/accounts.json is JSON, and a test fixture once
     left a fake "Bluesky connected" record in the owner's copy: the Accounts window then showed a connection with
-    no sign-in behind it. Any test that changes the owner's file fails the run."""
+    no sign-in behind it. Any test that changes the owner's file fails the run.
+
+    The records file is now redirected as well. Its path comes from the memory database's (runtime.py), which names
+    the live folder even though the database itself is opened in the sandbox: a GUI test that opened the Accounts
+    window checked the owner's Google sign-in against the sandbox's empty credential store, found it "missing" and
+    wrote the account as disconnected into the owner's file (2026-11-22)."""
     path = LIVE_DATA / "integrations" / "accounts.json"
     before = path.read_bytes() if path.exists() else None
+    original = None
+    try:
+        import app.accounts as accounts
+
+        original = accounts.AccountManager.__init__
+
+        def redirected(self, broker, records_path, *args, **kwargs):
+            if isinstance(records_path, (str, Path)):
+                records_path = Path(sandboxed(records_path))
+            original(self, broker, records_path, *args, **kwargs)
+
+        accounts.AccountManager.__init__ = redirected
+    except Exception:  # an environment without the accounts module's dependencies
+        original = None
     yield
+    if original is not None:
+        accounts.AccountManager.__init__ = original
     after = path.read_bytes() if path.exists() else None
     assert after == before, "a test changed the owner's data/integrations/accounts.json; give it a tmp_path"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def owner_voice_records_stay_untouched():
+    paths = [LIVE_DATA / "memory" / name for name in ("voiceprints.json", "voice-preferences.json",
+                                                      "pronunciations.json")]
+    before = {path: path.read_bytes() if path.exists() else None for path in paths}
+    yield
+    for path in paths:
+        assert (path.read_bytes() if path.exists() else None) == before[path], f"a test changed the owner's {path.name}"
 
 
 @pytest.fixture(autouse=True)
@@ -113,6 +224,19 @@ def owner_files_stay_untouched():
     those tests read the real installed model on purpose.
     """
     patch = pytest.MonkeyPatch()
+    # Database redirection does not change MemoryDatabase.path. Voice JSON
+    # files derived from that path otherwise still land in the owner's data,
+    # and a synthetic room test can replace the real enrolled voice.
+    from app.voice.expression import Pronunciations
+    from app.voice.speakers import VoicePrints
+    from app.voice.preferences import VoicePreferences
+    for cls in (VoicePrints, VoicePreferences, Pronunciations):
+        original_init = cls.__init__
+
+        def redirected_init(self, path, *args, _init=original_init, **kwargs):
+            return _init(self, sandboxed(path) if path is not None else None, *args, **kwargs)
+
+        patch.setattr(cls, "__init__", redirected_init)
     from app.perception import faces
     patch.setattr(faces, 'GALLERY_PATH', SANDBOX / 'faces' / 'gallery.json')
     original_face_gallery = faces.FaceGallery.__init__
@@ -125,6 +249,10 @@ def owner_files_stay_untouched():
     patch.setattr(faces.FaceGallery, '__init__', _sandboxed_face_gallery)
     from app import privacy_masks
     patch.setattr(privacy_masks, "SETTINGS_FILE", SANDBOX / "privacy-masks.json")
+    from app.research import access_routes
+    patch.setattr(access_routes, "SETTINGS_FILE", SANDBOX / "research-access.json")
+    from app.recovery import CrashRecovery
+    patch.setattr(CrashRecovery, "MARKER", SANDBOX / "runtime-alive.json")
     try:
         from app.models import diffusion
 
@@ -295,6 +423,17 @@ def _no_model_service_recovery_between_tests(monkeypatch):
     from app.models import local as local_models
     monkeypatch.setattr(local_models, "SERVICE_RECOVERY", None)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_execution_record():
+    """The execution record (app/execution_truth.py) is process-wide: one test's tool runs must not back the claims
+    of a later test's reply."""
+    from app.execution_truth import LEDGER
+
+    LEDGER.clear()
+    yield
+    LEDGER.clear()
 
 
 @pytest.fixture(autouse=True)

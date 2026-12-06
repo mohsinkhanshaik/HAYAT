@@ -86,3 +86,57 @@ def test_the_real_view_turns_with_the_drag_and_settles_on_the_last_position(shar
         assert graph.angle == pytest.approx(start + 110 * .009) and graph.find_withtag('scene')
     finally:
         close_window(root)
+
+
+class Painted:
+    """A scene that is cheap to build and slow to paint, as the full brain in a 1540x1300 window was (2026-11-20)."""
+    FRAME_MS, IDLE_MS = DepthNavigator.FRAME_MS, DepthNavigator.IDLE_MS
+    BUSY_SHARE, IDLE_SHARE = DepthNavigator.BUSY_SHARE, DepthNavigator.IDLE_SHARE
+    MAX_FRAME_GAP_MS = DepthNavigator.MAX_FRAME_GAP_MS
+    _animate, _next_frame_delay = DepthNavigator._animate, DepthNavigator._next_frame_delay
+    motion = True
+
+    def __init__(self, changed=True):
+        self.changed, self.painted, self.scheduled = changed, 0, []
+        self._last_frame = time.perf_counter()
+
+    def winfo_ismapped(self):
+        return True
+
+    def _clock(self):
+        return time.perf_counter()
+
+    def _advance(self, dt, now):
+        return self.changed, False
+
+    def _visible(self):
+        return True
+
+    def redraw(self):
+        pass
+
+    def _rehover(self):
+        pass
+
+    def _overlay(self, *, redrawn):
+        return False
+
+    def update_idletasks(self):          # Tk painting the items the frame created
+        self.painted += 1
+        time.sleep(0.06)
+
+    def after(self, delay, callback):
+        self.scheduled.append(delay)
+        return "frame"
+
+
+def test_painting_counts_as_part_of_the_frame():
+    # Measured without the painting, the next frame was due before the painting ended: update() never returned and
+    # tests/test_gui.py::test_the_brain_explains_itself_step_by_step hung for good in the full suite.
+    scene = Painted()
+    scene._animate()
+    assert scene.painted == 1 and scene.frame_cost_ms >= 55
+    assert scene.scheduled[0] >= 130          # 60 ms of painting at the 30% idle share needs about 140 ms of rest
+    still = Painted(changed=False)            # nothing new drawn: nothing to paint, the normal idle rate
+    still._animate()
+    assert still.painted == 0 and still.scheduled == [DepthNavigator.IDLE_MS]

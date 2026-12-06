@@ -95,7 +95,10 @@ def test_validation_errors_dont_echo_contact_data_into_events_or_failure_diagnos
     tools.understanding = SimpleNamespace(observe=observed.append)
     try:
         result = tools.execute("networking_save", {"name": NAME, "unexpected": {"email": EMAIL, "notes": NOTE}})
-        assert not result.success and NAME in result.error  # Local caller can correct the actual validation error.
+        assert not result.success and "'unexpected' was unexpected" in result.error  # the caller can still correct it
+        # ...without the contact data echoed back: since 2026-11-20 the error is the validation message alone, not the
+        # whole submitted object, so it cannot carry a name, an address or notes into the agent's history or a model.
+        assert NAME not in result.error and EMAIL not in result.error and NOTE not in result.error
         assert failures and failures[0]["exception_type"] == "ValidationError"
         assert_private_absent(failures)
         assert observed and observed[0].error == PRIVATE_TEXT

@@ -12,6 +12,40 @@ from uuid import uuid4
 _LOCK = threading.RLock()
 
 
+def match_count_error(found: int, expected: int, name: str) -> str:
+    """Why an exact-text edit was refused, with the numbers the next attempt needs; it ends "no changes made."
+
+    "Match count differs from expected_matches" said neither number: renaming get_total across files, the brain sent
+    expected_matches=2 (the name occurs twice in report.py) for an old_text found once, three times over, and the test
+    still failed at the end (red-team audit W08h, live 2026-11-29).
+    """
+    times = f"{found} time{'s' if found != 1 else ''}"
+    if found == 0:
+        hint = "copy old_text exactly as the file reads (spaces, indentation and line breaks included)"
+    elif found == 1:
+        hint = "set expected_matches to 1: it counts the whole old_text, not a name inside it"
+    else:
+        hint = (f"set expected_matches to {found} to change all of them, or make old_text longer so it matches only "
+                "the one you mean")
+    return f"old_text occurs {times} in {name}, not {expected}: {hint}; no changes made."
+
+
+def empty_edit_error(old_text: str, expected: int) -> str | None:
+    """Why an edit with nothing to look for was refused, or None. It ends "no changes made." like every refusal here.
+
+    "Specify non-empty old text and a positive match count." ended a task: the brain planned the label fix before it
+    had read the label off the screenshot, sent old_text "" and new_text "", and the refusal did not say that nothing
+    was written, so the edit was not planned again from what the screenshot said (red-team audit W03h, live
+    2026-11-29).
+    """
+    if not old_text:
+        return ("old_text is empty: give the exact text to replace, copied from the file as it reads now (read it "
+                "first if you have not); no changes made.")
+    if expected < 1:
+        return f"expected_matches is {expected}: it counts how many times old_text occurs, so 1 or more; no changes made."
+    return None
+
+
 def atomic_save(path: Path, data: bytes, expected_sha256: str | None = None, backup: bool = True) -> dict:
     """Replace only a complete file; keep the previous bytes for recovery."""
     with _LOCK:
@@ -72,8 +106,14 @@ class FileEditing:
             raise ValueError('Binary files cannot be edited as UTF-8 text.')
         # Preserve a UTF-8 BOM and exact newline bytes through an edit.
         encoding = 'utf-8-sig' if data.startswith(b'\xef\xbb\xbf') else 'utf-8'
-        return {'path': str(target), 'content': data.decode(encoding), 'encoding': encoding,
-                'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+        content = data.decode(encoding)
+        # A settings or data file that does not parse is said to be damaged (app/structured_text.py, audit A30).
+        from app.structured_text import format_problem
+
+        problem = format_problem(target, content)
+        return {'path': str(target), 'content': content, 'encoding': encoding,
+                'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
+                **({'format_problem': problem} if problem else {})}
 
     def save_edited_file(self, path: str, content: str, expected_sha256: str) -> dict:
         with _LOCK:
@@ -89,13 +129,20 @@ class FileEditing:
 
     def edit_file(self, path: str, old_text: str, new_text: str, expected_sha256: str,
                   expected_matches: int = 1) -> dict:
-        if not old_text or expected_matches < 1:
-            raise ValueError('Specify non-empty old text and a positive match count.')
+        if (refused := empty_edit_error(old_text, expected_matches)) is not None:
+            raise ValueError(refused)
         with _LOCK:
             current = self.read_editable_file(path)
-            if current['content'].count(old_text) != expected_matches:
-                raise ValueError('Match count differs from expected_matches; no changes made.')
-            return self.save_edited_file(path, current['content'].replace(old_text, new_text), expected_sha256)
+            content = current['content']
+            if '\r\n' in content and '\n' in old_text and '\r' not in old_text:
+                # A file with Windows line endings, edited with text copied with plain new lines (as models write it):
+                # matched and replaced in the file's own line endings, which the file keeps.
+                old_text = old_text.replace('\n', '\r\n')
+                new_text = new_text.replace('\r\n', '\n').replace('\n', '\r\n')
+            found = content.count(old_text)
+            if found != expected_matches:
+                raise ValueError(match_count_error(found, expected_matches, Path(str(path)).name))
+            return self.save_edited_file(path, content.replace(old_text, new_text), expected_sha256)
 
     def write_spreadsheet(self, path: str, rows: list[list], sheet_name: str = 'Sheet1') -> dict:
         import io
@@ -175,15 +222,16 @@ class FileEditing:
     def edit_document_text(self, path: str, old_text: str, new_text: str,
                            expected_sha256: str, expected_matches: int = 1) -> dict:
         import io
-        if not old_text or expected_matches < 1:
-            raise ValueError('Specify non-empty old text and a positive match count.')
+        if (refused := empty_edit_error(old_text, expected_matches)) is not None:
+            raise ValueError(refused)
         with _LOCK:
             target, document, paragraphs, digest = self._document(path)
             self.filesystem._path(path, write=True)
             if digest != expected_sha256:
                 raise ValueError('File changed since it was read; no changes made.')
-            if sum(p.text.count(old_text) for p in paragraphs) != expected_matches:
-                raise ValueError('Match count differs from expected_matches; no changes made.')
+            found = sum(p.text.count(old_text) for p in paragraphs)
+            if found != expected_matches:
+                raise ValueError(match_count_error(found, expected_matches, Path(str(path)).name))
             if any(old_text in p.text and ''.join(run.text for run in p.runs) != p.text for p in paragraphs):
                 raise ValueError('The matching paragraph contains unsupported hyperlink/field runs; use a native editor.')
             for paragraph in paragraphs:

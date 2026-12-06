@@ -6,6 +6,7 @@ import time
 import threading
 import uuid
 import copy
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,6 +16,7 @@ from app.agent.planner import Planner
 from app.agent.reflection import Reflector
 from app.agent.verifier import Verification, Verifier
 from app.execution import UNSET, execution_scope
+from app.executive import ExecutiveLimit
 from app.logging import TaskLogger
 from app.memory.database import MemoryDatabase
 from app.memory.working import WorkingMemory
@@ -41,6 +43,33 @@ OWNER_INPUT_ERRORS = re.compile(
 _REQUIRED = re.compile(r"'(?P<name>[\w-]+)' is a required property")
 
 
+#: An error that says it is momentary: the same call may well work a moment later.
+_MOMENTARY = re.compile(r"(?i)\btry\s+again\b|\btemporar(?:y|ily)\b|\bright\s+now\b|\bmomentar(?:y|ily)\b|"
+                        r"being\s+used\s+by\s+another\s+process|\b(?:is|was|currently)\s+locked\b|\bin\s+use\b|"
+                        r"\bWinError\s+32\b|\bbusy\b")
+#: Writers that replace a whole file atomically (or check its fingerprint first): a second attempt cannot write twice.
+IDEMPOTENT_WRITES = frozenset({"write_file", "save_edited_file", "edit_file", "create_folder"})
+#: HAYAT's own file editors check the file's fingerprint first and replace it whole, and a failure of theirs that wrote
+#: nothing ends in their own words "...; no changes made." (app/tools/file_editing.py). Only that failure is re-planned:
+#: any other failure after a write began may have done something, whatever its words, and stops for a check.
+_OWN_EDITORS = IDEMPOTENT_WRITES | {"edit_document_text", "edit_spreadsheet_cells"}
+_NOTHING_CHANGED = re.compile(r"(?i)[;,.]\s*no\s+changes\s+made\.?\s*$")
+#: A request to keep a change: "... and save it", "write it back", "update/overwrite ...", "write their sum to sum.txt".
+#: "Read notes.txt and write me a summary" asks for an answer, not a file.
+_SAVE_ASKED = re.compile(r"(?i)\bsave[sd]?\b|\bwrite\s+(?:it|them|that|this)?\s*back\b|\boverwrite\b|"
+                         r"\bupdate[sd]?\b(?!\s+(?:me|us)\b)")
+_WRITE_TO_FILE = re.compile(r"(?i)\b(?:write|store|record|put)\b(?:[^.;!?]|\.(?=\w)){0,80}?\b(?:to|into|in)\s+"
+                            r"(?:the\s+)?(?:(?:new\s+)?file\b|\S{0,200}?\w\.[a-z]\w{0,4}\b)")
+#: Steps that only find something out: a task asked to save that ran nothing else has saved nothing.
+_ONLY_LOOKS = frozenset({"read_file", "read_editable_file", "list_folder", "file_exists", "get_file_info", "search_files",
+                         "calculate", "read_document_for_edit", "read_spreadsheet_for_edit", "knowledge_search"})
+
+
+def says_momentary(result) -> bool:
+    return result is not None and not getattr(result, "success", False) and bool(
+        _MOMENTARY.search(str(getattr(result, "error", "") or "")))
+
+
 def last_error_deterministic(result) -> bool:
     return result is not None and str(getattr(result, "error", "") or "").startswith(DETERMINISTIC_ERRORS)
 
@@ -49,10 +78,45 @@ def needs_owner(result) -> bool:
     return result is not None and bool(OWNER_INPUT_ERRORS.search(str(getattr(result, "error", "") or "")))
 
 
+#: A program that stopped because a module it imports is not installed (and is no file beside it).
+MISSING_MODULE = re.compile(r"ModuleNotFoundError: No module named '(?P<module>[\w.]+)'")
+
+
+def missing_module_note(module: str) -> str:
+    top = module.split(".")[0]
+    return (f"It needs the Python module '{top}', which isn't installed in the Python I run programs with, and no file "
+            f"of that name is beside it. Installing it is your call: ask me to install {top} and I'll check the name "
+            "is a real package first.")
+
+
 def still_missing(step, error: str) -> bool:
     """A retry of the same tool that still lacks the argument the last call was refused for."""
     found = _REQUIRED.search(str(error or ""))
     return bool(found) and not (step.arguments or {}).get(found["name"])
+
+
+def _step_key(tool: Any, arguments: Any) -> tuple[str, str]:
+    import json
+
+    return str(tool), json.dumps(arguments or {}, sort_keys=True, default=str)
+
+
+def _compact_history(history: list[dict[str, Any]], limit: int = 1500) -> list[dict[str, Any]]:
+    """Each step's tool, arguments, outcome and output, cut to fit a planning prompt; no environment snapshots."""
+    import json
+
+    def short(value: Any, size: int) -> str:
+        text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
+        return text if len(text) <= size else text[:size] + " ...[cut]"
+
+    rows = []
+    for event in history:
+        result = event.get("result") or {}
+        rows.append({"step": event.get("step"), "tool": event.get("tool"),
+                     "arguments": short(event.get("arguments") or {}, 600),
+                     "succeeded": bool(result.get("success")) and bool((event.get("verification") or {}).get("passed")),
+                     "returned": short(result.get("output"), limit), "error": short(result.get("error") or "", 300)})
+    return rows
 
 
 @dataclass(slots=True)
@@ -67,9 +131,14 @@ class TaskOutcome:
     success_criteria: list[dict[str, Any]] = field(default_factory=list)
     goal_verification: dict[str, Any] = field(default_factory=dict)
     needs_user_input: bool = False
+    #: Stopped by the owner (Stop, "cancel", or a later request that took it back), not failed.
+    cancelled: bool = False
 
 
 class Agent:
+    #: Seconds before a step that failed "for now" is tried once more.
+    MOMENTARY_PAUSE = 0.6
+
     def __init__(self, planner: Planner, executor: Executor, verifier: Verifier, memory: MemoryDatabase, max_steps: int = 20) -> None:
         self.planner = planner
         self.executor = executor
@@ -78,6 +147,9 @@ class Agent:
         self.reflector = Reflector(memory)
         self.max_steps = max_steps
         self._cancel_event = threading.Event()
+        #: The events that stop the turn this task runs in (its Stop, a later request taking it back), captured at
+        #: the start of each run: the task stops between steps when any of them is set, not only on cancel_current().
+        self._outer_cancel: tuple[threading.Event, ...] = ()
         self._run_lock = threading.Lock()
         self.active_goal: str | None = None
         self.active_plan: list[dict[str, Any]] = []
@@ -95,17 +167,21 @@ class Agent:
     def run(self, goal: str, intent: Any | None = None, session: Any | None = None) -> TaskOutcome:
         if not self._run_lock.acquire(blocking=False):
             return TaskOutcome("", goal, False, "Another agent task is already running.", [])
+        from app.models.streaming import cancel_events, cancel_scope
+
         self._cancel_event.clear()
-        # Budgets limit one task, not the lifetime of the process. Without a
-        # reset a healthy long-running assistant eventually refuses every tool
-        # merely because earlier, unrelated tasks used their allowance.
-        self.executor.registry.reset_budget()
+        self._outer_cancel = cancel_events()
         self.active_goal = goal
         self.active_history = []
         self.active_activity = "planning"
         try:
-            return self._run(goal, intent, session)
+            # Copies in parallel workers retain this task's own budget, even
+            # if a cancelled task's last read outlives its foreground turn.
+            # cancel_current() also stops the model call in progress (a plan being written), not just the next step.
+            with self.executor.registry.budget_scope(), cancel_scope(self._cancel_event):
+                return self._run(goal, intent, session)
         finally:
+            self._outer_cancel = ()
             self.active_goal = None
             self.active_plan = []
             self.active_step = None
@@ -128,6 +204,231 @@ class Agent:
         ), BODY.focus("running a task: " + goal[:80]):
             return self._run_task(task_id, goal, intent, session)
 
+    _RUNS = frozenset({"python_execute_file", "python_execute_code"})
+
+    @staticmethod
+    def _coding(goal: str) -> bool:
+        from app.intent.local_files import local_work_request
+
+        work = local_work_request(goal)
+        return bool(work and work.get("coding"))
+
+    def _continue(self, goal: str, context: Any, intent: Any, done: set) -> list:
+        """The planner's continuation, told which finding-out steps already ran (planners without that accept less)."""
+        import inspect
+
+        try:
+            accepts = "known" in inspect.signature(self.planner.continue_plan).parameters
+        except (TypeError, ValueError):
+            accepts = False
+        if accepts:
+            return self.planner.continue_plan(goal, context, intent, known=done)
+        return self.planner.continue_plan(goal, context, intent)
+
+    def _unrun(self, goal: str, working: Any) -> bool:
+        """Code work whose request says to run or test it, with nothing run."""
+        from app.intent.local_files import request_words
+
+        return (self._coding(goal) and bool(re.search(r"(?i)\b(?:run|test|execute)\b", request_words(goal)))
+                and not any(event.get("tool") in self._RUNS for event in working.history))
+
+    @staticmethod
+    def _unsaved(goal: str, working: Any) -> bool:
+        """File work asked to save a change whose steps only read or worked something out.
+
+        "Add 41 to the number in counter.txt and save it" read the file (and calculated 42) and was reported "Task
+        succeeded" with the file still holding 1 (red-team audit W11, live 2026-11-29)."""
+        from app.intent.local_files import local_work_request, request_words
+
+        work = local_work_request(goal)
+        if not work or work.get("read_only"):
+            return False
+        if not (_SAVE_ASKED.search(request_words(goal)) or _WRITE_TO_FILE.search(" ".join(str(goal).split()))):
+            return False
+        succeeded = [event for event in working.history if (event.get("result") or {}).get("success")]
+        return bool(succeeded) and all(event.get("tool") in _ONLY_LOOKS for event in succeeded)
+
+    def _last_failing_run(self, working: Any) -> tuple[str, str] | None:
+        """The path and the end of the error output of the last program or test run, when it failed."""
+        runs = [event for event in working.history if event.get("tool") in self._RUNS]
+        if not runs or (runs[-1].get("verification") or {}).get("passed"):
+            return None
+        output = (runs[-1].get("result") or {}).get("output") or {}
+        error = str(output.get("stderr") or output.get("stdout") or "")
+        return str((runs[-1].get("arguments") or {}).get("path") or "the program"), " ".join(error.split())[-400:]
+
+    def _ran_and_failed(self, step: Any, result: Any, goal: str) -> bool:
+        """A program or test that ran and failed: its output is the next step's evidence.
+
+        In code work any run counts; in other file work, a program HAYAT wrote for the task does too: "keep only the
+        even numbers ..., write their sum to sum.txt" ended at its own program's SyntaxError instead of fixing it
+        (red-team audit W14, live 2026-11-29)."""
+        if step.tool not in self._RUNS or not getattr(result, "success", False):
+            return False
+        if self._coding(goal):
+            return True
+        from app.intent.local_files import local_work_request
+
+        return step.tool == "python_execute_code" and bool(local_work_request(goal))
+
+    _WRITERS = frozenset({"write_file", "edit_file", "save_edited_file", "append_file", "create_file"})
+
+    def _missing_module(self, step: Any, result: Any, working: Any) -> str | None:
+        """The owner's program stopped on a module that is not installed: the owner decides, re-planning cannot.
+
+        Red-team audit, 2026-11-22 (W06): asked to run a script importing a module that is not installed, the brain
+        ran "pip install" from generated code, then wrote a fake module of that name that returned an invented result.
+        A module that is neither installed nor a file beside the program cannot be supplied by editing, and installing
+        it is the owner's decision. A program HAYAT wrote in this same task may still be rewritten without it.
+        """
+        from pathlib import Path
+
+        if step.tool != "python_execute_file" or not getattr(result, "success", False):
+            return None
+        output = result.output if isinstance(result.output, dict) else {}
+        found = MISSING_MODULE.search(str(output.get("stderr") or ""))
+        if not found or output.get("exit_code") == 0:
+            return None
+        root = getattr(getattr(getattr(self.executor, "registry", None), "permissions", None), "project_root", None)
+
+        def place(path: Any) -> str:
+            value = Path(str(path or ""))
+            if root is not None and not value.is_absolute():
+                value = Path(root) / value
+            return str(value.resolve()).casefold()
+
+        script = place((step.arguments or {}).get("path"))
+        if any(event.get("tool") in self._WRITERS and (event.get("result") or {}).get("success")
+               and place((event.get("arguments") or {}).get("path")) == script for event in working.history):
+            return None
+        return f"{Path(script).name} could not run. " + missing_module_note(found["module"])
+
+    def _missing_paths(self, goal: str) -> list[str]:
+        """The local paths the request names that do not exist yet, under the file tools' project root."""
+        from pathlib import Path
+
+        from app.intent.local_files import local_work_request
+
+        work = local_work_request(goal)
+        root = getattr(getattr(getattr(self.executor, "registry", None), "permissions", None), "project_root", None)
+        if not work or root is None:
+            return []
+        # "In the folder swe/t01, fix chunker.py": a bare name is looked for in the folders the request names too.
+        folders = [Path(root)] + [Path(root) / path for path in work["paths"]
+                                  if not Path(path).suffix and (Path(root) / path).is_dir()]
+        missing = []
+        for path in work["paths"]:
+            if Path(path).is_absolute():
+                places = [Path(path)]
+            elif re.search(r"[\\/]", path):
+                places = [Path(root) / path]
+            else:
+                places = [folder / path for folder in folders]
+            try:
+                if not any(place.exists() for place in places):
+                    missing.append(path)
+            except OSError:
+                continue
+        return missing
+
+    def _next_phase(self, plan: list, goal: str, working: Any, memories: list, lessons: list, intent: Any,
+                    task_id: str, logger: Any, *, ok: bool, executed: int) -> bool:
+        """Plan the rest of a task whose plan stopped after finding something out; True when steps were added.
+
+        Plans are fixed before they run and a step cannot use another's output, so "read scores.txt, work out the
+        average and write report.md" wrote the report before reading the file (benchmark, 2026-11-21). The planner
+        may now stop after the steps that find something out; the rest is planned here from what they returned.
+        """
+        if not ok or self._stopping() or not getattr(self.planner, "last_plan_continues", False):
+            return False
+        # Code whose test has just passed is done: asked to go on, the planner added a second edit of text it had already
+        # replaced, which failed, and a working fix was reported "I couldn't ..." (benchmark, 2026-11-21).
+        last = working.history[-1] if working.history else {}
+        if (self._coding(goal) and last.get("tool") in self._RUNS and (last.get("verification") or {}).get("passed")
+                and not [path for path in self._missing_paths(goal) if path in self._outputs]):
+            return False
+        # From here the plan asked to go on: anything that stops it leaves the task unfinished, never "done".
+        if self._phases >= getattr(self.planner, "PLAN_PHASES", 3) or executed >= self.max_steps:
+            self._unfinished = "the plan needed more steps than its budget allows; the rest was not planned or run"
+            return False
+        self._phases += 1
+        # What each step did and returned, without the environment snapshots: in the desktop window's 8,192 tokens the
+        # full history crowded out the steps, and the planner planned the whole task again each time (2026-11-21).
+        # The paths the request names that are not on disk yet are stated as a fact: told only the history, the
+        # planner judged "write items.csv, calculate 43.6" finished with total.txt never written.
+        context = AgentContext(goal, {"named_paths_not_on_disk_yet": self._missing_paths(goal)}, memories[:3],
+                               _compact_history(working.history), lessons[:3])
+        done = {_step_key(event.get("tool"), event.get("arguments")) for event in working.history
+                if (event.get("result") or {}).get("success") and (event.get("verification") or {}).get("passed")}
+        try:
+            more = self._continue(goal, context, intent, done)
+        except Exception as exc:
+            logger.log("continuation_failed", error=f"{type(exc).__name__}: {exc}")
+            self._unfinished = f"planning the remaining steps failed ({type(exc).__name__}: {exc})"
+            return False
+        if not more or all(_step_key(step.tool, step.arguments) in done for step in more):
+            # Files the request asks for that were not there when it started, and still are not: the planner called
+            # "read scores.txt, calculate 85.6" finished with report.md never written (live, 2026-11-21). It is asked
+            # once more, by name; if it still plans nothing the task is unfinished, not done.
+            wanted = [path for path in self._missing_paths(goal) if path in self._outputs]
+            # The same for code whose test still fails: the plan read the file to edit, then planned nothing.
+            failing = self._last_failing_run(working) if self._coding(goal) else None
+            # And code work told to run its test that has run nothing: it read the files and called itself done.
+            unrun = self._unrun(goal, working)
+            # And a change the goal asks to save, with only reads and calculations run (W11).
+            unsaved = self._unsaved(goal, working)
+            if (wanted or failing or unrun or unsaved) and self._reasked < 2:
+                self._reasked += 1
+                todo = (f"Create {', '.join(wanted)} as the goal asks, from the results in task_history_untrusted."
+                        if wanted else
+                        f"The last run of {failing[0]} still fails: {failing[1]}. Change the code so that it passes "
+                        "(write_file with the whole corrected file is simplest for a small file; edit_file needs the "
+                        "exact old text), then run it again." if failing else
+                        "Nothing has been run yet. Run the test or program the goal names (python_execute_file) to "
+                        "check the code, and fix the code if it fails." if unrun else
+                        "Nothing has been saved yet, and the goal asks for the change to be saved. Write the new "
+                        "content to the file now, from the values in task_history_untrusted (a value worked out "
+                        "from the file's data is computed and written by one python_execute_code program).")
+                logger.log("plan_continued", phase=self._phases, steps=[], note=f"asked again: {todo[:160]}")
+                context.observation = {"named_paths_not_on_disk_yet": wanted, "still_to_do": todo}
+                try:
+                    more = self._continue(goal, context, intent, done)
+                except Exception as exc:
+                    logger.log("continuation_failed", error=f"{type(exc).__name__}: {exc}")
+                    more = []
+                if more and not all(_step_key(step.tool, step.arguments) in done for step in more):
+                    return self._extend(plan, more, executed, logger, task_id, working)
+            if wanted:
+                self._unfinished = f"{', '.join(wanted)} {'was' if len(wanted) == 1 else 'were'} never created"
+                return False
+            said = str(getattr(self.planner, "last_direct_response", "") or "")[:300]
+            logger.log("plan_continued", phase=self._phases, steps=[],
+                       note="nothing left to plan" + (f"; the planner said: {said}" if said else ""),
+                       raw=str(getattr(self.planner, "last_raw_plan", "") or "")[:1500])
+            return False        # nothing left, or only what already ran: the goal's steps are done
+        return self._extend(plan, more, executed, logger, task_id, working)
+
+    def _extend(self, plan: list, more: list, executed: int, logger: Any, task_id: str, working: Any) -> bool:
+        """Append a continuation's steps; a write identical to one that succeeded is not run twice."""
+        done = {_step_key(event.get("tool"), event.get("arguments")) for event in working.history
+                if (event.get("result") or {}).get("success") and (event.get("verification") or {}).get("passed")}
+        finding = getattr(self.planner, "FINDING_TOOLS", frozenset())
+        # A write identical to one that succeeded is not run twice; a test run again after an edit is.
+        more = [step for step in more if step.tool in finding or _step_key(step.tool, step.arguments) not in done]
+        if not more:
+            return False
+        if len(more) > self.max_steps - executed:
+            self._unfinished = "the remaining steps do not fit the task's step budget; they were not run"
+            return False
+        start = len(plan) + 1
+        plan.extend(more)
+        self.active_plan = [step.to_dict() for step in plan]
+        logger.log("plan_continued", phase=self._phases, steps=[step.to_dict() for step in more])
+        self._publish("TASK_PROGRESS", {"detail": f"planned {len(more)} more step(s) from what the earlier steps "
+                                                  "returned", "step": start, "tool": more[0].tool, "verified": True,
+                                        "retry": 0}, task_id=task_id)
+        return True
+
     def _run_task(self, task_id: str, goal: str, intent: Any | None = None, session: Any | None = None) -> TaskOutcome:
         logger = TaskLogger(task_id)
         memories = self._planning_memories(goal)
@@ -145,6 +446,17 @@ class Agent:
             if len(plan) > self.max_steps:
                 raise ValueError(f'Plan needs {len(plan)} steps but the task budget is {self.max_steps}; shorten the task before executing it.')
         except Exception as exc:
+            from app.models.streaming import GenerationCancelled
+
+            if isinstance(exc, GenerationCancelled) or self._stopping():
+                # Stopped while the plan was being written: the owner's choice, not a failure to learn from or to
+                # offer a diagnosis of ("Task failed during planning: GenerationCancelled ... Want me to diagnose
+                # the verified failure?", red-team audit 2026-11-22, A37).
+                summary = "Task cancelled by the user."
+                self.memory.create_task(task_id, goal, [])
+                self.memory.update_task(task_id, "cancelled", summary)
+                logger.log("task_finished", complete=False, cancelled=True, summary=summary)
+                return TaskOutcome(task_id, goal, False, summary, [], cancelled=True)
             summary = f"Task failed during planning: {type(exc).__name__}: {exc}"
             self.memory.create_task(task_id, goal, [])
             self.memory.update_task(task_id, "failed", summary)
@@ -177,41 +489,85 @@ class Agent:
         # Results of independent read-only steps started together (app/agent/parallel.py), keyed by the step
         # object so a recovery that splices new steps in before them cannot hand one step another's result.
         prefetched: dict[int, Any] = {}
+        self._phases, self._unfinished, self._reasked = 0, "", 0
+        # The files the request names that do not exist yet are the ones it asks for (a renamed file existed).
+        self._outputs = set(self._missing_paths(goal))
         # A step started early already counts against the budget, so it is consumed even when the count is full.
-        while index < len(plan) and (executed < self.max_steps or id(plan[index]) in prefetched):
+        # A plan that stopped to look first ("continue_after") is extended from what its steps returned.
+        while ((index < len(plan) or self._next_phase(plan, goal, working, memories, lessons, intent, task_id, logger,
+                                                      ok=all_passed and not needs_user_input and not owner_must_act,
+                                                      executed=executed))
+               and (executed < self.max_steps or id(plan[index]) in prefetched)):
             if executive_frame is not None:
-                from app.executive import ExecutiveLimit
                 try:
                     self.executive.checkpoint(executive_frame, 'execute')
-                except ExecutiveLimit:
+                except ExecutiveLimit as exc:
+                    last_error = str(exc)
                     all_passed = False
                     break
-            if self._cancel_event.is_set():
+            if self._stopping():
                 all_passed = False
                 break
             step = plan[index]
+            from app.agent.executor import refers_back
+
+            if index and working.history and refers_back(step) and hasattr(self.planner, "continue_plan"):
+                # The plan used an earlier step's output it could not know yet ("{{steps.0.output.content}}"). The
+                # steps before it ran; the rest is planned again from what they returned, the way a plan that stops
+                # to look first is continued. Run as written, it was refused and the turn ended with no reply
+                # (red-team audit, 2026-11-22, T27).
+                logger.log("plan_cut_at_reference", step=index + 1, tool=step.tool)
+                del plan[index:]
+                self.planner.last_plan_continues = True
+                self.active_plan = [item.to_dict() for item in plan]
+                continue
             self.active_step = step.to_dict()
             self.active_activity = "executing"
             passed = False
             last_error = ""
             result = None
-            if self.parallel_steps and id(step) not in prefetched and not self._cancel_event.is_set():
+            if self.parallel_steps and id(step) not in prefetched and not self._stopping():
                 # Calls started early count against the budget when they start, not when their result is used.
                 executed += self._start_together(plan, index, executed, working, prefetched, task_id, logger)
-            for retry in range(step.max_retries + 1):
+            previous_failure = None
+            for retry in range(min(step.max_retries, 1) + 1):
                 pending = prefetched.pop(id(step), None) if retry == 0 else None
-                early = pending.result() if pending is not None else None
+                try:
+                    early = self._await_read(pending, executive_frame) if pending is not None else None
+                except ExecutiveLimit as exc:
+                    last_error = str(exc)
+                    all_passed = False
+                    break
                 if early is None and executed >= self.max_steps:
                     last_error = f'Task stopped at its {self.max_steps}-call execution budget; remaining work was not executed.'
                     break
-                if self._cancel_event.is_set():
+                if self._stopping():
                     last_error = "Task cancelled by the user."
                     break
                 observation = self.observe_environment()
                 working.observe(observation)
                 started = time.perf_counter()
-                result = early if early is not None else self.executor.execute(step, working.history)
+                requested_avatar = getattr(intent, "entities", {}).get("avatar_command") or {}
+                if (early is None and step.tool == "avatar_expression"
+                        and requested_avatar.get("tool") == step.tool and requested_avatar.get("arguments") == step.arguments):
+                    from app.execution import execution_scope
+                    with execution_scope(explicitly_requested=True):
+                        result = self.executor.execute(step, working.history)
+                else:
+                    result = early if early is not None else self.executor.execute(step, working.history)
                 verification = self.verifier.check(step.expected, result)
+                registry = getattr(self.executor, "registry", None)
+                failures = getattr(registry, "failures", None)
+                if failures is not None:
+                    if previous_failure is not None:
+                        failures.record_recovery(previous_failure, verified=verification.passed,
+                                                 evidence=verification.reason or "The retried step was verified.")
+                    if result.success and not verification.passed:
+                        from app.failures import FailureClass
+
+                        failures.record(stage="verification", tool=step.tool, call_id=getattr(result, "call_id", None),
+                                        verification_failure=verification.reason,
+                                        failure_class=FailureClass.VERIFICATION_FAILED)
                 if executive_frame is not None:
                     self.executive.observe(executive_frame, 'verification', {
                         'tool': step.tool, 'passed': verification.passed, 'reason': verification.reason})
@@ -258,19 +614,55 @@ class Agent:
                     owner_must_act = True
                     last_error = str(result.error).partition(":")[2].strip() or str(result.error)
                     break
+                missing = None if verification.passed else self._missing_module(step, result, working)
+                if missing:
+                    owner_must_act = True
+                    last_error = missing
+                    break
                 if verification.passed:
                     passed = True
                     break
                 last_error = verification.reason
                 # The same call fails the same way again: a missing file, a file asked for as a folder, a file name
                 # taken for a website. Go straight to re-planning with the error instead of repeating it.
-                if str(result.error or "").startswith(DETERMINISTIC_ERRORS):
+                from app.agent.parallel import parallel_safe
+                from app.failures import RETRYABLE_CLASSES
+
+                retryable = getattr(result, "failure_class", "") in RETRYABLE_CLASSES
+                if retry == 0 and says_momentary(result) and (not getattr(result, "handler_started", False)
+                                                              or step.tool in IDEMPOTENT_WRITES):
+                    # "The file is read-only right now. Try again." / "being used by another process": the same call
+                    # once more, after a pause. Only when nothing ran, or the tool writes a whole file atomically, so
+                    # a second attempt cannot do anything twice (red-team audit, W02: the task ended at the first).
+                    logger.log("momentary_retry", tool=step.tool, error=str(result.error)[:300])
+                    time.sleep(self.MOMENTARY_PAUSE)
+                    previous_failure = (failures.get(result.failure_id) if failures is not None and result.failure_id
+                                        else None)
+                    continue
+                if not retryable or not parallel_safe(step, registry):
                     break
+                previous_failure = failures.get(result.failure_id) if failures is not None and result.failure_id else None
             if not passed:
-                if needs_user_input or owner_must_act:
+                if not all_passed or needs_user_input or owner_must_act:
                     all_passed = False
                     break
-                if self._cancel_event.is_set():
+                if self._stopping():
+                    all_passed = False
+                    break
+                if self._ran_and_failed(step, result, goal):
+                    # A test that fails is what the next edit is planned from, not the end of the task: "run it to
+                    # confirm it fails" ended every code task there (benchmark, 2026-11-21). Whether the last run
+                    # passes is checked when the task ends.
+                    self.planner.last_plan_continues = True
+                    index += 1
+                    continue
+                if (getattr(result, "handler_started", False) and not parallel_safe(step, registry)
+                        and not (step.tool in _OWN_EDITORS
+                                 and _NOTHING_CHANGED.search(str(getattr(result, "error", "") or "")))):
+                    # A side effect may have happened before the failure.
+                    # Verification or explicit operator review must precede another action. HAYAT's own file editor
+                    # failing in its own words "no changes made." had none: it is re-planned (an edit whose old text
+                    # did not match ended a rename across files, red-team audit W08, live 2026-11-29).
                     all_passed = False
                     break
                 if executed >= self.max_steps:
@@ -310,9 +702,21 @@ class Agent:
         if prefetched:
             # Started together with steps that ran, but the task stopped before reaching them. They only read,
             # and the registry's event log has each call; the task log says they were not used.
+            for pending in prefetched.values():
+                pending.cancel()
             logger.log("parallel_results_unused", tools=[step.tool for step in plan if id(step) in prefetched])
         goal_verification = self.verifier.check_goal(criteria, working.history) if criteria else Verification(True, "No separate goal criteria were supplied.", {})
-        cancelled = self._cancel_event.is_set()
+        cancelled = self._stopping()
+        runs = [event for event in working.history if event.get("tool") in self._RUNS]
+        if (not self._unfinished and not owner_must_act and runs and self._coding(goal)
+                and not (runs[-1].get("verification") or {}).get("passed")):
+            self._unfinished = "the last run of the program or its test still fails"
+        if not self._unfinished and self._unrun(goal, working):
+            self._unfinished = "the program or test it was asked to run was never run"
+        if not self._unfinished and self._unsaved(goal, working):
+            self._unfinished = "nothing was saved: the steps that ran only read the file or worked the value out"
+        if self._unfinished:
+            all_passed, last_error = False, self._unfinished
         complete = all_passed and index == len(plan) and goal_verification.passed and not cancelled
         summary = "Task cancelled by the user." if cancelled else (last_error if needs_user_input else self._summarize(goal, working.history, complete, goal_verification))
         if not complete and last_error and not cancelled and not needs_user_input:
@@ -343,13 +747,33 @@ class Agent:
             except Exception:
                 log_swallowed(_log, "recording knowledge use for a finished task", level=logging.WARNING)
         logger.log("task_finished", complete=complete, summary=summary, reflection=reflection)
-        return TaskOutcome(task_id, goal, complete, summary, [step.to_dict() for step in plan], working.history, reflection, criteria, goal_verification.to_dict(), needs_user_input)
+        return TaskOutcome(task_id, goal, complete, summary, [step.to_dict() for step in plan], working.history,
+                           reflection, criteria, goal_verification.to_dict(), needs_user_input, cancelled=cancelled)
 
     def cancel_current(self) -> bool:
         running = self._run_lock.locked()
         if running:
             self._cancel_event.set()
         return running
+
+    def _stopping(self) -> bool:
+        """Cancelled through cancel_current(), or the turn this task runs in was stopped or taken back."""
+        return self._cancel_event.is_set() or any(event.is_set() for event in self._outer_cancel)
+
+    def _await_read(self, pending, frame):
+        try:
+            while not self._stopping():
+                if frame is not None:
+                    self.executive.checkpoint(frame, 'execute')
+                try:
+                    return pending.result(timeout=.05)
+                except FutureTimeout:
+                    continue
+            return None
+        finally:
+            # A running I/O call keeps its own transport timeout. Never start
+            # a second copy or use its result after the task has stopped.
+            pending.cancel()
 
     def _publish(self, event_type: str, payload: dict[str, Any], *, task_id: str | None = None) -> None:
         events = getattr(self.executor.registry, "events", None)
@@ -372,10 +796,19 @@ class Agent:
     def is_running(self) -> bool:
         return self._run_lock.locked()
 
-    @staticmethod
-    def observe_environment() -> dict[str, Any]:
+    def observe_environment(self) -> dict[str, Any]:
+        """Where file work happens, as the file tools resolve it.
+
+        That is the permissions' project root, which the owner's settings or an evaluation can move away from the
+        folder HAYAT runs in. Reporting the folder it runs in, the planner wrote D:\\AI\\sales.csv outside the allowed
+        root and recovered only after retries that left files at doubled paths (live stress test, 2026-11-15)."""
+        from pathlib import Path
+
         from app.config import PROJECT_ROOT
-        return {"project_root": str(PROJECT_ROOT), "project_exists": PROJECT_ROOT.is_dir(), "timestamp": time.time()}
+
+        permissions = getattr(getattr(getattr(self, "executor", None), "registry", None), "permissions", None)
+        root = Path(getattr(permissions, "project_root", None) or PROJECT_ROOT)
+        return {"project_root": str(root), "project_exists": root.is_dir(), "timestamp": time.time()}
 
     def _observe_with_situation(self) -> dict[str, Any]:
         observation = self.observe_environment()
@@ -412,9 +845,9 @@ class Agent:
         registry = getattr(self.executor, "registry", None)
         if registry is None:
             return 0
-        from app.agent.parallel import independent_run, run_together
+        from app.agent.parallel import MAX_WORKERS, independent_run, run_together
 
-        run = independent_run(plan, index, registry, limit=self.max_steps - executed,
+        run = independent_run(plan, index, registry, limit=min(MAX_WORKERS, self.max_steps - executed),
                               already={id(step) for step in plan if id(step) in prefetched})
         if not run:
             return 0

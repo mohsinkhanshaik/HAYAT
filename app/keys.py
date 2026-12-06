@@ -26,6 +26,10 @@ def catalog() -> list[dict[str, Any]]:
     keys = [{"name": "HAYAT_KEY_FINNHUB", "title": "Finnhub · exact stock prices", "group": "Markets",
              "unlocks": "The exchange's own price beside each tokenized stock in the Trade Center and chat.",
              "signup": "https://finnhub.io/register", "test": "finnhub"},
+            {"name": "HAYAT_KEY_QLDTRAFFIC", "title": "Queensland · traffic cameras", "group": "Cameras",
+             "unlocks": "Published Queensland road camera locations and snapshots.",
+             "signup": "https://www.data.qld.gov.au/dataset/131940-traffic-and-travel-information-geojson-api",
+             "test": "feed:cameras_queensland"},
             {"name": "HAYAT_KEY_WSDOT", "title": "WSDOT · Washington highway cameras (access code)", "group": "Cameras",
              "unlocks": "Washington State's HighwayCameras API, alongside the keyless WSDOT map catalog.",
              "signup": "https://wsdot.wa.gov/traffic/api/", "test": "feed:cameras_wsdot"}]

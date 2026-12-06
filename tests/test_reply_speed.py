@@ -23,6 +23,9 @@ ROUTER = IntentRouter()
     ("Write a python script that renames all files in a folder", DEEP),
     ("Compare renting and buying a house in Austin for me", DEEP),
     ("why do some startups fail? think it through", DEEP),
+    ("Brother, what's the plan for tomorrow? Suggest something.", REFLEX),
+    ("What are our plans for this weekend?", REFLEX),
+    ("Make a detailed plan for tomorrow with a deadline for each task", DEEP),
 ])
 def test_each_message_is_read_for_the_thought_it_needs(text, expected):
     assert pace(text, ROUTER.route(text)) == expected
@@ -38,7 +41,10 @@ def test_reflex_talk_is_fast_even_in_deep_and_hard_work_is_lifted_in_fast(tmp_pa
     modes = ModeManager(tmp_path / "modes.json")
     modes.set_reasoning("deep")
     assert _resolved(modes, "what about you?") == {ExecutionMode.FAST}
-    assert {ExecutionMode.DEEP, ExecutionMode.ADVERSARIAL} <= _resolved(modes, "Explain how a fridge works")
+    # An ordinary question under Deep is one careful answer (96 s -> 21 s live); deep work keeps the full path.
+    assert ExecutionMode.BALANCED in _resolved(modes, "Explain how a fridge works")
+    assert {ExecutionMode.DEEP, ExecutionMode.ADVERSARIAL} <= _resolved(
+        modes, "Write a step-by-step plan to migrate our database, compare the options and prove it is safe")
     modes.set_reasoning("fast")
     assert _resolved(modes, "Explain how a fridge works") == {ExecutionMode.FAST}
     assert _resolved(modes, "Prove that the square root of 2 is irrational") == {ExecutionMode.BALANCED}

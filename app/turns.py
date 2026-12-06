@@ -102,6 +102,10 @@ class TurnRecord:
     _bus: Any = field(default=None, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     _final_emitted: bool = field(default=False, repr=False)
+    #: Set the moment the turn is cancelled or replaced. The assistant runs the turn inside
+    #: app.models.streaming.cancel_scope(cancel_event), so its model calls stop then instead of running to the end
+    #: for an answer nobody will see.
+    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -117,6 +121,8 @@ class TurnRecord:
             if status in TERMINAL_STATUSES:
                 self.completed_at = datetime.now(UTC).isoformat()
                 self.latency.setdefault("total_ms", round((time.monotonic() - self._started) * 1000, 3))
+            if status in NON_PRESENTABLE_STATUSES:
+                self.cancel_event.set()
         self._publish(_STATUS_EVENTS[status], payload, final=status in TERMINAL_STATUSES)
 
     @property
@@ -218,11 +224,15 @@ class TurnLog:
         with self._lock:
             return [turn.to_dict() for turn in self._turns[-max(1, limit):]]
 
-    def supersede_active(self, *, except_turn: str | None = None) -> list[str]:
-        """Mark in-flight turns superseded because a newer request replaced them."""
+    def supersede_active(self, *, except_turn: str | None = None, only: set[str] | None = None) -> list[str]:
+        """Mark in-flight turns superseded because a newer request replaced them (all of them, or `only` these).
+
+        Superseding sets each turn's cancel_event, which stops its model calls.
+        """
         superseded: list[str] = []
         with self._lock:
-            candidates = [turn for turn in self._turns if not turn.is_terminal and turn.turn_id != except_turn]
+            candidates = [turn for turn in self._turns if not turn.is_terminal and turn.turn_id != except_turn
+                          and (only is None or turn.turn_id in only)]
         for turn in candidates:
             try:
                 turn.transition(TurnStatus.SUPERSEDED, reason="replaced_by_newer_request")

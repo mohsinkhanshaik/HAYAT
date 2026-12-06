@@ -60,6 +60,10 @@ class ToolResult:
     error: str = ""
     duration_ms: int = 0
     permission: str = ""
+    failure_id: str | None = None
+    failure_class: str = ""
+    handler_started: bool = False
+    call_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -84,7 +88,8 @@ class ToolRegistry:
         # decides whether an ASK-category action proceeds -- so ordinary owner
         # work stops prompting while the protected boundary still stops.
         self.authority: Any = None
-        self._last_refusal: str | None = None
+        self._refusal: ContextVar[str | None] = ContextVar("tool_refusal", default=None)
+        self._tool_scope: ContextVar[tuple[frozenset[str], Callable] | None] = ContextVar("tool_scope", default=None)
         # Legacy correlation fallback for callers that do not yet bind an
         # ExecutionContext. It may supply session_id and turn_id only: those
         # are stable for the session, whereas any task id reconstructed from
@@ -149,7 +154,7 @@ class ToolRegistry:
         under owner policy, deny an otherwise-allowed sensor/network action,
         or require a one-shot human approval.
         """
-        self._last_refusal = None
+        self._refusal.set(None)
         if self.authority is None:
             if permission.decision is PermissionDecision.ALLOW:
                 return True
@@ -175,7 +180,7 @@ class ToolRegistry:
         if decision.decision is Decision.ALLOW:
             return True
         if decision.decision is Decision.DENY:
-            self._last_refusal = decision.reason
+            self._refusal.set(decision.reason)
             return False
         # REQUIRE_APPROVAL: a real human decision, with policy's own wording so
         # the prompt says why rather than "permission needed".
@@ -183,7 +188,7 @@ class ToolRegistry:
         if lifecycle is None:
             if self.approvals.authorize(name, decision.reason, arguments):
                 return True
-            self._last_refusal = f"Not approved. {decision.reason}"
+            self._refusal.set(f"Not approved. {decision.reason}")
             return False
 
         # The lifecycle owns approval truth. The broker only collects the
@@ -202,9 +207,9 @@ class ToolRegistry:
         if resolved is not None and human_said_yes:
             return True
         if resolved is None and human_said_yes:
-            self._last_refusal = "The approval expired or was cancelled before it could apply; nothing was executed."
+            self._refusal.set("The approval expired or was cancelled before it could apply; nothing was executed.")
         else:
-            self._last_refusal = f"Not approved. {decision.reason}"
+            self._refusal.set(f"Not approved. {decision.reason}")
         return False
 
     @property
@@ -253,7 +258,16 @@ class ToolRegistry:
         return sorted(self._tools)
 
     def schemas(self) -> list[dict[str, Any]]:
-        return [self._tools[name].model_schema() for name in self.names()]
+        scope = self._tool_scope.get()
+        return [self._tools[name].model_schema() for name in self.names() if scope is None or name in scope[0]]
+
+    @contextmanager
+    def restrict_tools(self, allowed: frozenset[str], validate_arguments: Callable[[str, dict], None]):
+        token = self._tool_scope.set((allowed, validate_arguments))
+        try:
+            yield
+        finally:
+            self._tool_scope.reset(token)
 
     def describe(self) -> list[dict[str, Any]]:
         return [
@@ -280,6 +294,17 @@ class ToolRegistry:
         finally:
             self._scoped_budget.reset(token)
 
+    def authorize_background_read(self, name: str, arguments: dict[str, Any]) -> str | None:
+        """Apply the normal tool policy before handing its read workload to a worker."""
+        self.interlock.check(self.interlock.ticket())
+        tool = self.get(name)
+        permission = self.permissions.check(tool.permission, arguments)
+        if permission.decision == PermissionDecision.DENY:
+            return permission.reason
+        if not self._authorize(tool, name, permission, arguments):
+            return self._refusal.get() or permission.reason
+        return None
+
     def execute(
         self,
         name: str,
@@ -297,7 +322,18 @@ class ToolRegistry:
         started = time.perf_counter()
         scope = nullcontext() if context is None else execution_scope(context=context)
         with scope:
-            return self._execute(name, arguments, started)
+            result = self._execute(name, arguments, started)
+        try:
+            # The execution record a reply's claims are held to (app/execution_truth.py): every dispatch, whatever
+            # its outcome. Kept in memory only, and without a private tool's output.
+            from app.execution_truth import record_tool_result
+
+            spec = self._tools.get(name)
+            record_tool_result(replace(result, output=None, error=PRIVATE_TEXT if result.error else "")
+                               if is_private_tool(name) else result, spec.permission if spec is not None else "")
+        except Exception:
+            log_swallowed(_log, "recording a tool result in the execution record", level=logging.WARNING)
+        return result
 
     def _execute(self, name: str, arguments: dict[str, Any], started: float) -> ToolResult:
         # Whether TOOL_STARTED went out. A failure before it (validation,
@@ -306,33 +342,45 @@ class ToolRegistry:
         # 12 starts.
         announced = False
         call_id = "call-" + uuid.uuid4().hex
+        failure_id = None
         try:
             ticket = self.interlock.ticket()
             tool = self.get(name)
             validate(instance=arguments, schema=tool.input_schema)
+            scope = self._tool_scope.get()
+            if scope is not None:
+                if name not in scope[0]:
+                    raise PermissionError("This tool is outside the authorized repair scope.")
+                scope[1](name, arguments)
             budget = self._scoped_budget.get() or self.budget
             if exhausted := budget.check(name):
                 result = ToolResult(name, False, error=exhausted, permission="BUDGET")
+                self._publish("TOOL_FAILED", name, error=exhausted, started=False, call_id=call_id, phase="budget")
                 result.duration_ms = int((time.perf_counter() - started) * 1000)
                 return result
             permission = self.permissions.check(tool.permission, arguments)
             if permission.decision == PermissionDecision.DENY:
                 result = ToolResult(name, False, error=permission.reason, permission=permission.decision.value)
-                self._record_failure(name, permission.reason, policy=True)
+                failure_id = self._record_failure(name, permission.reason, policy=True, call_id=call_id)
             elif not self._authorize(tool, name, permission, arguments):
-                reason = self._last_refusal or "User approval was not granted."
+                reason = self._refusal.get() or "User approval was not granted."
                 result = ToolResult(name, False, error=reason, permission=permission.decision.value)
-                self._record_failure(name, reason, policy=True)
+                failure_id = self._record_failure(name, reason, policy=True, call_id=call_id)
             else:
                 held, notes = None, []
                 if self.location_shield is not None:
                     arguments, held, notes = self.location_shield.screen(name, tool.permission, arguments)
                 if held:
                     result = ToolResult(name, False, error=held, permission="LOCATION_PRIVACY")
-                    self._record_failure(name, held, policy=True)
+                    failure_id = self._record_failure(name, held, policy=True, call_id=call_id)
+                    self._publish("TOOL_FAILED", name, started=False, call_id=call_id,
+                                  failure_id=failure_id, phase="policy")
                     result.duration_ms = int((time.perf_counter() - started) * 1000)
                     return result
-                budget.consume(name)
+                if exhausted := budget.reserve(name):
+                    self._publish("TOOL_FAILED", name, error=exhausted, started=False, call_id=call_id, phase="budget")
+                    return ToolResult(name, False, error=exhausted, permission="BUDGET",
+                                      duration_ms=int((time.perf_counter() - started) * 1000))
                 from app.outbound import ACTION_CATEGORIES
 
                 if tool.permission in ACTION_CATEGORIES:
@@ -345,19 +393,36 @@ class ToolRegistry:
                 # tool is taking the time instead of only that something is.
                 from app.activity import ACTIVITY
 
-                self._publish("TOOL_STARTED", name, arguments=arguments, call_id=call_id)
+                self._publish("TOOL_STARTED", name, argument_names=list(arguments), call_id=call_id)
                 announced = True
                 with ACTIVITY.track("tool", name, PRIVATE_TEXT if is_private_tool(name) else _describe_arguments(arguments)):
                     self.interlock.check(ticket)
                     output = tool.handler(**arguments)
                 if notes and isinstance(output, dict):
                     output = {**output, "location_privacy": notes}
-                result = ToolResult(name, True, output=output, permission=permission.decision.value)
-                self._publish("TOOL_COMPLETED", name, call_id=call_id)
+                result = output if isinstance(output, ToolResult) else ToolResult(
+                    name, True, output=output, permission=permission.decision.value)
+                if result.success:
+                    self._publish("TOOL_COMPLETED", name, call_id=call_id, phase="handler_returned")
+                else:
+                    failure_id = self._record_failure(name, result.error, call_id=call_id)
         except Exception as exc:
-            result = ToolResult(name, False, error=f"{type(exc).__name__}: {exc}")
-            self._record_failure(name, exc=exc)
-            self._publish("TOOL_FAILED", name, error=f"{type(exc).__name__}: {exc}", started=announced, call_id=call_id)
+            from jsonschema import ValidationError
+            from app.safety.sensitive import redact
+
+            detail = " ".join(str(redact(exc.message if isinstance(exc, ValidationError) else str(exc))).split())[:240]
+            result = ToolResult(name, False, error=f"{type(exc).__name__}: {detail}")
+            failure_id = self._record_failure(name, exc=exc, call_id=call_id)
+            from app.failures import classify_exception
+
+            record = self.failures.get(failure_id) if failure_id else None
+            result.failure_class = record.failure_class.value if record else classify_exception(exc).value
+        result.handler_started = announced
+        result.call_id = call_id
+        if not result.success:
+            result.failure_id = failure_id
+            self._publish("TOOL_FAILED", name, error=result.error, started=announced, call_id=call_id,
+                          failure_id=failure_id, phase="handler" if announced else "admission")
         result.duration_ms = int((time.perf_counter() - started) * 1000)
         if self.understanding is not None:
             # After duration_ms is set, and inside a guard: bookkeeping about
@@ -383,6 +448,8 @@ class ToolRegistry:
             from app.execution import current_context
 
             context = current_context()
+            if tool == "avatar_expression":
+                payload["principal"] = context.principal
             if is_private_tool(tool):
                 payload = redact_private_payload(payload)
             self.events.publish(
@@ -394,7 +461,8 @@ class ToolRegistry:
             # Narration must never be the reason a tool call fails.
             log_swallowed(_log, "publishing a tool event")
 
-    def _record_failure(self, tool: str, reason: str = "", *, exc: Exception | None = None, policy: bool = False) -> None:
+    def _record_failure(self, tool: str, reason: str = "", *, exc: Exception | None = None,
+                        policy: bool = False, call_id: str | None = None) -> str | None:
         """Record a tool failure as a fact, if the runtime gave us somewhere to.
 
         A tool that raised and a tool that was refused are both things the user
@@ -408,19 +476,19 @@ class ToolRegistry:
             from app.failures import FailureClass
 
             if is_private_tool(tool):
-                self.failures.record(
+                record = self.failures.record(
                     stage="tool", tool=tool, exception_type=type(exc).__name__ if exc else "",
-                    exception_message=PRIVATE_TEXT,
+                    exception_message=PRIVATE_TEXT, call_id=call_id,
                     failure_class=FailureClass.POLICY_DENIED if policy else FailureClass.UNKNOWN,
                 )
             elif exc is not None:
-                evidence = exc.failure_fields() if hasattr(exc, "failure_fields") else {}
-                self.failures.from_exception(exc, stage="tool", tool=tool, **evidence)
+                record = self.failures.from_exception(exc, stage="tool", tool=tool, call_id=call_id)
             else:
-                self.failures.record(
-                    stage="tool", tool=tool, exception_message=reason,
+                record = self.failures.record(
+                    stage="tool", tool=tool, exception_message=reason, call_id=call_id,
                     failure_class=FailureClass.POLICY_DENIED if policy else FailureClass.UNKNOWN,
                 )
+            return record.failure_id
         except Exception:
             # Diagnostics must never be the reason a tool call blows up.
             log_swallowed(_log, "recording a tool failure", level=logging.WARNING)

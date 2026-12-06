@@ -1,6 +1,5 @@
 """Point context, public camera previews and the local interactive map service."""
 from datetime import timedelta
-from io import BytesIO
 import hashlib
 import json
 from pathlib import Path
@@ -81,6 +80,7 @@ class ExplorationServices:
         """
         explicit_selection = bool(event_id)
         notice, alternatives = '', []
+        catalog_issue = ''
         if event_id.startswith('livestreams:') and refresh:
             latest = self.store.latest('livestreams')
             # A channel added in an update is not in the stored list until it is re-read.
@@ -91,12 +91,19 @@ class ExplorationServices:
             groups = self._playable_groups(query)
             if not any(groups.values()) and refresh:
                 from app.intelligence.camera_chat import PLACE_FEEDS
-                from app.intelligence.feeds import ALL_FEEDS
+                from app.intelligence.feeds import ALL_FEEDS, BY_KEY
                 words = query.lower().split()
                 relevant = [*PLACE_FEEDS.get(' '.join(words), ()),
                             *(feed.key for feed in ALL_FEEDS if feed.key.startswith('cameras_')
                               and words and all(word in (feed.key + ' ' + feed.title).lower() for word in words))]
-                self.refresh((relevant or ['cameras_delaware', 'cameras_iowa'])[:3])
+                update = self.refresh(list(dict.fromkeys(relevant or ['cameras_delaware', 'cameras_iowa']))[:3]) or {}
+                catalog_issue = next((
+                    f" {row['feed']}: {str(row['error']).splitlines()[0][:280]} "
+                    f"Publisher: {BY_KEY[row['feed']].documentation}"
+                    for row in update.get('sources', []) if row.get('error') and row.get('feed') in BY_KEY
+                ), '')
+                if update.get('refresh_in_progress'):
+                    catalog_issue = ' A catalog refresh is already running.'
                 groups = self._playable_groups(query)
             if groups['player_only']:
                 provider = groups['player_only'][0]['details'].get('provider') or 'This publisher'
@@ -104,7 +111,8 @@ class ExplorationServices:
                                  f'Ask "Find cameras in {query or "<place>"}" for each camera\'s publisher page.')
             if not any(groups.values()):
                 raise ValueError((f'No public camera matches "{query}". ' if query else 'No public camera is available. ')
-                                 + 'Try "Find cameras in <place>" to see what each publisher covers, or "Refresh intelligence feeds".')
+                                 + 'Try "Find cameras in <place>" to see what each publisher covers, or "Refresh intelligence feeds".'
+                                 + catalog_issue)
             streams = groups['stream']
             # Signed addresses (Kansas: five minutes) are renewed before they are probed;
             # otherwise every one of them fails the check for 55 minutes in each hour.
@@ -237,14 +245,15 @@ class ExplorationServices:
         cached = checks.get(url)
         if cached and time.monotonic() - cached[0] < 60:
             return cached[2]
+        cameras = getattr(self, 'camera_fetcher', None) or self.fetcher
         if not urlsplit(url).path.lower().endswith('.m3u8'):
             try:
-                clip = self.fetcher.fetch(url, 16 * 1024 * 1024, CLIP_TYPES, timeout=max(timeout, 15)).content
+                clip = cameras.fetch(url, 16 * 1024 * 1024, CLIP_TYPES, timeout=max(timeout, 15)).content
                 state = ('live', '') if len(clip) >= 10_000 else ('empty', f'clip of {len(clip)} bytes')
             except Exception as exc:  # a missing clip is a verdict, not a crash
                 state = ('stream_dead', f'{type(exc).__name__}: {exc}'[:160])
         else:
-            state = hls_state(lambda address: self.fetcher.fetch(address, 2 * 1024 * 1024, HLS_TYPES, timeout=timeout).content, url)
+            state = hls_state(lambda address: cameras.fetch(address, 2 * 1024 * 1024, HLS_TYPES, timeout=timeout).content, url)
         if state[0] == 'stream_dead':
             log_swallowed(_log, 'checking public camera stream ' + feed)
         checks[url] = (time.monotonic(), state[0] == 'live', state)
@@ -496,11 +505,11 @@ class ExplorationServices:
     def _route_hint():
         """A timeout through the privacy route is often the route: many camera publishers block or slow Tor exits."""
         try:
-            from app.privacy_masks import ROUTE
+            from app.privacy_masks import ROUTE, cameras_direct
 
-            if ROUTE.snapshot()[0] is not None:
-                return (' The privacy route (Tor) is on: many camera publishers block or slow Tor exits, so this may '
-                        'work with the route off.')
+            if ROUTE.snapshot()[0] is not None and not cameras_direct():
+                return (' The privacy route (Tor) is on and public cameras follow it: many camera publishers block or '
+                        'slow Tor exits. Say "let cameras connect directly" to let public cameras bypass Tor.')
         except Exception:  # no privacy module in a minimal setup: no hint
             return ''
         return ''
@@ -524,7 +533,6 @@ class ExplorationServices:
                          "the current view."}
 
     def _camera_frame(self, row, event_id, fresh):
-        from PIL import Image
         from app.intelligence.manager import now
         if row['kind'] != 'public_camera':
             raise ValueError('Select a public camera event from the camera catalog.')
@@ -556,25 +564,11 @@ class ExplorationServices:
                 # 5388 x 3592, and some City of Toronto stills pass 2 MB. Keep those exceptions bounded as well.
                 maximum = (4 if row['feed'] in ('cameras_nsw', 'cameras_toronto') else 2) * 1024 * 1024
                 # 25 s: Lyon's 500 KB stills timed out at the fetcher's 10 s under load (2026-11-06 audit).
-                resource = self.fetcher.fetch(url, maximum, {'image/jpeg', 'image/jpg', 'image/png', 'image/gif',
-                                                             'application/octet-stream'}, timeout=25)
-            content = bytes(resource.content)
-            with Image.open(BytesIO(content)) as picture:
-                maximum_pixels = 20000000 if row['feed'] == 'cameras_nsw' else 10000000
-                if picture.format not in ('JPEG', 'PNG', 'GIF') or picture.width * picture.height > maximum_pixels:
-                    raise ValueError('Camera image format or dimensions exceed preview limits.')
-                picture.verify()
-            if content.startswith(b'GIF8'):
-                # King County labels some stills image/jpeg that are GIFs; the preview keeps JPEG or PNG only.
-                with Image.open(BytesIO(content)) as picture:
-                    buffer = BytesIO()
-                    picture.convert('RGB').save(buffer, 'PNG')
-                content = buffer.getvalue()
-            import cv2
-            import numpy as np
-            from app.intelligence.explore import placeholder
-            decoded = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
-            card = decoded is not None and placeholder(decoded)
+                cameras = getattr(self, 'camera_fetcher', None) or self.fetcher
+                resource = cameras.fetch(url, maximum, {'image/jpeg', 'image/jpg', 'image/png', 'image/gif',
+                                                        'application/octet-stream'}, timeout=25)
+            from app.intelligence.camera_health import picture_state
+            content, card = picture_state(bytes(resource.content), row['feed'])
             folder.mkdir(parents=True, exist_ok=True)
             destination = folder / (key + ('.png' if content.startswith(b'\x89PNG') else '.jpg'))
             partial = destination.with_suffix('.partial')
@@ -583,6 +577,8 @@ class ExplorationServices:
             for old in sorted(folder.glob('*.*'), key=lambda item: item.stat().st_mtime, reverse=True)[30:]:
                 old.unlink(missing_ok=True)
             value = {'event_id': event_id, 'path': str(destination), 'fetched_at': resource.retrieved_at,
+                     'publisher_last_modified': (getattr(resource, 'headers', {}) or {}).get('last-modified'),
+                     'capture_freshness': 'unknown', 'viewer_url': row['details'].get('page_url') or '',
                      'image_url': resource.final_url, 'sha256': resource.sha256, 'publisher_card': card,
                      'basis': ("The publisher is showing its 'unavailable' card for this camera instead of the road; HAYAT "
                                "tries other cameras first for the next six hours." if card else
@@ -596,7 +592,8 @@ class ExplorationServices:
         """TxDOT returns {"snippet": base64 JPEG}; decoded here, then checked like any other image."""
         import base64
         from types import SimpleNamespace
-        resource = self.fetcher.fetch(url, 4*1024*1024, {'application/json'})
+        cameras = getattr(self, 'camera_fetcher', None) or self.fetcher
+        resource = cameras.fetch(url, 4*1024*1024, {'application/json'})
         data = json.loads(resource.content)
         snippet = data.get('snippet') if isinstance(data, dict) else None
         if not isinstance(snippet, str) or not snippet:

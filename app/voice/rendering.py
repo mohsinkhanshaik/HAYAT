@@ -8,8 +8,38 @@ from typing import Any
 from app.intent.emoji import for_speech
 
 
+#: Currency symbol -> (one, many, one subunit, many subunits).
+_CURRENCIES = {"$": ("dollar", "dollars", "cent", "cents"), "€": ("euro", "euros", "cent", "cents"),
+               "£": ("pound", "pounds", "penny", "pence"), "₹": ("rupee", "rupees", "paisa", "paise"),
+               "¥": ("yen", "yen", "", "")}
+_SCALES = {"k": "thousand", "m": "million", "mn": "million", "b": "billion", "bn": "billion"}
+_MONEY = re.compile(r"(?P<sign>-)?(?P<symbol>[$€£₹¥])\s?(?P<whole>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<fraction>\d{1,2}))?"
+                    r"(?!\d|[.,]\d)(?:\s?(?P<scale>thousand|million|billion|trillion|[kmb]n?)\b)?", re.IGNORECASE)
+
+
+def _money(match: re.Match) -> str:
+    """"$19.99" -> "19 dollars and 99 cents". The voices read the symbol first ("dollar nineteen.ninety nine",
+    red-team audit, 2026-11-22); the digits are left for the voice, which reads plain numbers well, without the
+    thousands commas it pauses on ("1,250" was "one, two hundred fifty")."""
+    one, many, cent, cents = _CURRENCIES[match["symbol"]]
+    whole, fraction, scale = match["whole"].replace(",", ""), match["fraction"], match["scale"]
+    sign = "minus " if match["sign"] else ""
+    if scale:
+        number = whole + (f".{fraction}" if fraction else "")
+        return f"{sign}{number} {_SCALES.get(scale.lower(), scale.lower())} {many}"
+    amount = int(whole.replace(",", ""))
+    subunits = int(fraction.ljust(2, "0")) if fraction else 0
+    if subunits and not cent:
+        return f"{sign}{whole}.{fraction} {many}"
+    parts = [f"{whole} {one if amount == 1 else many}"] if amount or not subunits else []
+    if subunits:
+        parts.append(f"{subunits} {cent if subunits == 1 else cents}")
+    return sign + " and ".join(parts)
+
+
 def spoken_text(text: str) -> str:
     text = "\n".join(for_speech(line) for line in str(text or "").splitlines())
+    text = _MONEY.sub(_money, text)
     text = re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", text)
     text = re.sub(r"https?://[^\s<>]+", "link on screen", text)
     text = re.sub(r"(?m)^\s*```[^\n]*$", "", text)

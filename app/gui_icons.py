@@ -248,7 +248,13 @@ def apply_icons(widget: tk.Misc, palette) -> None:
                     colour = palette.GOLD_SOFT
                 else:
                     colour = palette.ROYAL_SOFT
-                item.configure(image=icon_image(item, kind, colour), compound=getattr(item, "_hayat_compound", "left"))
+                # Every view switch runs this over the whole window. Re-configuring a button that already shows this
+                # icon in this colour made Tk lay it out again for nothing: 189 ms when opening Brain 5D (2026-11-15).
+                compound = getattr(item, "_hayat_compound", "left")
+                applied = (kind, colour, compound, text)
+                if getattr(item, "_hayat_icon_applied", None) != applied or not str(item.cget("image")):
+                    item.configure(image=icon_image(item, kind, colour), compound=compound)
+                    item._hayat_icon_applied = applied
         if isinstance(item, tk.Label) and hasattr(item, "_hayat_icon_kind"):
             item.configure(image=icon_image(item, item._hayat_icon_kind, str(item.cget("fg")), 20), text="", width=0)
         for child in item.winfo_children():

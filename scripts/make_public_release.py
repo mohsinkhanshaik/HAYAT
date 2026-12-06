@@ -34,9 +34,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 #: Dated work reports in docs/ ("gui-review-2026-10-24.md") are build history.
 DATED = re.compile(r"20\d\d-\d\d-\d\d")
+#: Dated reports the owner chose to publish (2026-12-06): evaluation results with their evidence, not build history.
+PUBLISHED_REPORTS = ("docs/championship-2026-12-05.md",)
 #: Other build history, audits and evidence tooling.
 PRIVATE_PATHS = (
     "release",
+    "HAYAT_CONTINUATION.md",
     "docs/MAX-LEVEL-UPGRADE-AUDIT.md",
     "docs/MAX-LEVEL-UPGRADE-RESULTS.md",
     "docs/HAYAT-OPERATOR-ARCHITECTURE-REPORT.md",
@@ -84,7 +87,7 @@ def remove_private(target: Path) -> list[str]:
     docs = target / "docs"
     dated = [*docs.iterdir(), *(path for path in target.iterdir() if path.is_file() and path.suffix == ".md")]
     for path in sorted(dated):
-        if DATED.search(path.name):
+        if DATED.search(path.name) and path.relative_to(target).as_posix() not in PUBLISHED_REPORTS:
             removed.append(str(path.relative_to(target)))
             shutil.rmtree(path) if path.is_dir() else path.unlink()
     for name in PRIVATE_PATHS:

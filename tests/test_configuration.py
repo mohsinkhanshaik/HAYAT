@@ -24,22 +24,24 @@ def test_configuration_files_load():
     # the generative roles. Its foundation also does vision,
     # all-minilm embeds -- so the backend can change while "who are you" does
     # not, because HAYAT is the agent, not the weights.
-    # hayat:latest is built on Qwen3.6-35B-A3B Uncensored since 2026-10-04
-    # (qwen3.5 before that), a coherent instruction-tuned foundation that also
-    # does vision, replacing the Qwythos "Mythos-heretic" creative merge that
-    # hallucinated on casual chat. Uncensored behaviour comes from HAYAT's
-    # SYSTEM preamble plus the runtime refusal guard, not from a broken base.
-    # HAYAT is the agent, not the weights.
+    # hayat:latest is built on Qwen4-35B-A3B abliterated since 2026-12-05
+    # (Qwen3.6-35B-A3B Uncensored from 2026-10-04, qwen3.5 before that), the
+    # foundation the 2026-12-05 championship measured as stronger; it also does
+    # vision and DEEP advice. Uncensored behaviour comes from the edited weights,
+    # HAYAT's SYSTEM preamble and the runtime refusal guard; what HAYAT may *do*
+    # is still decided by its own safety layer. HAYAT is the agent, not the weights.
     assert models["default_model"] == {"provider": "ollama", "model": "hayat:latest", "temperature": 0.2}
     assert models["conversation_model"] == {"provider": "ollama", "model": "hayat:latest", "temperature": 0.3}
     assert models["reasoning_model"]["model"] == "hayat:latest"
     assert models["research_synthesis_model"]["model"] == "hayat:latest"
     assert models["coding_model"]["model"] == "hayat:latest"
     assert models["identity_model"]["model"] == "hayat:latest"
-    assert models["vision_model"]["model"] == "qwen3.6-35b-a3b-uncensored:q4_k_m"
-    assert models["identity_model"]["base_model"] == "qwen3.6-35b-a3b-uncensored:q4_k_m"
+    assert models["vision_model"]["model"] == "qwen4-35b-a3b-abliterated:ud-q4_k_xl"
+    assert models["identity_model"]["base_model"] == "qwen4-35b-a3b-abliterated:ud-q4_k_xl"
     assert models["identity_model"]["foundation_independent"] is False
-    assert models["vision_model"] == {"provider": "ollama", "model": "qwen3.6-35b-a3b-uncensored:q4_k_m"}
+    assert models["vision_model"] == {"provider": "ollama", "model": "qwen4-35b-a3b-abliterated:ud-q4_k_xl"}
+    assert models["escalation_model"]["model"] == "qwen4-35b-a3b-abliterated:ud-q4_k_xl"
+    assert models["escalation_model"]["compute"] is True
     assert settings["vision"]["enabled"] is True
     assert settings["owner_mode"]["enabled"] is True
     assert settings["training"]["private_data"]["enabled"] is True

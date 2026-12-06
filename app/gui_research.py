@@ -123,7 +123,7 @@ class ResearchStudio(tk.Toplevel):
         self.tree = ttk.Treeview(table, columns=("state", "time", "sources", "confidence"), show="tree headings",
                                  height=7, selectmode="browse")
         for column, title, width in (("#0", "Search", 280), ("state", "State", 115), ("time", "Time", 60),
-                                     ("sources", "Sources", 65), ("confidence", "Confidence", 85)):
+                                     ("sources", "Sources", 65), ("confidence", "Evidence", 85)):
             self.tree.heading(column, text=title)
             self.tree.column(column, width=width, minwidth=50 if column != "#0" else 140,
                              stretch=column == "#0", anchor="w")
@@ -165,6 +165,9 @@ class ResearchStudio(tk.Toplevel):
         from app.gui_research_evidence import ResearchEvidenceMap
         self.evidence_map = ResearchEvidenceMap(self.details_tabs, p)
         self.details_tabs.add(self.evidence_map, text='Sources & claims')
+        self.diagnostics = DarkScrolledText(self.details_tabs, wrap="word", bg=p.PANEL, fg=p.WHITE,
+                                            font=("Segoe UI", 10), padx=12, pady=10, state="disabled")
+        self.details_tabs.add(self.diagnostics, text="Diagnostics")
         # Beside the evidence it acts on, not in the header: a fourth header shortcut wrapped onto a second row in
         # a compact window and took that height from the answer.
         self.draft_button = ttk.Button(self.evidence_map.toolbar, text='Draft invention…', style='Compact.Hayat.TButton',
@@ -191,7 +194,14 @@ class ResearchStudio(tk.Toplevel):
 
     def _show_evidence(self, job):
         """Every open evidence view follows the selected search; an unfinished one shows nothing."""
-        self.evidence_map.set_result(job.result if job is not None and job.status == 'done' else None)
+        result = job.result if job is not None and job.status != "running" else None
+        self.evidence_map.set_result(result)
+        from app.research.jobs import diagnostics_text
+
+        self.diagnostics.configure(state="normal")
+        self.diagnostics.delete("1.0", "end")
+        self.diagnostics.insert("end", diagnostics_text(job))
+        self.diagnostics.configure(state="disabled")
         window = getattr(self, '_evidence_window', None)
         if window is not None and window.winfo_exists():
             window.show(job)
@@ -325,13 +335,15 @@ class ResearchStudio(tk.Toplevel):
         threading.Thread(target=work, name='hayat-search-browser', daemon=True).start()
 
     def refresh(self) -> None:
+        from app.research.verdict import evidence_status
+
         jobs = self.jobs.recent(30)
         wanted = {job.job_id for job in jobs}
         for iid in self.tree.get_children():
             if iid not in wanted:
                 self.tree.delete(iid)
         for index, job in enumerate(jobs):
-            confidence = f"{job.confidence:.0%}" if job.status == "done" else ""
+            confidence = evidence_status(job.result) if job.result is not None else ""
             if job.public_data is not None and job.status == 'done':
                 confidence = 'metadata'
             values = (STATES.get(job.status, job.status), f"{int(job.elapsed)} s" if job.status == "running"
@@ -449,6 +461,15 @@ class ResearchStudio(tk.Toplevel):
         if getattr(getattr(runtime, "authority", None), "privacy_mode", False) or modes & {"PRIVATE", "LOCAL", "LOCAL_ONLY"}:
             self.detail_status.set("Privacy or local-only mode is on. Turn it off to search the internet.")
             return False
+        authorize = getattr(runtime.registry, "authorize_background_read", None)
+        if callable(authorize):
+            from app.execution import execution_scope
+
+            with execution_scope(explicitly_requested=True):
+                for tool in ("web_search", "public_web_fetch"):
+                    if refusal := authorize(tool, {"query": self.query.get().strip()}):
+                        self.detail_status.set(f"Research access was blocked. {refusal}")
+                        return False
         return True
 
     def add_image(self) -> None:

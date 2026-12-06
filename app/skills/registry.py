@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from app.skills.loader import SkillLoader
+from app.skills.provenance import SkillLedger
 from app.tools.registry import ToolRegistry, ToolResult
 
 
@@ -20,7 +21,21 @@ class SkillRegistry:
         self.skills.clear()
         self.issues.clear()
         builtin = SkillLoader(Path(__file__).parent / 'builtin')
-        for skill in [*builtin.discover(), *self.loader.discover()]:
+        # Skills in the skills folder run only as the version recorded when they were trusted (app/skills/
+        # provenance.py); the first time, the ones already trusted are recorded as they are. Built-in skills are
+        # part of the code.
+        ledger = SkillLedger(self.loader.directory)
+        found = self.loader.discover()
+        ledger.adopt(found)
+        checked = []
+        for skill in found:
+            if skill.get("trusted") and skill.get("valid") is not False:
+                held = ledger.verify(skill)
+                if held:
+                    self.issues.append({'name': skill['name'], 'reason': f'Held, not run: {held}'})
+                    skill = skill | {"trusted": False, "held": held}
+            checked.append(skill)
+        for skill in [*builtin.discover(), *checked]:
             if skill.get("valid") is False:
                 self.issues.append({'name': skill['name'], 'reason': 'Invalid declarative skill definition'})
                 continue

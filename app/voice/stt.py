@@ -43,6 +43,8 @@ class FasterWhisperSTT(SpeechToTextProvider):
         # or "yes", so it is opt-in rather than silently applied twice.
         self.vad_filter = bool(config.get("vad_filter", False))
         self.normalize_audio = bool(config.get("normalize_audio", True))
+        # Hum and steady room noise taken out before Whisper hears it (app/voice/denoise.py).
+        self.noise_reduction = bool(config.get("noise_reduction", True))
         self.maximum_gain = max(1.0, min(float(config.get("maximum_gain", 8.0)), 20.0))
         self.target_peak = max(0.1, min(float(config.get("target_peak", 0.8)), 0.98))
         root = Path(str(config.get("download_root", "data/models/whisper")))
@@ -70,6 +72,10 @@ class FasterWhisperSTT(SpeechToTextProvider):
         samples = np.asarray(audio.samples, dtype=np.float32)
         if audio.channels > 1:
             samples = samples.reshape(-1, audio.channels).mean(axis=1)
+        if self.noise_reduction and len(samples):
+            from app.voice.denoise import reduce_noise
+
+            samples = reduce_noise(samples, int(getattr(audio, "sample_rate", 16000) or 16000))
         if self.normalize_audio and len(samples):
             # Remove a small DC offset and lift quiet but non-empty speech.
             # The gain is bounded so an almost-silent device is not turned

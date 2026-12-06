@@ -1,0 +1,220 @@
+"""Keep the unchanging start of HAYAT's conversation prompt ready in the model server, so a reply starts sooner.
+
+Measured 2026-11-12 (HAYAT's brain, Qwen3.6-35B-A3B, on this laptop): every reply re-read its whole 3,700-4,300 token
+prompt, 5-6 s before the first word, although about 2,400 tokens at its start (identity, rules, capability list) are
+the same on every turn. The brain is a hybrid model with recurrent layers, and llama.cpp can resume such a model only
+from a saved checkpoint. It saves checkpoints near the *end* of each prompt (about 509 tokens before it and at its
+last token), so after any turn none sat inside the shared start, and the next turn read everything again.
+
+Priming sends the shared start once, padded by one batch (480 words at Ollama's default 512-token batch; the padding
+follows the model's ``num_batch``, read from the server), so a checkpoint lands right at its end. Later turns
+keep that checkpoint (only checkpoints past the point where two prompts differ are erased) and read only their own
+part: 2,392 tokens reused and 2.0 s of reading instead of 0 and 5.1 s. A request with a different start (a review, a
+background job) erases it, so priming runs again after the brain has been idle for a second, never during a request.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.logging import log_swallowed
+
+_log = logging.getLogger(__name__)
+
+IDLE_SECONDS = 1.0
+#: Ollama's own batch size, used when the model's package sets none (or the server cannot say).
+DEFAULT_BATCH = 512
+
+
+def padding_words(batch: int) -> int:
+    """Filler after the shared start, so the checkpoint the server saves one batch before a prompt's end lands just
+    inside the shared start. The distance is the batch: 512 tokens at Ollama's default, 1,024 with ``num_batch 1024``
+    (measured 2026-12-05 on Ollama 0.40.21, where every checkpoint sat exactly ``-ub`` tokens before its prompt's end).
+    480 at 512 was measured on Ollama 0.35 and 0.40 (520 put it 21 tokens past the start on 0.35)."""
+    return max(16, int(batch) - 32)
+
+
+PADDING_WORDS = padding_words(DEFAULT_BATCH)
+_NUM_BATCH = re.compile(r"(?m)^\s*num_batch\s+(\d+)\s*$")
+
+
+def _show_batch(base_url: str, model: str) -> int | None:
+    """The batch size the server loads ``model`` with: its package's ``num_batch``, or None for the default."""
+    import httpx
+
+    from app.policy.cost import require_local_endpoint
+
+    require_local_endpoint(base_url)
+    response = httpx.post(f"{base_url}/api/show", json={"model": model}, timeout=10, trust_env=False)
+    response.raise_for_status()
+    found = _NUM_BATCH.search(str(response.json().get("parameters") or ""))
+    return int(found.group(1)) if found else None
+#: The rules every conversation turn follows (app/agent/conversation.py), word for word the same on each turn.
+STANDING_MARK = "How to answer every message:"
+#: What only this message needs (its subject rules, a length hint, the clock): the first part that changes.
+TURN_MARK = "For this turn:"
+
+
+def enabled() -> bool:
+    return os.environ.get("HAYAT_PROMPT_PRIMING", "1") != "0"
+
+
+def conversation_start(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The shared start of a conversation prompt -- the identity, the capability list when it is sent on its own, and
+    the standing rules -- or None for any other prompt.
+
+    The standing rules belong to it since 2026-11-15: left after the start, their ~800 tokens were read again on most
+    turns (2,453 tokens reused and 6.4 s of reading for a one-word answer, live stress test)."""
+    def system(index: int, mark: str) -> bool:
+        return (len(messages) > index and messages[index].get("role") == "system"
+                and str(messages[index].get("content", "")).startswith(mark))
+
+    if not system(0, "You are "):
+        return None
+    standing = 2 if system(1, "What you can do on this machine") else 1
+    if system(standing, STANDING_MARK) and system(standing + 1, TURN_MARK):
+        return [{"role": "system", "content": message["content"]} for message in messages[:standing + 1]]
+    return None
+
+
+@dataclass
+class _State:
+    start: list[dict[str, Any]] | None = None
+    options: dict[str, Any] = field(default_factory=dict)
+    keep_alive: Any = None
+    primed: bool = False
+    in_flight: int = 0
+    #: Bumped by every request that erases the checkpoints; a priming that overlapped one does not count.
+    epoch: int = 0
+    timer: threading.Timer | None = None
+
+
+class PromptPrimer:
+    def __init__(self, poster=None, batch_reader=None) -> None:
+        self._lock = threading.Lock()
+        self._states: dict[tuple[str, str], _State] = {}
+        self._poster = poster
+        #: How the model's batch size is found: the server's /api/show when HAYAT talks to the real server; a test
+        #: that fakes the server's replies (``poster``) keeps Ollama's default unless it gives a reader too.
+        self._batch_reader = batch_reader if batch_reader is not None else (_show_batch if poster is None else None)
+        self._batches: dict[tuple[str, str], int] = {}
+        self.primes = 0
+
+    def batch(self, base_url: str, model: str) -> int:
+        """The model's batch size, asked once per server and model (Ollama's default if it cannot be read)."""
+        key = (base_url, model)
+        if key not in self._batches:
+            found = None
+            if self._batch_reader is not None:
+                try:
+                    found = self._batch_reader(base_url, model)
+                except Exception:
+                    log_swallowed(_log, "reading the brain's batch size for prompt priming")
+            self._batches[key] = int(found) if found else DEFAULT_BATCH
+        return self._batches[key]
+
+    def _state(self, key: tuple[str, str]) -> _State:
+        return self._states.setdefault(key, _State())
+
+    def before(self, base_url: str, payload: dict[str, Any]) -> None:
+        """A request is about to start: note whether it keeps the shared start in the server's cache."""
+        key = (base_url, str(payload.get("model") or ""))
+        start = conversation_start(payload.get("messages") or [])
+        with self._lock:
+            state = self._state(key)
+            state.in_flight += 1
+            if state.timer is not None:
+                state.timer.cancel()
+                state.timer = None
+            if start is not None:
+                if state.start != start:
+                    state.primed = False  # a new shared start (the abilities or rules changed): prime it once
+                state.start = start
+                state.options = {"num_ctx": (payload.get("options") or {}).get("num_ctx")}
+                state.keep_alive = payload.get("keep_alive")
+            else:
+                state.primed = False  # another prompt start erases every checkpoint past its first token
+                state.epoch += 1
+
+    def after(self, base_url: str, payload: dict[str, Any]) -> None:
+        key = (base_url, str(payload.get("model") or ""))
+        with self._lock:
+            state = self._state(key)
+            state.in_flight = max(0, state.in_flight - 1)
+            if state.primed or state.start is None or state.in_flight or not enabled():
+                return
+            state.timer = threading.Timer(IDLE_SECONDS, self._prime, args=(base_url, key))
+            state.timer.daemon = True
+            state.timer.start()
+
+    def _prime(self, base_url: str, key: tuple[str, str]) -> None:
+        padding = padding_words(self.batch(base_url, key[1]))
+        with self._lock:
+            state = self._state(key)
+            if state.primed or state.in_flight or state.start is None:
+                return
+            state.in_flight += 1
+            epoch = state.epoch
+            payload = {
+                "model": key[1], "stream": False, "think": False, "keep_alive": state.keep_alive,
+                "options": {**{k: v for k, v in state.options.items() if v is not None}, "num_predict": 1,
+                            "temperature": 0},
+                "messages": state.start + [{"role": "system", "content": TURN_MARK},
+                                           {"role": "user", "content": " ".join(["ok"] * padding)}],
+            }
+        ok = False
+        try:
+            post = self._poster
+            if post is None:
+                import httpx
+
+                from app.policy.cost import require_local_endpoint
+
+                require_local_endpoint(base_url)
+                post = lambda url, body: httpx.post(url, json=body, timeout=120, trust_env=False)  # noqa: E731
+            response = post(f"{base_url}/api/chat", payload)
+            ok = int(getattr(response, "status_code", 200) or 200) < 400
+        except Exception:
+            log_swallowed(_log, "keeping the conversation prompt ready in the model server")
+        finally:
+            with self._lock:
+                state = self._state(key)
+                state.in_flight = max(0, state.in_flight - 1)
+                # Primed only if nothing else ran meanwhile (that request would have reset it).
+                if ok and state.start == payload["messages"][:len(state.start)] and state.epoch == epoch:
+                    state.primed = True
+                    self.primes += 1
+
+    def prime_start(self, base_url: str, model: str, start: list[dict[str, Any]], *, num_ctx: int | None = None,
+                    keep_alive: Any = None) -> bool:
+        """Prime a conversation start before any conversation request has shown it (start-up, once the brain loads).
+
+        The server's cache starts empty, so without this the first reply read its whole prompt. Skipped while a request
+        is running, when priming is off, or when this start is already primed; True when the server took it."""
+        start = [{"role": str(item.get("role")), "content": str(item.get("content", ""))} for item in start]
+        if not enabled() or conversation_start(start + [{"role": "system", "content": TURN_MARK}]) != start:
+            return False
+        key = (base_url, model)
+        with self._lock:
+            state = self._state(key)
+            if state.in_flight or (state.primed and state.start == start):
+                return False
+            state.primed = False
+            state.start = start
+            state.options = {"num_ctx": num_ctx}
+            state.keep_alive = keep_alive
+        self._prime(base_url, key)
+        with self._lock:
+            return self._state(key).primed
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {f"{url} {model}": {"primed": state.primed, "known_start": state.start is not None}
+                    for (url, model), state in self._states.items()}
+
+
+PRIMER = PromptPrimer()

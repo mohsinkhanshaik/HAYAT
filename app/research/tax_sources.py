@@ -25,7 +25,37 @@ _ALL_STATES = re.compile(r"(?i)\b(?:all|every|each|which|what|the 50|50|fifty)\s
                          r"|\bstate[- ]by[- ]state\b|\bby state\b")
 _DC = re.compile(r"(?i)\b(?:district of columbia|washington,?\s+d\.?\s?c\.?|d\.c\.)(?=\W|$)|\bDC\b")
 _INDIA = re.compile(r"(?i)\b(?:india|indian|gst|tds|itr|rupees?|inr|₹|cbic|pan card)\b|₹")
-_US_FEDERAL = re.compile(r"(?i)\b(?:federal|irs|united states|u\.s\.|usa|america(?:n)?|1040|w-?2|1099)\b|\bUS\b")
+#: The United States named outright. Until 2026-11-20 one case-insensitive pattern also took the pronoun ("help us
+#: understand income tax in Germany" was given the IRS) and missed "the U.S." (a word boundary after a final dot
+#: needs a letter after it).
+_US_NAMED = re.compile(
+    r"(?i)\b(?:united\s+states(?:\s+of\s+america)?|usa|irs|uscis|1040|w-?2|1099)\b"
+    r"|(?<![\w.])u\.s(?:\.a)?\.?(?![a-z])"
+    r"|(?<!south\s)(?<!latin\s)(?<!central\s)(?<!north\s)\bamerican?\b")
+#: "US" in capitals is the country, unless the whole text is in capitals ("LET US KNOW").
+_US_CAPITALS = re.compile(r"(?<![\w.])US(?!\w)")
+#: Lower-case "us" is the country only where it cannot be the pronoun: before a US subject, or as "the us" / "in us"
+#: at the end of a phrase.
+_US_LOWER = re.compile(
+    r"(?i)\bus\s+(?:tax(?:es|ation)?|federal|income|immigration|visas?|citizens?|citizenship|residents?|residency|"
+    r"government|green\s+card|states?|dollars?|treasury|irs|filing|returns?|laws?|rules|students?|persons?|"
+    r"compan(?:y|ies)|llcs?|business(?:es)?|employers?|workers?|expats?)\b"
+    r"|\b(?:the|in)\s+us(?=\s*(?:$|[?.!,;:)]|and\b|or\b|vs\b))")
+#: "Federal" alone is the United States, except in a question about another federation.
+_OTHER_FEDERATION = re.compile(
+    r"(?i)\b(?:canad(?:a|ian)|german(?:y)?|australi(?:a|an)|swiss|switzerland|austri(?:a|an)|brazil(?:ian)?|"
+    r"mexic(?:o|an)|nigeria(?:n)?|russia(?:n)?|belgi(?:um|an)|argentin(?:a|e|ian)|malaysia(?:n)?|pakistan(?:i)?|"
+    r"ethiopia(?:n)?|nepal(?:i)?|emirates|uae|venezuela(?:n)?|bosnia(?:n)?|india(?:n)?)\b")
+
+
+def names_united_states(text: str) -> bool:
+    """Whether a text is about the United States, without reading the pronoun "us" as the country."""
+    value = " ".join(str(text or "").split())
+    if _US_NAMED.search(value) or _US_LOWER.search(value):
+        return True
+    if _US_CAPITALS.search(value) and not value.isupper():
+        return True
+    return bool(re.search(r"(?i)\bfederal\b", value)) and not _OTHER_FEDERATION.search(value)
 
 
 @lru_cache(maxsize=1)
@@ -103,7 +133,7 @@ def authorities_for(text: str) -> list[dict[str, Any]]:
     rows = authorities()
     found = named_regions(value)
     national = []
-    if _US_FEDERAL.search(value):
+    if names_united_states(value):
         national += [row for row in rows if row["code"] == "US"]
     if _INDIA.search(value):
         india = [row for row in rows if row["country"] == "IN" and not row["code"].startswith("IN-")]

@@ -38,6 +38,21 @@ def discovery_timeout(base_url: str) -> httpx.Timeout:
 SERVICE_RECOVERY: Callable[[], tuple[bool, str]] | None = None
 
 
+#: Reasoning levels Ollama's "think" field accepts besides on/off, for models that list them in /api/show.
+THINK_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def think_value(value: Any) -> bool | str:
+    """What Ollama's "think" field is sent: a named reasoning level, or plain on/off.
+
+    A level is passed only when it was configured by name (escalation_model.think: high); everything else stays a
+    boolean, which is all a model such as Qwen3.6 understands."""
+    if isinstance(value, str):
+        level = value.strip().lower()
+        return level if level in THINK_LEVELS else level in ("true", "on", "yes", "1")
+    return bool(value)
+
+
 def _refused(exc: BaseException | None) -> bool:
     """The service is not listening (connection refused / WinError 10061), as opposed to slow or erroring.
     Follows the causes, since the streaming path wraps the connection error in a ModelError."""
@@ -80,7 +95,10 @@ class OllamaProvider(ModelProvider):
         # turns it on (escalation_model.think), where measured accuracy on
         # hard questions rose from 20 to 22 of 22 at about three times the
         # time. Only the answer text is returned; the reasoning is not.
-        self.think = False
+        # A model with graded reasoning (Qwen4: low/medium/high/xhigh/max, as
+        # its /api/show "thinking" values list them) can be given a level
+        # name instead of True; see think_value().
+        self.think: bool | str = False
 
     def _error(self, message: str, exc: BaseException | None = None, *, endpoint: str, status: int | None = None) -> ModelError:
         """Build a ModelError that already knows what kind of failure this was."""
@@ -98,9 +116,14 @@ class OllamaProvider(ModelProvider):
         )
 
     def _post_recovering(self, endpoint: str, payload: dict[str, Any]) -> Any:
-        """POST once; if the service is not listening, have it brought back (SERVICE_RECOVERY) and POST once more."""
+        """POST once; if the service is not listening, have it brought back (SERVICE_RECOVERY) and POST once more.
+
+        Both go through post_cancellable, so a Stop or a replaced turn ends the wait at once (app/models/streaming.py).
+        """
+        from app.models.streaming import post_cancellable
+
         try:
-            return httpx.post(endpoint, json=payload, timeout=self.timeout, trust_env=False)
+            return post_cancellable(endpoint, payload=payload, timeout=self.timeout)
         except httpx.HTTPError as exc:
             recover = SERVICE_RECOVERY
             if recover is None or not _refused(exc):
@@ -109,7 +132,7 @@ class OllamaProvider(ModelProvider):
             if not ok:
                 raise httpx.ConnectError(f"HAYAT's local model service is not running and could not be brought back: {detail}",
                                          request=getattr(exc, "request", None)) from exc
-            return httpx.post(endpoint, json=payload, timeout=self.timeout, trust_env=False)
+            return post_cancellable(endpoint, payload=payload, timeout=self.timeout)
 
     def list_models(self) -> list[str]:
         require_local_endpoint(self.base_url)
@@ -148,7 +171,7 @@ class OllamaProvider(ModelProvider):
             "model": model,
             "messages": normalize_messages(messages),
             "stream": False,
-            "think": bool(getattr(self, "think", False)),
+            "think": think_value(getattr(self, "think", False)),
             # Keep the model in VRAM between calls so only the first turn of a
             # session pays the load cost, not every turn after a short pause.
             "keep_alive": self.keep_alive,
@@ -187,7 +210,9 @@ class OllamaProvider(ModelProvider):
             payload["format"] = response_schema
         endpoint = f"{self.base_url}/api/chat"
         from app.activity import ACTIVITY
+        from app.models.prompt_cache import PRIMER
 
+        PRIMER.before(self.base_url, payload)
         try:
             # A server-side failure (5xx) is retried once after a short pause: a live evaluation
             # lost a whole conversation to one "Ollama answered 500" a second after a normal
@@ -216,6 +241,8 @@ class OllamaProvider(ModelProvider):
             raise self._error(
                 f"Ollama request failed: {exc}", exc.__cause__ or exc, endpoint=endpoint,
             ) from exc
+        finally:
+            PRIMER.after(self.base_url, payload)
         try:
             data = response.json()
         except ValueError as exc:
@@ -249,10 +276,13 @@ class OllamaProvider(ModelProvider):
         model = self.model or next(iter(self.list_models()), "")
         if not model:
             raise ModelError("No local model is available for streaming")
-        payload = {"model": model, "messages": normalize_messages(messages), "think": bool(getattr(self, "think", False)),
+        payload = {"model": model, "messages": normalize_messages(messages), "think": think_value(getattr(self, "think", False)),
                    "keep_alive": self.keep_alive, "options": {
                        "temperature": .2 if temperature is None else temperature,
                        "num_ctx": self.num_ctx, "num_predict": max_tokens if max_tokens is not None else 4096}}
+        from app.models.prompt_cache import PRIMER
+
+        PRIMER.before(self.base_url, payload)
         try:
             return stream_local(self, payload, on_chunk=on_chunk, cancel=cancel)
         except Exception as exc:
@@ -265,6 +295,8 @@ class OllamaProvider(ModelProvider):
                 raise ModelError(f"HAYAT's local model service is not running and could not be brought back: {detail}",
                                  provider=self.name, endpoint=self.base_url, dependency="Ollama") from exc
             return stream_local(self, payload, on_chunk=on_chunk, cancel=cancel)
+        finally:
+            PRIMER.after(self.base_url, payload)
 
     def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None) -> ModelResponse:
         path = Path(image_path)
@@ -311,13 +343,15 @@ class OpenAICompatibleProvider(ModelProvider):
                 "type": "json_schema",
                 "json_schema": {"name": "agent_response", "strict": True, "schema": response_schema},
             }
+        from app.models.streaming import post_cancellable
+
         try:
-            response = httpx.post(
-                f"{self.base_url}/chat/completions", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False
-            )
+            response = post_cancellable(f"{self.base_url}/chat/completions", payload=payload, timeout=self.timeout,
+                                        headers=self.headers)
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            raise ModelError(f"{self.name} request failed: {exc}") from exc
+            raise ModelError(f"{self.name} request failed: {exc}", provider=self.name,
+                             endpoint=f"{self.base_url}/chat/completions") from exc
         data = response.json()
         message = data["choices"][0]["message"]
         return ModelResponse(
@@ -373,6 +407,10 @@ def _note_generation(data: dict[str, Any], model: str) -> None:
             "model": str(data.get("model") or model), "tokens": tokens,
             "tokens_per_second": round(tokens / (nanoseconds / 1e9), 1),
             "prompt_tokens": data.get("prompt_eval_count"),
+            # How long reading the prompt took, and how much of it the server reused from the last request: the
+            # part of a reply's wait that comes before the first word.
+            "prompt_ms": round(int(data.get("prompt_eval_duration") or 0) / 1e6),
+            "prompt_cached_tokens": data.get("prompt_eval_cached_count"),
             "load_ms": round(int(data.get("load_duration") or 0) / 1e6),
             "at": datetime.now(UTC).isoformat(timespec="seconds")})
     except (TypeError, ValueError):

@@ -18,7 +18,8 @@ class OpenCVCameraCapture:
 
     @property
     def active(self) -> bool:
-        return bool(self.capture is not None and self.capture.isOpened())
+        camera = self.capture
+        return bool(camera is not None and camera.isOpened())
 
     def open(self, device_index: int = 0, width: int = 1280, height: int = 720) -> dict[str, Any]:
         with self._lock:
@@ -30,13 +31,20 @@ class OpenCVCameraCapture:
                 camera.release(); camera = cv2.VideoCapture(device_index)
             if not camera.isOpened():
                 camera.release(); raise RuntimeError(f"Windows camera index {device_index} could not be opened.")
-            camera.set(cv2.CAP_PROP_FRAME_WIDTH, width); camera.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-            self.capture = camera; self.device_index = device_index
-            # Let automatic exposure settle without retaining frames.
-            deadline = time.monotonic() + 1.5
-            while time.monotonic() < deadline:
-                camera.grab()
-            return self.properties() | {"existing": False}
+            try:
+                camera.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                camera.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                self.capture, self.device_index = camera, device_index
+                # Let automatic exposure settle without retaining frames.
+                deadline = time.monotonic() + 1.5
+                while time.monotonic() < deadline:
+                    if not camera.grab():
+                        time.sleep(.02)
+                return self.properties() | {"existing": False}
+            except Exception:
+                self.capture, self.device_index = None, None
+                camera.release()
+                raise
 
     def read(self) -> Any:
         with self._lock:

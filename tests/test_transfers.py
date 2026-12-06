@@ -28,6 +28,24 @@ def test_a_download_is_followed_live_then_kept_in_history_across_restarts(tmp_pa
     assert again.history(kind="model") == [] and log.finish(999) is None
 
 
+def test_tests_keep_the_download_log_out_of_the_owner_folder():
+    """Every runtime a test built pointed the log at the owner's data/logs/transfers.jsonl, so each full run added its
+    fake model pulls and test downloads to the owner's download history; tests/conftest.py moves it to the sandbox."""
+    import os
+
+    import app.transfers as module
+    from app.config import PROJECT_ROOT
+
+    log = transfers()
+    kept = (log.path, log._loaded, log._history)
+    try:
+        module.use_file(PROJECT_ROOT / "data" / "logs" / "transfers.jsonl")
+        assert Path(os.environ["HAYAT_TEST_SANDBOX"]).resolve() in log.path.resolve().parents
+    finally:
+        with log._lock:
+            log.path, log._loaded, log._history = kept
+
+
 def test_web_requests_are_counted_per_site_without_their_queries():
     log = TransferLog()
     log.web("https://api.kraken.com/0/public/Ticker?pair=XBTUSD", purpose="Markets", size=2000, ms=120)

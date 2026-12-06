@@ -28,7 +28,11 @@ TABLE: dict[str, dict[str, str]] = {
     "auto": {REFLEX: "FAST", MEDIUM: "BALANCED", DEEP: "DEEP"},
     "fast": {REFLEX: "FAST", MEDIUM: "FAST", DEEP: "BALANCED"},
     "medium": {REFLEX: "FAST", MEDIUM: "BALANCED", DEEP: "DEEP"},
-    "deep": {REFLEX: "FAST", MEDIUM: "DEEP+ADVERSARIAL", DEEP: "DEEP+ADVERSARIAL"},
+    # Ordinary questions under Deep get one careful answer. With the thinking second opinion, the skeptical review
+    # and the depth repairs they took 63-107 s ("how does a fridge keep things cold?": 96 s, 520 words); answered
+    # Balanced, 19-27 s with the same brain (measured 2026-11-12). The owner: "it's taking way too long to reply and
+    # long halts make it feel unhuman". Deep work keeps the full path, and "think harder" gives it to any message.
+    "deep": {REFLEX: "FAST", MEDIUM: "BALANCED", DEEP: "DEEP+ADVERSARIAL"},
 }
 
 _DEEP_WORK = re.compile(
@@ -38,6 +42,28 @@ _DEEP_WORK = re.compile(
     r"proposal|business\s+plan|cover\s+letter)|step[- ]by[- ]step|in\s+detail|detailed|thorough(?:ly)?|"
     r"why\s+(?:does|do|did|is|are)\s+.+\s+(?:work|happen|fail|matter)|what\s+would\s+happen\s+if|"
     r"calculate\s+.+\s+(?:and|then)\b|solve\b)")
+#: A question whose answer is found by counting, search or exact calculation. Without thinking the brain slips exactly
+#: here: in the 2026-12-05 championship its wrong answers were counts, route costs, plan lengths and traced values
+#: stated at 95-100 % confidence, and a short one ("How many arrangements of BANANAS ...?") was answered on the plain
+#: medium path, which has neither thinking nor the calculation tool. The DEEP path has both.
+_COMPUTE = re.compile(
+    r"(?i)\b(?:in\s+)?how\s+many\s+(?:different\s+|distinct\s+|possible\s+)?(?:ways|arrangements?|combinations?|"
+    r"permutations?|orderings?|paths?|routes?|subsets?|strings?|integers|numbers|outcomes?|steps|moves)\b|"
+    r"\bprobability\s+(?:of|that)\b|\bexpected\s+(?:value|number)\b|\bremainder\s+when\b|"
+    r"\b(?:smallest|fewest|least|minimum|maximum|largest|shortest|cheapest)\s+(?:possible\s+)?(?:number\s+of\s+)?"
+    r"(?:steps|moves|operations|path|route|cost|distance|weighings)\b")
+#: Counting words that make a question combinatorial even without a number in it.
+_COMBINATORIAL = re.compile(r"(?i)\b(?:arrangements?|permutations?|combinations?|subsets?|orderings?|anagrams?)\b")
+_QUANTITY = re.compile(r"\d|(?i:\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|dozen|"
+                       r"hundred|thousand|dice|die|coins?|cards?|deck)\b)")
+
+
+def computational(text: str) -> bool:
+    """Whether a message asks for an exact count, probability, optimum or remainder (not, say, tomorrow's rain)."""
+    value = str(text or "")
+    return bool(_COMPUTE.search(value) and (_QUANTITY.search(value) or _COMBINATORIAL.search(value)))
+
+
 _REFLEX = re.compile(
     r"(?i)^(?:(?:ok(?:ay)?|haha+|lol|lmao|hmm+|oh|wow|yeah|yes|no|nah|right|cool|nice|great|sure|bro|yaar|acha|accha|"
     r"theek|thik|hmm)[\s,.!?]*)*(?:"
@@ -62,6 +88,10 @@ _LOOKUP = re.compile(
     r"(?i)^(?:what(?:'s|\s+is|\s+was)\s+(?:the\s+)?(?:capital|currency|language|meaning|opposite|plural|spelling)\b|"
     r"who\s+(?:is|was|wrote|painted|invented|discovered)\b|when\s+(?:is|was|did)\b|where\s+is\b|how\s+do\s+you\s+say\b|"
     r"translate\b|what\s+time\b|what\s+day\b|what's\s+\d|what\s+is\s+\d)")
+_CASUAL_PLAN = re.compile(
+    r"(?i)^(?:(?:bro|brother|hey|so)[,\s]+)?what(?:'s|\s+is|\s+are)\s+(?:the|our|your)\s+plans?\s+for\s+"
+    r"(?:today|tomorrow|tonight|(?:this|the)\s+weekend)[?.!,\s]*"
+    r"(?:(?:please\s+)?(?:suggest|recommend)\s+(?:me\s+)?(?:something|some(?:\s+good)?\s+ideas)[.!?\s]*)?$")
 
 
 def pace(text: str, intent: Any = None) -> str:
@@ -73,9 +103,13 @@ def pace(text: str, intent: Any = None) -> str:
 
     if wants_deliberation(value):
         return DEEP
+    if _CASUAL_PLAN.fullmatch(value):
+        return REFLEX
     complexity = str(getattr(getattr(intent, "complexity", None), "value", "") or "").upper()
     if (kind in {"RESEARCH", "CODING"} or complexity in {"COMPLEX", "RESEARCH"} or _DEEP_WORK.search(value)
             or words >= 60 or value.count("?") >= 3):
+        return DEEP
+    if kind in {"QUESTION", "CONVERSATION", ""} and computational(value):
         return DEEP
     if kind in {"COMPUTER_CONTROL", "CONTROL", "SYSTEM_STATE"} and words <= 20:
         return REFLEX  # "open notepad", "mute", "what's my battery" act; they need no essay

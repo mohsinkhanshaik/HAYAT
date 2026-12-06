@@ -49,12 +49,13 @@ REVIEWS: tuple[Review, ...] = (
     Review("B608", ("app/intelligence/discovery.py",), "safe by construction",
            "The status filter is fixed text. The UPDATE's column list comes from keyword names, which since this "
            "review must be plain identifiers (letters, digits, underscore) or the call is refused."),
-    # ---- B615: Hugging Face downloads without a pinned revision (12 lines read)
-    Review("B615", ("app/models/hayat_open.py", "scripts/*.py"), "false positive",
+    # ---- B615: Hugging Face downloads without a pinned revision (14 lines read)
+    Review("B615", ("app/models/hayat_open.py", "app/avatar/build.py", "scripts/*.py"), "false positive",
            "Every call loads from a folder on this computer with local_files_only=True (or the 'json' loader over "
            "local files) and trust_remote_code=False: nothing is downloaded, so there is no revision to pin."),
-    # ---- B104: binding to all interfaces (7 lines read)
-    Review("B104", ("app/failures.py", "app/models/local.py", "app/outbound.py", "app/web/server.py"), "false positive",
+    # ---- B104: binding to all interfaces (8 lines read)
+    Review("B104", ("app/failures.py", "app/models/local.py", "app/outbound.py", "app/web/server.py",
+                    "app/evaluation/certification.py"), "false positive",
            "The address is a string in a list used to recognise local endpoints, or a check that warns about it; "
            "nothing is bound here."),
     Review("B104", ("app/csi.py",), "deliberate",
@@ -70,6 +71,19 @@ REVIEWS: tuple[Review, ...] = (
     Review("B310", ("app/launcher.py", "app/network.py"), "safe by construction",
            "The address is the local model server's or the router's own; since this review both refuse anything "
            "that is not http or https, so a file: or custom scheme cannot be opened."),
+    Review("B310", ("app/evaluation/championship/runner.py",), "safe by construction",
+           "The championship asks a candidate model server: every address first passes _local_http, which refuses "
+           "anything but http(s) and, through the zero-cost rule (require_local_endpoint), anything not on this "
+           "computer. Read 2026-12-05."),
+    Review("B102", ("app/evaluation/championship/families/abstraction.py",
+                    "app/evaluation/championship/families/code.py"), "safe by construction",
+           "exec runs only the generator's own programs: tracing programs built from fixed templates with numbers and "
+           "words from fixed lists, reference solutions written in the generator, and one-token mutants of HAYAT's own "
+           "small modules, under a line-count limit. A model's code is never exec'd here; it goes to "
+           "app/compute_sandbox.py, a separate isolated interpreter. Read 2026-12-05."),
+    Review("B310", ("scripts/setup_kokoro_voice.py",), "safe by construction",
+           "The address is a fixed https GitHub release URL joined with a file name from the script's own pinned "
+           "table; nothing from outside reaches it, and a download is kept only when its SHA-256 matches the pin."),
     Review("B604", ("app/tools/terminal.py",), "deliberate",
            "This is the terminal tool: running a shell command is its purpose. Each command passes the command "
            "policy and the authority gate first, and the owner approves what the policy does not allow outright."),

@@ -11,6 +11,7 @@ import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from struct import error as struct_error
 from typing import Any
 
 from app.config import PROJECT_ROOT, load_settings
@@ -378,7 +379,27 @@ class TrainingDataPipeline:
         except Exception:
             log_swallowed(_log, "querying the GPU with nvidia-smi")
         status = self.status(); ready = status["states"]["TRAINING_READY"]
-        return {"profile": profile, "hardware": gpu, "dataset_ready_records": ready, "recommended_methods": self.PROFILES[profile]["methods"], "safe_to_start": False, "reason": "Training execution is intentionally disabled until dataset, base-model fit, and baseline/candidate evaluation gates pass.", "first_target_recommendation": "small specialized intent/router model"}
+        return {"profile": profile, "hardware": gpu, "dataset_ready_records": ready, "recommended_methods": self.PROFILES[profile]["methods"], "safe_to_start": False, "reason": "Training execution is intentionally disabled until dataset, base-model fit, and baseline/candidate evaluation gates pass.", "first_target_recommendation": "small specialized intent/router model",
+                "base_model_fit": self.base_model_fit()}
+
+    def base_model_fit(self, model: str | None = None) -> dict[str, Any] | None:
+        """Whether the brain (or `model`) can be fine-tuned on this computer, by method, from its own GGUF header.
+
+        The gate always listed "trainable base model" and "hardware estimate"; this is the estimate (app/training/fit.py).
+        None when the model's file is not installed here.
+        """
+        from app.training import fit
+
+        name = str(model or self.config.get("fit_model", "hayat:latest"))
+        root = Path(self.config.get("ollama_models_root") or PROJECT_ROOT / "runtime" / "ollama-models")
+        try:
+            path = fit.ollama_model_file(name, root)
+            if path is None:
+                return None
+            return {"model_name": name, **fit.plan(fit.read_gguf(path), fit.machine())}
+        except (OSError, ValueError, struct_error):
+            log_swallowed(_log, f"reading {name}'s architecture for the training fit")
+            return None
 
     def training_gate(self, total: int) -> dict[str, Any]:
         """Readiness, reported from the configuration rather than from a constant.

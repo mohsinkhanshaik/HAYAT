@@ -46,10 +46,13 @@ FAILURE_EVENTS = ("FAILURE_RECORDED", "TURN_FAILED", "TOOL_FAILED", "TASK_FAILED
 RECOVERY_EVENTS = ("SERVICE_RESTARTING", "SERVICE_RECOVERED", "SERVICE_STARTING", "SERVICE_HEALTHY", "MODEL_STARTED",
                    "MODEL_RECOVERED", "MODEL_RESTARTED")
 SIGNAL_EVENTS = ("RESOURCE_ALERT", "SERVICE_DEGRADED", "TOOL_FAILED")
+#: HAYAT's own starts and stops (recorded since 2026-11-21 by app/runtime.py).
+LIFECYCLE_EVENTS = ("RUNTIME_STARTING", "RUNTIME_READY", "RUNTIME_STOPPING")
+#: The question is about HAYAT going away ("why did you shut down?"), so its starts and stops are what to read.
+_SHUTDOWN = re.compile(r"(?i)\b(?:shut\s*(?:down|off)|shutdown|restart(?:ed|ing)?|reboot(?:ed)?|clos(?:e|ed|ing)|offline|"
+                       r"went\s+down|quit|exited|died|stop(?:ped)?\s+(?:responding|answering|running))\b")
 #: How far before a failure a signal still counts as "just before it".
 LOOKBACK = timedelta(minutes=10)
-#: A reply that takes at least this long was written by the model, not by a rule.
-MODEL_TURN_SECONDS = 5.0
 MAX_WINDOW = timedelta(days=3)
 
 # ------------------------------------------------------------------------------------------ reading the request
@@ -57,10 +60,14 @@ MAX_WINDOW = timedelta(days=3)
 _ASK = re.compile(
     r"(?i)\b(?:investigat\w+|audit|diagnos\w+|root[\s-]cause|find\s+out\s+why|figure\s+out\s+why|look\s+into|"
     r"what\s+(?:caused|went\s+wrong|happened)|why\s+did\s+(?:it|that|this|the|you|u|hayat|my)\b|why\s+(?:was|were|is)\s+(?:it|that|there)|"
-    r"check\s+(?:the\s+)?(?:relevant\s+)?logs?|read\s+(?:the\s+)?(?:actual\s+)?logs?|explain\s+(?:the|that|this)\s+(?:error|failure|crash))")
+    r"check\s+(?:the\s+)?(?:relevant\s+)?logs?|read\s+(?:the\s+)?(?:actual\s+)?logs?|explain\s+(?:the|that|this)\s+(?:error|failure|crash)|"
+    r"trace(?:\s+back)?|why\s+(?:were|are)\s+you|why\s+did\s+(?:your|ur)\s+(?:repl(?:y|ies)|answer|response|search|research|"
+    r"task|tool|camera|voice|mic(?:rophone)?|model|brain|app|window|face|memory|request|job)\b)")
 _ABOUT = re.compile(
     r"(?i)\b(?:errors?|fail(?:ed|ure|ures|ing)?|crash(?:ed|es)?|exceptions?|modelerror|timeouts?|timed\s+out|broke(?:n)?|"
-    r"stopp?ed\s+working|not\s+working|logs?|incident|outage|freeze|froze|hang|hung|stuck|issue|problem|recover(?:y|ed)?)\b")
+    r"stopp?ed\s+working|not\s+working|logs?|incident|outage|freeze|froze|hang|hung|stuck|issue|problem|recover(?:y|ed)?|"
+    r"shut\s*(?:down|off)|shutdown|restart(?:ed|ing)?|reboot(?:ed)?|clos(?:e|ed|ing)|offline|went\s+down|"
+    r"stop(?:ped)?\s+(?:responding|answering|running)|not\s+responding|quit|exited|died)\b")
 #: A short message that points at the failure just reported ("fix it", "work on it", "why?", "look into it").
 _FOLLOW_UP = re.compile(
     r"(?i)^(?:(?:ok(?:ay)?|so|and|then|please|pls|hayat|hey|now|yes|yeah)[,\s]+)*(?:"
@@ -80,6 +87,9 @@ _MONTHS["sept"] = 9
 _TIME = r"(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm|a\.m\.|p\.m\.)?"
 _BETWEEN = re.compile(rf"(?i)\b(?:between|from)\s+{_TIME}\s+(?:and|to|until|till|-|–)\s+{_TIME}")
 _AT = re.compile(rf"(?i)\b(?:at|around|about|near)\s+{_TIME}(?=\s|[,.;?!]|$)")
+_ISO_TIMESTAMP = r"20\d\d-\d\d-\d\d[Tt]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)"
+_ISO_RANGE = re.compile(rf"(?i)\b({_ISO_TIMESTAMP})\s+(?:and|to|through|until)\s+({_ISO_TIMESTAMP})(?!\w)")
+_MESSAGE_ID = re.compile(r"(?i)\b(?:topic\s+)?message\s+#?(\d{1,12})\b")
 _DATE_WORDS = re.compile(
     r"(?i)\b(?:on\s+)?(?:(?P<month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
     r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?P<year>20\d\d))?"
@@ -101,13 +111,19 @@ _ZONES = (
 _OWN = re.compile(
     r"(?i)\b(?:you|u|your|ur|yourself|hayat|turns?|repl(?:y|ies)|model\s*errors?|modelerror|ollama|logs?|orchestrator|"
     r"provider|streaming|inference|session|the\s+app|this\s+app|the\s+system|my\s+(?:instruction|request|message|question))\b")
-_POINTING = re.compile(r"(?i)\b(?:it|that|this|these|those|the\s+(?:two|last|previous|same))\b")
+_POINTING = re.compile(r"(?i)\b(?:it|that|this|these|those|the\s+(?:two|last|previous|same))\b"
+                       r"|\bthe\s+(?:crash|shutdown|shut\s*down|restart|reboot|freeze|outage|failure|error)\b"
+                       r"(?!\s+(?:of|in|on)\b)")
 
 
 def investigation_request(text: str) -> bool:
     """Whether the owner asks to find out why something of HAYAT's failed (not to research something new)."""
     value = " ".join(str(text or "").split())
-    if not value or len(value) > 3000 or not _ASK.search(value) or not _ABOUT.search(value):
+    if not value or len(value) > 3000 or not _ASK.search(value):
+        return False
+    if _ISO_RANGE.search(value) and (_ABOUT.search(value) or _MESSAGE_ID.search(value)):
+        return True
+    if not _ABOUT.search(value):
         return False
     return bool(_OWN.search(value) or (_POINTING.search(value) and len(value.split()) <= 12))
 
@@ -153,6 +169,12 @@ def parse_window(text: str, *, now: datetime | None = None, local: tzinfo | None
     """The time span a request names, in UTC, or None when it names none."""
     now = now or datetime.now(UTC)
     value = " ".join(str(text or "").split())
+    explicit = _ISO_RANGE.search(value)
+    if explicit:
+        start, end = (_parse(item.upper()) for item in explicit.groups())
+        if start is None or end is None or start >= end:
+            raise ValueError("Give a valid investigation window with start before end.")
+        return start.astimezone(UTC), end.astimezone(UTC)
     zone = _zone(value, local or _local_zone())
     here = now.astimezone(zone)
     day: date | None = None
@@ -279,18 +301,19 @@ class Investigator:
     """Reads the event store and the log folder for a window. Never writes to either."""
 
     def __init__(self, events_path: Path | str | None, logs_dir: Path | str | None = None, *, topics: Any = None,
-                 extra_logs: list[Path] | None = None) -> None:
-        self.events_path = Path(events_path) if events_path else None
+                 extra_logs: list[Path] | None = None, event_bus: Any = None) -> None:
+        self.events_path = Path(events_path).resolve() if events_path else None
         self.logs_dir = Path(logs_dir) if logs_dir else None
         self.topics = topics
         self.extra_logs = [Path(item) for item in (extra_logs or [])]
+        self.event_bus = event_bus
 
     # ---- records
 
     def _events(self, start: datetime, end: datetime, types: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
         if self.events_path is None or not self.events_path.exists():
             return []
-        query = "SELECT id, timestamp, event_type, source, payload_json, turn_id, task_id FROM events WHERE timestamp>=? AND timestamp<?"
+        query = "SELECT * FROM events WHERE timestamp>=? AND timestamp<?"
         values: list[Any] = [start.isoformat(), end.isoformat()]
         if types:
             query += f" AND event_type IN ({','.join('?' for _ in types)})"
@@ -298,19 +321,21 @@ class Investigator:
         try:
             with closing(sqlite3.connect(f"{self.events_path.as_uri()}?mode=ro", uri=True, timeout=10)) as db:
                 db.row_factory = sqlite3.Row
-                rows = db.execute(query + " ORDER BY id LIMIT 20000", values).fetchall()
+                rows = db.execute(query + " ORDER BY id DESC LIMIT 20000", values).fetchall()
         except sqlite3.Error:
             log_swallowed(_log, "reading the event store for an investigation", level=logging.WARNING)
             return []
         found = []
-        for row in rows:
+        for row in reversed(rows):
+            row = dict(row)
             try:
                 payload = json.loads(row["payload_json"] or "{}")
             except ValueError:
                 payload = {}
             found.append({"id": row["id"], "at": _parse(row["timestamp"]), "type": row["event_type"],
                           "source": row["source"], "payload": payload if isinstance(payload, dict) else {},
-                          "turn_id": row["turn_id"] or "", "task_id": row["task_id"] or ""})
+                          "turn_id": row.get("turn_id") or "", "task_id": row.get("task_id") or "",
+                          "session_id": row.get("session_id") or "", "runtime_id": row.get("runtime_id") or ""})
         return [item for item in found if item["at"] is not None]
 
     def last_failure(self, *, before: datetime | None = None, within: timedelta = timedelta(days=2)) -> dict[str, Any] | None:
@@ -327,11 +352,16 @@ class Investigator:
     def investigate(self, *, start: datetime | None = None, end: datetime | None = None, text: str = "",
                     now: datetime | None = None, zone: tzinfo | None = None, session_id: str = "") -> Investigation:
         now = now or datetime.now(UTC)
+        persisted = self.event_bus is None or self.event_bus.flush(timeout=.5)
         zone = zone or (_zone(text, _local_zone()) if text else _local_zone())
         named = parse_window(text, now=now, local=zone) if text and (start is None or end is None) else None
+        shutdown = bool(text and _SHUTDOWN.search(text))
+        moment = self._last_lifecycle(before=now) if shutdown and named is None and (start is None or end is None) else None
         if start is None or end is None:
             if named is not None:
                 start, end = named
+            elif moment is not None:
+                start, end = moment - timedelta(hours=2), min(now, moment + timedelta(minutes=10)) + timedelta(seconds=1)
             else:
                 last = self.last_failure(before=now)
                 centre = last["at"] if last else now
@@ -339,43 +369,114 @@ class Investigator:
         if end - start > MAX_WINDOW:
             start = end - MAX_WINDOW
         result = Investigation(start, end, zone)
+        if not persisted:
+            result.findings.append(Finding("The local event log has pending or failed writes. This investigation may have incomplete records.",
+                                           NOT_RECORDED))
         result.sources.append(str(self.events_path) if self.events_path else "no event store")
-        events = self._events(start - LOOKBACK, end + timedelta(minutes=30))
+        if _MESSAGE_ID.search(text) and self.topics is not None:
+            events = self._events(start, end)
+            result.events_read = len(events)
+            self._reading(result, text, session_id, events)
+            return result
+        event_types = tuple(dict.fromkeys((*FAILURE_EVENTS, *RECOVERY_EVENTS, *SIGNAL_EVENTS,
+                                          "TURN_RECEIVED", "TURN_ROUTED", "TURN_COMPLETED", "MODEL_COMPLETED",
+                                          "RECOVERY_VERIFIED", "RECOVERY_FAILED", "AVATAR_FRAME_DISPLAYED")))
+        events = self._events(start - LOOKBACK, end + timedelta(minutes=30), event_types)
         result.events_read = len(events)
         inside = [item for item in events if start <= item["at"] < end]
         if self.events_path is None or not self.events_path.exists():
             result.findings.append(Finding("The event store was not found, so there is no record to investigate from.",
                                            NOT_RECORDED, [str(self.events_path)]))
+        self._lifecycle(result, start, end, asked=shutdown)
         self._failures(result, events, inside)
         self._recovery(result, events)
         self._contrast(result)
         self._logs(result)
         self._causes(result)
         if text and self.topics is not None:
-            self._reading(result, text, session_id)
+            self._reading(result, text, session_id, inside)
         return result
+
+    def _last_lifecycle(self, *, before: datetime) -> datetime | None:
+        """When HAYAT last stopped, or last started after a run that had not stopped normally (the last 3 days)."""
+        rows = self._events(before - MAX_WINDOW, before, LIFECYCLE_EVENTS)
+        moments = [row["at"] for row in rows if row["type"] == "RUNTIME_STOPPING"
+                   or (row["type"] == "RUNTIME_STARTING" and row["payload"].get("previous_run_ended_cleanly") is False)]
+        return max(moments) if moments else None
+
+    def _last_activity(self, before: datetime, runtime_id: str) -> dict[str, Any] | None:
+        """The last event an earlier run recorded before `before` (any run but `runtime_id`)."""
+        if self.events_path is None or not self.events_path.exists():
+            return None
+        try:
+            with closing(sqlite3.connect(f"{self.events_path.as_uri()}?mode=ro", uri=True, timeout=10)) as db:
+                db.row_factory = sqlite3.Row
+                row = db.execute("SELECT id, timestamp, event_type FROM events WHERE timestamp<? AND "
+                                 "COALESCE(runtime_id, '')<>? ORDER BY id DESC LIMIT 1",
+                                 (before.isoformat(), runtime_id or "")).fetchone()
+        except sqlite3.Error:
+            log_swallowed(_log, "reading the last activity of an earlier run", level=logging.WARNING)
+            return None
+        moment = _parse(row["timestamp"]) if row else None
+        return {"id": row["id"], "at": moment, "type": row["event_type"]} if row and moment else None
+
+    def _lifecycle(self, result: Investigation, start: datetime, end: datetime, *, asked: bool) -> None:
+        """HAYAT's own starts and stops in the window, and any run that ended without recording its stop."""
+        rows = [row for row in self._events(start, end, LIFECYCLE_EVENTS) if start <= row["at"] < end]
+        for row in rows:
+            payload, when = row["payload"], _both(row["at"], result.zone)
+            if row["type"] == "RUNTIME_STOPPING":
+                result.findings.append(Finding(f"HAYAT stopped normally at {when}: {payload.get('reason') or 'closed'}.",
+                                               VERIFIED, [self._cite(row)]))
+            elif row["type"] == "RUNTIME_STARTING" and payload.get("previous_run_ended_cleanly") is False:
+                last = self._last_activity(row["at"], row["runtime_id"])
+                claim = f"HAYAT started at {when} and found that the run before it had not stopped normally"
+                previous = _parse(payload.get("previous_started_at"))
+                if previous is not None:
+                    claim += f" (that run had started at {_both(previous, result.zone)})"
+                if last is not None:
+                    claim += f"; the last thing that run recorded was {last['type']} at {_both(last['at'], result.zone)}"
+                result.findings.append(Finding(claim + ".", VERIFIED,
+                                               [self._cite(row)] + ([self._cite(last)] if last else [])))
+                result.findings.append(Finding(
+                    "A run ends without recording its stop when it is ended from outside: the window or process was "
+                    "force-closed, it crashed, or the computer lost power or restarted. The record cannot tell which.",
+                    HYPOTHESIS))
+            elif row["type"] == "RUNTIME_STARTING":
+                result.findings.append(Finding(f"HAYAT started at {when}; the run before it had stopped normally.",
+                                               VERIFIED, [self._cite(row)]))
+        if asked and not rows:
+            result.findings.append(Finding(
+                "No start or stop of HAYAT is recorded in this window. Starts and stops are recorded from 2026-11-21; "
+                "before that a shutdown left no record to trace.", NOT_RECORDED))
 
     def _failures(self, result: Investigation, events: list[dict[str, Any]], inside: list[dict[str, Any]]) -> None:
         received = {item["turn_id"]: item for item in events if item["type"] == "TURN_RECEIVED" and item["turn_id"]}
         routed = {item["turn_id"]: item for item in events if item["type"] == "TURN_ROUTED" and item["turn_id"]}
-        seen: set[str] = set()
+        recorded_turns = {event["turn_id"] for event in inside if event["type"] == "FAILURE_RECORDED" and event["turn_id"]}
+        recorded_ids = {event["payload"].get("failure_id") for event in inside if event["type"] == "FAILURE_RECORDED"}
         for event in inside:
             if event["type"] not in FAILURE_EVENTS:
                 continue
             payload = event["payload"]
-            key = event["turn_id"] or f"{event['type']}:{event['id']}"
-            if event["type"] == "TURN_FAILED" and key in seen:
-                continue  # the same failure, already taken from its fuller FAILURE_RECORDED record
-            if event["type"] in {"FAILURE_RECORDED", "TURN_FAILED"}:
-                seen.add(key)
+            if event["type"] == "TURN_FAILED" and event["turn_id"] in recorded_turns:
+                continue
+            if event["type"] == "TOOL_FAILED" and payload.get("failure_id") and payload["failure_id"] in recorded_ids:
+                continue
             begun = received.get(event["turn_id"])
             ran = (event["at"] - begun["at"]).total_seconds() if begun else None
             kind = str(payload.get("exception_type") or "")
-            message = str(payload.get("exception_message") or payload.get("error") or "")
+            message = str(payload.get("exception_message") or payload.get("verification_failure") or payload.get("error") or "")
             failure = {
                 "event_id": event["id"], "at": event["at"].isoformat(), "type": event["type"], "turn_id": event["turn_id"],
                 "failure_id": str(payload.get("failure_id") or ""), "exception": kind, "message": message[:300],
                 "provider": str(payload.get("provider") or ""), "tool": str(payload.get("tool") or ""),
+                "failure_class": str(payload.get("failure_class") or ""),
+                "root_exception": str(payload.get("root_exception_type") or kind),
+                "dependency": str(payload.get("dependency") or ""),
+                "http_status": payload.get("http_status"),
+                "call_id": str(payload.get("call_id") or ""), "task_id": event["task_id"],
+                "session_id": event["session_id"], "runtime_id": event["runtime_id"],
                 "stage": str(payload.get("stage") or event["source"] or ""), "request": str(payload.get("user_request") or "")[:200],
                 "retry_count": payload.get("retry_count"), "recovery_attempted": payload.get("recovery_attempted"),
                 "ran_seconds": round(ran, 1) if ran is not None else None,
@@ -383,8 +484,11 @@ class Investigator:
                 "where": _last_frames(str(payload.get("traceback") or "")), "signals": [],
             }
             for signal in events:
-                if signal["type"] in SIGNAL_EVENTS and timedelta(0) <= event["at"] - signal["at"] <= LOOKBACK \
-                        and signal["id"] != event["id"]:
+                same_request = ((event["turn_id"] and event["turn_id"] == signal["turn_id"])
+                                or (event["task_id"] and event["task_id"] == signal["task_id"]))
+                runtime_resource = (signal["type"] == "RESOURCE_ALERT" and event["runtime_id"] == signal["runtime_id"])
+                if (signal["type"] in SIGNAL_EVENTS and (same_request or runtime_resource)
+                        and timedelta(0) <= event["at"] - signal["at"] <= LOOKBACK and signal["id"] != event["id"]):
                     failure["signals"].append({"event_id": signal["id"], "type": signal["type"],
                                                "seconds_before": round((event["at"] - signal["at"]).total_seconds()),
                                                "detail": _signal_detail(signal), "cite": self._cite(signal)})
@@ -400,7 +504,7 @@ class Investigator:
                 claim += f" The error was raised in {failure['where']}."
             cites = [self._cite(event)] + ([self._cite(begun)] if begun else [])
             result.findings.append(Finding(claim, VERIFIED, cites))
-            for signal in failure["signals"]:
+            for signal in failure["signals"][-3:]:
                 result.findings.append(Finding(
                     f"{_span(signal['seconds_before'])} before that failure: {signal['detail']}.", VERIFIED, [signal["cite"]]))
         if not result.failures:
@@ -412,52 +516,36 @@ class Investigator:
     def _recovery(self, result: Investigation, events: list[dict[str, Any]]) -> None:
         if not result.failures:
             return
-        last = max(_parse(item["at"]) for item in result.failures)
-        after = [item for item in events if item["at"] > last]
+        last_failure = max(result.failures, key=lambda item: (item["at"], item["event_id"]))
+        last = _parse(last_failure["at"])
+        after = [item for item in events if item["id"] > last_failure["event_id"] and item["at"] >= last
+                 and item["runtime_id"] == last_failure["runtime_id"] and item["session_id"] == last_failure["session_id"]]
+        ids = {item["failure_id"] for item in result.failures if item["failure_id"]}
+        attempts = [item for item in events if item["type"] in {"RECOVERY_VERIFIED", "RECOVERY_FAILED"}
+                    and item["payload"].get("failure_id") in ids]
+        same_turn = [item for item in after if last_failure["turn_id"] and item["turn_id"] == last_failure["turn_id"]]
+        between = [item for item in same_turn if item["type"] in RECOVERY_EVENTS]
         recovered = next((item for item in after if item["type"] == "TURN_COMPLETED"), None)
-        model_ok = None
-        received = {item["turn_id"]: item for item in events if item["type"] == "TURN_RECEIVED" and item["turn_id"]}
-        for item in after:
-            begun = received.get(item["turn_id"])
-            if item["type"] == "TURN_COMPLETED" and begun and (item["at"] - begun["at"]).total_seconds() >= MODEL_TURN_SECONDS:
-                model_ok = (item, begun)
-                break
-        until = model_ok[0]["at"] if model_ok else recovered["at"] if recovered else last + timedelta(minutes=30)
-        between = [item for item in after if item["at"] <= until and item["type"] in RECOVERY_EVENTS]
-        retried = [item for item in result.failures if item.get("retry_count") or item.get("recovery_attempted")]
+        model_turns = {item["turn_id"] for item in after if item["type"] == "MODEL_COMPLETED" and item["turn_id"]}
+        model_ok = next((item for item in after if item["type"] == "TURN_COMPLETED" and item["turn_id"] in model_turns), None)
+        verified = [item for item in attempts if item["type"] == "RECOVERY_VERIFIED"]
         result.recovery = {
             "next_completed_reply": recovered["at"].isoformat() if recovered else "",
-            "next_model_reply": model_ok[0]["at"].isoformat() if model_ok else "",
+            "next_model_reply": model_ok["at"].isoformat() if model_ok else "",
             "restart_or_recovery_events": [self._cite(item) for item in between],
-            "retries_recorded": len(retried),
-            "mechanism": "restart_recorded" if between else "retry_recorded" if retried else "none_recorded",
+            "retries_recorded": len(attempts),
+            "verified_recoveries": len(verified),
+            "mechanism": "verified" if verified else "retry_failed" if attempts else "none_recorded",
         }
-        if model_ok:
-            done, begun = model_ok
+        for item in attempts[-5:]:
+            label = "Verified retry" if item["type"] == "RECOVERY_VERIFIED" else "Failed retry"
+            result.findings.append(Finding(f"{label} for {item['payload']['failure_id']}. {item['payload'].get('evidence', '')}",
+                                           VERIFIED, [self._cite(item)]))
+        if recovered and not attempts:
             result.findings.append(Finding(
-                f"The next reply written by the model completed at {_both(done['at'], result.zone)}, "
-                f"{_span((done['at'] - last).total_seconds())} after the last failure; it took "
-                f"{_span((done['at'] - begun['at']).total_seconds())}.", VERIFIED, [self._cite(begun), self._cite(done)]))
-        elif recovered:
-            result.findings.append(Finding(
-                f"The next reply that completed was at {_both(recovered['at'], result.zone)}, but it was answered by a "
-                "rule in under a few seconds, so it does not show that the model had recovered.", VERIFIED,
-                [self._cite(recovered)]))
-        else:
-            result.findings.append(Finding("No reply completed in the 30 minutes after the last failure in the records "
-                                           "read, so recovery is not shown.", NOT_RECORDED))
-        if between:
-            result.findings.append(Finding(
-                "A restart or recovery was recorded before the next successful reply: "
-                + "; ".join(f"{item['type']} at {_both(item['at'], result.zone)}" for item in between) + ".",
-                VERIFIED, [self._cite(item) for item in between]))
-        else:
-            claim = ("No restart, retry or recovery is recorded between the failure and the next successful reply"
-                     + (" (the failure records show retry_count 0 and no recovery attempt)" if not retried else "")
-                     + ". Nothing was repaired: the next request simply succeeded.")
-            result.findings.append(Finding(claim, VERIFIED, [f"event store, {_both(last, result.zone)} to "
-                                                             f"{_both(until, result.zone)}: no "
-                                                             + "/".join(RECOVERY_EVENTS[:3]) + " event"]))
+                f"A reply completed at {_both(recovered['at'], result.zone)}.", VERIFIED, [self._cite(recovered)]))
+        if not attempts:
+            result.findings.append(Finding("The affected operation has no recorded recovery verification.", NOT_RECORDED))
 
     def _contrast(self, result: Investigation, days: int = 7) -> None:
         """Did replies fail more often after the same signal than without it? Counted over the surrounding days."""
@@ -465,21 +553,23 @@ class Investigator:
         if not signal_types:
             return
         start, end = result.start - timedelta(days=days), result.end + timedelta(hours=1)
-        events = self._events(start, end, ("TURN_RECEIVED", "TURN_COMPLETED", "TURN_FAILED", *signal_types))
+        events = self._events(start, end, ("TURN_RECEIVED", "TURN_COMPLETED", "TURN_FAILED", "MODEL_STARTED", *signal_types))
         received = {item["turn_id"]: item for item in events if item["type"] == "TURN_RECEIVED" and item["turn_id"]}
-        signals = [item["at"] for item in events if item["type"] in signal_types]
+        model_turns = {item["turn_id"] for item in events if item["type"] == "MODEL_STARTED" and item["turn_id"]}
+        signals = [item for item in events if item["type"] in signal_types]
         counts = {"with_signal": [0, 0], "without_signal": [0, 0]}  # [turns, failed]
         index = 0
         for item in events:
-            if item["type"] not in {"TURN_COMPLETED", "TURN_FAILED"} or item["turn_id"] not in received:
+            if (item["type"] not in {"TURN_COMPLETED", "TURN_FAILED"} or item["turn_id"] not in received
+                    or item["turn_id"] not in model_turns):
                 continue
             begun = received[item["turn_id"]]["at"]
-            ran = (item["at"] - begun).total_seconds()
-            if ran < MODEL_TURN_SECONDS:
-                continue  # answered by a rule: it never waited on the model
-            while index < len(signals) and signals[index] < begun - LOOKBACK:
+            while index < len(signals) and signals[index]["at"] < begun - LOOKBACK:
                 index += 1
-            near = any(begun - LOOKBACK <= moment <= item["at"] for moment in signals[index:index + 50])
+            near = any(begun - LOOKBACK <= signal["at"] <= item["at"]
+                       and ((signal["type"] == "RESOURCE_ALERT" and signal["runtime_id"] == item["runtime_id"])
+                            or signal["turn_id"] == item["turn_id"])
+                       for signal in signals[index:index + 50])
             bucket = counts["with_signal" if near else "without_signal"]
             bucket[0] += 1
             bucket[1] += int(item["type"] == "TURN_FAILED")
@@ -573,19 +663,48 @@ class Investigator:
                 HYPOTHESIS, [], "The model server's own log for those minutes."))
         if model_failures and not log_covers:
             result.findings.append(Finding(
-                "No log line from the model server or from HAYAT's own process covers these failures. Until now a failed "
-                "turn was written to the event store only, never to data/logs/hayat.log.", NOT_RECORDED, [],
-                "From this version on, every recorded failure is also written to the process log."))
-            result.proposals.append("Keep the model server's log beside HAYAT's (data/logs) so the two can be read together.")
-        if not result.recovery.get("restart_or_recovery_events"):
-            result.proposals.append("Retry a failed answer once automatically when the failure is a timeout, and say so in the reply.")
+                "The process logs read for this window contain no matching lines.", NOT_RECORDED))
+        for failure in result.failures[-5:]:
+            stage = failure.get("stage", "")
+            kind = failure.get("failure_class", "")
+            dependency = failure.get("dependency") or failure.get("provider") or "the recorded dependency"
+            if stage.startswith("image_preview") or failure.get("tool") == "image_preview":
+                repair = "Create a size-bounded preview from the original and verify that it decodes and paints. Keep the original file."
+            elif stage.startswith("avatar_") or failure.get("tool") == "avatar_expression":
+                repair = "Check the renderer startup and frame error, then verify a painted frame for the same expression revision."
+            elif kind == "THREAD_CONFINEMENT":
+                repair = "Dispatch the failing operation on its resource's owning thread and verify the original read there."
+            elif kind == "DEPENDENCY_DOWN":
+                repair = f"Probe {dependency} locally if its endpoint is local. Verify the same failing operation once the dependency responds."
+            elif kind in {"POLICY_DENIED", "PERMISSION_DENIED"}:
+                repair = "Check the recorded policy decision. Obtain authorization for the specific operation before requesting it again."
+            elif kind == "INVALID_INPUT":
+                repair = "Compare the submitted parameters with the tool schema and repeat the check with corrected input."
+            elif kind in {"TIMEOUT", "RATE_LIMITED", "TRANSIENT"}:
+                repair = "Check the failing operation's deadline and any publisher cooldown. Verify one bounded retry for a read-only operation."
+            elif kind == "VERIFICATION_FAILED":
+                repair = "Inspect the current state and compare it with the original acceptance criteria before repeating any action."
+            else:
+                repair = "Reproduce the affected boundary with the smallest local test that can confirm the recorded exception."
+            result.proposals.append(repair)
 
-    def _reading(self, result: Investigation, text: str, session_id: str) -> None:
+    def _reading(self, result: Investigation, text: str, session_id: str, events: list[dict[str, Any]]) -> None:
         """Why a quoted message was read the way it was, from the topic record ("why was 'can you fix it?' ...")."""
         quoted = re.findall(r"[\"“']([^\"”']{3,120})[\"”']", text)
-        if not quoted:
+        match_id = _MESSAGE_ID.search(text)
+        if not quoted and not match_id:
             return
         try:
+            if match_id:
+                from app.execution import current_context
+                scoped_session = session_id if current_context().principal == "REMOTE_OWNER" else None
+                message = self.topics.decision_in_window(int(match_id[1]), result.start, result.end, scoped_session)
+                if message:
+                    self._correlate_reading(result, message, events)
+                else:
+                    result.findings.append(Finding(f"Message #{match_id[1]} was not found in the requested window.",
+                                                   NOT_RECORDED))
+                return
             decisions = self.topics.recent_decisions(session_id or None, limit=200)
         except Exception:
             log_swallowed(_log, "reading the topic record for an investigation")
@@ -603,12 +722,46 @@ class Investigator:
                 result.findings.append(Finding(f"The topic record holds no message matching “{phrase}”, so how it was "
                                                "read cannot be shown.", NOT_RECORDED))
                 continue
-            result.reading.append(match)
-            claim = (f"“{match.get('text', '')[:120]}” was placed in the topic “{match.get('topic') or 'untitled'}” "
-                     f"({match.get('relation', '')}: {match.get('reasons', '') or 'no reason recorded'}).")
-            if match.get("anchored"):
-                claim += f" It was then read as: “{match['anchored'][:200]}”."
-            result.findings.append(Finding(claim, VERIFIED, [f"topics.db message #{match.get('id')} at {match.get('at')}"]))
+            if _ISO_RANGE.search(text) and not result.start <= (_parse(match.get("at")) or result.end) < result.end:
+                continue
+            self._correlate_reading(result, match, events)
+
+    def _correlate_reading(self, result: Investigation, match: dict[str, Any], events: list[dict[str, Any]]) -> None:
+        result.reading.append(match)
+        moment = _parse(match.get("at"))
+        citation = f"topics.db message #{match.get('id')} at {match.get('at')}"
+        reason = match.get("reasons") or "no reason recorded"
+        reading = f" It was then read as “{match['anchored'][:200]}”." if match.get("anchored") else ""
+        result.findings.append(Finding(
+            f"“{match.get('text', '')[:120]}” was placed in “{match.get('topic') or 'untitled'}” "
+            f"({match.get('relation', '')}, {reason}).{reading}",
+            VERIFIED, [citation]))
+        if moment is None:
+            return
+        starts = [item for item in events if item["type"] == "TURN_RECEIVED" and item["turn_id"]
+                  and (not match.get("session_id") or item["session_id"] == match["session_id"])
+                  and abs((item["at"] - moment).total_seconds()) < .25]
+        if len(starts) != 1:
+            return
+        start = starts[0]
+        steps = [item for item in events if item["turn_id"] == start["turn_id"]]
+        routed = next((item for item in steps if item["type"] == "TURN_ROUTED"), None)
+        tools = [item for item in steps if item["type"] == "TOOL_STARTED"]
+        if routed:
+            names = ", ".join(dict.fromkeys(str(item["payload"].get("tool", "?")) for item in tools)) or "none recorded"
+            result.findings.append(Finding(
+                f"The matched turn routed as {routed['payload'].get('intent', 'unknown')} and started "
+                f"{len(tools)} recorded tool calls ({names}).",
+                VERIFIED, [citation, self._cite(routed), *[self._cite(item) for item in tools[:1]]]))
+        planned = next((item for item in steps if item["type"] == "TASK_CREATED"), None)
+        terminal = next((item for item in steps if item["type"] in ("TURN_COMPLETED", "TURN_FAILED", "TURN_CANCELLED")), None)
+        if planned:
+            result.findings.append(Finding(
+                f"The task was created {_span((planned['at'] - start['at']).total_seconds())} after the request arrived.",
+                VERIFIED, [self._cite(start), self._cite(planned)]))
+        if terminal:
+            result.findings.append(Finding(f"The application recorded {terminal['type']} for the matched turn.",
+                                           VERIFIED, [self._cite(terminal)]))
 
 
 def _both(moment: datetime, zone: tzinfo) -> str:
@@ -726,6 +879,10 @@ def register_investigation_tools(registry: Any, investigator: Investigator, sess
     def run(question: str = "", start: str = "", end: str = "", hours: float = 0) -> dict[str, Any]:
         begin, finish = _parse(start) if start else None, _parse(end) if end else None
         now = datetime.now(UTC)
+        if start or end:
+            if begin is None or finish is None or begin >= finish:
+                raise ValueError("Give both investigation bounds with start before end.")
+            begin, finish = begin.astimezone(UTC), finish.astimezone(UTC)
         if hours and begin is None:
             begin, finish = now - timedelta(hours=min(float(hours), MAX_WINDOW.total_seconds() / 3600)), now
         current = session() if callable(session) else session

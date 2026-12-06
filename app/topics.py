@@ -94,7 +94,13 @@ predict prediction predictions forecast forecasts forecasting estimate projectio
 compare comparison versus update updates information info detail details explain explanation tell about regarding
 search searching searched research researching references reference internet web online whole complete entire full
 sources source google browse lookup properly thoroughly deeper deep
+idk dunno honestly tbh nah lol lmao ugh actually i'm im that's not isn't wasn't aren't weren't don't doesn't didn't
+can't won't kinda gonna wanna gotta literally basically bro man dude yaar guess
+aur mein main ka ki ke hai hain kya kar karo karna bhi toh ko se ye yeh wo woh nahi nahin haan bhai acha accha
+theek thik phir abhi bas kuch koi
 """.split())
+#: Chat filler above (live, 2026-11-12): "idk maybe I should just quit", after two messages about a manager, counted
+#: "idk" and "quit" as two subject words of its own, became a new topic, and was answered "Quit what?".
 
 #: Words that make a message about a *time slice* or *view* of its subject, not a subject of its own.
 _SLICE_WORDS = frozenset("""
@@ -255,15 +261,29 @@ _JOINING = re.compile(
 _UPDATE = re.compile(
     r"(?i)^\s*(?:actually|correction|update|no\s+wait|wait|oh\s+and|scratch\s+that|change\s+of\s+plans?)[,:\s-]+"
     r"(?:now\s+|i\s+mean\s+)?(?:i|i['’]m|i['’]ve|we|we['’]re|we['’]ve|my|our)\b")
+#: An update that says what it changes, in any words: "Change of plan: the flight is now on June 14th, not the 12th".
+#: It belongs with the topic that said it first, even when other subjects came in between: filed as a new topic (live
+#: stress test, 2026-11-15), it was set aside when "summarise my trip plan" went back to the trip, and the summary
+#: gave the old date.
+_CHANGES_FACT = re.compile(r"(?i)^\s*(?:actually|correction|update|change\s+of\s+plans?|scratch\s+that|small\s+change|"
+                           r"one\s+change|quick\s+update)\b[,:\s-]")
 #: A refinement of the last answer: "keep it under 50 dollars", "make it shorter", "something cheaper", "under $50".
 #: Live, 2026-11-12: after gift ideas for a sister who paints, "keep it under 50 dollars" became a new topic, the
 #: gift talk was set aside, and the reply asked "What are we buying?".
 _REFINES = re.compile(
-    r"(?i)^\s*(?:(?:ok(?:ay)?|and|but|also|hmm+|actually)[,\s]+)*(?:(?:keep|make)\s+(?:it|them|that|this)\b|"
+    r"(?i)^\s*(?:(?:ok(?:ay)?|and|but|also|hmm+|actually|now|then|great|nice)[,\s]+)*(?:(?:keep|make|change|"
+    r"convert|rewrite|modify|update|extend|adjust)\s+(?:it|them|that|this)\b|turn\s+(?:it|that|this)\s+into\b|"
     r"(?:under|below|less\s+than|no\s+more\s+than|max(?:imum)?|within)\s+[$€£₹]?\s?\d|"
     r"(?:something|anything|one|ones)\s+(?:cheaper|smaller|bigger|shorter|longer|simpler|faster|better|else|different)|"
     r"(?:cheaper|smaller|bigger|shorter|longer|simpler)\s+(?:one|ones|please|options?)|"
     r"(?:only|just)\s+(?:the\s+)?(?:top|first|best|cheapest)\b|in\s+(?:a\s+)?(?:list|table|bullets?)\b)")
+#: A short statement that carries on what he is telling ("and the worst part is it wasn't even my fault", "idk maybe I
+#: should just quit", "nah I'm not actually quitting"). It stays in the topic but is never re-read through it: a
+#: statement re-read as "..., about <the topic>" was answered three times (live, 2026-11-12).
+_CARRIES_ON = re.compile(
+    r"(?i)^\s*(?:and|but|so|also|plus|anyway|idk|i\s+dunno|nah|yeah|ya|honestly|tbh|ugh+|lol|man|bro|well|"
+    r"i\s+mean|maybe\s+i|i'?m\s+(?:so|just|kinda|really|not)|that'?s\s+(?:so|just|really|kinda|not)|"
+    r"it'?s\s+(?:so|just|really|kinda|not))\b")
 #: A message that carries its own calendar or arithmetic subject never leans on a topic: "What date will it be 45
 #: days from today?" was read as pointing at "it", and "What day of the week was 1 January 2000?" as asking about a
 #: year of the subject; both were re-read as "…, about the exactly five words describing the ocean" and searched.
@@ -276,9 +296,9 @@ _SELF_CONTAINED = re.compile(
     r"|\d\s*[-+*/x×÷^]\s*\d|\b\d+(?:\.\d+)?\s*%\s+of\s+\d")
 #: Messages that start by pointing at the topic instead of naming a subject.
 _LEANING_START = re.compile(
-    r"(?i)^\s*(?:(?:and|but|also|so|or|plus|ok(?:ay)?|then|hmm+)[,\s]+)*(?:"
+    r"(?i)^\s*(?:(?:and|but|also|so|or|plus|ok(?:ay)?|then|hmm+|aur|phir|toh)[,\s]+)*(?:"
     r"(?:what|how)\s+about|and\s+(?:for|in|with|on)|same\s+(?:for|with|thing\s+for)|what\s+if|compared?\s+(?:to|with)|"
-    r"versus|vs\.?|(?:and|but|also|so|plus)\b|(?:for|in)\s+(?:19|20)\d\d\b)")
+    r"versus|vs\.?|(?:and|but|also|so|plus|aur|phir)\b|(?:for|in)\s+(?:19|20)\d\d\b)")
 _POINTER = re.compile(
     r"(?i)\b(?:it|its|it's|that|this|they|them|their|those|these|there|same|such|one|he|she|him|her|his|hers)\b")
 _SLICE = re.compile(
@@ -306,9 +326,32 @@ def is_small_talk(text: str) -> bool:
     return bool(_SMALL_TALK.match(" ".join(str(text or "").split())))
 
 
+#: What he says he is doing names the subject inside it: "I'm reading Dune right now" is about Dune. Kept whole, the
+#: follow-up "is it worth finishing?" became "..., about the I'm reading Dune right now", and "right now" sent a book
+#: question to web research (live curveball run, 2026-11-21).
+_DOING = re.compile(
+    r"(?i)^(?:(?:so|well|ok(?:ay)?|btw|also|guess\s+what)[,\s]+)*(?:i['’]?m|i\s+am|i['’]ve\s+been|i\s+have\s+been|"
+    r"i\s+was|we['’]re|we\s+are)\s+(?:(?:currently|still|now|just|finally|really|slowly)\s+)*"
+    r"(?:reading|re-?reading|watching|re-?watching|playing|learning|studying|listening\s+to|trying(?:\s+out)?|"
+    r"building|writing|cooking|baking|making|eating|drinking|working\s+on|looking\s+at|thinking\s+about|planning|"
+    r"visiting|binging|bingeing|following|taking|using)\s+(?:(?:a|an|the|my|this|that|some)\s+)?")
+_DOING_WHEN = re.compile(r"(?i)[\s,]+(?:right\s+now|now|today|tonight|at\s+the\s+moment|currently|these\s+days|lately|"
+                         r"this\s+(?:week|month|year|morning|afternoon|evening)|again|for\s+fun)$")
+
+
 def subject_phrase(text: str) -> str:
-    """The subject of a question with its question words removed: 'What is the GDP forecast ...?' -> 'GDP forecast ...'."""
+    """The subject of a question with its question words removed: 'What is the GDP forecast ...?' -> 'GDP forecast ...'.
+
+    A statement of what he is doing gives what he is doing it with: "I'm reading Dune right now" -> "Dune".
+    """
     value = " ".join(expand(text).split()).strip(" ?!.")
+    if _DOING.match(value):
+        doing = _DOING.sub("", value, count=1)
+        while (shorter := _DOING_WHEN.sub("", doing)) != doing:
+            doing = shorter
+        doing = doing.strip(" ,;:?!.")
+        if len(doing) >= 2 and len(doing.split()) <= 8:
+            return doing[:160]
     stripped = _LEADING_QUESTION.sub("", value, count=1).strip(" ,;:?!.")
     return (stripped if len(stripped) >= 3 else value)[:160]
 
@@ -578,9 +621,11 @@ class ConversationTopics:
                 return (scored[0][1], scored[0][0]) if scored and scored[0][0] > 0 else (None, 0.0)
 
             def shared(words: dict[str, float], row: sqlite3.Row | None) -> int:
-                """How many of the message's own words the topic has met (one shared verb is not a subject)."""
+                """How many of the message's own words the topic has met (one shared verb is not a subject).
+
+                A shared category ("#code") is not a word: counted as one, "python" alone was two shared words."""
                 known = json.loads(row["terms_json"] or "{}") if row is not None else {}
-                return sum(1 for key in words if known.get(key, 0.0) >= 0.3)
+                return sum(1 for key in words if not key.startswith("#") and known.get(key, 0.0) >= 0.3)
 
             active_score = similarity(message_terms, json.loads(active["terms_json"] or "{}")) if active is not None else 0.0
             # "this is same reply ... look again but deeper", "i didn't ask about X, i was asking you to Y": a message
@@ -649,17 +694,30 @@ class ConversationTopics:
                 # aside when "where do I live now?" went back to "I live in Seattle ...", and the reply said Seattle.
                 relation, topic, confidence = "continue", active, 0.8
                 reasons.append("updates something the owner said in this topic")
+            if not relation and not fresh and _CHANGES_FACT.match(value):
+                other, score = best_other(message_terms)
+                if other is not None and score > active_score and shared(message_terms, other) >= 1:
+                    relation, topic, confidence = "return", other, 0.75
+                    reasons.append(f"updates something said in “{other['title']}” (match {score:.2f})")
             if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
                     and _JOINING.search(value)):
                 relation, topic, confidence = "continue", active, 0.8
                 reasons.append("adds someone or something to the plan under discussion")
+            if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
+                    and _CARRIES_ON.match(value) and not _QUESTION.search(value) and len(value.split()) <= 16
+                    and not _NEW_TOPIC.search(value)):
+                relation, topic, confidence = "continue", active, 0.7
+                reasons.append("carries on what he was saying")
             lean = "" if relation else leans_on_topic(value)
             if not relation and lean and active is not None and gap is not None and gap <= ANCHOR_WINDOW:
                 relation, topic, confidence = "continue", active, 0.8
                 reasons.append(lean)
             if not relation and _NEW_TOPIC.search(value):
                 other, score = best_other(message_terms)
-                if other is not None and score >= RETURN_THRESHOLD:
+                # Two shared words, as every other return needs: on "python" alone, "Let's talk about Python lists"
+                # went back to another session's "kill a stuck Python process", and the list questions after it were
+                # answered with process-killing code (live stress test, 2026-11-15).
+                if other is not None and score >= RETURN_THRESHOLD and shared(message_terms, other) >= 2:
                     relation, topic, confidence = "return", other, 0.7
                     reasons.append(f"says it is another subject, and it matches an earlier topic (match {score:.2f})")
                 else:
@@ -968,6 +1026,15 @@ class ConversationTopics:
                  "anchored": row["anchored"], "person": row["person"], "at": row["at"], "reasons": row["reasons"]}
                 for row in reversed(rows)]
 
+    def decision_in_window(self, message_id: int, start, end, session_id: str | None = None) -> dict[str, Any] | None:
+        with self._lock, closing(self._db()) as db:
+            row = db.execute(
+                "SELECT m.*, t.title AS topic FROM topic_messages m LEFT JOIN topics t ON t.topic_id=m.topic_id "
+                "WHERE m.id=? AND m.role='user' AND m.at>=? AND m.at<? AND (? IS NULL OR m.session_id=?)",
+                (message_id, start.isoformat(), end.isoformat(), session_id, session_id),
+            ).fetchone()
+        return {key: row[key] for key in ("id", "topic", "relation", "at", "text", "reasons", "anchored", "session_id")} if row else None
+
     def recent_decisions(self, session_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock, closing(self._db()) as db:
             rows = db.execute(
@@ -1017,6 +1084,26 @@ def anchor(text: str, subject: str, *, today: date | None = None) -> tuple[str, 
     """
     message = resolve_relative_years(expand(text), today).strip()
     focus = subject_phrase(subject)
+    # A language follow-up replaces the target, preserving the quoted source.
+    # Appending the old topic made Hindi follow-ups request Arabic again too.
+    translation = re.fullmatch(r"(?is)(translate\s+.+\s+(?:into|to|in)\s+)([a-z ]{2,25})[?.!]*", focus)
+    language_followup = re.fullmatch(
+        r"(?i)(?:(?:and|also|same)\s+)?in\s+([a-z ]{2,25})[?.!]*|(?:aur\s+)?([a-z ]{2,25})\s+mein[?.!]*", message)
+    if translation and language_followup:
+        from app.languages import language_code
+        target = (language_followup[1] or language_followup[2]).strip()
+        if language_code(translation[2].strip()) and language_code(target):
+            reading = translation[1] + target.title()
+            return reading, reading
+    # Keep a unit-conversion follow-up a single question. Generic topic swapping
+    # used to append "for five hours" to the old quantity, then the answer
+    # checker mistook the mixed quantities for multiple unanswered topics.
+    units = r"seconds?|minutes?|hours?|days?|weeks?"
+    conversion = re.search(rf"(?i)\b(?:how\s+)?many\s+(?P<unit>{units})\s+(?:are\s+)?in\s+.+\b(?:{units})\b", focus)
+    follow = re.fullmatch(rf"(?i)(?:(?:and|also|same)\s+)?(?:in|for)\s+(?P<amount>[\w. -]{{1,50}}\s+(?:{units}))[?.!]*", message)
+    if conversion and follow:
+        reading = f"How many {conversion['unit']} are in {follow['amount'].strip()}?"
+        return reading, reading.rstrip("?")
     years = _YEAR.findall(message)
     if years:
         focus = _YEAR.sub(years[-1], focus, count=1) if _YEAR.search(focus) else f"{focus} in {years[-1]}"
@@ -1045,7 +1132,10 @@ def anchor(text: str, subject: str, *, today: date | None = None) -> tuple[str, 
         reading = f"{focus}?" if not re.search(r"(?i)^(?:what|how|who|why|when|where|which)\b", focus) else focus
         reading = f"{message.rstrip(' ?.!')}: {reading}"
     else:
-        reading = f"{message.rstrip(' ?.!')}, about the {focus}" if not message.lower().endswith(focus.lower()) else message
+        # "about the GDP growth forecast", but "about Dune" and "about my thesis": a name or a possessive takes no "the".
+        article = "" if re.match(r"(?:[A-Z][a-z]|(?:my|his|her|their|our|your|the|a|an)\b)", focus) else "the "
+        reading = (f"{message.rstrip(' ?.!')}, about {article}{focus}" if not message.lower().endswith(focus.lower())
+                   else message)
     return " ".join(reading.split()), query
 
 

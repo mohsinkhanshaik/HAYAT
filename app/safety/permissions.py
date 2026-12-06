@@ -156,6 +156,20 @@ class PermissionManager:
             roots.append(Path(expanded).resolve(strict=False))
         return roots or [self.project_root]
 
+    def local_path(self, path: str | Path) -> Path:
+        """Where a reading tool finds a file: a relative path from the project root, as the file tools read it.
+
+        The image tools read relative paths from the process's working folder, so with the project root moved (the
+        owner's settings, or an evaluation confining files) "rt/A03/poster.png" was found by read_file and missed by
+        read_text_from_image and describe_image (red-team audit, 2026-11-22). The working folder is still used when
+        only it has the file. Nothing is checked here: reading tools keep their own rules.
+        """
+        candidate = Path(path).expanduser()
+        if candidate.is_absolute():
+            return candidate
+        rooted = self.project_root / candidate
+        return rooted if rooted.exists() or not candidate.exists() else candidate
+
     def validate_project_path(self, path: str | Path, write: bool = False) -> Path:
         candidate = Path(path)
         if not candidate.is_absolute():

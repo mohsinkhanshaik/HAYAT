@@ -18,6 +18,20 @@ FILE_ENDINGS = {"yaml", "yml", "txt", "json", "csv", "tsv", "pdf", "docx", "doc"
                 "html", "htm", "xml", "jsonl", "db", "sqlite", "parquet", "ipynb", "gguf", "safetensors"}
 
 
+def check_public_query(query: str) -> None:
+    """Stop recognizable local or secret material before contacting a search index."""
+    from app.safety.sensitive import redact
+
+    private = re.search(r"(?i)(?:\b[a-z]:[\\/]|\\\\[^\s\\]+\\|\bfile://|https?://[^/\s]*@|"
+                        r"(?:^|\s)(?:~/|/(?:home|Users|mnt|var|tmp|etc|opt|private)/)|"
+                        r"\b(?:localhost|127(?:\.\d{1,3}){3})\b|\b(?:api[_ -]?key|password|"
+                        r"authorization|access[_ -]?token)\s*[:=])", query)
+    if private or redact(query) != query:
+        raise PermissionError("Use a public search topic without local paths or credentials.")
+    if len(query) > 1_500:
+        raise ValueError("Use a focused public research query of at most 1,500 characters.")
+
+
 def validate_public_url(url: str, *, via_tor: bool = False) -> str:
     """Reject local files, credentials, and hosts resolving to non-public networks."""
     value = url.strip()

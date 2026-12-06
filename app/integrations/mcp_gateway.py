@@ -162,10 +162,12 @@ class MCPGateway:
         item = self.get(server_id)
         if self.zero_cost_only:
             from app.integrations.web_research_names import READ_ONLY_TOOLS, SERVER_ID
-            if (item.server_id != SERVER_ID or item.command != sys.executable
-                    or item.arguments != ["-m", "app.integrations.web_research_mcp"]
-                    or item.secret_environment or not set(item.read_only_tools) <= set(READ_ONLY_TOOLS)):
-                raise PermissionError("ZERO-COST: only the built-in public research MCP is admitted; use other services manually.")
+            from app.integrations.serena import is_local_manifest
+            built_in = (item.server_id == SERVER_ID and item.command == sys.executable
+                        and item.arguments == ["-m", "app.integrations.web_research_mcp"]
+                        and not item.secret_environment and set(item.read_only_tools) <= set(READ_ONLY_TOOLS))
+            if not built_in and not is_local_manifest(item):
+                raise PermissionError("ZERO-COST: only built-in public research and the project-local Serena MCP are admitted; use other services manually.")
         if not item.enabled:
             raise PermissionError(f"MCP server {server_id} is disabled.")
         extra: dict[str, str] = {}
@@ -222,6 +224,8 @@ class MCPGateway:
 
 
 def register_mcp_tools(registry: Any, gateway: MCPGateway) -> None:
+    from app.integrations.serena import register_tools
+    register_tools(registry, gateway)
     registry.register(
         "mcp_servers", "List registered MCP servers without exposing secret values.",
         {"type": "object", "properties": {}}, "low", "system_read", lambda: gateway.list(),

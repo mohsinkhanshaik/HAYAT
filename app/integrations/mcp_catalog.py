@@ -26,7 +26,7 @@ async def discover_tools(session: Any, *, max_pages: int = 100, max_tools: int =
     for _ in range(max_pages):
         page = await session.list_tools(**({'params': PaginatedRequestParams(cursor=cursor)} if cursor else {}))
         for tool in page.tools:
-            item = tool.model_dump(mode='json')
+            item = tool.model_dump(mode='json', by_alias=True)
             name = item.get('name')
             if not isinstance(name, str) or not name:
                 raise MCPCatalogError('MCP discovery returned a tool without a name.')
@@ -92,7 +92,7 @@ def search_tools(tools: list[dict[str, Any]], query: str = '', limit: int | None
 
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000):
         raise ValueError('Tool discovery limit must be between 1 and 2000.')
-    terms = set(re.findall(r'\w+', query.casefold()))
+    terms = set(re.findall(r'\w+', re.sub(r'[_\.\-]', ' ', query.casefold())))
     if terms:
         def score(tool):
             name = str(tool['name']).casefold().replace('_', ' ').replace('.', ' ').replace('-', ' ')

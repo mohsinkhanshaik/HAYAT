@@ -56,7 +56,13 @@ def register_invention_tools(registry, workbench, executive, dual_brain):
                               'claims': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'maxLength': 200}}},
                              ['project_id']),
                       'low', 'filesystem_write_project', workbench.theorise)
-    from app.invention_theory import derive
+    def derive(units: dict, output: str) -> dict:
+        # sympy took 0.58 s of every start-up when this module was imported to register the tool; it now loads the
+        # first time a law is derived.
+        from app.invention_theory import derive as derive_law
+
+        return derive_law(units, output)
+
     registry.register('invention_derive_law', 'Derive the form a physical law must take from the units of its inputs and '
                       'output alone (Buckingham pi theorem): exponents, inputs that cannot matter, dimensionless groups. '
                       'Uses no data; says when a dimensional constant is missing.',

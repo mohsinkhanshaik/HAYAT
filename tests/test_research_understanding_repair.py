@@ -62,8 +62,10 @@ def test_retrieved_pages_without_supported_claims_cannot_claim_research_success(
     assert job._done.wait(3)
     assert job.status == 'failed'
     report = jobs.result_text(job)
-    assert 'I read 1 source page(s)' in report and 'finished looking up' not in report
-    assert 'Pages actually read:' in report and source.final_url in report
+    assert 'could not validate a factual claim' in report and 'finished looking up' not in report
+    from app.research.jobs import diagnostics_text
+
+    assert source.final_url in diagnostics_text(job)
     state = SessionState(conversation_topic='NIST AI')
     remember_research_job(state, job)
     assert state.research_audit['status'] == 'failed'

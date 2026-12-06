@@ -88,6 +88,7 @@ class BoundedFallbackProvider(ModelProvider):
     def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None):
         from app.models.streaming import GenerationCancelled, check_cancelled
         errors = []
+        last: Exception | None = None
         for provider in self.providers:
             check_cancelled()
             if self.admission is not None and not self.admission(str(provider.model)):
@@ -102,12 +103,15 @@ class BoundedFallbackProvider(ModelProvider):
                 raise
             except Exception as exc:
                 errors.append(f"{provider.model}: {type(exc).__name__}: {exc}")
+                last = exc
                 self._notify(self.failure_callback, str(provider.model),
                              (time.perf_counter() - started) * 1000, str(exc))
                 continue
             self._notify(self.success_callback, str(provider.model))
             return result
-        raise ModelError("All bounded model fallbacks failed: " + " | ".join(errors))
+        # The last provider's own error is kept as the cause: it knows the endpoint and what kind of failure it was
+        # (app/model_outage.py reads it to say "my language model isn't running" rather than raise).
+        raise ModelError("All bounded model fallbacks failed: " + " | ".join(errors)) from last
 
     def generate_stream(self, messages, *, on_chunk, cancel=None, **kwargs):
         from app.models.streaming import GenerationCancelled, check_cancelled
@@ -161,7 +165,7 @@ class IntelligentModelRouter:
         )
         identity = model_router.config.get("identity_model", {}) if hasattr(model_router, "config") else {}
         self.identity_model = str(identity.get("model") or "hayat:latest")
-        self.identity_base_model = str(identity.get("base_model") or "qwen3.6-35b-a3b-uncensored:q4_k_m")
+        self.identity_base_model = str(identity.get("base_model") or "qwen4-35b-a3b-abliterated:ud-q4_k_xl")
         self.prefer_identity_within_score = max(
             0.0, min(float(routing.get("prefer_identity_within_score", 0.02)), 0.10)
         )

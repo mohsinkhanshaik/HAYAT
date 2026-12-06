@@ -71,10 +71,14 @@ def test_a_call_that_cannot_succeed_is_not_repeated(tmp_path):
     agent.executor.execute.return_value = ToolResult("read_file", False, error="FileNotFoundError: No file named settings.yaml")
     agent.run("Read settings.yaml")
     assert agent.executor.execute.call_count == 1 and agent.planner.replan.call_count == 1  # straight to re-planning
-    agent = make_agent(tmp_path, [PlanStep("Fetch", "web", {}, max_retries=2)], 10)
-    agent.executor.execute.return_value = ToolResult("web", False, error="ReadTimeout: timed out")
+    agent = make_agent(tmp_path, [PlanStep("Fetch", "web", {}, max_retries=2)], 10, reads={"web"})
+    agent.executor.execute.return_value = ToolResult("web", False, error="ReadTimeout: timed out", failure_class="TIMEOUT")
     agent.run("Fetch it")
-    assert agent.executor.execute.call_count == 3  # a passing failure still gets its retries
+    assert agent.executor.execute.call_count == 2  # a passing failure of a read gets its one retry (2026-11-20)
+    agent = make_agent(tmp_path, [PlanStep("Send", "send", {}, max_retries=2)], 10)
+    agent.executor.execute.return_value = ToolResult("send", False, error="ReadTimeout: timed out", failure_class="TIMEOUT")
+    agent.run("Send it")
+    assert agent.executor.execute.call_count == 1  # a step that may have changed something is never repeated
     assert "FileNotFoundError" in DETERMINISTIC_ERRORS
 
 

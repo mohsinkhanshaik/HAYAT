@@ -824,6 +824,12 @@ class AccountsCenter(tk.Toplevel):
                    command=lambda: self.copy_text(link, 'Sign-in link copied: paste it into a tab of the browser where you '
                                                         'are signed in to ' + name + '.')).pack(side='left', padx=6)
         ttk.Button(line, text='Cancel', style='Compact.Hayat.TButton', command=self.cancel_browser).pack(side='left')
+        ttk.Button(line, text='I need time for verification', style='Compact.Hayat.TButton',
+                   command=self.wait_for_verification).pack(side='left', padx=6)
+        tk.Label(area, text='If the provider asks for a human check, MFA or consent, complete it in your browser. '
+                            'Use the verification button for more time; HAYAT resumes automatically after approval.',
+                 bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), anchor='w', justify='left',
+                 wraplength=820).pack(fill='x', pady=(6, 2))
         tk.Label(area, text='Approved, but the tab says it cannot reach this computer (127.0.0.1 or localhost)? Copy the whole '
                             'address from that tab\'s address bar and paste it here:',
                  bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), anchor='w', justify='left', wraplength=820).pack(fill='x', pady=(6, 2))
@@ -855,6 +861,17 @@ class AccountsCenter(tk.Toplevel):
     def cancel_browser(self) -> None:
         if self.browser_key:
             self.manager.cancel_browser(self.browser_key)
+
+    def wait_for_verification(self) -> None:
+        if not self.browser_key:
+            return
+        try:
+            progress = self.manager.wait_for_browser_verification(self.browser_key)
+            self.note(f"Waiting for you to finish verification in the same browser tab "
+                      f"({progress['remaining_seconds']} seconds left). Approval resumes sign-in automatically; "
+                      "if the provider says it expired, cancel and start again.", self.p.GOLD_SOFT)
+        except (ValueError, RuntimeError) as exc:
+            self.note(str(exc), DOWN)
 
     def done_browser(self, value: dict | None, error: str | None) -> None:
         self.browser_key = ''

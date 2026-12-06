@@ -40,6 +40,15 @@ class Capability:
 
 
 CATALOG: tuple[Capability, ...] = (
+    Capability('avatar', 'My animated face and expressions', '☺',
+               'A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. '
+               'Displayed emotions do not establish subjective feelings or consciousness.',
+               'Open Studios > HAYAT\'s face (live, lip-synced), or its expression library. Ask for an expression, '
+               'then say "reset your face" to return to automatic reactions.',
+               ('Do you have a face?', 'Smile', 'Wink', 'Nod', 'Show your expressions', 'Reset your face'),
+               tools=('avatar_*',), keywords=('avatar', 'face', 'facial', 'expressions', 'emotions', 'smile', 'wink',
+                                             'nod', 'gestures', 'movements', 'lip sync'),
+               opens='_open_face_library', opens_label='Face expression library'),
     Capability('networking', 'Private networking', 'N',
                'Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public '
                'professional sources, organize contacts privately, prepare unsent introductions and track follow-ups.',
@@ -213,10 +222,17 @@ CATALOG: tuple[Capability, ...] = (
         "Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "
         "\"Hayat\" and \"Jarvis\", in English, Hindi, Urdu, Arabic and Telugu.",
         "Press Start voice below the chat. Hold Ctrl+Space to talk, or say \"listen for Jarvis\" and then just say "
-        "\"Jarvis, ...\" or \"Hayat, ...\". Saying only the name gets \"Yes?\" and, if you were away, what happened.",
-        ("Start voice", "Listen for Jarvis", "Talk to me in Arabic", "Stop listening"),
+        "\"Jarvis, ...\" or \"Hayat, ...\". Saying only the name gets \"Yes?\" and, if you were away, what happened. "
+        "Choose how it talks with \"warm and conversational\", \"calm and professional\" or \"expressive and "
+        "energetic\", and teach a word with \"pronounce Mohsin as Moh-sin\". It knows your voice from other people's "
+        "and from its own (\"learn my voice\", then \"only listen to me\"), stays out of conversations between other "
+        "people, and saves news for a pause.",
+        ("Start voice", "Listen for Jarvis", "Always listen", "Use the male voice", "Calm and professional",
+         "Stop listening"),
         keywords=("voice", "speak", "microphone", "mic", "listen", "hear", "out loud", "say it", "wake word", "jarvis",
-                  "hey hayat"),
+                  "hey hayat", "always listen", "male voice", "female voice", "accent", "speaking style", "tone",
+                  "pronounce", "pronunciation", "sound human", "my voice", "only listen to me", "other people",
+                  "someone else talking"),
         opens="studio:voice", opens_label="Voice settings",
     ),
     Capability(
@@ -231,7 +247,8 @@ CATALOG: tuple[Capability, ...] = (
                "capture_web_page", "github_research", "open_source_search", "paper_research", "learn_public_document",
                "public_document_learning_status", "track_public_source", "check_public_source_change",
                "public_source_profile", "public_person_research", "public_data_sources", "public_data_search", "public_indicator_read",
-               "mcp_zero_cost_web_research", "tax_authorities", "state_agencies"),
+               "mcp_zero_cost_web_research", "tax_authorities", "state_agencies",
+               "research_access_check", "research_access_history", "research_access_settings"),
         keywords=("research", "search", "internet", "web", "online", "latest", "news", "look up", "find out",
                   "paper", "papers", "github", "source", "sources", "current", "today"),
         opens="_open_searches", opens_label="Searches",
@@ -252,8 +269,8 @@ CATALOG: tuple[Capability, ...] = (
          "How reliable are your answers, by my verdicts?", "What are my goals?"),
         tools=("recall_memory_page", "knowledge_search", "knowledge_conflicts", "explain_knowledge",
                "export_knowledge", "import_knowledge", "situation_report", "memory_network", "import_chat_history",
-               "memory_forget_find", "memory_forget", "self_review_report", "conversation_topics",
-               "dialogue_state", "cognitive_development", "memory_retention", "cognitive_scorecard", "forecast_ledger"),
+               "memory_forget_find", "memory_forget", "memory_forget_matching", "self_review_report", "conversation_topics",
+               "dialogue_state", "cognitive_development", "memory_retention", "cognitive_scorecard", "forecast_ledger", "usefulness_report"),
         keywords=("remember", "memory", "recall", "know", "knowledge", "forget", "remind me what",
                   "leave off", "working on", "situation", "learned from", "next", "memory network",
                   "neural connections", "neurons", "topics", "talked about", "development stage", "scorecard",
@@ -269,7 +286,8 @@ CATALOG: tuple[Capability, ...] = (
          "Find files with 'invoice' in the name"),
         tools=("list_folder", "read_file", "write_file", "append_file", "create_folder", "copy_file", "move_file",
                "delete_file", "search_files", "file_exists", "get_file_info", "write_pdf", "write_docx",
-               "open_project_folder", "download_public_file", "read_editable_file", "save_edited_file", "edit_file", "write_spreadsheet", "write_presentation", "read_document_for_edit", "read_spreadsheet_for_edit", "edit_document_text", "edit_spreadsheet_cells"),
+               "open_project_folder", "download_public_file", "read_editable_file", "save_edited_file", "edit_file", "write_spreadsheet", "write_presentation", "read_document_for_edit", "read_spreadsheet_for_edit", "edit_document_text", "edit_spreadsheet_cells",
+               "calculate", "zip_folder", "extract_zip"),
         keywords=("file", "files", "folder", "document", "pdf", "word", "docx", "save", "read", "rename",
                   "download", "copy", "move", "delete"),
     ),
@@ -320,17 +338,19 @@ CATALOG: tuple[Capability, ...] = (
     ),
     Capability(
         'image_files', 'Image files and source evidence', '▧',
-        'Inspect technical image metadata, compare local duplicates and verify exact copies on public source pages.',
+        'Inspect technical image metadata, compare local duplicates, make a plain background transparent and verify '
+        'exact copies on public source pages.',
         'Open Studios → Local image tools for offline inspection/comparison. For publication evidence, use Searches → '
         'Image research, or provide a quoted local image path and a public page in chat. Hash discovery checks '
         'Wikimedia Commons only; it is not an exhaustive web search. Photos are not uploaded or used to identify people.',
         ('Check local image toolkit', 'Inspect local image "D:/photos/source.png"',
          'Compare local images "D:/photos/source.png" and "D:/photos/copy.png"',
-         'Find image copies on the web for "D:/photos/source.png"'),
+         'Find image copies on the web for "D:/photos/source.png"',
+         'Remove the background from "D:/photos/product.png"'),
         tools=('local_image_inspect', 'local_image_compare', 'local_image_toolkit_status',
-               'image_source_search', 'image_source_check_page'),
+               'local_image_remove_background', 'image_source_search', 'image_source_check_page'),
         keywords=('local image', 'local images', 'local image toolkit', 'image tools', 'image copies', 'image sources',
-                  'duplicate images', 'image metadata', 'phash', 'exif'),
+                  'duplicate images', 'image metadata', 'phash', 'exif', 'remove background', 'transparent background'),
         opens='_open_local_image_tools', opens_label='Open local image tools',
     ),
     Capability(
@@ -434,9 +454,9 @@ CATALOG: tuple[Capability, ...] = (
         "Ask for a program, or start with \"Run PowerShell:\" or \"Run CMD:\" for an exact command.",
         ("Write a Python program that renames photos by date", "Run PowerShell: Get-Date",
          "Explain this error: ModuleNotFoundError: No module named 'requests'"),
-        tools=("terminal", "powershell", "python_*", "sandbox_run_python", "code_*", "lab_*"),
+        tools=("terminal", "powershell", "python_*", "sandbox_run_python", "code_*", "lab_*", "serena_*"),
         keywords=("code", "program", "python", "script", "run", "command", "powershell", "terminal", "cmd", "error",
-                  "debug", "traceback"),
+                  "debug", "traceback", "serena", "symbol", "refactor"),
     ),
     Capability(
         "messages", "Messages and email", "✉",
@@ -506,9 +526,12 @@ CATALOG: tuple[Capability, ...] = (
         "Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser.",
         "Tor covers HAYAT's own web reading: set it up once (21 MB), then mask HAYAT; it is remembered. The masked "
         "browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. No VPN app is "
-        "installed; one that is connected is still checked for DNS and IPv6 leaks.",
-        ("How untrackable am I?", "Mask HAYAT with Tor", "Open masked browser", "Set up Tor"),
-        tools=("privacy_masks_status", "tor_setup", "hayat_mask_on", "hayat_mask_off", "masked_browser_open"),
+        "installed; one that is connected is still checked for DNS and IPv6 leaks. Public cameras can connect directly "
+        "while the rest stays masked: many camera publishers refuse Tor.",
+        ("How untrackable am I?", "Mask HAYAT with Tor", "Open masked browser", "Set up Tor",
+         "Let cameras connect directly"),
+        tools=("privacy_masks_status", "tor_setup", "hayat_mask_on", "hayat_mask_off", "masked_browser_open",
+               "cameras_route_direct", "cameras_route_masked"),
         keywords=("tor", "mask", "untrackable", "leak test", "dns leak", "ipv6 leak", "masked browser", "browse anonymously",
                   "anonymous", "hide my ip", "vpn"),
         opens="_open_location_privacy", opens_label="Location privacy & masks",
@@ -611,12 +634,15 @@ CATALOG: tuple[Capability, ...] = (
     ),
     Capability(
         "automation", "Automate and remind", "⏰",
-        "Set rules that react to events, and schedule jobs to run later or every day.",
-        "Start with \"Every ...\", \"Remind me ...\" or \"When ...\".",
-        ("Remind me every day at 9 to drink water", "Show my automation rules",
-         "When a download finishes, tell me"),
-        tools=("add_proactive_rule", "proactive_rules"),
-        keywords=("remind", "reminder", "schedule", "every", "daily", "automate", "automation", "rule", "when"),
+        "Countdown timers, alarms and reminders that go off when due, rules that react to events, and jobs that run "
+        "later or every day.",
+        "Say \"Start a timer for 10 minutes\", \"Set an alarm for 7:30\", \"Remind me in 20 minutes to ...\", "
+        "\"Every ...\" or \"When ...\". What goes off is said in the chat, aloud and with a chime, while HAYAT runs.",
+        ("Start a timer for 10 minutes called tea", "Set an alarm for 7:30", "Remind me in 20 minutes to call Ana",
+         "Remind me every day at 9 to drink water", "Show my automation rules", "When a download finishes, tell me"),
+        tools=("add_proactive_rule", "proactive_rules", "countdown_timer_*", "alarm_*", "reminder_*", "reminders_list"),
+        keywords=("remind", "reminder", "reminders", "timer", "countdown", "alarm", "alarms", "wake me", "snooze",
+                  "schedule", "every", "daily", "automate", "automation", "rule", "when"),
     ),
     Capability(
         "health", "Check itself and stay healthy", "🩺",
@@ -625,7 +651,7 @@ CATALOG: tuple[Capability, ...] = (
         ("Run a self check", "What tools do you have?", "Back up your database", "What can't you do?",
          "How do you work?", "Which tool would you use to make an invoice?", "What are your parts doing right now?",
          "Investigate why the last reply failed"),
-        tools=("system_status", "startup_readiness", "get_agent_state", "explain_my_tools", "audit_tool_contracts", "brain_mesh_*", "metacognition_status",
+        tools=("system_status", "disk_space", "startup_readiness", "get_agent_state", "explain_my_tools", "audit_tool_contracts", "brain_mesh_*", "metacognition_status",
                "incident_snapshot", "investigate_incident", "create_database_backup", "model_delegation_map", "my_capabilities", "about_hayat",
                "body_status"),
         keywords=("health", "status", "check", "backup", "back up", "diagnose", "brain", "self check", "tools",
@@ -689,6 +715,10 @@ def readiness(capability: Capability, runtime: Any) -> tuple[str, str]:
     authority = getattr(runtime, "authority", None)
     privacy = bool(getattr(authority, "privacy_mode", False))
     key = capability.key
+    if key == "avatar":
+        from app.avatar.asset import available
+        return (("ready", "Face assets are built; open the face window to see expressions.") if available()
+                else ("setup", "Build the face assets with scripts/build_avatar.py, then open the face window."))
     if key == "research_lab":
         missing = [name for name in ("robustness", "code_defense", "model_discovery")
                    if getattr(runtime, name, None) is None]
@@ -851,8 +881,8 @@ def register_capability_tools(registry: Any, runtime_supplier: Any) -> None:
 #: fragments that would provide them. Asked about breakfast, HAYAT offered to
 #: "check your calendar or emails for clues" -- it has no tool for either.
 _COMMONLY_ASSUMED: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("read the owner's email inbox", ("inbox", "email_read", "read_email", "imap", "mail_read")),
-    ("read or change a calendar", ("calendar",)),
+    ("read the owner's email inbox", ("inbox", "email_read", "read_email", "imap", "mail_read", "account_read")),
+    ("read or change a calendar", ("calendar", "account_read")),
     ("make or answer phone calls", ("phone_call", "call_phone", "voip")),
     ("read text messages or WhatsApp chats", ("whatsapp_read", "sms_read", "read_messages")),
     ("track the owner's location history", ("location_history",)),
@@ -886,10 +916,11 @@ def about_missing_ability(text: str, names: list[str] | set[str]) -> bool:
 def abilities_note(names: list[str] | set[str]) -> str:
     """One paragraph for the reply writer: what HAYAT can offer, and what it must never offer."""
     names = list(names)
-    missing = [label for label, fragments in _COMMONLY_ASSUMED
-               if not any(fragment in name for name in names for fragment in fragments)]
+    missing = missing_abilities(names)
     note = ("Offer follow-up actions only within HAYAT's real abilities: "
             + "; ".join(capability.title for capability in CATALOG) + ". ")
     if missing:
         note += "HAYAT has no tool to " + ", ".join(missing) + ", so never offer or claim those. "
+    if "account_read" in names:
+        note += "Inbox and calendar reading require a connected account and its granted scopes; check account status first. "
     return note

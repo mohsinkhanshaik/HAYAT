@@ -850,7 +850,7 @@ OWN_TOOLS = ("space_launches", "satellites_overhead", "satellite_pass", "aircraf
              "fire_hotspots", "fire_clusters", "route_directions", "bike_share", "traffic_count")
 #: Registered by transit.py, gnss.py, airspace.py and ground.py; their replies come from those modules' report_lines.
 NEIGHBOUR_TOOLS = ("transit_vehicles", "gps_interference", "airspace_check", "fire_perimeters", "whale_sightings", "street_photo",
-                   "intelligence_camera_check")
+                   "intelligence_camera_check", "intelligence_camera_check_all", "intelligence_camera_check_status")
 #: Third gods-eye-view wave (2026-11-08), registered below from terrain.py, cyclones.py and infrastructure.py.
 WAVE3_TOOLS = ("place_elevation", "tropical_cyclones", "mapped_infrastructure", "plate_readers")
 EXPLORE_TOOLS = OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS
@@ -1016,6 +1016,16 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
     (_c(_LEAD + r"what\s+does\s+" + _PLACE + r"\s+look\s+like\s+from\s+the\s+street" + _END),
      lambda m: ("street_photo", {"place": m["place"]})),
     # Do the public cameras really work? (camera_health.py)
+    # Every camera, not a sample (2026-11-15: "test every camera" fell through to the model, "test all cameras" checked
+    # ten per network). Runs in the background; its progress and its stop have their own words.
+    (_c(_LEAD + r"(?:test|check)\s+(?:every|each)\s+(?:single\s+)?(?:public\s+)?camera(?:\s+one\s+by\s+one)?" + _NOW + _END
+        + r"|" + _LEAD + r"(?:test|check)\s+all\s+(?:of\s+)?(?:the\s+)?(?:public\s+)?cameras(?:\s+one\s+by\s+one)?" + _NOW + _END),
+     lambda m: ("intelligence_camera_check_all", {})),
+    (_c(_LEAD + r"(?:(?:what(?:'s|\s+is)\s+the\s+)?(?:full\s+)?camera\s+(?:test|check)\s+(?:status|progress)|how(?:'s|\s+is)\s+the\s+"
+        r"(?:full\s+)?camera\s+(?:test|check)\s+going|is\s+the\s+camera\s+(?:test|check)\s+(?:done|finished))" + _END),
+     lambda m: ("intelligence_camera_check_status", {})),
+    (_c(_LEAD + r"(?:stop|cancel|end)\s+(?:the\s+)?(?:full\s+)?camera\s+(?:test|check)" + _END),
+     lambda m: ("intelligence_camera_check_status", {"stop": True})),
     # Plural or "public" only: "test the camera" is the owner's own webcam. "Check cameras in X" already asks the
     # camera look (camera_eyes.py) what the cameras show, so the health check answers to "test".
     (_c(_LEAD + r"test\s+(?:the\s+|all\s+(?:the\s+)?)?(?:public\s+cameras?|cameras)(?:\s+(?:in|for|near|of)\s+" + _PLACE + r")?"

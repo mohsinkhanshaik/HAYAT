@@ -34,6 +34,19 @@ def _normalize(text: str) -> str:
     return " ".join(_NOT_WORD.sub(" ", str(text or "").lower()).split())
 
 
+def _after_words(original: str, count: int) -> str:
+    """The request as heard, after the first `count` words (the name): "Jarvis, what's 15% of 80?" -> "what's 15% of
+    80?". Taken from the normalised words it lost "%" and "$" ("what's 15 of 80", live voice test 2026-11-12)."""
+    tokens = list(re.finditer(r"\S+", str(original or "")))
+    seen = 0
+    for index, token in enumerate(tokens):
+        seen += len(_normalize(token.group(0)).split())
+        if seen >= count:
+            rest = str(original)[token.end():] if index + 1 < len(tokens) else ""
+            return rest.strip().lstrip(",.!?;:-–— ").strip()
+    return ""
+
+
 class WakeWordDetector:
     """Phrase gate for wake mode: finds a name (or a configured phrase) in a transcript and returns the command after it."""
 
@@ -57,11 +70,11 @@ class WakeWordDetector:
         for phrase in self.phrases:
             found = re.search(rf"(?:^|\s){re.escape(phrase)}(?=\s|$)", normalized)
             if found:
-                return normalized[found.end():].strip()
+                return _after_words(transcription, len(normalized[:found.end()].split()))
         # A bare name counts only at the very start: "Jarvis, ..." or "Hayat?".
         for form in self.bare:
             if normalized == form or normalized.startswith(form + " "):
-                return normalized[len(form):].strip()
+                return _after_words(transcription, len(form.split()))
         return None
 
     def describe(self) -> str:

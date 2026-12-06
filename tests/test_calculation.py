@@ -15,6 +15,29 @@ def test_whole_expressions_use_bounded_decimal_arithmetic(question, result):
     assert f'= {result}.' in calculation_answer(question)
 
 
+@pytest.mark.parametrize('question,expected', [
+    ('split a 1,260 rupee bill between 4 people with an 18% tip on top', '₹371.7'),
+    ('split the $100 bill among 3 people with a 20% tip', '$40'),
+    ('split a 10 euro bill between 3 people with a 0% tip', '€3.33'),
+])
+def test_bill_shares_are_calculated_from_all_supplied_figures(question, expected):
+    assert calculation_answer(question).startswith(f'Per person ≈ {expected}.')
+
+
+@pytest.mark.parametrize('question', [
+    'split a $10 bill between 0 people with a 20% tip',
+    'split a $10 rupee bill between 2 people with a 20% tip',
+    'split a $10 bill between 2 people with a 20% tip and add sales tax',
+])
+def test_bill_shares_do_not_guess_missing_or_conflicting_conditions(question):
+    assert calculation_answer(question) is None
+
+
+def test_percentages_accept_grouped_thousands_without_guessing_malformed_numbers():
+    assert '409.5' in calculation_answer("what's 17.5% of 2,340?")
+    assert calculation_answer("what's 17.5% of 2,34?") is None
+
+
 @pytest.mark.parametrize('question', [
     '__import__("os").system("dir")', 'Calculate 2 ** 1000000', 'Calculate 1 / 0',
     'What is 2 plus 2? And what is the capital of France?',
@@ -185,3 +208,33 @@ def test_assistant_preserves_exactness_through_the_real_numeric_route(tmp_path):
     assert '= 0.\n' in reply.display_response
     assert reply.intent.classification_source == 'local_calculation'
     assert rt.manager.calls == []
+
+
+@pytest.mark.parametrize('question,lead,worked', [
+    ('Which is larger, 2 to the power 10 or 10 to the power 3? Give the numbers.', '2^10 is larger',
+     '2^10 = 1024 and 10^3 = 1000; the difference is 24.'),
+    ('Which is bigger: 17 squared or 300?', '300 is larger', '17^2 = 289 and 300; the difference is 11.'),
+    ('Which number is smaller, 3 times 12 or 40 minus 5?', '40-5 is smaller', '3*12 = 36 and 40-5 = 35'),
+    ('Is 2^5 less than 30?', 'No: 2^5 is not smaller', '2^5 = 32 and 30; the difference is 2.'),
+    ('Is 9 cubed greater than 700?', 'Yes: 9^3 is larger', '9^3 = 729 and 700; the difference is 29.'),
+])
+def test_a_comparison_of_two_quantities_is_calculated_not_guessed(question, lead, worked):
+    # Live stress test 2026-11-15: the model computed 1024 and 1000 and then called 10^3 the larger.
+    reply = calculation_answer(question)
+    assert reply.startswith(lead) and worked in reply
+    assert reply.endswith('Calculated locally from your numbers.')
+
+
+def test_equal_quantities_are_called_equal():
+    assert calculation_answer('Which is larger, 4 squared or 2 to the power 4?').startswith('They are equal: 4^2 = 16')
+
+
+@pytest.mark.parametrize('question', [
+    'Which is larger, a cat or a dog?',
+    'Which is better, Python or Rust?',
+    'Which is larger, the sun or 10 to the power 3?',
+    'Is Tokyo bigger than London?',
+    'Which is more, 2 or 3 or 4?',
+])
+def test_comparisons_of_things_that_are_not_numbers_are_left_to_the_model(question):
+    assert calculation_answer(question) is None

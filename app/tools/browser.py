@@ -248,13 +248,19 @@ class BrowserTools:
         # lifecycle/concurrency checks. Every network destination still goes
         # through the public-address validator.
         url = "about:blank" if url.strip().lower() == "about:blank" else validate_public_url(url)
-        wait_until = load_state(wait_until)
+        from app.research.request_budget import active, request_timeout
+
+        research = active.get() is not None
+        wait_until = "domcontentloaded" if research else load_state(wait_until)
+        if research:
+            retries = 0
         errors: list[str] = []
         for attempt in range(max(0, min(retries, 3)) + 1):
             try:
                 page = self._page()
-                response = page.goto(url, wait_until=wait_until, timeout=30_000)
-                page.wait_for_load_state("domcontentloaded", timeout=10_000)
+                response = page.goto(url, wait_until=wait_until, timeout=max(1, int(request_timeout(30) * 1000)))
+                if not research:
+                    page.wait_for_load_state("domcontentloaded", timeout=10_000)
                 return {"url": page.url, "title": page.title(), "status": response.status if response else None,
                         "attempts": attempt + 1, "errors": errors, "waited_for": wait_until}
             except Exception as exc:

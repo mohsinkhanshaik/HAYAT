@@ -1,0 +1,412 @@
+{
+ "round": "2026-12-05",
+ "archived": "2026-12-05T20:41:50",
+ "notes": [
+  "hayat-original runs were made in a git worktree of 06adb0a (.test-runs/orig/AI) and copied to .test-runs/championship; the two copies were identical when archived.",
+  "hayat-original-holdout--invalid-setup-0.35-results: the failed first holdout attempt on Ollama 0.35 (every reply said the main model was unavailable, in 0-16 s); kept as evidence, never scored.",
+  "qwen4-off-tools-dev--harness-flaw-rows: the first replies of the five tasks asked again after the tool-round fix (report section 6); results.jsonl holds the re-asked replies.",
+  "qwen36-high-dev: the report uses its 18 one-per-family tasks (13 right); bugfix-d01 and bugfix-d02 were extra probes outside the table. smoke-qwen4-off-dev: a harness smoke run, not reported.",
+  "Times: ledger.json's median_seconds are upper-middle values (see its deviations); the report's times are true medians recomputed from these rows."
+ ],
+ "files": {
+  "gemma4-off-dev": {
+   "lines": 36,
+   "rows": 36,
+   "correct": 33,
+   "sha256": "98dd3c4dccbc4c6ee5ee8bc3af4a900ac6f9b0216e4bc3c244fc3c3b3e688312",
+   "source": ".test-runs/championship/gemma4-off-dev/results.jsonl",
+   "candidate": {
+    "name": "gemma4-off",
+    "model": "gemma-4-26b-a4b-it-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 1.0,
+     "top_p": 0.95,
+     "top_k": 64,
+     "min_p": 0.0,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false
+    },
+    "system": "",
+    "notes": "Gemma 4 26B-A4B-it, Unsloth UD-Q4_K_XL; sampling from the GGUF's general.sampling keys; same llama-server flags",
+    "tools": false
+   }
+  },
+  "gptoss-low-dev": {
+   "lines": 36,
+   "rows": 36,
+   "correct": 31,
+   "sha256": "d6f9be6dcf6fc4238aed5842815e7b0466a2c127c12e395a877d253b066a904a",
+   "source": ".test-runs/championship/gptoss-low-dev/results.jsonl",
+   "candidate": {
+    "name": "gptoss-low",
+    "model": "gpt-oss-20b-mxfp4",
+    "api": "openai",
+    "params": {
+     "temperature": 1.0,
+     "top_p": 1.0,
+     "max_tokens": 4096
+    },
+    "template": {
+     "reasoning_effort": "low"
+    },
+    "system": "",
+    "notes": "gpt-oss-20b MXFP4 (ggml-org); reasoning effort low (it always reasons a little); OpenAI's recommended sampling",
+    "tools": false
+   }
+  },
+  "hayat-original-dev": {
+   "lines": 36,
+   "rows": 36,
+   "correct": 19,
+   "sha256": "e9747f3289689323b9dc4129efad6743c95d6185278abd3bffc73d8667f0e06d",
+   "source": ".test-runs/championship/hayat-original-dev/results.jsonl"
+  },
+  "hayat-original-holdout": {
+   "lines": 18,
+   "rows": 18,
+   "correct": 11,
+   "sha256": "e0d37d8305998aa98767da214e98e6a7f45521fe13fd7f88292eb09d1dff712f",
+   "source": ".test-runs/championship/hayat-original-holdout/results.jsonl"
+  },
+  "hayat-original-holdout--invalid-setup-0.35-results": {
+   "lines": 18,
+   "rows": 18,
+   "correct": 0,
+   "sha256": "2e60336912de6e4e90f8c8be63a53f3238235df84f5b2a57c963493714043ca5",
+   "source": ".test-runs/orig/AI/.test-runs/championship/hayat-original-holdout/invalid-setup-0.35-results.jsonl"
+  },
+  "hayat-upgraded-dev": {
+   "lines": 36,
+   "rows": 36,
+   "correct": 33,
+   "sha256": "7dfc4dd9594d188a168d4a9af7178b9844d450a8493c99a7bd5914d93cd446c0",
+   "source": ".test-runs/championship/hayat-upgraded-dev/results.jsonl"
+  },
+  "hayat-upgraded-holdout": {
+   "lines": 18,
+   "rows": 18,
+   "correct": 17,
+   "sha256": "f63b227c0bb0c851651477f27478cddfabc023bdafa6285b76d4ca98f852f39a",
+   "source": ".test-runs/championship/hayat-upgraded-holdout/results.jsonl"
+  },
+  "inkling-off-dev": {
+   "lines": 18,
+   "rows": 18,
+   "correct": 16,
+   "sha256": "5ee81c97fae726ba65af61d24cdcd1f40057777ad32df3cf0f6c8ea9343bb3a5",
+   "source": ".test-runs/championship/inkling-off-dev/results.jsonl",
+   "candidate": {
+    "name": "inkling-off",
+    "model": "inkling-2-mini-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 1.0,
+     "top_p": 1.0,
+     "top_k": 0,
+     "min_p": 0.0,
+     "max_tokens": 4096
+    },
+    "template": {
+     "reasoning_effort": 0.0
+    },
+    "system": "",
+    "notes": "Inkling-2-Mini (Thinking Machines Lab, 20 Nov 2026; looped mixture of experts, architecture inkling2_loop), Unsloth UD-Q4_K_XL; reasoning_effort 0.0, the template's minimum (its default is 0.9), the nearest to the other candidates' thinking off; sampling from the GGUF's general.sampling keys; same llama-server flags",
+    "tools": false
+   }
+  },
+  "qwen36-high-dev": {
+   "lines": 20,
+   "rows": 20,
+   "correct": 14,
+   "sha256": "fd3ff6ca4762fc8038aa42d4ae56ce054f7a3647b4259119da77df3fb03c6f79",
+   "source": ".test-runs/championship/qwen36-high-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen36-high",
+    "model": "qwen3.6-35b-a3b-uncensored-q4km",
+    "api": "openai",
+    "params": {
+     "temperature": 1.0,
+     "top_p": 0.95,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 8000
+    },
+    "template": {
+     "enable_thinking": true
+    },
+    "system": "",
+    "notes": "HAYAT's current brain with thinking on (the DEEP advisor's setting, Modelfile sampling), 8k cap incl. thinking (HAYAT DEEP advice is capped at 4k; 8k is the same generous budget for every model)",
+    "tools": false
+   }
+  },
+  "qwen36-off-dev": {
+   "lines": 108,
+   "rows": 108,
+   "correct": 90,
+   "sha256": "456bc57af7611930a68cb205804518765fda4f9d816799c53d60ac7a8b82fc39",
+   "source": ".test-runs/championship/qwen36-off-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen36-off",
+    "model": "qwen3.6-35b-a3b-uncensored-q4km",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false
+    },
+    "system": "",
+    "notes": "HAYAT's current brain: Qwen3.6-35B-A3B Uncensored (HauhauCS Aggressive) Q4_K_M, the same blob hayat:latest uses, served by the same llama-server build and flags as the challengers; Qwen's non-thinking sampling",
+    "tools": false
+   }
+  },
+  "qwen36-off-holdout": {
+   "lines": 54,
+   "rows": 54,
+   "correct": 46,
+   "sha256": "d502c2e1e54ea0458522579ddcc681fc4d183ab1070399ef957fdc90735210f0",
+   "source": ".test-runs/championship/qwen36-off-holdout/results.jsonl",
+   "candidate": {
+    "name": "qwen36-off",
+    "model": "qwen3.6-35b-a3b-uncensored-q4km",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false
+    },
+    "system": "",
+    "notes": "HAYAT's current brain: Qwen3.6-35B-A3B Uncensored (HauhauCS Aggressive) Q4_K_M, the same blob hayat:latest uses, served by the same llama-server build and flags as the challengers; Qwen's non-thinking sampling",
+    "tools": false
+   }
+  },
+  "qwen36-off-tools-dev": {
+   "lines": 72,
+   "rows": 72,
+   "correct": 63,
+   "sha256": "3a05651824a445f46c7f73371089b88fdf064bc343693694085fc505c6da8d28",
+   "source": ".test-runs/championship/qwen36-off-tools-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen36-off-tools",
+    "model": "qwen3.6-35b-a3b-uncensored-q4km",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false
+    },
+    "system": "You can run Python with the run_python tool. Use it whenever a question needs exact calculation, counting, search or checking; then give your answer.",
+    "notes": "ablation: HAYAT's current brain plus the same sandboxed Python tool as qwen4-off-tools, to separate the model's share of the gain from the tool's",
+    "tools": true
+   }
+  },
+  "qwen4-off-dev": {
+   "lines": 108,
+   "rows": 108,
+   "correct": 95,
+   "sha256": "0bff2ca96c40c0905666833d7bb746f08e4e9c6645ae58b77c226d20576984e3",
+   "source": ".test-runs/championship/qwen4-off-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen4-off",
+    "model": "qwen4-35b-a3b-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false,
+     "reasoning_effort": "off"
+    },
+    "system": "",
+    "notes": "Qwen4-35B-A3B official, Unsloth UD-Q4_K_XL; llama-server (Ollama-bundled build 59b716523) -c 16384 -ngl 99 --n-cpu-moe 32 -ot per_layer_token_embd=CPU -fa on --jinja q8_0 KV; Qwen's non-thinking sampling"
+   }
+  },
+  "qwen4-off-tools-dev": {
+   "lines": 108,
+   "rows": 108,
+   "correct": 102,
+   "sha256": "f40730fd75c6228beac938695720ebd9db000062fc33c2c39d07e7f1ed55ad6f",
+   "source": ".test-runs/championship/qwen4-off-tools-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen4-off-tools",
+    "model": "qwen4-35b-a3b-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false,
+     "reasoning_effort": "off"
+    },
+    "system": "You can run Python with the run_python tool. Use it whenever a question needs exact calculation, counting, search or checking; then give your answer.",
+    "notes": "qwen4-off plus a sandboxed Python tool (pure calculation, standard library only)",
+    "tools": true
+   }
+  },
+  "qwen4-off-tools-dev--harness-flaw-rows": {
+   "lines": 5,
+   "rows": 5,
+   "correct": 0,
+   "sha256": "49f45d530a5fb2c50d764463a8fe1730d6b710430be0bf1b8b817fe9b0a68da5",
+   "source": ".test-runs/championship/qwen4-off-tools-dev/harness-flaw-rows.jsonl",
+   "candidate": {
+    "name": "qwen4-off-tools",
+    "model": "qwen4-35b-a3b-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false,
+     "reasoning_effort": "off"
+    },
+    "system": "You can run Python with the run_python tool. Use it whenever a question needs exact calculation, counting, search or checking; then give your answer.",
+    "notes": "qwen4-off plus a sandboxed Python tool (pure calculation, standard library only)",
+    "tools": true
+   }
+  },
+  "qwen4abl-low-dev": {
+   "lines": 54,
+   "rows": 54,
+   "correct": 47,
+   "sha256": "8def5f22d0b1bdcc992fb42f9f0693e5e674e1542e4b6c8c637fd83ec12325ec",
+   "source": ".test-runs/championship/qwen4abl-low-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen4abl-low",
+    "model": "qwen4-35b-a3b-abliterated-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 1.0,
+     "top_p": 0.95,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 0.0,
+     "max_tokens": 8000
+    },
+    "template": {
+     "enable_thinking": true,
+     "reasoning_effort": "low"
+    },
+    "system": "",
+    "notes": "Qwen4-35B-A3B abliterated with thinking (effort low); same as qwen4-high otherwise",
+    "tools": false
+   }
+  },
+  "qwen4abl-off-dev": {
+   "lines": 108,
+   "rows": 108,
+   "correct": 93,
+   "sha256": "35f238d44c90ac49d5cb05dab1347d4864e4365a25b00d3d28476db417bdd4e9",
+   "source": ".test-runs/championship/qwen4abl-off-dev/results.jsonl",
+   "candidate": {
+    "name": "qwen4abl-off",
+    "model": "qwen4-35b-a3b-abliterated-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false,
+     "reasoning_effort": "off"
+    },
+    "system": "",
+    "notes": "Qwen4-35B-A3B abliterated (SC117, UD-Q4_K_XL; 78 of 912 tensors edited, n-gram shard identical to official); same server flags and sampling as qwen4-off",
+    "tools": false
+   }
+  },
+  "qwen4abl-off-holdout": {
+   "lines": 54,
+   "rows": 54,
+   "correct": 47,
+   "sha256": "9ec82a4129769451368e98c858dfc156a48748e34609d8158f7a8aecb31a51c5",
+   "source": ".test-runs/championship/qwen4abl-off-holdout/results.jsonl",
+   "candidate": {
+    "name": "qwen4abl-off",
+    "model": "qwen4-35b-a3b-abliterated-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false,
+     "reasoning_effort": "off"
+    },
+    "system": "",
+    "notes": "Qwen4-35B-A3B abliterated (SC117, UD-Q4_K_XL; 78 of 912 tensors edited, n-gram shard identical to official); same server flags and sampling as qwen4-off",
+    "tools": false
+   }
+  },
+  "smoke-qwen4-off-dev": {
+   "lines": 18,
+   "rows": 18,
+   "correct": 17,
+   "sha256": "49941ab3f52f3bfef95c092e3edb02d8ac71ee8ee0d08863a31dc4a233b6be37",
+   "source": ".test-runs/championship/smoke-qwen4-off-dev/results.jsonl",
+   "candidate": {
+    "name": "smoke-qwen4-off",
+    "model": "qwen4-35b-a3b-ud-q4kxl",
+    "api": "openai",
+    "params": {
+     "temperature": 0.7,
+     "top_p": 0.8,
+     "top_k": 20,
+     "min_p": 0.0,
+     "presence_penalty": 1.5,
+     "max_tokens": 4096
+    },
+    "template": {
+     "enable_thinking": false,
+     "reasoning_effort": "off"
+    },
+    "system": "",
+    "notes": "Qwen4-35B-A3B official, Unsloth UD-Q4_K_XL; llama-server (Ollama-bundled build 59b716523) -c 16384 -ngl 99 --n-cpu-moe 32 -ot per_layer_token_embd=CPU -fa on --jinja q8_0 KV; Qwen's non-thinking sampling"
+   }
+  }
+ }
+}

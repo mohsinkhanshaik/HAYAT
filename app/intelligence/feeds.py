@@ -283,6 +283,9 @@ EVENT_FEEDS = (
 KEYED_CAMERA_FEEDS = tuple(
     Feed(f'cameras_511_{name}', f'{title} · traffic cameras (developer key)', f'https://{host}/api/v2/get/cameras?key={{key}}&format=json',
          3600, f'https://{host}/developers/doc', key_env=f'HAYAT_KEY_511_{name.upper()}') for name, host, title in KEYED_511) + (
+    Feed('cameras_queensland', 'Queensland Transport and Main Roads · traffic web cameras',
+         'https://api.qldtraffic.qld.gov.au/v1/webcams?apikey={key}', 3600,
+         'https://qldtraffic.qld.gov.au/', key_env='HAYAT_KEY_QLDTRAFFIC'),
     Feed('cameras_wsdot', 'WSDOT · Washington statewide highway cameras (access code)',
          'https://wsdot.wa.gov/Traffic/api/HighwayCameras/HighwayCamerasREST.svc/GetCamerasAsJson?AccessCode={key}', 3600,
          'https://wsdot.wa.gov/traffic/api/', key_env='HAYAT_KEY_WSDOT'),

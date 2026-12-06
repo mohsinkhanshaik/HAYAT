@@ -36,7 +36,9 @@ Open **Studios → Connected AI**. In **Connections**, save your API key locally
 3. **Watch it work.** Long jobs (searches, videos, research) run in the background. HAYAT tells you it has
    started, keeps chatting, and reports back when it is done. The **Activity** tab shows every step it took.
 4. **Stay in control.** Anything that acts on the outside world (sending an email, posting, buying, signing in)
-   waits for your **Approve**. **Stop reply** ends the current answer; the red **Emergency stop** halts all work.
+   waits for your **Approve**. **Stop reply** ends the current answer at once; the red **Emergency stop** halts all
+   work. Asking something new while HAYAT is still answering (by voice, or from your phone) is fine: it waits its turn
+   and gets its own answer. Say "never mind" to stop what is running, or "no, I meant ..." to replace it.
 5. **Find any window.** **All features** lists every area below; **Studios ▾** opens the full windows; press
    **Ctrl+`** to switch between open windows; **What can HAYAT do?** answers from this same catalog.
 6. **When something fails,** HAYAT says what failed and why in plain words. Say "search again", "try again" or

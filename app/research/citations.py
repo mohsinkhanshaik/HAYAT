@@ -3,8 +3,9 @@ from __future__ import annotations
 from app.research.models import SourceDocument
 
 
-def citation_list(sources: list[SourceDocument]) -> list[str]:
-    return [f"[{index}] {source.title} — {source.final_url} (retrieved {source.retrieved_at})" for index, source in enumerate(sources, 1)]
+def citation_list(sources: list[SourceDocument], cited: set[int] | None = None) -> list[str]:
+    return [f"[{index}] {source.title} — {source.final_url} (retrieved {source.retrieved_at})"
+            for index, source in enumerate(sources, 1) if cited is None or index in cited]
 
 
 def markdown_sources(sources: list[SourceDocument], cited: set[int] | None = None) -> str:

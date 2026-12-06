@@ -15,6 +15,10 @@ from app.conversions import convert_answer
     ("Convert 58 litres to US gallons, rounded to one decimal place.", "15.3 gallons"),
     ("What is 100 mph in km/h?", "160.9344 km/h"),
     ("Convert 0 kelvin to celsius", "-273.15 °C"),
+    ("how many kilometres is a marathon of 26.2 miles?", "42.1648 kilometres"),
+    ("how many kilometers are in 5 miles?", "8.0467 kilometers"),
+    ("how many grams is a parcel weighing 2 pounds?", "907.1847 grams"),
+    ("how many miles is a trip of 10 km, rounded to two decimal places?", "6.21 miles"),
 ])
 def test_conversions_are_exact(prompt, value):
     answer = convert_answer(prompt)
@@ -28,6 +32,8 @@ def test_a_conversion_with_an_answer_form_instruction_gives_the_bare_value():
 
 
 @pytest.mark.parametrize("prompt", ["5 kg to miles", "Convert 3 bananas to apples", "convert my file to pdf",
-                                    "Convert 10 km to miles and tell me a joke"])
+                                    "Convert 10 km to miles and tell me a joke",
+                                    "how many kilometres is a marathon of 26.2 miles and who won it?",
+                                    "how many grams is a parcel weighing 2 miles?"])
 def test_mismatched_unknown_or_extra_requests_decline(prompt):
     assert convert_answer(prompt) is None

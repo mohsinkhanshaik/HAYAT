@@ -82,6 +82,34 @@ def network_states(store: Any, moment: datetime | None = None) -> dict[str, dict
     return states
 
 
+def picture_state(content: bytes, feed: str) -> tuple[bytes, bool]:
+    """(the still as JPEG or PNG bytes, whether it is the publisher's 'unavailable' card).
+
+    Raises ValueError for bytes that are not an accepted picture within the size limits. The viewer (camera_frame) and
+    the full check use the same rules, so a camera is judged the same way wherever it is looked at."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    with Image.open(BytesIO(content)) as picture:
+        maximum_pixels = 20000000 if feed == 'cameras_nsw' else 10000000
+        if picture.format not in ('JPEG', 'PNG', 'GIF') or picture.width * picture.height > maximum_pixels:
+            raise ValueError('Camera image format or dimensions exceed preview limits.')
+        picture.verify()
+    if content.startswith(b'GIF8'):
+        # King County labels some stills image/jpeg that are GIFs; the preview keeps JPEG or PNG only.
+        with Image.open(BytesIO(content)) as picture:
+            buffer = BytesIO()
+            picture.convert('RGB').save(buffer, 'PNG')
+        content = buffer.getvalue()
+    import cv2
+    import numpy as np
+
+    from app.intelligence.explore import placeholder
+    decoded = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+    return content, bool(decoded is not None and placeholder(decoded))
+
+
 # ---------------------------------------------------------------------- HLS
 KEY = re.compile(r"#EXT-X-(?:SESSION-)?KEY:([^\n]*)")
 
@@ -235,9 +263,236 @@ def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4
                      "that failed are skipped for six hours when HAYAT picks a camera to show, then tried again."}
 
 
+#: Picture types a still may arrive as (Ottawa sends the non-standard image/jpg).
+STILL_TYPES = {'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'application/octet-stream'}
+
+
+def _still_verdict(manager: Any, feed: str, url: str) -> tuple[bool, str, str]:
+    """Fetch one still now and judge it like the viewer does (picture_state), without keeping a preview."""
+    try:
+        if feed.startswith('cameras_txdot_'):
+            resource = manager._txdot_snapshot(url)
+        else:
+            maximum = (4 if feed in ('cameras_nsw', 'cameras_toronto') else 2) * 1024 * 1024
+            resource = manager.camera_fetcher.fetch(url, maximum, STILL_TYPES, timeout=25)
+        _content, card = picture_state(bytes(resource.content), feed)
+    except Exception as exc:  # every failure is a verdict, recorded; the sweep goes on
+        text = f'{type(exc).__name__}: {exc}'
+        return False, 'web_page' if 'text/html' in text else 'error', text[:300]
+    return (False, 'card', "the publisher's 'unavailable' card") if card else (True, 'working', '')
+
+
+def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6, streams: bool = True,
+                       per_host: int = 2, workers: int = 24, progress: Callable[[int, int, int], None] | None = None,
+                       stop: Any = None) -> dict[str, Any]:
+    """Every camera of every connected network (or of one network or network family): each still fetched now and
+    judged, each stream's playlist probed, every result recorded so HAYAT shows working cameras first.
+
+    Polite by construction: at most `per_host` requests at a time to any one publisher, on top of the fetcher's own
+    pause between requests to the same host. Cameras checked within `recheck_hours` are skipped (0 checks all), so a
+    stopped check resumes where it left off."""
+    import threading
+    from collections import defaultdict, deque
+    from urllib.parse import urlsplit
+
+    from app.intelligence.providers import camera_url
+
+    networks = _networks(manager, feed, "")
+    if not networks:
+        raise ValueError(f"No connected camera network matches {feed!r}." if feed else "No camera network is loaded yet.")
+    checked_before = manager.store.camera_health()
+    cutoff = now() - timedelta(hours=recheck_hours) if recheck_hours > 0 else None
+    jobs, skipped = [], 0
+    for key, rows in networks.items():
+        for row in rows:
+            details = row.get("details") or {}
+            targets = [("still", camera_url(details.get("image_url"), key), row["id"])]
+            if streams:
+                targets.append(("stream", camera_url(details.get("video_url"), key, video=True), row["id"] + STREAM))
+            for kind, url, record_id in targets:
+                if not url:
+                    continue
+                previous = checked_before.get(record_id)
+                moment = _moment(previous) if previous else None
+                if cutoff is not None and moment is not None and moment >= cutoff:
+                    skipped += 1
+                    continue
+                jobs.append((key, row, kind, url, record_id))
+    # Round-robin across publishers, biggest first. The pool takes jobs in order, so one network's cameras queued
+    # together kept every worker waiting on that one host's limit: 2.9 checks a second, about four hours for 42,425
+    # cameras on 2026-11-15. Interleaved, the finish time is the largest publisher's share at its polite rate.
+    by_host: dict[str, deque] = defaultdict(deque)
+    for job in jobs:
+        by_host[urlsplit(job[3]).hostname or ""].append(job)
+    queues, jobs = sorted(by_host.values(), key=len, reverse=True), []
+    while queues:
+        jobs.extend(queue.popleft() for queue in queues)
+        queues = [queue for queue in queues if queue]
+    gates: dict[str, threading.BoundedSemaphore] = defaultdict(lambda: threading.BoundedSemaphore(max(1, per_host)))
+    gate_lock, record_lock = threading.Lock(), threading.Lock()
+    pending: list[tuple[str, str, bool, str, str]] = []
+    counts = {"done": 0, "working": 0}
+    processed: set[str] = set()      # only these count as checked by this run (older records are not this run's)
+
+    def flush() -> None:
+        batch, pending[:] = list(pending), []
+        manager.store.record_cameras(batch)
+
+    def run(job: tuple[str, dict[str, Any], str, str, str]) -> None:
+        key, row, kind, url, record_id = job
+        if stop is not None and stop.is_set():
+            return
+        with gate_lock:
+            gate = gates[urlsplit(url).hostname or ""]
+        with gate:
+            if stop is not None and stop.is_set():
+                return
+            if kind == "stream":
+                ok = bool(manager.stream_health(row, decode=False, timeout=10))   # records its own verdict
+            else:
+                ok, verdict, detail = _still_verdict(manager, key, url)
+        with record_lock:
+            if kind == "still":
+                pending.append((record_id, key, ok, verdict, detail))
+                if len(pending) >= 200:
+                    flush()
+            processed.add(record_id)
+            counts["done"] += 1
+            counts["working"] += int(ok)
+            done, working = counts["done"], counts["working"]
+        if progress is not None:
+            progress(done, len(jobs), working)
+
+    started = now()
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        list(pool.map(run, jobs))
+    with record_lock:
+        flush()
+    results = manager.store.camera_health(sorted(processed))
+    from app.intelligence.feeds import BY_KEY
+    summary: dict[str, dict[str, Any]] = {}
+    for key, row, kind, _url, record_id in jobs:
+        item = summary.setdefault(key, {"feed": key, "title": BY_KEY[key].title if key in BY_KEY else key,
+                                        "cameras": len(networks[key]), "stills": 0, "streams": 0, "checked": 0,
+                                        "working": 0, "verdicts": {}, "examples": []})
+        item["stills" if kind == "still" else "streams"] += 1
+        record = results.get(record_id)
+        if record is None:      # stopped before this camera was reached
+            continue
+        item["checked"] += 1
+        item["working"] += int(bool(record["ok"]))
+        item["verdicts"][record["verdict"]] = item["verdicts"].get(record["verdict"], 0) + 1
+        if not record["ok"] and len(item["examples"]) < 3:
+            item["examples"].append(f"{row['title'][:60]}{' (video)' if kind == 'stream' else ''}: "
+                                    f"{WORDS.get(record['verdict'], record['verdict'])}")
+    networks_out = sorted(summary.values(), key=lambda item: (item["working"] / max(1, item["checked"]), item["feed"]))
+    for item in networks_out:
+        item["state"] = ("nothing to check" if not item["checked"] else "working" if item["working"] == item["checked"]
+                         else "down" if item["working"] == 0 else "partly working")
+    return {"intelligence": True, "explore": "camera_check", "every_camera": True, "networks": networks_out,
+            "checked": sum(item["checked"] for item in networks_out),
+            "working": sum(item["working"] for item in networks_out), "skipped_recent": skipped,
+            "stopped": bool(stop is not None and stop.is_set()), "seconds": round((now() - started).total_seconds(), 1),
+            "source": "the publishers' own stills and stream playlists, fetched now",
+            "basis": "Every camera with a still or a stream, not a sample. A still counts as working when a real picture "
+                     "arrives that is not the publisher's 'unavailable' card; a stream when its playlist lists video "
+                     f"segments without DRM. Cameras checked in the last {recheck_hours:g} h were not asked again."}
+
+
+class CameraSweep:
+    """The full check of every camera, in the background: one at a time, with progress, a stop and the last result."""
+
+    def __init__(self, manager: Any) -> None:
+        import threading
+
+        self.manager = manager
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Any = None
+        self.progress = {"done": 0, "total": 0, "working": 0}
+        self.started_at: datetime | None = None
+        self.result: dict[str, Any] | None = None
+        self.error = ""
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, feed: str = "", recheck_hours: float = 6, streams: bool = True) -> dict[str, Any]:
+        import threading
+
+        with self._lock:
+            if self.running:
+                return self.status()
+            self._stop.clear()
+            self.progress, self.result, self.error = {"done": 0, "total": 0, "working": 0}, None, ""
+            self.started_at = now()
+            self._thread = threading.Thread(target=self._run, args=(feed, recheck_hours, streams),
+                                            name="hayat-camera-sweep", daemon=True)
+            self._thread.start()
+        return {**self.status(), "just_started": True}
+
+    def _progress(self, done: int, total: int, working: int) -> None:
+        self.progress = {"done": done, "total": total, "working": working}
+
+    def _run(self, feed: str, recheck_hours: float, streams: bool) -> None:
+        try:
+            self.result = check_every_camera(self.manager, feed, recheck_hours=recheck_hours, streams=streams,
+                                             progress=self._progress, stop=self._stop)
+        except Exception as exc:  # reported by status(); never raised into a background thread's void
+            self.error = f"{type(exc).__name__}: {exc}"[:300]
+            log_swallowed(_log, "checking every public camera")
+        bus = getattr(self.manager, "bus", None)
+        if bus is not None:
+            try:
+                bus.publish("CAMERA_CHECK_FINISHED", "intelligence", {"working": (self.result or {}).get("working"),
+                                                                       "checked": (self.result or {}).get("checked")})
+            except Exception:  # an event bus problem must not lose the result
+                log_swallowed(_log, "announcing the finished camera check")
+
+    def stop(self) -> dict[str, Any]:
+        self._stop.set()
+        return {**self.status(), "stopping": self.running}
+
+    def status(self) -> dict[str, Any]:
+        progress = dict(self.progress)
+        elapsed = (now() - self.started_at).total_seconds() if self.started_at else 0.0
+        remaining = None
+        if self.running and progress["done"] and progress["total"]:
+            remaining = round(elapsed / progress["done"] * (progress["total"] - progress["done"]))
+        return {"intelligence": True, "explore": "camera_check", "sweep": True, "running": self.running,
+                **progress, "elapsed_seconds": round(elapsed), "remaining_seconds": remaining,
+                "result": self.result, "error": self.error}
+
+
+def sweep_lines(value: dict[str, Any]) -> list[str]:
+    if value.get("running"):
+        done, total = value.get("done", 0), value.get("total", 0)
+        lines = [("Testing every public camera now" if value.get("just_started") else "Still testing every public camera")
+                 + (f": {done:,} of {total:,} checked, {value.get('working', 0):,} working so far." if total
+                    else ": listing the cameras to check.")]
+        if value.get("remaining_seconds"):
+            lines.append(f"About {max(1, round(value['remaining_seconds'] / 60))} min to go. I keep going in the background; "
+                         "ask \"camera test status\" any time, or \"stop the camera test\".")
+        if value.get("stopping"):
+            lines.append("Stopping after the checks already under way.")
+        return lines
+    if value.get("result"):
+        return report_lines(value["result"])
+    if value.get("error"):
+        return [f"The camera test stopped with an error: {value['error']}"]
+    return ["No full camera test has run yet. Say \"test every camera\" to start one."]
+
+
 def report_lines(value: dict[str, Any]) -> list[str]:
-    lines = [f"Camera check: {value['working']} of {value['checked']} sampled cameras working across "
+    if value.get("sweep"):
+        return sweep_lines(value)
+    every = bool(value.get("every_camera"))
+    lines = [f"{'Every camera checked' if every else 'Camera check'}: {value['working']:,} of {value['checked']:,} "
+             f"{'' if every else 'sampled '}cameras working across "
              f"{len(value['networks'])} network{'s' if len(value['networks']) != 1 else ''} ({value['seconds']:g} s)."]
+    if every and value.get("stopped"):
+        lines.append("Stopped before the end: the rest were not checked.")
     for item in value["networks"][:40]:
         if not item["checked"]:
             continue
@@ -261,3 +516,22 @@ def register_camera_check_tools(registry: Any, manager: Any) -> None:
          "required": [], "additionalProperties": False},
         "low", "public_web_read",
         lambda feed="", query="", sample=4, streams=2, decode=True: check_cameras(manager, feed, query, sample, streams, decode))
+    sweep = manager.camera_sweep = CameraSweep(manager)
+    registry.register(
+        "intelligence_camera_check_all",
+        "Test every public camera, not a sample: each camera's still fetched now and judged (the publisher's 'unavailable' "
+        "cards count as not working), each stream's playlist probed, in the background with progress. Every result steers "
+        "which cameras HAYAT shows. Optionally one network (feed key, e.g. cameras_caltrans).",
+        {"type": "object", "properties": {"feed": {"type": "string", "maxLength": 60},
+                                          "recheck_hours": {"type": "number", "minimum": 0, "maximum": 168},
+                                          "streams": {"type": "boolean"}},
+         "required": [], "additionalProperties": False},
+        "low", "public_web_read",
+        lambda feed="", recheck_hours=6, streams=True: sweep.start(feed, recheck_hours, streams))
+    registry.register(
+        "intelligence_camera_check_status",
+        "How the test of every public camera is going (checked so far, working, time left), its result when finished; "
+        "with stop, ends it after the checks under way.",
+        {"type": "object", "properties": {"stop": {"type": "boolean"}}, "required": [], "additionalProperties": False},
+        "low", "system_read",
+        lambda stop=False: sweep.stop() if stop else sweep.status())

@@ -1,6 +1,4 @@
 """Permission-gated previews shared by the gallery and image tools."""
-import base64
-import io
 import json
 
 
@@ -25,23 +23,18 @@ def gallery_records(images, memory, query=""):
 
 def register_gallery_tools(registry, permissions, scanner, images, memory):
     def image_preview(path):
-        from PIL import Image, ImageOps
+        from app.image_preview import MAX_IMAGE_BYTES, PreviewLimit, png_payload, thumbnail
         target = permissions.validate_project_path(path)
         if target.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
             raise ValueError("Unsupported preview format")
-        if target.stat().st_size > 32 * 1024 * 1024:
-            raise ValueError("Preview file exceeds 32 MiB")
+        if target.stat().st_size > MAX_IMAGE_BYTES:
+            raise PreviewLimit("The image exceeds the local preview file limit.")
         if scanner is None or not scanner.scan(target).get("clean"):
             raise ValueError("Preview blocked by file admission scanner")
-        with Image.open(target) as source:
-            if source.width * source.height > 40_000_000:
-                raise ValueError("Preview exceeds 40 million pixels")
-            source.draft("RGB", (640, 480))
-            preview = ImageOps.exif_transpose(source).convert("RGB")
-            preview.thumbnail((640, 480))
-            stream = io.BytesIO()
-            preview.save(stream, format="PNG")
-        return {"path": str(target), "png": base64.b64encode(stream.getvalue()).decode("ascii")}
+        preview, dimensions, original_bytes = thumbnail(target, (640, 480))
+        png, (width, height) = png_payload(preview)
+        return {"path": str(target), "png": png, "width": width, "height": height,
+                "original_dimensions": dimensions, "original_bytes": original_bytes}
 
     def missing(path):
         """A record whose file is gone. Anything the permission check refuses

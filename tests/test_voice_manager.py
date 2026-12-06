@@ -90,7 +90,9 @@ def test_voice_manager_fast_commands_and_memory(tmp_path):
     assert "remember" in manager.process_transcript("Remember that Atlas is the main project").spoken_response.lower()
     recalled = runtime.memory.retrieve("Atlas main project", "semantic")
     assert recalled and "Atlas" in recalled[0]["content"]
-    assert manager.process_transcript("stop").display_response.startswith("Speech playback stopped")
+    stops = tts.stops
+    assert manager.process_transcript("stop").display_response == "There is no speech playing."
+    assert tts.stops == stops
     close = manager.process_transcript("Close Notepad")
     assert close.complete is True
     assert runtime.manager.goals == ["Close Notepad"]

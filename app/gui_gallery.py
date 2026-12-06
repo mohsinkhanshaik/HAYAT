@@ -1,6 +1,7 @@
 """Paged image gallery. Workers decode previews; Tk only paints completed results."""
 import queue
 import threading
+from contextvars import copy_context
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 
@@ -80,7 +81,7 @@ class ImageGallery(tk.Frame):
             except Exception as exc:
                 payload = {"error": str(exc)}
             self._results.put((generation, payload))
-        threading.Thread(target=load, name="hayat-gallery", daemon=True).start()
+        threading.Thread(target=copy_context().run, args=(load,), name="hayat-gallery", daemon=True).start()
 
     def clear(self):
         for child in self.cards.winfo_children():
@@ -116,10 +117,16 @@ class ImageGallery(tk.Frame):
             card = tk.Frame(self.cards, bg=self.palette.PANEL_2, padx=10, pady=10)
             card.grid(row=i // 2, column=i % 2, sticky="nsew", padx=5, pady=5)
             self.cards.columnconfigure(i % 2, weight=1)
+            photo = None
             if row.get("preview"):
-                photo = tk.PhotoImage(master=self, data=row["preview"])
-                factor = max(1, (photo.width() + 239) // 240)
-                photo = photo.subsample(factor)
+                try:
+                    image = tk.PhotoImage(master=self, data=row["preview"])
+                    photo = image.subsample(max(1, (image.width() + 239) // 240))
+                except tk.TclError as exc:
+                    failures = getattr(self.runtime, "failures", None)
+                    if failures is not None:
+                        failures.from_exception(exc, stage="image_preview_display", service="gallery")
+            if photo is not None:
                 self.photos.append(photo)
                 tk.Label(card, image=photo, bg=self.palette.PANEL_2).pack()
             else:

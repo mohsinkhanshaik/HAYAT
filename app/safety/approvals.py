@@ -224,10 +224,21 @@ class CallBudget:
     def check(self, tool: str) -> str | None:
         """Return a refusal reason when the budget is exhausted, else None."""
         with self._lock:
-            if self.total >= self.max_total_calls:
-                return f"Tool-call budget exhausted for this task ({self.max_total_calls} calls)."
-            if self.counts.get(tool, 0) >= self.max_calls_per_tool:
-                return f"Repeated-call budget exhausted for {tool} ({self.max_calls_per_tool} calls)."
+            return self._exhausted(tool)
+
+    def _exhausted(self, tool: str) -> str | None:
+        if self.total >= self.max_total_calls:
+            return f"Tool-call budget exhausted for this task ({self.max_total_calls} calls)."
+        if self.counts.get(tool, 0) >= self.max_calls_per_tool:
+            return f"Repeated-call budget exhausted for {tool} ({self.max_calls_per_tool} calls)."
+        return None
+
+    def reserve(self, tool: str) -> str | None:
+        with self._lock:
+            if reason := self._exhausted(tool):
+                return reason
+            self.counts[tool] = self.counts.get(tool, 0) + 1
+            self.total += 1
             return None
 
     def consume(self, tool: str) -> None:

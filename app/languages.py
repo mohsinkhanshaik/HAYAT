@@ -46,7 +46,7 @@ VOICES: dict[str, tuple[str, str, int]] = {
     "da": ("Danish", "da_DK-talesyntese-medium", 63),
     "de": ("German", "de_DE-mls-medium", 77),
     "el": ("Greek", "el_GR-joy-medium", 64),
-    "en": ("English", "en_US-lessac-medium", 63),
+    "en": ("English", "en_US-lessac-high", 114),
     "es": ("Spanish", "es_ES-davefx-medium", 63),
     "et": ("Estonian", "et_EE-news-medium", 77),
     "eu": ("Basque", "eu_ES-antton-medium", 64),
@@ -165,6 +165,17 @@ def _langid(text: str, candidates: tuple[str, ...] | None = None) -> tuple[str, 
         _identifier.set_languages(list(candidates) if candidates else None)
         code, probability = _identifier.classify(text)
     return code, float(probability)
+
+
+def warm() -> None:
+    """Load the language identifier now. It takes about a second (langid decompresses its model) and used to be
+    paid inside the first conversation turn after start-up; app/warmup.py calls this in the background instead."""
+    global _identifier
+    with _identifier_lock:
+        if _identifier is None:
+            from langid.langid import LanguageIdentifier, model
+
+            _identifier = LanguageIdentifier.from_modelstring(model, norm_probs=True)
 
 
 def detect(text: str) -> Detection | None:

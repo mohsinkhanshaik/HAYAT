@@ -104,6 +104,8 @@ class Escalation:
     on_failure: Callable[..., None] | None = None
     on_success: Callable[[str], None] | None = None
     poster: Callable[..., Any] | None = field(default=None, repr=False)
+    #: Give the advisor a sandboxed calculation tool (app/models/computing.py); escalation_model.compute.
+    compute: bool = False
 
     @property
     def model(self) -> str:
@@ -125,7 +127,12 @@ class Escalation:
             return None
         if self.admission is not None and not self.admission(self.model):
             return None
-        return CappedProvider(larger, self.max_advice_tokens)
+        capped = CappedProvider(larger, self.max_advice_tokens)
+        if self.compute:
+            from app.models.computing import ComputingAdvisor
+
+            return ComputingAdvisor(capped)
+        return capped
 
     def warm(self, modes: Iterable[str]) -> bool:
         """Load the model in the background when DEEP is chosen; False when there is nothing to do."""
@@ -178,6 +185,10 @@ def load_escalation(router: Any) -> Escalation:
         provider.num_ctx = num_ctx
         provider.context_length = num_ctx
         provider.keep_alive = KEEP_ALIVE
-        # Think before advising: DEEP is where depth is worth the wait.
-        provider.think = bool(config.get("think", False))
-    return Escalation(provider, uses, num_ctx, int(config.get("max_advice_tokens") or DEFAULT_MAX_ADVICE_TOKENS))
+        # Think before advising: DEEP is where depth is worth the wait. A level name ("high") is kept for a
+        # model with graded reasoning; anything else is on/off.
+        from app.models.local import think_value
+
+        provider.think = think_value(config.get("think", False))
+    return Escalation(provider, uses, num_ctx, int(config.get("max_advice_tokens") or DEFAULT_MAX_ADVICE_TOKENS),
+                      compute=bool(config.get("compute", False)))

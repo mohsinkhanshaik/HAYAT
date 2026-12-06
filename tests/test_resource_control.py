@@ -29,12 +29,15 @@ def test_resource_profiles_update_every_live_ollama_reference_once():
 
 def test_the_deep_mode_advisor_gets_the_same_window_as_hayat():
     """The advisor is a router copy sharing HAYAT's foundation; a different window reloads the model each turn."""
+    from app.resource_control import PROFILES, ResourceMode
+
     runtime, provider = _runtime()
-    advisor = SimpleNamespace(name="ollama", base_url="http://localhost:11435", keep_alive="30m", num_ctx=16384)
+    advisor = SimpleNamespace(name="ollama", base_url="http://localhost:11435", keep_alive="30m", num_ctx=4096)
     runtime.escalation = SimpleNamespace(provider=advisor)
     result = ResourceController(runtime).set_mode("balanced")
     assert result["providers_updated"] == 2
-    assert advisor.num_ctx == provider.num_ctx == advisor.context_length == 8192
+    window = PROFILES[ResourceMode.BALANCED]["num_ctx"]
+    assert advisor.num_ctx == provider.num_ctx == advisor.context_length == window == 16384
 
 
 def _brain_runtime(**admission):
@@ -47,11 +50,11 @@ def _brain_runtime(**admission):
 def test_the_brain_is_preloaded_with_the_window_the_mode_gave_it():
     runtime, _ = _brain_runtime()
     posted = []
-    controller = ResourceController(runtime)  # balanced: 8K, 10 minutes
+    controller = ResourceController(runtime)  # balanced: 16K since 2026-12-05 (8K cut hard answers off), 10 minutes
     result = controller.preload_brain(poster=lambda url, json, timeout: posted.append((url, json)), wait=True)
-    assert result == {"preloading": True, "model": "hayat:latest", "num_ctx": 8192}
+    assert result == {"preloading": True, "model": "hayat:latest", "num_ctx": 16384}
     assert posted == [("http://localhost:11434/api/generate",
-                       {"model": "hayat:latest", "keep_alive": "10m", "options": {"num_ctx": 8192}})]
+                       {"model": "hayat:latest", "keep_alive": "10m", "options": {"num_ctx": 16384}})]
 
 
 def test_the_brain_is_not_preloaded_when_warm_or_when_it_would_not_fit():

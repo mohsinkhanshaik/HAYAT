@@ -1,0 +1,4 @@
+{"name": "inkling-off", "endpoint": "http://127.0.0.1:8091/v1", "model": "inkling-2-mini-ud-q4kxl", "api": "openai",
+ "params": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "max_tokens": 4096},
+ "template": {"reasoning_effort": 0.0},
+ "notes": "Inkling-2-Mini (Thinking Machines Lab, 20 Nov 2026; looped mixture of experts, architecture inkling2_loop), Unsloth UD-Q4_K_XL; reasoning_effort 0.0, the template's minimum (its default is 0.9), the nearest to the other candidates' thinking off; sampling from the GGUF's general.sampling keys; same llama-server flags"}

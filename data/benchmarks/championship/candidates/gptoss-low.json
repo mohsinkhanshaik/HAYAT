@@ -1,0 +1,4 @@
+{"name": "gptoss-low", "endpoint": "http://127.0.0.1:8091/v1", "model": "gpt-oss-20b-mxfp4", "api": "openai",
+ "params": {"temperature": 1.0, "top_p": 1.0, "max_tokens": 4096},
+ "template": {"reasoning_effort": "low"},
+ "notes": "gpt-oss-20b MXFP4 (ggml-org); reasoning effort low (it always reasons a little); OpenAI's recommended sampling"}

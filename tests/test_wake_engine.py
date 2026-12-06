@@ -81,6 +81,7 @@ def test_the_voice_loop_records_the_command_only_after_the_wake_word():
     manager = VoiceManager.__new__(VoiceManager)
     manager.wake_gate = OpenWakeWordGate(factory=lambda: _Engine([0.9]))
     manager.cancellation = SimpleNamespace(shutdown=threading.Event())
+    manager.mode_changed = threading.Event()
     manager.recorder = SimpleNamespace(
         listen_for=lambda detect, cancel, timeout=None: detect(np.zeros(1280, dtype=np.int16)),
         record_until_silence=lambda *a: SimpleNamespace(samples=np.ones(8000)),

@@ -1,0 +1,6 @@
+{"name": "qwen36-off-tools", "endpoint": "http://127.0.0.1:8091/v1", "model": "qwen3.6-35b-a3b-uncensored-q4km", "api": "openai",
+ "params": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "max_tokens": 4096},
+ "template": {"enable_thinking": false},
+ "system": "You can run Python with the run_python tool. Use it whenever a question needs exact calculation, counting, search or checking; then give your answer.",
+ "tools": true,
+ "notes": "ablation: HAYAT's current brain plus the same sandboxed Python tool as qwen4-off-tools, to separate the model's share of the gain from the tool's"}

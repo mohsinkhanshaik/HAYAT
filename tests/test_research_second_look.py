@@ -97,6 +97,22 @@ def test_the_part_of_the_question_no_source_answered_is_searched_for_and_answere
     assert any("upload" in query and "safe" not in query for query in web.queries)
 
 
+def test_followup_discarding_an_irrelevant_page_keeps_first_pass_claims(tmp_path, monkeypatch):
+    irrelevant = "https://unrelated.example.io/about"
+    monkeypatch.setitem(PAGES, irrelevant, ("About us", "The company picnic is in July and includes food and music."))
+    web = Web([(("widget",), (), "https://docs.example.com/widget"),
+               (("upload", "maximum"), ("safe",), "https://help.example.net/uploads"),
+               (("upload", "maximum"), ("safe",), irrelevant)])
+    research = manager(tmp_path, web)
+    try:
+        result = research.research(QUESTION, "normal", remember=False)
+    finally:
+        research.close()
+    assert irrelevant in result.trace["second_look"]["unused_new_sources"]
+    assert any("enabled by default" in claim.text for claim in result.claims)
+    assert any("25 MB" in claim.text for claim in result.claims)
+
+
 def test_an_answered_question_with_enough_sources_gets_no_second_look(tmp_path):
     web = Web([(("widget",), (), "https://docs.example.com/widget"),
                (("widget",), (), "https://guide.example.org/widget")])

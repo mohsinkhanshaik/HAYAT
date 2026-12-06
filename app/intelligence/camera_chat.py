@@ -28,6 +28,7 @@ NOT_PLACES = frozenset({'my', 'your', 'our', 'his', 'her', 'their', 'front', 'ba
                         'house', 'door', 'doorbell', 'baby', 'room', 'office', 'next', 'another', 'other'})
 # Places people say that the catalogs spell differently select a publisher network.
 PLACE_FEEDS = {
+    'brisbane': ('cameras_queensland',), 'queensland': ('cameras_queensland',),
     'northern ireland': ('cameras_northern_ireland',), 'belfast': ('cameras_northern_ireland',),
     'luxembourg': ('cameras_luxembourg',), 'luxemburg': ('cameras_luxembourg',),
     'los angeles': ('cameras_caltrans_7',), 'la': ('cameras_caltrans_7',), 'l.a.': ('cameras_caltrans_7',),

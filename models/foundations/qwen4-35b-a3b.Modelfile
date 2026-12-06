@@ -1,0 +1,25 @@
+# Candidate foundation (2026-12-05 championship): Qwen4-35B-A3B, Unsloth UD-Q4_K_XL.
+#
+# Released 3-4 December 2026 under Apache-2.0: a 35B mixture-of-experts model (3B active per token) with a 20B
+# per-layer n-gram lookup table, a 2B multi-token-prediction head, hybrid linear/sparse attention and graded reasoning
+# effort. Unsloth's dynamic 4-bit build keeps the closest output to the full-precision model of the 4-bit files
+# measured (mean KL divergence 0.0375 against 0.1252 for the plain Q4_K_M); see docs/championship-2026-12-05.md.
+#
+# Hugging Face ships it as two shards (the second is the n-gram table); Ollama imports one file, so the shards are
+# joined first, byte for byte, by scripts/gguf_merge.py. Needs Ollama 0.40.21 or later (the release that added
+# qwen4): HAYAT's bundled 0.35.0 cannot load it. To import into HAYAT's store with the newer engine:
+#   $env:OLLAMA_HOST = "127.0.0.1:11436"; $env:OLLAMA_MODELS = "D:\AI\runtime\ollama-models"
+#   ..\..\runtime\ollama-0.40.21\ollama.exe create qwen4-35b-a3b:ud-q4_k_xl -f qwen4-35b-a3b.Modelfile
+# The chat format, tool calls and reasoning levels are Ollama's own qwen4 renderer and parser, and the sampling is
+# Qwen's thinking-mode recommendation, as in Ollama's own qwen4 package (draft_num_predict 4 = multi-token
+# prediction drafting, also as Ollama ships it).
+FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-ud-q4kxl\Qwen4-35B-A3B-UD-Q4_K_XL-merged.gguf
+FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-ud-q4kxl\mmproj-F16.gguf
+RENDERER qwen4
+PARSER qwen4
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+PARAMETER draft_num_predict 4

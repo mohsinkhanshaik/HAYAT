@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = 11435
 #: The models HAYAT needs: its identity model, that model's foundation (which also does vision and DEEP-mode
 #: advice), and embeddings. Other installed models are optional.
-MODELS = ("hayat:latest", "qwen3.6-35b-a3b-uncensored:q4_k_m", "nomic-embed-text:latest")
+MODELS = ("hayat:latest", "qwen4-35b-a3b-abliterated:ud-q4_k_xl", "nomic-embed-text:latest")
 #: Set to "0" to run against the machine's Ollama even when runtime/ exists.
 SWITCH = "HAYAT_PORTABLE"
 
@@ -125,6 +125,10 @@ def environment(root: Path = ROOT) -> dict[str, str]:
         # Set either variable yourself to override.
         "OLLAMA_FLASH_ATTENTION": os.environ.get("OLLAMA_FLASH_ATTENTION", "1"),
         "OLLAMA_KV_CACHE_TYPE": os.environ.get("OLLAMA_KV_CACHE_TYPE", "q8_0"),
+        # Never delete blobs at start-up. Ollama 0.35 does not read the manifests 0.40 writes (manifests-v2/), so on
+        # 2026-12-05 starting the old engine once deleted the new Qwen4 brain's 36 GB as "unused": a rollback to an
+        # older engine must not destroy the newer brain. Removing a model is `ollama rm`, done on purpose.
+        "OLLAMA_NOPRUNE": "1",
     }
 
 

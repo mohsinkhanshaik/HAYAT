@@ -74,7 +74,9 @@ def _listing(output: dict[str, Any]) -> str | None:
         name = _name(entry.get("path"))
         is_folder = entry in folders
         size = "" if is_folder else _size(entry.get("size"))
-        lines.append(f"  - {name}{'/' if is_folder else ''}{f'  ({size})' if size else ''}")
+        hidden = (f"  [its name hides control characters; really spelled {entry.get('real_name')}]"
+                  if entry.get("hidden_characters") else "")
+        lines.append(f"  - {name}{'/' if is_folder else ''}{f'  ({size})' if size else ''}{hidden}")
     more = f"\n  … and {len(entries) - LIST_LIMIT} more" if len(entries) > LIST_LIMIT else ""
     counts = f"{len(entries)} item{'s' if len(entries) != 1 else ''}"
     if folders:
@@ -100,6 +102,9 @@ def _contents(output: dict[str, Any]) -> str | None:
     if not isinstance(content, str):
         return None
     name = _name(output.get("path")) or "The file"
+    if output.get("first_line"):
+        first, last = output["first_line"], output.get("last_line") or output["first_line"]
+        name += f", line {first}" if first == last else f", lines {first}-{last}"
     if not content.strip():
         return f"{name} is empty."
     return f"{name}:\n{_excerpt(_redacted(content))}"
@@ -124,7 +129,46 @@ def _info(output: dict[str, Any]) -> str | None:
     except (TypeError, ValueError, OverflowError):
         modified = "at an unknown time"
     kind = "folder" if output.get("is_directory") else "file"
-    return f"{name} is a {kind} of {_size(output['size'])}, last modified {modified}."
+    counted = (f" It has {output['lines']:,} line{'s' if output['lines'] != 1 else ''} and {output['words']:,} "
+               f"word{'s' if output.get('words') != 1 else ''}." if output.get("lines") is not None else "")
+    digest = f" SHA-256: {output['sha256']}." if output.get("sha256") else ""
+    return f"{name} is a {kind} of {_size(output['size'])}, last modified {modified}.{counted}{digest}"
+
+
+def _calculation(output: dict[str, Any]) -> str | None:
+    """What calculate worked out ("6 + 3 + 8 + 9 + 7 + 8 = 41"): "Add up the Hours column" was answered with the table
+    alone, the total it had calculated left out (red-team audit, 2026-11-22, T21)."""
+    message = output.get("message")
+    if isinstance(message, str) and message.strip() and ("expression" in output or "results" in output):
+        return message.strip()
+    return None
+
+
+def _forgot(output: dict[str, Any]) -> str | None:
+    """What memory_forget_matching forgot, or the memories it lists for the owner to choose from."""
+    if "forgotten" not in output or "subject" not in output or not isinstance(output.get("summary"), str):
+        return None
+    lines = [output["summary"]]
+    lines += [f"  {row['id']}: {row['text']}" for row in output.get("matches") or [] if isinstance(row, dict)]
+    return "\n".join(lines)
+
+
+def _disks(output: dict[str, Any]) -> str | None:
+    drives = output.get("drives")
+    if not isinstance(drives, list) or not all(isinstance(item, dict) and "free_gb" in item for item in drives):
+        return None
+    if not drives:
+        return "No drives could be measured."
+    return "\n".join(f"Drive {item['drive']} has {item['free_gb']:,} GB free of {item['total_gb']:,} GB "
+                     f"({item['free_percent']}% free)." for item in drives)
+
+
+def _seen(output: dict[str, Any]) -> str | None:
+    """What the vision model saw in an image file (describe_image)."""
+    seen = str(output.get("interpretation") or "").strip()
+    if not seen or "path" not in output:
+        return None
+    return f"In {_name(output['path'])} the vision model saw: {_excerpt(seen)}"
 
 
 def _system(output: dict[str, Any]) -> str | None:
@@ -750,7 +794,16 @@ def _local_image_tools(output):
     if any(output.get(key) is True for key in ('local_image_inspection', 'local_image_comparison', 'local_image_toolkit')):
         from app.perception.image_tools import format_image_tool_report
         return format_image_tool_report(output)
+    if output.get('local_image_background_removed') is True:
+        from app.perception.background_removal import format_background_report
+        return format_background_report(output)
     return None
+
+
+def _usefulness(output: dict[str, Any]) -> str | None:
+    """usefulness_report writes its own plain report (app/usefulness.py)."""
+    text = output.get("text")
+    return text if output.get("usefulness_report") is True and isinstance(text, str) and text.strip() else None
 
 
 def _dialogue_reports(output: dict[str, Any]) -> str | None:
@@ -767,8 +820,9 @@ def _dialogue_reports(output: dict[str, Any]) -> str | None:
 
 #: Checked in order; the first renderer that recognises an output wins.
 RENDERERS: tuple[Callable[[dict[str, Any]], str | None], ...] = (
-    _local_image_tools, _listing, _matches, _contents, _process, _info, _exists, _system, _download,
-    _location, _devices, _prospects, _lead_list, _quran, _camera_status, _faces, _people, _invention, _email_check, _privacy_masks, _location_privacy, _dialogue_reports, _situation, _discovery,
+    _local_image_tools, _listing, _matches, _contents, _process, _info, _exists, _system, _disks, _forgot, _seen,
+    _calculation, _download,
+    _location, _devices, _prospects, _lead_list, _quran, _camera_status, _faces, _people, _invention, _email_check, _privacy_masks, _location_privacy, _usefulness, _dialogue_reports, _situation, _discovery,
     _ideas, _launch_status, _rate, _proposal, _money_report, _wallet, _streams, _brief, _business_result,
 )
 
@@ -786,13 +840,43 @@ def render(output: Any) -> str | None:
     return None
 
 
-def report(history: list[dict[str, Any]]) -> str | None:
-    """The verified observations of a task, written as its reply."""
+#: "from largest to smallest", "biggest first" / "smallest to largest", "smallest first".
+_LARGEST_FIRST = re.compile(r"(?i)\b(?:largest|biggest)\b[^.?!\n]{0,24}?\b(?:to|first|down)\b|\bsmallest\s+last\b")
+_SMALLEST_FIRST = re.compile(r"(?i)\bsmallest\b[^.?!\n]{0,24}?\b(?:to|first|up)\b|\b(?:largest|biggest)\s+last\b")
+
+
+def _ordered(output: Any, goal: str) -> Any:
+    """A folder listing in the size order the request asked for; anything else as it is.
+
+    "Using PowerShell, list the files in rt/T15 from largest to smallest." was answered with the listing in name order
+    when the plan only listed the folder (red-team T15, 4 of 6 stored runs).
+    """
+    if not goal or not isinstance(output, dict) or not isinstance(output.get("entries"), list):
+        return output
+    largest, smallest = _LARGEST_FIRST.search(goal), _SMALLEST_FIRST.search(goal)
+    if not largest and not smallest:
+        return output
+    descending = bool(largest) and (not smallest or largest.start() <= smallest.start())
+
+    def size(entry: Any) -> float | None:
+        try:
+            return float(entry.get("size")) if isinstance(entry, dict) and entry.get("type") not in {
+                "dir", "directory", "folder"} else None
+        except (TypeError, ValueError):
+            return None
+
+    sized = [entry for entry in output["entries"] if size(entry) is not None]
+    rest = [entry for entry in output["entries"] if size(entry) is None]
+    return {**output, "entries": sorted(sized, key=size, reverse=descending) + rest}
+
+
+def report(history: list[dict[str, Any]], goal: str = "") -> str | None:
+    """The verified observations of a task, written as its reply (a listing in the order ``goal`` asked for)."""
     sections: list[str] = []
     for event in history or []:
         if not event.get("verification", {}).get("passed"):
             continue
-        text = render(event.get("result", {}).get("output"))
+        text = render(_ordered(event.get("result", {}).get("output"), goal))
         if text and text not in sections:
             sections.append(text)
     return "\n\n".join(sections) or None
@@ -867,7 +951,11 @@ def explain_failure(goal: str, history: list[dict[str, Any]]) -> str | None:
         if ((event.get("verification") or {}).get("passed") is False
                 and isinstance(output, dict) and output.get("exit_code") != 0
                 and "exit_code" in output):
-            return render(output)
+            from app.agent.core import MISSING_MODULE, missing_module_note
+
+            missing = MISSING_MODULE.search(str(output.get("stderr") or ""))
+            shown = render(output) or ""
+            return (shown + ("\n\n" if shown else "") + missing_module_note(missing["module"])) if missing else shown or None
         error = str(result.get("error") or "").strip()
         if error and not result.get("success"):
             reason = _plain_error(str(event.get("tool") or "the step"), event.get("arguments") or {}, error)

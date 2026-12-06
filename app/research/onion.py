@@ -14,7 +14,7 @@ from app.research.models import ResearchBudget, SearchResult
 from app.research.query_planner import PlannedQuery
 from app.research.safety import validate_public_url
 from app.research.search import BingRssSearch, DuckDuckGoHtmlSearch, SearchProviderChain, WebSearchProvider
-from app.research.text import stable_id, token_set
+from app.research.text import token_set
 
 INDEX = 'https://ahmia.fi/search/'
 PUBLISHER_DIRECTORY = 'https://onion.torproject.org/'
@@ -246,23 +246,24 @@ class _DirectoryIndependence(SourceIndependenceAnalyzer):
         self.directory = directory
 
     def annotate(self, sources):
-        sources = super().annotate(sources)
         for source in sources:
             publisher = self.directory.publisher_hosts.get(source.domain)
             if publisher:
-                source.independence_group = stable_id('lineage', publisher)
+                source.metadata['publisher'] = publisher
                 source.metadata['onion_publisher_directory'] = {'publisher': publisher, 'source': PUBLISHER_DIRECTORY}
-        return sources
+        return super().annotate(sources)
 
 
 def research_onion(parent, query: str, level: str = 'deep'):
     from app.privacy_masks import ROUTE
     from app.research.manager import ResearchManager
+    from app.research.safety import check_public_query
 
     if not isinstance(query, str) or not query.strip() or len(query) > 500:
         raise ValueError('Use a public onion research query of 1–500 characters.')
     if level not in {'quick', 'normal', 'deep'}:
         raise ValueError('Choose quick, normal or deep onion research.')
+    check_public_query(query)
     check = _execution_check(parent)
     ensure = getattr(parent, 'ensure_tor', None)
     if ensure is not None:
@@ -284,6 +285,7 @@ def research_onion(parent, query: str, level: str = 'deep'):
         # Keep evidence caches separate from normal web research and remove them after this run.
         with TemporaryDirectory(prefix='hayat-onion-research-') as scratch:
             child = ResearchManager({**parent.settings, 'database': str(Path(scratch) / 'evidence.db'), 'onion_research': True}, parent.model, search)
+            child.external_access = getattr(parent, "external_access", child.external_access)
             child.fetcher.close()
             child.fetcher = fetcher
             child.query_planner = _OnionPlan()
@@ -339,6 +341,7 @@ def research_tor_web(parent, query: str, level: str = 'deep', *, check=None):
             # No second look: this budget keeps the load on Tor small on purpose (app/research/deepening.py).
             child = ResearchManager({**parent.settings, 'database': str(Path(scratch) / 'evidence.db'),
                                      'second_look': False}, parent.model, search)
+            child.external_access = getattr(parent, "external_access", child.external_access)
             child.fetcher.close()
             child.fetcher = fetcher
             try:

@@ -17,6 +17,15 @@ class BoundedCrawler:
         self.extractor = extractor
 
     def crawl(self, start_url: str, query: str, max_pages: int = 10, max_depth: int = 2, max_seconds: float = 60, max_bytes: int = 10 * 1024 * 1024, same_domain: bool = True) -> tuple[list[SourceDocument], list[str]]:
+        from app.research.access_routes import crawling
+
+        # A crawl follows links by itself, which is what robots.txt is written for, so it applies here even when the
+        # owner chose not to apply it to research they ask for (app/research/access_routes.robots_waived).
+        with crawling():
+            return self._crawl(start_url, query, max_pages, max_depth, max_seconds, max_bytes, same_domain)
+
+    def _crawl(self, start_url: str, query: str, max_pages: int, max_depth: int, max_seconds: float, max_bytes: int,
+               same_domain: bool) -> tuple[list[SourceDocument], list[str]]:
         if type(max_pages) is not int or not 1 <= max_pages <= 50 or type(max_depth) is not int or not 0 <= max_depth <= 3:
             raise ValueError('Use 1–50 page attempts and a depth from 0 to 3.')
         if type(max_seconds) not in (float, int) or not math.isfinite(max_seconds) or max_seconds <= 0 or type(max_bytes) is not int or max_bytes <= 0:

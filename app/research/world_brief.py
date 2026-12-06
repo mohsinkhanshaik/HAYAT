@@ -7,7 +7,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.models.streaming import check_cancelled
-from app.research.models import ClaimStatus, ResearchMetrics, ResearchResult
+from app.research.citations import citation_list, markdown_sources
+from app.research.deduplication import canonicalize_url
+from app.research.models import ClaimStatus, ResearchMetrics, ResearchResult, SupportType
 
 
 SECTORS = (
@@ -100,6 +102,8 @@ def research_world(manager, query, mode, budget, *, official_only=False, remembe
     sources, claims, errors, results, covered = [], [], [], [], []
     gaps, stale_sectors, disputed = [], [], 0
     metrics = ResearchMetrics()
+    source_numbers: dict[str, int] = {}
+    cited: set[int] = set()
     lines = [f'World update checked {datetime.now().astimezone().isoformat(timespec="minutes")}.',
              'Evidence and possible effects are separated below. Coverage is partial; source publication dates matter.']
     searches_left, pages_left, bytes_left = budget.searches, budget.pages, budget.max_bytes
@@ -137,19 +141,36 @@ def research_world(manager, query, mode, budget, *, official_only=False, remembe
         results.append(result)
         errors.extend(result.errors)
         for field in metrics.__slots__:
-            setattr(metrics, field, getattr(metrics, field) + getattr(result.metrics, field))
+            if field == "model_usage_reported":
+                metrics.model_usage_reported |= result.metrics.model_usage_reported
+            else:
+                setattr(metrics, field, getattr(metrics, field) + getattr(result.metrics, field))
         supported = [c for c in result.claims if c.status in {
             ClaimStatus.SUPPORTED, ClaimStatus.PARTIALLY_SUPPORTED, ClaimStatus.DISPUTED} and c.evidence]
         if not supported or not result.sources:
             lines.append('Coverage gap: no source-supported current claim was established for this sector.')
             gaps.append(title)
             continue
-        sources.extend(s for s in result.sources if s.final_url not in {old.final_url for old in sources})
+        numbers: dict[int, int] = {}
+        for index, source in enumerate(result.sources, 1):
+            key = canonicalize_url(source.final_url)
+            if key not in source_numbers:
+                sources.append(source)
+                source_numbers[key] = len(sources)
+            numbers[index] = source_numbers[key]
         claims.extend(supported)
         covered.append(title)
         # Keep the verified research answer, including its uncertainty and
         # sources. Do not promote feed headline confidence to verified facts.
-        lines.append(result.answer)
+        def map_citation(match):
+            number = numbers.get(int(match[1]))
+            if number is None:
+                return match[0]
+            cited.add(number)
+            return f"[{number}]"
+
+        sector_answer = re.split(r"\nSources:?\s*\n", result.answer, maxsplit=1)[0]
+        lines.append(re.sub(r"\[(\d+)\]", map_citation, sector_answer))
         lines.append('Possible effects (conditional interpretation, not a forecast): ' + channel)
         listed, stale = source_freshness(result.sources, now)
         lines.extend(listed)
@@ -179,8 +200,13 @@ def research_world(manager, query, mode, budget, *, official_only=False, remembe
                   'costs and hiring could be affected together. If disruptions ease or productivity improves, that scenario may not occur. '
                   'These are transmission channels to monitor, not observed future outcomes or numeric odds.'])
     metrics.total_ms = int((time.perf_counter() - started) * 1000)
+    groups = {item.independence_group for claim in claims if claim.status == ClaimStatus.SUPPORTED
+              for item in claim.evidence if item.support_type == SupportType.DIRECT and item.independence_group}
+    metrics.independent_sources = len(groups)
+    if cited:
+        lines.extend(["", "Sources", markdown_sources(sources, cited)])
     return ResearchResult('world-' + (results[0].run_id if results else str(time.time_ns())), query,
-                          '\n\n'.join(lines), sources, claims, [s.final_url for s in sources],
+                          '\n\n'.join(lines), sources, claims, citation_list(sources, cited),
                           min((r.confidence for r in results), default=0),
                           len(covered) == len(sectors) and all(r.complete for r in results),
                           'sector_evidence_with_explicit_gaps', metrics, errors=errors, mode=mode,

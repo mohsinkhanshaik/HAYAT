@@ -273,6 +273,12 @@ class KnowledgeStore:
                     url TEXT PRIMARY KEY, label TEXT NOT NULL, content_hash TEXT NOT NULL,
                     last_checked TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS access_memory(
+                    url TEXT NOT NULL, route TEXT NOT NULL, host TEXT NOT NULL, kind TEXT NOT NULL, status INTEGER,
+                    note_json TEXT NOT NULL, alternative TEXT NOT NULL DEFAULT '', observed_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL, PRIMARY KEY(url, route)
+                );
+                CREATE INDEX IF NOT EXISTS access_memory_host ON access_memory(host, observed_at);
                 """
             )
             self._migrate_columns(db)
@@ -1292,6 +1298,32 @@ class KnowledgeStore:
         with self.connect() as db:
             row = db.execute("SELECT COALESCE(SUM(count),0) FROM research_failures WHERE route=?", (route,)).fetchone()
         return int(row[0])
+
+    def remember_access(self, note: dict[str, Any], expires_at: str) -> None:
+        """Why a page refused HAYAT (app/research/access_routes.AccessNote), kept until the refusal may have changed."""
+        diagnosis = note["diagnosis"]
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO access_memory VALUES(?,?,?,?,?,?,?,?,?)",
+                       (diagnosis["url"], diagnosis["route"], diagnosis["host"], diagnosis["kind"], diagnosis.get("status"),
+                        json.dumps(note, default=str), note.get("alternative", ""), now_iso(), expires_at))
+
+    def access_refusal(self, url: str, route: str) -> dict[str, Any] | None:
+        """The refusal still in force for this address on this route, if any."""
+        with self.connect() as db:
+            row = db.execute("SELECT note_json FROM access_memory WHERE url=? AND route=? "
+                             "AND julianday(expires_at)>julianday(?)", (url, route, now_iso())).fetchone()
+        return json.loads(row["note_json"]) if row else None
+
+    def access_history(self, limit: int = 20, host: str = "") -> list[dict[str, Any]]:
+        """Recent refusals, newest first, optionally for one host (with its subdomains)."""
+        with self.connect() as db:
+            if host:
+                rows = db.execute("SELECT note_json, observed_at FROM access_memory WHERE host=? OR host LIKE ? "
+                                  "ORDER BY observed_at DESC LIMIT ?", (host, "%." + host, limit)).fetchall()
+            else:
+                rows = db.execute("SELECT note_json, observed_at FROM access_memory ORDER BY observed_at DESC LIMIT ?",
+                                  (limit,)).fetchall()
+        return [{**json.loads(row["note_json"]), "observed_at": row["observed_at"]} for row in rows]
 
     def export_topic(self, query: str, format: str = "json") -> str:
         claims = self.search_claims(query, limit=100, include_history=True)

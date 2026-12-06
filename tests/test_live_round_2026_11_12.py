@@ -105,6 +105,10 @@ def test_an_amount_answers_a_budget_question_and_the_lead_in_is_not_a_topic():
     question = "Back to the trip: what was my budget, and how many days?"
     assert assess("$1,500 for 3 days.", question=question, depth=Depth.NORMAL).complete
     assert not assess("Tokyo has great food.", question=question, depth=Depth.NORMAL).complete
+    # "what was my budget" has a stated-fact verb ("was") but asks, after its lead-in (2026-11-22).
+    from app.answers import required_topics
+
+    assert len(required_topics(question)) == 2
 
 
 def test_a_hedged_how_many_is_a_lookup_not_an_essay():

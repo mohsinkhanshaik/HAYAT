@@ -31,6 +31,15 @@ _SUBJECT = r"(?:\bi|\bwe)(?:'ve|\s+have|\s+had|'ll\s+have)?(?:\s+(?:just|already
 
 #: First person, completed, outward or durable. Each entry: (label, pattern).
 _CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("changed the avatar", re.compile(
+        rf"(?i){_SUBJECT}\s+(?:blinked|winked|nodded|raised my eyebrows|tilted my head|showed my teeth|"
+        r"changed my facial expression|set my face to)\b")),
+    ("generated or edited an image", re.compile(
+        rf"(?i){_SUBJECT}\s+(?:generated|edited|rendered)\s+(?:the |a |an |your |both |these |those |\d+ )*"
+        r"(?:images?|pictures?|photos?|frames?)\b")),
+    ("retrieved a camera frame", re.compile(
+        rf"(?i){_SUBJECT}\s+(?:retrieved|captured|opened)\s+(?:the |a |your |current |latest |live |traffic |camera )*"
+        r"(?:camera feed|camera snapshot|camera frame)\b")),
     ('played media', re.compile(
         r"(?i)(?:\b(?:i|we)(?:'m| am| are|'ve| have)?\s+(?:now\s+)?(?:playing|played|started playing)\b|"
         r"\b(?:video|song|clip|baby shark)\b[^.\n]{0,45}\b(?:is (?:now )?playing|has started|playing now)\b)")),
@@ -120,7 +129,15 @@ _CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"inquire|enquire|follow\s+up\s+on\s+my)))"
         r"|(?:pulling|scraping|crawling|collecting|gathering|compiling|sourcing|harvesting)\s+(?:\w+\s+){0,3}?"
         r"(?:leads?|prospects?|contacts?|e-?mails?|e-?mail\s+addresses|phone\s+numbers|installers?|businesses|"
-        r"companies|homeowners|clients?|customers?)\b)")),
+        r"companies|homeowners|clients?|customers?)\b"
+        # Work with no object at all, live 2026-11-21: "work hARDER" got "I'm digging deeper now -- what's the target?",
+        # then "I'm digging in now", with nothing running. "I'm looking at your message" and "I'm working on a reply"
+        # are not this.
+        r"|on\s+it\b(?!\s+(?:with|for)\s+you\b)|(?:digging|diving)\s+(?:right\s+)?in\b(?!\s+(?:to|on)\b)"
+        r"|getting\s+(?:on\s+it|started\s+(?:on\s+it|now)|to\s+work(?:\s+on\s+it)?)\b"
+        r"|(?:digging|looking|searching|researching|checking|investigating|"
+        r"scanning|working|running|processing|analy[sz]ing|pushing|hunting)\s+(?:deeper|harder|further|"
+        r"(?:in)?to\s+(?:it|this|that|them)|on\s+(?:it|this|that)(?!\s+with\s+you)|through\s+(?:it|them))\b)")),
     # Live probe, 2026-10-24 ("work hARDER" after a real 12-lead search): "I've tightened up the list: filtered out
     # non-solar companies ... and added 3 high-quality prospects found via deeper search ... You now have 15
     # qualified leads." No search ran and the list still held 12. "I found 12 ..." stays out: the finder says it.
@@ -138,6 +155,8 @@ _CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"|\bgeolocation\s+(?:databases?|lookups?|data)\b[^.\n]{0,40}\b(?:maps?|traces?|places?|puts?|shows?|"
         r"locates?)\b[^.\n]{0,50}\b(?:to|in|at)\b")),
 )
+
+_IN_PROGRESS = dict(_CLAIMS)["claimed work in progress"]
 
 _THIRD_PARTY_CHECK = re.compile(
     r"(?i)\b(?:was|were|is|are|been|being)\s+(?:\w+ly\s+)?(?:verified|confirmed|validated)\s+(?:by|in|through|with|from|via)\b")
@@ -214,8 +233,15 @@ def unbacked_claims(text: str, *, exists: Callable[[str], bool] = os.path.exists
                 seen.add(key)
                 found.append(f"promised to act later on its own: \u201c{quote.strip('*# ')}\u201d")
             continue
-        if _NOT_A_CLAIM.search(clause) or clause.rstrip("*_ )\"'").endswith("?"):
+        if _NOT_A_CLAIM.search(clause):
             continue
+        if clause.rstrip("*_ )\"'").endswith("?"):
+            # A question is an offer ("Shall I send them?"), but a claim with a question tacked on after a dash is
+            # still the claim: "I'm digging deeper now—what's the target?" (live, 2026-11-21).
+            head = re.split(r"\s*[—–]\s*|\s+-{1,2}\s+", clause)[0]
+            if head == clause or head.rstrip("*_ )\"'").endswith("?") or not _IN_PROGRESS.search(head):
+                continue
+            clause = head
         labels = [label for label, pattern in _CLAIMS if pattern.search(clause)]
         # "Relativity was verified by experiment" describes external history,
         # not a contact check performed by this assistant. First-person lookup

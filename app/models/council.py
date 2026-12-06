@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import time
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -34,6 +35,34 @@ _log = logging.getLogger(__name__)
 MAX_ADVICE_CHARS = 6000
 #: A specialist's advice is shorter than the DEEP model's.
 SPECIALIST_ADVICE_TOKENS = 500
+#: The least room worth asking an advisor to answer in; a thinking advisor needs some of it to think.
+MIN_ADVICE_TOKENS = 1024
+
+
+def advice_room(messages: list[Message], window: int, cap: int) -> tuple[int, str]:
+    """The answer tokens an advisor with this window can be given, and why none when it is 0.
+
+    The advice cap is a ceiling, not a reservation. In the app's Balanced window (8,192 tokens) the DEEP advisor's
+    4,000-token cap left 3,168 for HAYAT's instructions and the question, and the instructions alone are longer than
+    that: no DEEP turn of the audit got its second opinion, and every reply said "the text is longer than its window"
+    for a two-line puzzle (red-team audit, 63 of 63 DEEP replies, 2026-11-29). It gets what the window leaves instead.
+    """
+    from app.context_budget import message_tokens, required_message_indices
+
+    reserve = min(1024, window // 4)
+    required = required_message_indices(messages)
+    needed = sum(message_tokens(messages[index]) for index in required)
+    room = min(cap, window - reserve - needed)
+    if room >= min(cap, MIN_ADVICE_TOKENS):
+        return room, ""
+    def role(item: Any) -> str:
+        return str(item.get("role") if isinstance(item, dict) else getattr(item, "role", ""))
+
+    latest = max((index for index in required if role(messages[index]) == "user"), default=None)
+    question = message_tokens(messages[latest]) if latest is not None else 0
+    if window - reserve - (needed - question) >= min(cap, MIN_ADVICE_TOKENS):
+        return 0, "not consulted, the text is longer than its window"
+    return 0, "not consulted, its window leaves no room to answer after HAYAT's instructions"
 
 
 @dataclass(frozen=True)
@@ -52,12 +81,25 @@ class Council:
         self.specialist = specialist
         self.on_failure = on_failure
         self.on_success = on_success
+        self._local = threading.local()
+
+    @property
+    def last_attempts(self) -> list[dict[str, Any]]:
+        return list(getattr(self._local, "attempts", []))
+
+    def _attempt(self, model: str, status: str, **details) -> None:
+        attempts = self.last_attempts
+        attempts.append({"model": model, "status": status, **details})
+        self._local.attempts = attempts
 
     def advisors(self, text: str, modes: list[str], capability: str) -> list[ModelProvider]:
+        self._local.attempts = []
         if "FAST" in modes or not worth_escalating(text):
             return []
         chosen: list[ModelProvider] = []
         deep = self.escalation.advisor(text, modes) if self.escalation is not None else None
+        if "DEEP" in modes and deep is None:
+            self._attempt(self.escalation.model if self.escalation else "DEEP advisor", "unavailable")
         if deep is not None:
             chosen.append(deep)
         elif self.specialist is not None:
@@ -86,26 +128,49 @@ class Council:
                 from app.models.base import model_context_limit
                 window = model_context_limit(advisor)
                 advised_messages = messages
+                shorter: dict[str, int] = {}
                 if window is not None:
                     cap = getattr(advisor, 'cap', min(4096, window // 4))
+                    room, why_not = advice_room(messages, window, cap)
+                    if not room:
+                        self._attempt(model, why_not, seconds=round(time.perf_counter() - started, 1))
+                        continue
+                    if room < cap:
+                        cap, shorter = room, {"max_tokens": room}
                     advised_messages = fit_model_messages(messages, window - cap - min(1024, window // 4))
-                result = advisor.generate(advised_messages, temperature=0.3)
+                result = advisor.generate(advised_messages, temperature=0.3, **shorter)
                 check_cancelled()
             except GenerationCancelled:
                 raise
             except Exception as exc:
+                from app.failures import FailureClass
+
+                if getattr(exc, "failure_class", None) is FailureClass.RESOURCE_EXHAUSTED:
+                    # The question did not fit this advisor's window. Nothing about the advisor failed, so its health
+                    # record is left alone, and the reply says what happened rather than "failed" (a 4,927-word paste,
+                    # live stress test 2026-11-15).
+                    self._attempt(model, "not consulted, the text is longer than its window",
+                                  seconds=round(time.perf_counter() - started, 1))
+                    continue
+                self._attempt(model, "failed", error=type(exc).__name__, seconds=round(time.perf_counter() - started, 1))
                 self._outcome(model, False, started, str(exc))
                 log_swallowed(_log, f"consulting advisor {model}")
                 continue
             text = str(getattr(result, "content", "") or "").strip()
             if getattr(result, 'truncated', False):
+                self._attempt(model, "incomplete", seconds=round(time.perf_counter() - started, 1))
                 # It answered, but our output cap cut it off. This proves provider
                 # health, not a usable second opinion or verified task quality.
                 self._outcome(model, bool(text), started, "" if text else "empty advice")
                 continue
             self._outcome(model, bool(text), started, "" if text else "empty advice")
+            status = "shortened" if len(text) > MAX_ADVICE_CHARS else "completed" if text else "empty"
+            self._attempt(model, status, seconds=round(time.perf_counter() - started, 1))
             if text:
-                notes.append(Advice(model, text[:MAX_ADVICE_CHARS], round(time.perf_counter() - started, 1)))
+                excerpt = text[:MAX_ADVICE_CHARS]
+                if status == "shortened":
+                    excerpt += "\n[Advice shortened to fit the context budget; the remainder was not included.]"
+                notes.append(Advice(model, excerpt, round(time.perf_counter() - started, 1)))
         return notes
 
     def _outcome(self, model: str, success: bool, started: float, error: str) -> None:

@@ -17,6 +17,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import re
 import secrets
 import ssl
 import threading
@@ -120,6 +121,8 @@ class SessionTracker:
     def __init__(self, window: float = 90.0) -> None:
         self.window = window
         self._last: dict[str, float] = {}
+        self._next_output: set[str] = set()
+        self._jobs: dict[str, list[str]] = {}
         self._lock = threading.Lock()
 
     def touch(self, sid: str) -> None:
@@ -131,11 +134,47 @@ class SessionTracker:
         with self._lock:
             self._last = {sid: seen for sid, seen in self._last.items()
                           if now - seen <= self.window}
+            self._next_output.intersection_update(self._last)
+            self._jobs = {sid: ids for sid, ids in self._jobs.items() if sid in self._last}
             return len(self._last)
+
+    def reply_target(self, sid: str, message: str, output: str) -> str:
+        with self._lock:
+            if _NEXT_DESKTOP_REPLY.fullmatch(message.strip()):
+                self._next_output.add(sid)
+                return "next_desktop"
+            if sid in self._next_output:
+                self._next_output.remove(sid)
+                return "both"
+            return output
 
     def clear(self) -> None:
         with self._lock:
             self._last.clear()
+            self._next_output.clear()
+            self._jobs.clear()
+
+    def remember_job(self, sid: str, job_id: str | None) -> bool:
+        if not job_id or not job_id.startswith("job-"):
+            return False
+        with self._lock:
+            self._jobs[sid] = [*self._jobs.get(sid, []), job_id][-20:]
+        return True
+
+    def owns_job(self, sid: str, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._jobs.get(sid, [])
+
+_NEXT_DESKTOP_REPLY = re.compile(
+    r"(?i)(?:please\s+)?(?:show|display|send)\s+(?:your\s+)?(?:next|the next)\s+(?:reply|answer)"
+    r"\s+(?:on|to)\s+(?:my|the)\s+(?:laptop|desktop|computer)[.!?]*"
+)
+_OUTPUT_TARGETS = ("mobile", "desktop", "both")
+
+
+def _desktop_connected(runtime: Any) -> bool:
+    gui = getattr(runtime, "gui", None)
+    return callable(getattr(gui, "display_remote_reply", None)) and not getattr(gui, "_closed", True)
 
 
 class WebMetrics:
@@ -308,6 +347,8 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
         # carries confidentiality. Secure is set by the reverse path when https.
         response.set_cookie("hayat_token", token, httponly=True, samesite="strict",
                             secure=secure_cookies, max_age=60 * 60 * 24 * 30)
+        sid, is_new = ensure_session(request)
+        set_session_cookie(response, sid, is_new)
         return response
 
     @app.post("/api/logout")
@@ -316,6 +357,7 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
             return JSONResponse({"ok": False, "error": "origin rejected"}, status_code=403)
         response = JSONResponse({"ok": True})
         response.delete_cookie("hayat_token")
+        response.delete_cookie("hayat_sid")
         return response
 
     @app.get("/api/status")
@@ -328,6 +370,7 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
         learning = _learning_snapshot(runtime)
         response = JSONResponse({
             "ok": True, "available": True, "users": tracker.active(),
+            "request_origin": "web", "desktop_connected": _desktop_connected(runtime),
             "messages": counter.messages, "metrics": counter.snapshot(),
             "learned": learning["learned"], "learning": learning,
         })
@@ -346,33 +389,51 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
             return JSONResponse({"ok": False, "error": "empty message"}, status_code=400)
         if len(message) > MAX_MESSAGE_CHARS:
             return JSONResponse({"ok": False, "error": "message too large"}, status_code=413)
+        output = body.get("output", "mobile")
+        if output not in _OUTPUT_TARGETS:
+            return JSONResponse({"ok": False, "error": "invalid output target"}, status_code=400)
+        sid, is_new = ensure_session(request)
+        target = tracker.reply_target(sid, message, output)
         _, message_id = counter.begin()
         learning_before = _learning_snapshot(runtime)
         try:
-            reply = await _run_turn(runtime, message, turn_lock)
+            reply = await _run_turn(runtime, message, turn_lock, output=target)
         except Exception as exc:  # never leak a stack trace to the browser
             counter.finish(success=False)
             return JSONResponse({"ok": False, "error": f"{type(exc).__name__}",
                                  "message_id": message_id}, status_code=500)
         counter.finish(success=True)
+        follows_job = target != "desktop" and tracker.remember_job(sid, reply.get("task_id"))
         learning_after = _learning_snapshot(runtime)
         result = JSONResponse({
             "ok": True, "message_id": message_id,
             "response": reply.get("response", ""), "complete": reply.get("complete"),
+            "task_id": reply.get("task_id"), "desktop_delivery": reply.get("desktop_delivery"),
+            "research_job": reply.get("task_id") if follows_job and reply.get("complete") is None else None,
             "messages": counter.messages, "metrics": counter.snapshot(),
             "learning": _learning_change(learning_before, learning_after),
         })
-        sid, is_new = ensure_session(request)
         set_session_cookie(result, sid, is_new)
         return result
+
+    @app.get("/api/research/{job_id}")
+    def research_job(job_id: str, request: Request) -> Any:
+        if not authorized(request):
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        sid = request.cookies.get("hayat_sid") or ""
+        jobs = getattr(runtime, "research_jobs", None)
+        job = jobs.get(job_id) if jobs and tracker.owns_job(sid, job_id) else None
+        if job is None:
+            return JSONResponse({"ok": False, "error": "job not found"}, status_code=404)
+        finished = job.status in {"done", "failed"}
+        return JSONResponse({"ok": True, "job_id": job.job_id, "status": job.status,
+                             "response": jobs.result_text(job) if finished else ""})
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         # Activity/status is live while the turn runs. Model providers return a
         # completed verified answer today, which is then delivered in ordered
         # chunks. This exposes progress, never private chain-of-thought.
-        import anyio
-
         client_host = websocket.client.host if websocket.client else ""
         if network_policy is not None and not network_policy.allows(client_host):
             await websocket.close(code=1008, reason="local network only")
@@ -420,7 +481,12 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
                     await websocket.send_json({"type": "error", "error": "message too large"})
                     await websocket.close(code=1009, reason="message too large")
                     return
+                output = data.get("output", "mobile")
+                if output not in _OUTPUT_TARGETS:
+                    await websocket.send_json({"type": "error", "error": "invalid output target"})
+                    continue
                 tracker.touch(sid)
+                target = tracker.reply_target(sid, message, output)
                 _, message_id = counter.begin()
                 learning_before = _learning_snapshot(runtime)
                 await websocket.send_json({
@@ -428,7 +494,7 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
                     "message_id": message_id, "messages": counter.messages,
                 })
                 try:
-                    reply = await _stream_turn(websocket, runtime, message, turn_lock, message_id)
+                    reply = await _stream_turn(websocket, runtime, message, turn_lock, message_id, output=target)
                 except Exception:
                     counter.finish(success=False)
                     await websocket.send_json({"type": "error", "error": "failed",
@@ -436,19 +502,21 @@ def create_app(runtime: Any, token: str, sessions: SessionTracker | None = None,
                                                "metrics": counter.snapshot()})
                     continue
                 counter.finish(success=True)
+                follows_job = target != "desktop" and tracker.remember_job(sid, reply.get("task_id"))
                 learning_after = _learning_snapshot(runtime)
                 learning_change = _learning_change(learning_before, learning_after)
                 await websocket.send_json({"type": "learning", "message_id": message_id,
                                            **learning_change})
                 await websocket.send_json({"type": "status", "stage": "replying",
                                            "text": "Reply ready", "message_id": message_id})
-                for sequence, chunk in enumerate(_word_chunks(reply.get("response", "")), 1):
+                for sequence, chunk in enumerate(_word_chunks(reply.get("response", ""), size=18), 1):
                     await websocket.send_json({"type": "chunk", "message_id": message_id,
                                                "sequence": sequence, "text": chunk})
-                    await anyio.sleep(0.02)
                 await websocket.send_json({
                     "type": "done", "message_id": message_id,
                     "complete": reply.get("complete"), "users": tracker.active(),
+                    "task_id": reply.get("task_id"), "desktop_delivery": reply.get("desktop_delivery"),
+                    "research_job": reply.get("task_id") if follows_job and reply.get("complete") is None else None,
                     "messages": counter.messages, "metrics": counter.snapshot(),
                     "learning": learning_change["current"],
                 })
@@ -516,36 +584,8 @@ def _learning_change(before: dict[str, Any], after: dict[str, Any]) -> dict[str,
     return {"queued_this_turn": queued, "learned_this_turn": learned, "current": after}
 
 
-def _activity_status() -> dict[str, Any] | None:
-    """Translate live activity into a small public progress frame."""
-    try:
-        from app.activity import ACTIVITY
-
-        items = ACTIVITY.current()
-    except Exception:
-        return None
-    if not items:
-        return None
-    visible = [item for item in items if item.kind in {
-        "model", "research", "learning", "image", "tool", "task", "service",
-    }]
-    item = max(visible or items, key=lambda value: value.started)
-    stage = {
-        "model": "generating", "research": "researching", "learning": "learning",
-        "image": "generating_image", "tool": "using_tool", "task": "working",
-        "service": "checking_service",
-    }.get(item.kind, "working")
-    return {
-        "stage": stage, "text": item.describe(),
-        "activity": {
-            "kind": item.kind, "elapsed_seconds": round(item.elapsed, 1),
-            "remaining_seconds": round(item.remaining, 1),
-        },
-    }
-
-
 async def _stream_turn(websocket: Any, runtime: Any, message: str,
-                       lock: threading.Lock, message_id: str) -> dict[str, Any]:
+                       lock: threading.Lock, message_id: str, *, output: str = "mobile") -> dict[str, Any]:
     """Run a turn while forwarding bounded lifecycle and activity updates."""
     import asyncio
 
@@ -555,13 +595,13 @@ async def _stream_turn(websocket: Any, runtime: Any, message: str,
     def on_stage(stage: str, text: str) -> None:
         loop.call_soon_threadsafe(stages.put_nowait, {"stage": stage, "text": text})
 
-    task = asyncio.create_task(_run_turn(runtime, message, lock, on_stage=on_stage))
+    task = asyncio.create_task(_run_turn(runtime, message, lock, on_stage=on_stage, output=output))
     last_signature: tuple[str, str] | None = None
     while not task.done():
         try:
             update = await asyncio.wait_for(stages.get(), timeout=0.20)
         except TimeoutError:
-            update = _activity_status()
+            update = None
         if not update:
             continue
         signature = (str(update.get("stage", "")), str(update.get("text", "")))
@@ -594,7 +634,7 @@ async def _json(request: Any) -> dict[str, Any]:
 
 
 async def _run_turn(runtime: Any, message: str, lock: threading.Lock,
-                    on_stage: Callable[[str, str], None] | None = None) -> dict[str, Any]:
+                    on_stage: Callable[[str, str], None] | None = None, *, output: str = "mobile") -> dict[str, Any]:
     """Run one turn as REMOTE_OWNER, off the event loop, one at a time."""
     import anyio
 
@@ -602,14 +642,40 @@ async def _run_turn(runtime: Any, message: str, lock: threading.Lock,
         if on_stage is not None:
             on_stage("queued", "Waiting for the shared HAYAT runtime")
         with lock:
+            if output == "next_desktop":
+                status = ("Desktop chat is connected." if _desktop_connected(runtime) else
+                          "Desktop chat is currently disconnected.")
+                return {"response": f"The next reply will also go to the desktop if its chat window is available. {status}",
+                        "complete": True}
             if on_stage is not None:
                 on_stage("thinking", "Understanding and preparing the answer")
             with execution_scope(principal=_PRINCIPAL):
                 reply = runtime.assistant.handle(message, source="web")
+            response = getattr(reply, "display_response", "") or ""
+            task_id = getattr(reply, "task_id", None)
+            complete = getattr(reply, "complete", None)
+            delivery = None
+            if output in {"desktop", "both"}:
+                gui = runtime.gui if _desktop_connected(runtime) else None
+                delivery = gui.display_remote_reply(message, response) if gui is not None else "disconnected"
+                jobs = getattr(runtime, "research_jobs", None)
+                job = jobs.get(task_id) if delivery == "displayed" and complete is None and jobs and task_id else None
+                if job:
+                    def show_result():
+                        if (job._done.wait(600) and job.status in {"done", "failed"}
+                                and getattr(runtime, "gui", None) is gui):
+                            gui.display_remote_research_result(job.job_id, jobs.result_text(job))
+                    threading.Thread(target=show_result, name=f"desktop-{job.job_id}", daemon=True).start()
+                if delivery == "displayed" and output == "desktop":
+                    response = "Displayed the reply in desktop chat."
+                elif delivery != "displayed":
+                    note = f"Desktop delivery was {delivery.replace('_', ' ')}."
+                    response = note if output == "desktop" else response + "\n\n" + note
+                    if output == "desktop":
+                        complete = False
             if on_stage is not None:
                 on_stage("verifying", "Finalizing the verified reply")
-        return {"response": getattr(reply, "display_response", "") or "",
-                "complete": getattr(reply, "complete", None)}
+        return {"response": response, "desktop_delivery": delivery, "task_id": task_id, "complete": complete}
 
     return await anyio.to_thread.run_sync(work)
 
@@ -882,6 +948,7 @@ header .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .sys{align-self:center;color:var(--muted);font-size:13px;background:none}
 form{display:flex;gap:8px;padding:10px;background:var(--panel2);padding-bottom:calc(10px + env(safe-area-inset-bottom))}
 textarea{flex:1;resize:none;background:var(--bg);color:var(--white);border:1px solid #2A2E36;border-radius:12px;padding:10px 12px;font:inherit;max-height:120px}
+select{max-width:28%;background:var(--bg);color:var(--white);border:1px solid #2A2E36;border-radius:12px;padding:0 6px;font:inherit}
 button{background:var(--gold);color:#07080A;border:0;border-radius:12px;padding:0 18px;font-weight:600}
 #gate{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px}
 #gate input{background:var(--panel2);color:var(--white);border:1px solid #2A2E36;border-radius:12px;padding:12px;width:min(320px,90vw);font:inherit}
@@ -898,6 +965,7 @@ button{background:var(--gold);color:#07080A;border:0;border-radius:12px;padding:
 <div id="log"></div>
 <form onsubmit="return send(event)">
 <textarea id="in" rows="1" placeholder="Message HAYAT..." autocomplete="off"></textarea>
+<select id="target" aria-label="Reply display"><option value="mobile">Mobile</option><option value="desktop">Desktop</option><option value="both">Both</option></select>
 <button id="sendbtn" type="submit">Send</button></form>
 <script>
 const log=document.getElementById('log'),input=document.getElementById('in');
@@ -905,18 +973,26 @@ const sdot=document.getElementById('sdot'),statusEl=document.getElementById('sta
 function add(cls,text){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
 function setStatus(users,messages,learning){sdot.className='dot on';const learned=learning&&learning.learned||0;statusEl.textContent=(users||1)+' connected | '+(messages||0)+' messages | '+learned+' learned';}
 function setActivity(text){activityEl.textContent=text||'Ready';}
+const followedJobs=new Set();
+function followJob(id){if(!id||followedJobs.has(id))return;followedJobs.add(id);let misses=0;
+ async function tick(){try{const r=await fetch('/api/research/'+encodeURIComponent(id));
+ if(!r.ok)throw new Error('status unavailable');
+ const j=await r.json();misses=0;if(j.status!=='running'){add('ai',j.response||('Research '+j.status));return;}
+ }catch(_){if(++misses>=3){add('sys','Research status unavailable');return;}}
+ setTimeout(tick,2500);}
+ setTimeout(tick,2500);}
 function offline(){sdot.className='dot off';statusEl.textContent='offline';}
 async function poll(){try{const r=await fetch('/api/status');if(!r.ok)throw 0;const j=await r.json();setStatus(j.users,j.messages,j.learning);}catch(e){offline();}}
-let ws=null,current=null,busy=false;
+let ws=null,current=null,busy=false,usingSocket=false;
 function connectWS(){try{const p=location.protocol==='https:'?'wss://':'ws://';ws=new WebSocket(p+location.host+'/ws');
  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}
    if(m.type==='hello'){setStatus(m.users,m.messages,m.learning);setActivity('Ready');}
    else if(m.type==='status'){setActivity(m.text||m.stage);if(current&&current.dataset.s!=='1')current.textContent=m.text||'Working...';}
    else if(m.type==='learning'){const q=m.queued_this_turn||0,l=m.learned_this_turn||0;setActivity(q?('Queued '+q+' topic for background learning'):l?('Learned '+l+' queued topic'):'Learning queue checked; no new topic was added');}
    else if(m.type==='chunk'&&current){if(current.dataset.s!=='1'){current.textContent='';current.dataset.s='1';}current.textContent+=m.text;log.scrollTop=log.scrollHeight;}
-   else if(m.type==='done'){current=null;busy=false;sendBtn.disabled=false;setStatus(m.users,m.messages,m.learning);setActivity('Ready');}
+   else if(m.type==='done'){followJob(m.research_job);current=null;busy=false;sendBtn.disabled=false;setStatus(m.users,m.messages,m.learning);setActivity('Ready');}
    else if(m.type==='error'&&current){current.textContent='['+(m.error||'error')+']';current=null;busy=false;sendBtn.disabled=false;setActivity('Request failed');}};
- ws.onclose=()=>{ws=null;};ws.onerror=()=>{};}catch(e){ws=null;}}
+ ws.onclose=()=>{ws=null;if(usingSocket&&busy&&current){current.textContent+=' [connection lost]';current=null;busy=false;sendBtn.disabled=false;}};ws.onerror=()=>{};}catch(e){ws=null;}}
 async function login(){const t=document.getElementById('pass').value;
  const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})});
  if(r.ok){document.getElementById('gate').classList.add('hide');add('sys','Connected to HAYAT on your machine. Useful public questions can be queued for background learning.');connectWS();poll();setInterval(poll,8000);}
@@ -928,9 +1004,11 @@ function send(e){e.preventDefault();const text=input.value.trim();if(!text||busy
  busy=true;sendBtn.disabled=true;
  add('me',text);input.value='';input.style.height='auto';
  current=add('ai','Sending...');current.dataset.s='0';
- if(ws&&ws.readyState===1){ws.send(JSON.stringify({message:text}));}
- else{fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})})
-   .then(r=>r.json()).then(j=>{current.textContent=j.ok?(j.response||'(no reply)'):('['+(j.error||'error')+']');current=null;busy=false;sendBtn.disabled=false;if(j.ok)poll();})
+ const body=JSON.stringify({message:text,output:document.getElementById('target').value});
+ usingSocket=!!(ws&&ws.readyState===1);
+ if(usingSocket){ws.send(body);}
+ else{fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body})
+   .then(r=>r.json()).then(j=>{current.textContent=j.ok?(j.response||'(no reply)'):('['+(j.error||'error')+']');followJob(j.research_job);current=null;busy=false;sendBtn.disabled=false;if(j.ok)poll();})
    .catch(()=>{current.textContent='[connection lost]';current=null;busy=false;sendBtn.disabled=false;});
   if(!ws)connectWS();}
  return false;}

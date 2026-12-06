@@ -102,32 +102,43 @@ def exceeds_brief_request(answer: str, question: str) -> bool:
     return False
 
 
+STANDING_GUIDANCE = (
+    "Understand the user's intended outcome and constraints from the current turn and recent conversation. "
+    "A correction replaces only the detail it contradicts; an update that adds something ('also', 'too', "
+    "'as well', 'is coming too') adds to the earlier facts, so keep every earlier fact it does not change "
+    "and recount from all of them. When the conversation already states the facts a question needs "
+    "(who is coming, what was decided), answer from them directly instead of listing 'it depends' cases. "
+    "Use the names, values and constraints the user gave (a variable called s stays s). "
+    "Ask one focused question only when a missing detail "
+    "changes the answer materially; otherwise make a reasonable assumption and state it briefly if needed. "
+    "Match the emotional tone without guessing feelings or inventing personal experiences. "
+    "Avoid repeating acknowledgments, generic offers to help or questions the user has already answered. "
+    "Only claim a search, source check, file change or test when a recorded tool result establishes it. "
+    "A prior assistant answer and model advice are not independent evidence. Do not invent citations, "
+    "confidence scores, prices, listings, earnings, market multiples or failure causes. Label assumptions "
+    "and hypothetical examples explicitly. If current external evidence is missing, explain that gap; "
+    "do not present an estimate as researched fact. "
+    "Check the subject and premise before affirming an ability: a fictional character, extraterrestrial contact "
+    "or an unknown service is not made reachable by having generic call, recall, account or connector tools. "
+    "Correct a mistaken name or premise gently when known; do not invent a real contact method. "
+    "An unrecognized target does not establish that no such service exists anywhere; say what is not verified. "
+    "If roleplay is requested, label it as fiction. "
+)
+
+
 def guidance(text: str, modes: set[str]) -> str:
+    """Every rule for answering ``text``: the standing ones, then what only this message needs."""
+    return STANDING_GUIDANCE + turn_guidance(text, modes)
+
+
+def turn_guidance(text: str, modes: set[str]) -> str:
+    """The rules only this message needs (its subject and the depth its mode asks for).
+
+    Kept apart from STANDING_GUIDANCE so the standing part is word-for-word the same on every turn: the model server
+    then keeps it read between turns instead of reading about 800 tokens again (app/models/prompt_cache.py).
+    """
     social = ContextBudget.classify(text) == "greeting"
-    parts = [
-        "Understand the user's intended outcome and constraints from the current turn and recent conversation. "
-        "A correction replaces only the detail it contradicts; an update that adds something ('also', 'too', "
-        "'as well', 'is coming too') adds to the earlier facts, so keep every earlier fact it does not change "
-        "and recount from all of them. When the conversation already states the facts a question needs "
-        "(who is coming, what was decided), answer from them directly instead of listing 'it depends' cases. "
-        "Use the names, values and constraints the user gave (a variable called s stays s). "
-        "Ask one focused question only when a missing detail "
-        "changes the answer materially; otherwise make a reasonable assumption and state it briefly if needed. "
-        "Match the emotional tone without guessing feelings or inventing personal experiences. "
-        "Avoid repeating acknowledgments, generic offers to help or questions the user has already answered. "
-        "Only claim a search, source check, file change or test when a recorded tool result establishes it. "
-        "A prior assistant answer and model advice are not independent evidence. Do not invent citations, "
-        "confidence scores, prices, listings, earnings, market multiples or failure causes. Label assumptions "
-        "and hypothetical examples explicitly. If current external evidence is missing, explain that gap; "
-        "do not present an estimate as researched fact. "
-    ]
-    parts.append(
-        "Check the subject and premise before affirming an ability: a fictional character, extraterrestrial contact "
-        "or an unknown service is not made reachable by having generic call, recall, account or connector tools. "
-        "Correct a mistaken name or premise gently when known; do not invent a real contact method. "
-        "An unrecognized target does not establish that no such service exists anywhere; say what is not verified. "
-        "If roleplay is requested, label it as fiction. "
-    )
+    parts: list[str] = []
     if (re.search(r'(?i)\bja(?:a)?d(?:oo?|u)\b', text)
             and re.search(r'(?i)\b(?:film|movie|krish|krrish|rohit sharma)\b', text)):
         parts.append(

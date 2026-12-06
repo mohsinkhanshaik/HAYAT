@@ -171,6 +171,10 @@ Schedule types are `once`, `daily`, `weekly`, `interval`, and `cron`. The schedu
 /skills
 /skill propose TASK_ID [NAME]
 /skill promote NAME
+/skill trust NAME
+/skill rollback NAME
+/skill demote NAME
+/skill history NAME
 /skill run NAME INPUTS_JSON
 /delegate ROLE GOAL
 /incident [system|ai|gpu|ollama|docker|kubernetes|network]

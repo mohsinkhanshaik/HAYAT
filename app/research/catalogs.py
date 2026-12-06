@@ -43,12 +43,14 @@ def _relevant(query: str, *titles: str) -> bool:
 
 
 def find_books(query: str, *, http: Any = None, limit: int = 5) -> list[dict[str, str]]:
-    import httpx
+    from app.research.safety import check_public_query
+    from app.research.search import _search_get
 
-    client = http or httpx
+    check_public_query(query)
+    get = http.get if http is not None else _search_get
     found: list[dict[str, str]] = []
     try:
-        response = client.get("https://openlibrary.org/search.json", headers=HEADERS, timeout=20,
+        response = get("https://openlibrary.org/search.json", headers=HEADERS, timeout=20,
                               params={"q": query, "limit": limit,
                                       "fields": "key,title,author_name,first_publish_year,ebook_access,ia"})
         for doc in response.json().get("docs", []):
@@ -63,7 +65,7 @@ def find_books(query: str, *, http: Any = None, limit: int = 5) -> list[dict[str
     except Exception:
         log_swallowed(_log, "searching Open Library")
     try:
-        response = client.get("https://archive.org/advancedsearch.php", headers=HEADERS, timeout=20,
+        response = get("https://archive.org/advancedsearch.php", headers=HEADERS, timeout=20,
                               params={"q": query, "fl[]": ["identifier", "title", "creator", "year", "mediatype"],
                                       "rows": limit, "output": "json"})
         for doc in response.json().get("response", {}).get("docs", []):

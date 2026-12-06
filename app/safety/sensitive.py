@@ -132,12 +132,24 @@ def digest_of(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:12]
 
 
+_ENVIRONMENT_SEEN: tuple[int, frozenset[str]] | None = None
+
+
 def environment_secrets() -> set[str]:
     """Literal secret values present in the process environment.
 
     Lets an exact `.env` value be redacted even when it matches no pattern.
     The values themselves are never returned to callers or logged.
+
+    The answer is kept until the environment changes (any variable added, removed or changed alters the
+    fingerprint): the interface redacts every label it updates, and re-scanning every variable with these
+    patterns was 9 of the 10 ms of each status tick in the Brain view (measured 2026-11-15).
     """
+    global _ENVIRONMENT_SEEN
+    fingerprint = hash(tuple(os.environ.items()))
+    seen = _ENVIRONMENT_SEEN
+    if seen is not None and seen[0] == fingerprint:
+        return set(seen[1])
     values: set[str] = set()
     for name, value in os.environ.items():
         if not value or len(value) < _MINIMUM_LENGTH:
@@ -146,6 +158,7 @@ def environment_secrets() -> set[str]:
             continue
         if SECRET_KEY_NAMES.search(name):
             values.add(value)
+    _ENVIRONMENT_SEEN = (fingerprint, frozenset(values))
     return values
 
 

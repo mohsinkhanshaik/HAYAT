@@ -293,8 +293,9 @@ def answer(control: str, entities: dict[str, str], runtime: Any) -> str | None:
         return describe_self(runtime.state.snapshot())
     if control == 'SELF_EXPERIENCE':
         return ("Whether AI can have subjective experience is debated; my software status and 3D brain view "
-                "do not establish that. I can track goals, context, tool outcomes and uncertainty, and show "
-                "what my records support. Ask 'show your self-view' to inspect that operational evidence.")
+                "do not establish that, and neither does my animated face: its expressions are animations chosen "
+                "by software, not evidence of feelings. I can track goals, context, tool outcomes and uncertainty, "
+                "and show what my records support. Ask 'show your self-view' to inspect that operational evidence.")
     if control == "SELF_LIMITS":
         return limits_answer(runtime)
     if control == "SELF_HOW":

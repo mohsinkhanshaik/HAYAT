@@ -76,6 +76,9 @@ def classify_exception(exc: BaseException) -> FailureClass:
     """
     name = type(exc).__name__
     text = f"{exc}".lower()
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        return classify_http_status(status)
 
     # Checked first, and by message rather than by type: greenlet raises a
     # bare `error` whose name collides with half the standard library, and the
@@ -87,7 +90,7 @@ def classify_exception(exc: BaseException) -> FailureClass:
 
     if isinstance(exc, TimeoutError) or "timeout" in name.lower() or "timed out" in text:
         return FailureClass.TIMEOUT
-    if isinstance(exc, (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError)):
+    if isinstance(exc, ConnectionError):
         return FailureClass.DEPENDENCY_DOWN
     if name in {"ConnectError", "ConnectTimeout", "ReadTimeout", "PoolTimeout", "NetworkError"}:
         return FailureClass.TIMEOUT if "timeout" in name.lower() else FailureClass.DEPENDENCY_DOWN
@@ -99,7 +102,7 @@ def classify_exception(exc: BaseException) -> FailureClass:
         return FailureClass.NOT_FOUND
     if isinstance(exc, (IsADirectoryError, OSError)) and not isinstance(exc, ConnectionError):
         return FailureClass.PERMANENT
-    if isinstance(exc, (ValueError, TypeError, KeyError)):
+    if isinstance(exc, (ValueError, TypeError, KeyError)) or name == "ValidationError":
         return FailureClass.INVALID_INPUT
     if isinstance(exc, MemoryError):
         return FailureClass.RESOURCE_EXHAUSTED
@@ -130,6 +133,7 @@ class FailureRecord:
     session_id: str | None = None
     turn_id: str | None = None
     task_id: str | None = None
+    call_id: str | None = None
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     stage: str = "unknown"
     service: str | None = None
@@ -151,6 +155,7 @@ class FailureRecord:
     dependency: str | None = None
     http_status: int | None = None
     traceback: str | None = None
+    root_exception_type: str | None = None
 
     MAX_TRACEBACK_CHARS = 4000
 
@@ -200,7 +205,7 @@ class FailureRecord:
     def to_dict(self) -> dict[str, Any]:
         return {
             "failure_id": self.failure_id, "runtime_id": self.runtime_id,
-            "session_id": self.session_id, "turn_id": self.turn_id, "task_id": self.task_id,
+            "session_id": self.session_id, "turn_id": self.turn_id, "task_id": self.task_id, "call_id": self.call_id,
             "timestamp": self.timestamp, "stage": self.stage, "service": self.service,
             "provider": self.provider, "endpoint": self.endpoint, "tool": self.tool,
             "exception_type": self.exception_type, "exception_message": self.exception_message[:2000],
@@ -209,7 +214,7 @@ class FailureRecord:
             "recovery_attempted": self.recovery_attempted, "recovery_result": self.recovery_result,
             "failure_class": self.failure_class.value, "dependency": self.dependency,
             "http_status": self.http_status, "retryable": self.retryable,
-            "traceback": self.traceback,
+            "traceback": self.traceback, "root_exception_type": self.root_exception_type,
         }
 
 
@@ -258,11 +263,47 @@ class FailureLog:
         if callable(evidence):
             for key, value in evidence().items():
                 fields.setdefault(key, value)
-        fields.setdefault("failure_class", classify_exception(exc))
+        root = exc
+        for _ in range(8):
+            cause = root.__cause__ or (root.__context__ if not root.__suppress_context__ else None)
+            if cause is None or cause is root:
+                break
+            root = cause
+        classification = classify_exception(exc)
+        if root is not exc:
+            fields.setdefault("root_exception_type", type(root).__name__)
+            if classification is FailureClass.UNKNOWN:
+                classification = classify_exception(root)
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if isinstance(status, int):
+            fields.setdefault("http_status", status)
+        fields.setdefault("failure_class", classification)
         fields.setdefault("traceback", self._format_traceback(exc))
         return self.record(
             stage=stage, exception_type=type(exc).__name__, exception_message=str(exc), **fields
         )
+
+    def record_recovery(self, failure: FailureRecord, *, verified: bool, evidence: str) -> None:
+        """Attach an observed retry result to the exact failed operation."""
+        from app.execution import current_context
+        from app.safety.sensitive import redact
+
+        safe_evidence = redact(evidence)[:300]
+        with self._lock:
+            failure.retry_count += 1
+            failure.recovery_attempted = True
+            failure.recovery_result = safe_evidence
+            retry_count = failure.retry_count
+        if self._bus is not None:
+            context = current_context()
+            try:
+                self._bus.publish("RECOVERY_VERIFIED" if verified else "RECOVERY_FAILED", failure.stage, {
+                    "failure_id": failure.failure_id, "original_turn_id": failure.turn_id,
+                    "original_task_id": failure.task_id, "call_id": failure.call_id,
+                    "retry_count": retry_count, "evidence": safe_evidence,
+                }, session_id=context.session_id or failure.session_id, turn_id=context.turn_id or failure.turn_id)
+            except Exception:
+                log_swallowed(_log, "persisting the observed recovery")
 
     @staticmethod
     def _format_traceback(exc: BaseException) -> str | None:

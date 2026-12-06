@@ -42,6 +42,14 @@ class NeuralWorkspace(DepthNavigator):
     DETAIL_RADIUS = 165
     #: A link is drawn only while both ends face the viewer.
     FACING = 0.0
+    #: While the view turns, the dots on the far side are left out (area hubs and glowing parts excepted). They are
+    #: dim depth shading only: the far side's links are never drawn and its particles cannot be pointed at, and Tk
+    #: pays about 50 µs to paint each dot on the owner's PC (864 dots were 60 ms of a 78 ms frame, 2026-11-21). They
+    #: come back once the view has been still this long.
+    SETTLE_SECONDS = 0.2
+    #: While the view turns, a link is drawn only when both ends are this far toward the viewer (links near the rim
+    #: are foreshortened to slivers, and each costs ~47 µs to paint); every facing link returns when it settles.
+    MOVING_FACING = 0.3
     #: Tool track records are re-read from the record at most this often.
     RECORD_SECONDS = 30.0
 
@@ -79,6 +87,11 @@ class NeuralWorkspace(DepthNavigator):
         self._shades: tuple[Any, ...] | None = None
         self._sphere_hidden = False
         self._projected: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        # The view's last angle, pitch and zoom, when it last changed, and the pending repaint once it is still.
+        self._last_view: tuple[float, float, float] | None = None
+        self._moved_at = -1e9
+        self._settle_job: str | None = None
+        self._cards_key: tuple | None = None
         self.frame_ms: deque[float] = deque(maxlen=120)
         self._set_constellation(constellation_model.build({}))
         # The voice shell: a smaller sphere at the core whose surface is
@@ -143,6 +156,12 @@ class NeuralWorkspace(DepthNavigator):
     def _detach(self, event: Any = None) -> None:
         if event is not None and getattr(event, "widget", self) is not self:
             return
+        if self._settle_job is not None:
+            try:
+                self.after_cancel(self._settle_job)
+            except tk.TclError:
+                pass
+            self._settle_job = None
         for unsubscribe in self._unsubscribe:
             try:
                 unsubscribe()
@@ -262,7 +281,7 @@ class NeuralWorkspace(DepthNavigator):
             self._positions = {}
             self._voice_box = (0, 0, 0)
             self._hide_sphere()
-            self._draw_cards(w, h, cx, cy, radius, True)
+            self._cards(w, h, cx, cy, radius, True)
             return
         started = time.perf_counter()
         floor = min(h-20, cy+radius*1.36)
@@ -288,7 +307,8 @@ class NeuralWorkspace(DepthNavigator):
                 pos = (math.cos(t)*1.24, math.sin(t)*math.sin(tilt)*1.22, math.sin(t)*math.cos(tilt)*1.22)
                 points.extend(self._point(pos, w, h)[:2])
             tint = p.GOLD_SOFT if orbit == 1 else blue
-            self.create_line(*points, fill=blend(p.PANEL, tint, .55), width=1, smooth=True, tags="scene")
+            # 65 points already make the curve; Tk's spline smoothing on top was solved again on every repaint.
+            self.create_line(*points, fill=blend(p.PANEL, tint, .55), width=1, tags="scene")
         self._draw_voice(cx, cy, radius)
         self._positions = {key: self._project(i, w, h) for i, (key, _title) in enumerate(self.VIEWS)}
         for key, (x, y, z) in self._positions.items():
@@ -297,7 +317,7 @@ class NeuralWorkspace(DepthNavigator):
             self.create_oval(x-r, y-r, x+r, y+r, fill=colour, outline="", tags="scene")
         # The voice caption stays readable: a view dot drawn later sat on its first letter.
         self.tag_raise("voice_caption")
-        self._draw_cards(w, h, cx, cy, radius, compact)
+        self._cards(w, h, cx, cy, radius, compact)
         counts = self.constellation.counts()
         inventory = (f"  ·  {len(self.constellation.particles)} PARTS · {counts.get('tool', 0)} TOOLS · "
                      f"{len(self.constellation.links)} LINKS") if not compact else ""
@@ -313,6 +333,22 @@ class NeuralWorkspace(DepthNavigator):
         elif self._hover and self.constellation.index(self._hover) is not None:
             self._draw_tip(self._hover, w, h)
         self.frame_ms.append((time.perf_counter() - started) * 1000)
+
+    def _cards(self, w: float, h: float, cx: float, cy: float, radius: float, compact: bool) -> None:
+        """The capability cards, rebuilt only when what they show changes, not on every turning frame.
+
+        Every frame used to delete and redraw the six cards (60 items, 24 of them rounded outlines) although only the
+        sphere moved; as their own layer they are painted only when they change (2026-11-21).
+        """
+        p = self.palette
+        key = (w, h, compact, round(cx), round(cy), round(radius), self._hover, self._busy_capability, self._focused,
+               self._cap_index, tuple(sorted(self._status.items())), self._camera_on, p.PANEL, p.ROYAL, p.GOLD_SOFT,
+               p.WHITE, p.MUTED, getattr(p, "HOLO", p.ROYAL_SOFT))
+        if key == self._cards_key and self.find_withtag("cards"):
+            return
+        self._cards_key = key
+        self.delete("cards")
+        self._draw_cards(w, h, cx, cy, radius, compact)
 
     def _draw_cards(self, w: float, h: float, cx: float, cy: float, radius: float, compact: bool) -> None:
         p = self.palette
@@ -337,24 +373,24 @@ class NeuralWorkspace(DepthNavigator):
                 edge = x+cw if i < 3 else x
                 end = cx-radius*.75 if i < 3 else cx+radius*.75
                 self.create_line(edge, y+height/2, end, cy+(i%3-1)*radius*.5,
-                                 fill=blend(p.PANEL, colour, .55), arrow="last", tags="scene")
+                                 fill=blend(p.PANEL, colour, .55), arrow="last", tags="cards")
             for glow in (5, 3, 1):
                 rounded(self, (x-glow, y-glow, x+cw+glow, y+height+glow), radius=13,
-                        fill="", outline=blend(p.PANEL, colour, .08+(5-glow)*.045), width=2, tags="scene")
+                        fill="", outline=blend(p.PANEL, colour, .08+(5-glow)*.045), width=2, tags="cards")
             rounded(self, box, radius=11, fill=blend(p.PANEL, p.ROYAL, .10 if lit else .035),
-                    outline=blend(p.PANEL, colour, .85 if lit else .65), tags="scene")
+                    outline=blend(p.PANEL, colour, .85 if lit else .65), tags="cards")
             self._icon(icon, x+22, y+height/2, colour, 10 if compact else 12)
             self.create_text(x+43, y+height/2 if compact else y+21, text=title, anchor="w", fill=p.WHITE,
-                             font=("Segoe UI Semibold", 9 if compact else 10), tags="scene")
+                             font=("Segoe UI Semibold", 9 if compact else 10), tags="cards")
             if not compact:
                 self.create_text(x+43, y+43, text=self._status.get(key, subtitle), anchor="w",
-                                 fill=colour if lit else p.MUTED, font=("Segoe UI", 8), tags="scene")
+                                 fill=colour if lit else p.MUTED, font=("Segoe UI", 8), tags="cards")
 
     def _icon(self, kind: str, x: float, y: float, colour: str, r: float) -> None:
-        opts = dict(fill=colour, width=2, tags="scene")
+        opts = dict(fill=colour, width=2, tags="cards")
         if kind == "mic":
-            rounded(self, (x-r*.4, y-r, x+r*.4, y+r*.35), radius=5, fill="", outline=colour, width=2, tags="scene")
-            self.create_arc(x-r*.7, y-r*.25, x+r*.7, y+r*.7, start=180, extent=180, style="arc", outline=colour, width=2, tags="scene")
+            rounded(self, (x-r*.4, y-r, x+r*.4, y+r*.35), radius=5, fill="", outline=colour, width=2, tags="cards")
+            self.create_arc(x-r*.7, y-r*.25, x+r*.7, y+r*.7, start=180, extent=180, style="arc", outline=colour, width=2, tags="cards")
             self.create_line(x, y+r*.65, x, y+r, **opts)
         elif kind == "eye":
             if not self._camera_on:
@@ -362,21 +398,21 @@ class NeuralWorkspace(DepthNavigator):
                 for dx in (-r*.6, 0, r*.6):
                     self.create_line(x+dx, y+r*.3, x+dx-2, y+r*.7, **opts)
                 return
-            self.create_polygon(x-r, y, x, y-r*.7, x+r, y, x, y+r*.7, smooth=True, fill="", outline=colour, width=2, tags="scene")
-            self.create_oval(x-3, y-3, x+3, y+3, outline=colour, width=2, tags="scene")
+            self.create_polygon(x-r, y, x, y-r*.7, x+r, y, x, y+r*.7, smooth=True, fill="", outline=colour, width=2, tags="cards")
+            self.create_oval(x-3, y-3, x+3, y+3, outline=colour, width=2, tags="cards")
         elif kind == "search":
-            self.create_oval(x-r*.7, y-r*.7, x+r*.3, y+r*.3, outline=colour, width=2, tags="scene")
+            self.create_oval(x-r*.7, y-r*.7, x+r*.3, y+r*.3, outline=colour, width=2, tags="cards")
             self.create_line(x+r*.2, y+r*.2, x+r*.8, y+r*.8, **opts)
         elif kind == "bolt":
             self.create_polygon(x+2, y-r, x-r*.6, y+2, x, y+2, x-2, y+r,
-                                x+r*.6, y-2, x, y-2, fill=colour, tags="scene")
+                                x+r*.6, y-2, x, y-2, fill=colour, tags="cards")
         else:
             for i in range(6):
                 a = i*math.tau/6
                 xx, yy = x+math.cos(a)*r*.7, y+math.sin(a)*r*.7
                 self.create_line(x, y, xx, yy, **opts)
-                self.create_oval(xx-2, yy-2, xx+2, yy+2, fill=colour, outline="", tags="scene")
-            self.create_oval(x-4, y-4, x+4, y+4, outline=colour, width=2, tags="scene")
+                self.create_oval(xx-2, yy-2, xx+2, yy+2, fill=colour, outline="", tags="cards")
+            self.create_oval(x-4, y-4, x+4, y+4, outline=colour, width=2, tags="cards")
 
     def _hit(self, x: float, y: float) -> str | None:
         for key, (left, top, right, bottom) in self._card_boxes.items():
@@ -611,11 +647,25 @@ class NeuralWorkspace(DepthNavigator):
             "rings": rings, "labels": labels, "halos": halos,
             "dot_colour": np.full(n, -1, dtype=int), "line_colour": np.full(m, -1, dtype=int),
             "line_shown": np.zeros(m, dtype=bool), "label_shown": [False] * len(hubs), "ring_lit": [False] * len(hubs),
-            "halo_shown": [False] * self.HALOS,
+            "halo_shown": [False] * self.HALOS, "dot_shown": np.ones(n, dtype=bool),
         }
         self._shades = None
         self._palette_shades()
         return self._pool
+
+    def _settle_later(self) -> None:
+        if self._settle_job is None:
+            self._settle_job = self.after(int(self.SETTLE_SECONDS * 1000) + 30, self._settle)
+
+    def _settle(self) -> None:
+        """The view has stopped: the far side's dots come back, at their places."""
+        self._settle_job = None
+        if self._pool is None or self._sphere_hidden or not self.winfo_exists():
+            return
+        if time.monotonic() - self._moved_at < self.SETTLE_SECONDS:
+            self._settle_later()
+            return
+        self._paint_sphere(*self._size(), geometry=True)
 
     def _hide_sphere(self) -> None:
         if self._pool is not None and not self._sphere_hidden:
@@ -637,6 +687,7 @@ class NeuralWorkspace(DepthNavigator):
         if self._sphere_hidden:
             for item in pool["dots"].tolist() + pool["rings"]:
                 script.append(f"{path} itemconfigure {item} -state normal")
+            pool["dot_shown"][:] = True
             self._sphere_hidden = False
             geometry = True
         cx, cy, radius, compact = self._geometry(w, h)
@@ -689,11 +740,27 @@ class NeuralWorkspace(DepthNavigator):
                 colour = dot[code // 100][(code // 10) % 10][code % 10]
             script.append(f"{path} itemconfigure {pool['dots'][i]} -fill {colour}")
         pool["dot_colour"] = codes
+        # Far-side dots are left out while the view turns (SETTLE_SECONDS); hidden ones are not moved either.
+        view = (round(self.angle, 5), round(self.pitch, 5), round(self.zoom, 5))
+        if view != self._last_view:
+            if self._last_view is not None:
+                self._moved_at = now
+            self._last_view = view
+        moving = now - self._moved_at < self.SETTLE_SECONDS
+        wanted = (z >= self.FACING) | self._kind_area | lit if moving else np.ones(n, dtype=bool)
+        dots = pool["dots"].tolist()
+        for i in np.nonzero(wanted & ~pool["dot_shown"])[0].tolist():
+            script.append(f"{path} itemconfigure {dots[i]} -state normal")
+        for i in np.nonzero(~wanted & pool["dot_shown"])[0].tolist():
+            script.append(f"{path} itemconfigure {dots[i]} -state hidden")
+        pool["dot_shown"] = wanted
+        if moving:
+            self._settle_later()
         x0, y0 = (sx - radii).round(1).tolist(), (sy - radii).round(1).tolist()
         x1, y1 = (sx + radii).round(1).tolist(), (sy + radii).round(1).tolist()
         if geometry or len(glowing) or len(changed):
-            for item, a, b, c, d in zip(pool["dots"].tolist(), x0, y0, x1, y1):
-                script.append(f"{path} coords {item} {a} {b} {c} {d}")
+            for i in np.nonzero(wanted)[0].tolist():
+                script.append(f"{path} coords {dots[i]} {x0[i]} {y0[i]} {x1[i]} {y1[i]}")
         # Hub rings mark each area's heart.
         for k, i in enumerate(pool["hubs"]):
             r = radii[i] + 3.5
@@ -705,7 +772,8 @@ class NeuralWorkspace(DepthNavigator):
         # Links: only between facing particles; far-away detail is left out.
         if len(self._link_a):
             za, zb = z[self._link_a], z[self._link_b]
-            shown = (za > self.FACING) & (zb > self.FACING)
+            facing = self.MOVING_FACING if moving else self.FACING
+            shown = (za > facing) & (zb > facing)
             if compact or radius * self.zoom < self.DETAIL_RADIUS:
                 shown &= ~self._link_detail
             link_band = np.clip(np.rint((za + zb + 2) / 4 * (self.DEPTH_BANDS - 1)), 0, self.DEPTH_BANDS - 1).astype(int)

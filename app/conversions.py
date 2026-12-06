@@ -58,6 +58,13 @@ _REQUEST = re.compile(
     r"(?i)^(?:please\s+)?(?:convert|change|what\s+is|what's|whats|how\s+much\s+is|how\s+many\s+\S+\s+(?:is|are|in))?\s*"
     r"(-?\d+(?:\.\d+)?)\s*" + _UNIT + r"\s+(?:to|in|into)\s+" + _UNIT +
     r"(?:\s*,?\s*(?:rounded\s+)?to\s+(\d+|one|two|three|four)\s+decimal\s+places?)?\s*[?.!]?$")
+_REVERSE_REQUEST = re.compile(
+    r"(?i)^(?:please\s+)?how\s+(?:many|much)\s+" + _UNIT +
+    r"\s+(?:is|are|in|are\s+in)\s+"
+    r"(?:(?:a|an|the)\s+[a-z][a-z -]{0,40}\s+(?:of|weighing|measuring|covering)\s+)?"
+    r"(-?\d+(?:\.\d+)?)\s*" + _UNIT +
+    r"(?:\s*,?\s*(?:rounded\s+)?to\s+(\d+|one|two|three|four)\s+decimal\s+places?)?\s*[?.!]?$"
+)
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4}
 
 
@@ -80,10 +87,13 @@ def _format(value: Decimal, places: int | None) -> str:
 
 def convert_answer(text: str) -> str | None:
     """'134 °C = 273.2 °F.' for a complete conversion request, else None."""
-    found = _REQUEST.match(" ".join(str(text or "").split()))
-    if not found:
+    request = " ".join(str(text or "").split())
+    if found := _REQUEST.match(request):
+        raw, source_name, target_name, places_word = found.groups()
+    elif found := _REVERSE_REQUEST.match(request):
+        target_name, raw, source_name, places_word = found.groups()
+    else:
         return None
-    raw, source_name, target_name, places_word = found.groups()
     source_name, target_name = _unit(source_name), _unit(target_name)
     places = None if places_word is None else _WORDS.get(places_word.lower(), None)
     if places is None and places_word and places_word.isdigit():

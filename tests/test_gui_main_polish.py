@@ -48,6 +48,30 @@ def test_chat_keeps_global_intelligence_visible_beside_it(gui):
     assert title.winfo_rooty() < gui.right_rail.canvas.winfo_rooty() + gui.right_rail.canvas.winfo_height() - 30
 
 
+def test_face_starts_hidden_and_its_toggle_shows_it_at_the_top_of_the_column(gui):
+    show(gui, '1536x900')
+    gui._folds.state.pop(gui.FACE_PANEL, None)               # as on a first start
+    gui._show_face_panel(gui._face_hidden())
+    gui.root.update()
+    assert gui._face_hidden() and not gui._face_panel.winfo_ismapped()
+    assert gui._face_toggle.cget("text") == "☺ Show face"
+    gui._expand_all_panels()
+    gui.root.update()
+    assert not gui._face_panel.winfo_ismapped()              # Expand all does not start drawing her face
+    gui._collapse_all_panels()
+    gui._toggle_face_panel()
+    gui.root.update()
+    try:
+        slaves = gui.right_rail.body.pack_slaves()
+        assert gui._face_panel.winfo_ismapped() and gui._face_toggle.cget("text") == "☺ Hide face"
+        assert slaves.index(gui._face_panel) == slaves.index(gui._panel_bar) + 1
+        assert gui._folds.state[gui.FACE_PANEL] is False      # remembered
+    finally:
+        gui._toggle_face_panel()
+        gui.root.update()
+    assert not gui._face_panel.winfo_ismapped() and gui._face_hidden()
+
+
 def test_overview_resize_keeps_chat_usable_and_compact_drawer_does_not_squeeze_it(gui):
     show(gui, '1536x900')
     layout = gui._overview_layout

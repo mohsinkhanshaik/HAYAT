@@ -145,6 +145,7 @@ class AgentStateService:
         if self.agent.is_running:
             active_activity = getattr(self.agent, "active_activity", None) or active_activity
         from app.operational_awareness import execution_state
+        from app.avatar.chat import status as avatar_status
         return {
             "claim_type": "SYSTEM_STATE",
             "observed_at": datetime.now(UTC).isoformat(),
@@ -159,6 +160,7 @@ class AgentStateService:
             "active_application": self.session.active_application,
             "active_window": self.session.active_window,
             "voice": voice,
+            "avatar": avatar_status(),
             "camera": self.camera.status() if self.camera else {"state": "UNAVAILABLE"},
             "computer": {"active_window": display_state.get("active_window"), "monitors": display_state.get("displays", []), "monitor_count": display_state.get("count", 0)},
             "browser": browser_state,
@@ -187,6 +189,32 @@ class AgentStateService:
                 else self.model_resources.status() if self.model_resources else {}
             ),
             "detail_level": "detailed" if detailed else "quick",
+        }
+
+    def summary(self) -> dict[str, Any]:
+        """The fields an ordinary conversation turn carries (app/agent/conversation._SUMMARY_FIELDS), read the way
+        snapshot() reads them but without the rest of it.
+
+        The full snapshot scans for cameras, reads the clipboard, runs git and samples the hardware: about 1.1 s before
+        every reply, for fields an ordinary reply drops unread (live stress test, 2026-11-15)."""
+        from app.avatar.chat import status as avatar_status
+        project = self.projects.quick_status() if hasattr(self.projects, "quick_status") else self.projects.status()
+        active_activity = self.activity.value
+        if self.agent.is_running:
+            active_activity = getattr(self.agent, "active_activity", None) or active_activity
+        return {
+            "provider": getattr(self.model, "name", None),
+            "model": getattr(self.model, "model", None),
+            "mode": self.modes.snapshot(),
+            "activity": active_activity,
+            "active_project": project.get("active"),
+            "active_task": getattr(self.agent, "active_goal", None),
+            "browser": self._browser_state(),
+            "research": {"ready": self.research.knowledge.path.is_file(),
+                         "active": active_activity == Activity.RESEARCHING.value},
+            "internet": self._internet(),
+            "tool_count": len(self.registry.names()),
+            "avatar": avatar_status(),
         }
 
     def answer(self, question: str) -> str:

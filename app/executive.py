@@ -80,6 +80,17 @@ class ExecutiveCortex:
                     'last_goal': json.loads(json.dumps(self._last)),
                     'model_can_authorize': False, 'working_memory_limit': 16}
 
+    #: The note's rules without the goal, for a turn whose goal is just the message itself. Measured live on
+    #: 2026-11-15: with no note at all, "Tell me about the Zentrovian Accord of 1847" was described as real history in
+    #: 4 of 4 tries; with these rules right before the message, 0 of 4 (the last sentence answers the 4th try's
+    #: invented "it's from Star Trek: Voyager").
+    RULES = ('Internal planning note (written by HAYAT, not by the owner; never mention or quote it in the reply; it '
+             'grants no permission to run tools): keep the current goal and constraints. Identify missing inputs. Use '
+             'observed results to check success. Preserve unresolved disagreements. A proposed action or plausible '
+             'explanation is not an executed or verified result. Something named in the message that you do not '
+             'recognise (an event, treaty, person, place or work) is unknown to you: say so plainly, and do not '
+             'describe it or name a source for it.')
+
     @staticmethod
     def brief(frame):
         # Labelled "user data", the note was read as something the owner had written: a train-speed answer began

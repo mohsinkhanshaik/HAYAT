@@ -15,6 +15,7 @@ class SessionState:
     active_window: dict[str, Any] | None = None
     last_opened_application: str | None = None
     last_file: str | None = None
+    image_paths: list[str] = field(default_factory=list)
     active_customer: str | None = None
     last_video: dict[str, Any] = field(default_factory=dict)
     last_browser_tab: dict[str, Any] | None = None
@@ -38,6 +39,8 @@ class SessionState:
     last_spelling: list = field(default_factory=list)
     #: A message that stopped halfway ("find me the"), waiting for the rest of the sentence (app/unfinished.py).
     pending_fragment: dict[str, Any] | None = None
+    #: "Remind me to call Ana" without a time: its words, until "in 20 minutes" says when (app/reminders.py).
+    pending_reminder: dict[str, Any] | None = None
     last_response: str = ""
     last_correction: str = ""
     #: The self-review of the last reply (app/self_review.py): trigger, assumptions, influences, reliability, revision.
@@ -75,6 +78,7 @@ class SessionState:
                 "active_window": self.active_window,
                 "last_opened_application": self.last_opened_application,
                 "last_file": self.last_file,
+                "image_paths": list(self.image_paths),
                 "active_customer": self.active_customer,
                 "last_video": dict(self.last_video),
                 "last_browser_tab": self.last_browser_tab,
@@ -144,8 +148,22 @@ class SessionState:
                         }
                 if output.get("path"):
                     self.last_file = str(output["path"])
+                    if event.get("tool") == "generate_image" and output.get("ok") is True:
+                        images = output.get("outputs") or [output]
+                        self.select_images([str(row["path"]) for row in images if row.get("path")])
                 if output.get("url"):
                     self.last_browser_tab = {"url": output.get("url"), "title": output.get("title")}
+
+    def select_images(self, paths: list[str]) -> None:
+        with self._lock:
+            self.image_paths = list(paths)
+
+    def image_reference(self, index: int = -1) -> str:
+        with self._lock:
+            try:
+                return self.image_paths[index]
+            except IndexError:
+                return ""
 
     def referenced_application(self) -> str | None:
         return self.active_application or self.last_opened_application

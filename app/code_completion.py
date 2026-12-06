@@ -11,10 +11,17 @@ _CODE_TASK = re.compile(
     r".{0,160}\b(?:python|program|script|source code)\b"
 )
 _MAX_LINES = re.compile(r"(?i)\b(?:max(?:imum)?|at most|no more than)\s+(\d+)\s+lines?\b")
+#: Code asked for in the reply itself. "Write `transform(s)` ... Reply with the complete Python code in one ```python
+#: block" named Python 300 characters after "Write", so it went to the coding agent, which tried to save
+#: /tmp/transform.py, was refused, and answered "I couldn't write ..." with no code (championship, 2026-12-05).
+_CODE_IN_REPLY = re.compile(
+    r"(?is)\b(?:reply|respond|answer)\s+with\b.{0,60}\bcode\b|\bin\s+(?:one|a|a\s+single)\s+```|"
+    r"\b(?:return|give|show|paste)\s+(?:me\s+)?(?:the\s+)?(?:complete|full|whole|entire|corrected|fixed)\s+"
+    r"(?:\w+\s+)?(?:code|module|function|script)\b")
 
 
 def code_task(question: str) -> bool:
-    return bool(_CODE_TASK.search(question or ""))
+    return bool(_CODE_TASK.search(question or "") or _CODE_IN_REPLY.search(question or ""))
 
 
 def _prints_output(name: str, tree: ast.AST, owners: set[str]) -> bool:

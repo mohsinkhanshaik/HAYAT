@@ -1,6 +1,5 @@
 """Behavioral regressions for the October reference-driven workspace upgrade."""
 from types import SimpleNamespace
-import threading
 
 import numpy as np
 import pytest
@@ -82,14 +81,13 @@ def test_multilingual_words_are_not_rejected_as_empty_noise(text):
     assert not voice._probably_noise(text, 0.9)
 
 
-def test_hands_free_accepts_real_stt_confidence_contract():
-    voice = VoiceManager.__new__(VoiceManager)
-    voice.config = {"vad": {}}
-    voice.cancellation = SimpleNamespace(shutdown=threading.Event())
-    voice.recorder = SimpleNamespace(record_until_silence=lambda *args: AudioData(np.ones(160), 16000))
-    voice.tts = SimpleNamespace(is_speaking=False)
+def test_hands_free_accepts_real_stt_confidence_contract(tmp_path):
+    from tests.test_voice_manager import make_runtime, config, FakeSTT, FakeTTS
+    recorder = SimpleNamespace(record_until_silence=lambda *args: AudioData(np.ones(160), 16000))
+    voice = VoiceManager(make_runtime(tmp_path), config(), FakeSTT(), FakeTTS(), recorder)
     voice.set_state = lambda state: None
     voice.transcribe = lambda audio: Transcription("Explain this clearly", "en", 0.9)
+    voice._has_voice = lambda audio: True  # the stand-in recording is ten milliseconds of ones, not speech
     accepted = []
     voice.submit_transcript = accepted.append
     voice._continuous_cycle()

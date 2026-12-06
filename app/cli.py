@@ -100,6 +100,7 @@ HELP = """Commands:
   /hayat-model [status|build]  Inspect or explicitly rebuild HAYAT's local model package
   /eval [status|quick|full|compare]  Run permanent regression evaluations
   /skill propose TASK_ID [NAME] | /skill promote NAME
+  /skill trust|rollback|demote|history NAME  Trust after a check, undo, withdraw, or show where it came from
   /skill run NAME INPUTS_JSON  Run a trusted skill with per-step tool permissions
   /vision PATH [PROMPT]  Analyze a project screenshot when vision is configured
   /images [status|recent]  Inspect retained local image generations
@@ -691,7 +692,10 @@ def handle_extended_command(runtime: Runtime, text: str) -> bool:
         modes = {"fast": "fast", "quick": "quick", "normal": "normal", "deep": "deep", "primary": "primary_only", "local": "local_knowledge_only", "adversarial": "adversarial"}
         level = modes.get(parts[0].lower(), "normal") if parts else "normal"
         query = parts[1] if parts and parts[0].lower() in modes and len(parts) > 1 else value
-        result = runtime.research.research(query, level=level)
+        from app.execution import execution_scope
+        # Typed by the owner at this terminal: the owner's own research (the robots.txt choice reads this).
+        with execution_scope(principal="LOCAL_OWNER"):
+            result = runtime.research.research(query, level=level)
         print(result.answer)
         print(f"\nResearch run: {result.run_id} | confidence={result.confidence:.2f} | {result.stop_reason}")
         return True
@@ -793,8 +797,18 @@ def handle_extended_command(runtime: Runtime, text: str) -> bool:
             path = runtime.promoter.promote(parts[1])
             runtime.skills.reload()
             print(f"Skill explicitly trusted and promoted: {path}")
+        elif parts and parts[0] in {"trust", "rollback", "demote"} and len(parts) == 2:
+            path = getattr(runtime.promoter, parts[0])(parts[1])
+            runtime.skills.reload()
+            done = {"trust": "checked and trusted", "rollback": "rolled back to its previous version",
+                    "demote": "no longer trusted (kept, to inspect)"}[parts[0]]
+            print(f"Skill {done}: {path}")
+        elif parts and parts[0] == "history" and len(parts) == 2:
+            _show(runtime.promoter.history(parts[1]))
         else:
-            raise ValueError("Use /skill propose TASK_ID [NAME], /skill promote NAME, or /skill run NAME INPUTS_JSON.")
+            raise ValueError("Use /skill propose TASK_ID [NAME], /skill promote NAME, /skill trust NAME, "
+                             "/skill rollback NAME, /skill demote NAME, /skill history NAME, "
+                             "or /skill run NAME INPUTS_JSON.")
         return True
     if text.startswith("/vision "):
         if runtime.vision is None:
@@ -918,7 +932,9 @@ def run_cli(runtime: Runtime | None = None, close_runtime: bool = True) -> int:
                         traceback.print_exc()
     finally:
         if close_runtime:
-            runtime.close()
+            from app.runtime import close_with_reason
+
+            close_with_reason(runtime, "the terminal session ended")
 
 
 if __name__ == "__main__":

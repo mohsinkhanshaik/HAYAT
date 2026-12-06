@@ -37,14 +37,23 @@ class CameraManager:
         self.state = CameraState.OFF; self.last_error: str | None = None
         self.last_observation: dict[str, Any] | None = None
         self._lock = threading.RLock()
+        self._device_lock = threading.Lock()
+        self._device_cache: tuple[float, list[dict]] | None = None
         self.temp_root = PROJECT_ROOT / "data/camera"; self.temp_root.mkdir(parents=True, exist_ok=True)
 
-    def devices(self) -> dict[str, Any]:
-        rows = discover_windows_cameras()
+    def devices(self, *, refresh: bool = True) -> dict[str, Any]:
+        with self._device_lock:
+            cached = self._device_cache
+            if refresh or cached is None or time.monotonic() >= cached[0]:
+                rows = discover_windows_cameras()
+                # Retry failed discovery sooner than normal USB hot-plug refresh.
+                ttl = 3 if any(row.get("pnp_class") == "error" for row in rows) else 15
+                cached = self._device_cache = (time.monotonic() + ttl, rows)
+            rows = [row.copy() for row in cached[1]]
         return {"devices": rows, "count": len([row for row in rows if row.get("pnp_class") != "error"]), "stream_opened": False}
 
     def status(self) -> dict[str, Any]:
-        devices = self.devices()
+        devices = self.devices(refresh=False)
         return {
             "state": self.state.value, "active": self.capture_backend.active,
             "device_index": self.capture_backend.device_index, "devices_detected": devices["count"],
@@ -70,11 +79,17 @@ class CameraManager:
         if getattr(self, "event_bus", None): self.event_bus.publish("CAMERA_CHANGED", "camera", {"state": self.state.value})
         return {"state": self.state.value, "active": False, "device_released": True}
 
+    def _for_capture(self, device_index: int | None) -> bool:
+        if self.capture_backend.active:
+            if device_index is not None and device_index != self.capture_backend.device_index:
+                raise RuntimeError("Another camera is active. Turn it off before using a different device.")
+            return False
+        self.on(device_index)
+        return True
+
     def capture(self, path: str = "", retain: bool = True, device_index: int | None = None) -> dict[str, Any]:
-        temporary_activation = not self.capture_backend.active
-        if temporary_activation:
-            self.on(device_index)
         destination = self._destination(path, retain)
+        temporary_activation = self._for_capture(device_index)
         try:
             result = self.capture_backend.save(destination)
             digest = hashlib.sha256(destination.read_bytes()).hexdigest()
@@ -92,18 +107,15 @@ class CameraManager:
         analysis_count = max(1, min(int(analyze_frames), shot_count))
         from app.perception.camera import visibility as seeing
 
-        temporary_activation = not self.capture_backend.active
+        temporary_activation = self._for_capture(device_index)
         warm_up: dict[str, Any] = {"settled": True, "reads": 0, "seconds": 0.0}
-        if temporary_activation:
-            self.on(device_index)
-            # Fresh from switching on, a webcam's first frames are dark while
-            # it adjusts exposure; capturing at once is what produced "a dark,
-            # abstract background". Wait until the picture settles.
-            read = getattr(self.capture_backend, "read", None)
-            if callable(read):
-                warm_up = seeing.settle(read)
         paths: list[Path] = []
         try:
+            if temporary_activation:
+                # A newly opened device needs to settle its exposure.
+                read = getattr(self.capture_backend, "read", None)
+                if callable(read):
+                    warm_up = seeing.settle(read)
             samples: list[dict[str, Any]] = []
             for index in range(shot_count):
                 path = self._destination("", False); paths.append(path)
@@ -212,17 +224,16 @@ class CameraManager:
 
     def watch_change(self, seconds: float = 10, threshold: float = 12.0, interval: float = 0.5, device_index: int | None = None) -> dict[str, Any]:
         duration = max(1.0, min(float(seconds), 300.0)); sample_interval = max(.1, min(float(interval), 5.0))
-        temporary_activation = not self.capture_backend.active
-        if temporary_activation:
-            self.on(device_index)
         # Movement is detail that changed after lighting is removed (app/perception/camera/change.py); a lamp,
         # the sun or the webcam re-exposing is reported as a lighting change, not as movement.
         from app.perception.camera.change import LIGHTING_DIFFERENCE, compare, prepare
 
-        started = time.monotonic(); baseline = prepare(cv2.cvtColor(self.capture_backend.read(), cv2.COLOR_BGR2GRAY))
+        temporary_activation = self._for_capture(device_index)
         peak = 0.0; changed = False; strongest: dict[str, Any] = {"kind": "none", "changed_area_pct": 0.0}
         lighting_level = min(float(threshold), LIGHTING_DIFFERENCE) if threshold else LIGHTING_DIFFERENCE
         try:
+            started = time.monotonic()
+            baseline = prepare(cv2.cvtColor(self.capture_backend.read(), cv2.COLOR_BGR2GRAY))
             while time.monotonic() - started < duration:
                 time.sleep(sample_interval)
                 current = prepare(cv2.cvtColor(self.capture_backend.read(), cv2.COLOR_BGR2GRAY))

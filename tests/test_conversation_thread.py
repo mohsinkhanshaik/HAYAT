@@ -150,6 +150,12 @@ def test_the_summary_keeps_only_what_grounds_a_self_claim():
     assert "tools" not in summary
 
 
+def test_the_summary_leaves_out_readings_that_change_on_every_check():
+    state = {"model": "qwen", "internet": {"available": True, "checked_live": True, "latency_ms": 278}}
+    assert _state_summary(state)["internet"] == {"available": True, "checked_live": True}
+    assert state["internet"]["latency_ms"] == 278               # the full state is untouched
+
+
 # --------------------------------------------- a classification is not a reply
 
 

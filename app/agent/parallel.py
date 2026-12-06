@@ -9,7 +9,7 @@ Only the waiting overlaps.
 What may run together is decided by rules, never by the model:
 
 * the tool is registered, its risk is ``low`` and its permission category only reads
-  (:data:`PARALLEL_PERMISSIONS`): files, system state, web search, public pages and APIs, knowledge, connector and
+  (:data:`PARALLEL_PERMISSIONS`): files, system state, web search, public pages and APIs, connector and
   MCP reads. Anything that writes, sends, types, clicks, opens an application, uses the browser window, the camera,
   the clipboard or the screen stays sequential, because order or a shared device matters there;
 * the step's arguments hold no placeholder (``{{...}}``) that could depend on what ran before it;
@@ -33,7 +33,7 @@ from app.tools.registry import ToolResult
 
 #: Permission categories whose tools only read, so running two at once cannot change what either sees.
 PARALLEL_PERMISSIONS = frozenset({
-    "filesystem_read", "system_read", "web_search", "public_web_read", "public_api_get", "knowledge_research",
+    "filesystem_read", "system_read", "web_search", "public_web_read", "public_api_get",
     "connector_read", "mcp_read", "dependency_inspect",
 })
 #: The most steps started together. Public sources are polite-rate-limited and the machine is shared with the model.
@@ -42,6 +42,8 @@ MAX_WORKERS = 4
 
 def parallel_safe(step: Any, registry: Any) -> bool:
     """Whether this one step may run alongside its neighbours."""
+    if step.tool == "describe_image":  # a filesystem permission, but the handler runs vision inference
+        return False
     try:
         spec = registry.get(step.tool)
     except Exception:

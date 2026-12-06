@@ -51,6 +51,9 @@ _BIBLIOGRAPHY_ENTRY = re.compile(
     r"(?:^\[[A-Z][A-Z0-9._-]{1,30}\]\s+|\bRFC\s+\d+,\s+DOI\b.*<https?://)",
     re.IGNORECASE,
 )
+# A page's footnote list ("[^5]: Sarah Rose, For All the Tea in China (Penguin Books, 2011) [^7]: ...") is where its
+# sources are named, not something it asserts: it became two "validated claims" of a tea report (2026-11-15).
+_FOOTNOTE_DEFINITION = re.compile(r"^\[\d{1,3}\]:\s|\[\^\d{1,3}\]:\s")
 
 # Line-wrapped standards, PDFs, and terminal output often end a physical line
 # halfway through a proposition. A fragment such as "MUST NOT be" was treated
@@ -96,7 +99,8 @@ def is_assertion(sentence: str) -> bool:
     value = " ".join(str(sentence or "").split())
     if not value or is_page_furniture(value):
         return False
-    if _QUESTION.search(value) or _CALL_TO_ACTION.match(value) or _BIBLIOGRAPHY_ENTRY.match(value):
+    if (_QUESTION.search(value) or _CALL_TO_ACTION.match(value) or _BIBLIOGRAPHY_ENTRY.match(value)
+            or _FOOTNOTE_DEFINITION.search(value)):
         return False
     if _HYPOTHETICAL.search(value):
         return False
@@ -111,7 +115,7 @@ def is_assertion(sentence: str) -> bool:
 def is_complete_assertion(sentence: str) -> bool:
     """A checkable assertion that also ends as a complete sentence."""
     value = " ".join(str(sentence or "").split())
-    return is_assertion(value) and bool(re.search(r"[.!?][\"')\]]*$", value))
+    return is_assertion(value) and not re.search(r"\bv\.$", value) and bool(re.search(r"[.!?][\"')\]]*$", value))
 
 
 def contextual_passages(text: str):
@@ -155,8 +159,13 @@ class ClaimExtractor:
     """Turns retrieved evidence into bounded factual units; it does not invent claims."""
 
     def extract(self, query: str, source: SourceDocument, excerpt: str,
-                max_claims: int = 3, *, strict_complete: bool = False) -> list[Claim]:
-        candidates = [value.strip(" \t\r\n-•") for value in re.split(r"(?<=[.!?])\s+|\n+", excerpt)]
+                max_claims: int = 3, *, strict_complete: bool = False, relevance=None,
+                passages: list[str] | None = None) -> list[Claim]:
+        from app.research.subject import direct_answer_score, relevant_to_question
+
+        candidates = [value.strip(" \t\r\n-•") for value in (
+            re.split(r"(?<=[.!?])\s+|\n+", excerpt) if passages is None else passages)]
+        on_topic = relevance or (lambda statement: relevant_to_question(query, statement))
         ranked: list[tuple[float, str]] = []
         for sentence in candidates:
             if _REFERS_BACK.match(sentence):
@@ -170,11 +179,17 @@ class ClaimExtractor:
                     if preceding and is_complete_assertion(preceding[-1]) and len(preceding[-1] + sentence) < 1200:
                         sentence = preceding[-1] + " " + sentence
             word_count = len(tokens(sentence, 2))
-            if word_count < 6 or len(sentence) < 35 or NAVIGATION.search(sentence):
+            direct = direct_answer_score(query, sentence)
+            if word_count < (3 if direct > 0 else 6) or len(sentence) < (18 if direct > 0 else 35) or NAVIGATION.search(sentence):
                 continue
             if not is_assertion(sentence):
                 continue
             if strict_complete and not is_complete_assertion(sentence):
+                continue
+            if not on_topic(sentence):
+                # A sentence that only borrows one word from the question is not
+                # a claim about it. Ranking cannot repair that; it would still
+                # be stored as supported evidence.
                 continue
             relevance = overlap(query, sentence)
             specificity = min(1.0, (len(re.findall(r"\b\d+(?:\.\d+)?%?\b", sentence)) + len(extract_entities(sentence))) / 4)
@@ -182,9 +197,8 @@ class ClaimExtractor:
                 r"\b(?:MUST(?:\s+NOT)?|SHALL(?:\s+NOT)?|REQUIRED|RECOMMENDED|SHOULD(?:\s+NOT)?)\b",
                 sentence,
             ) else 0.0
-            from app.research.subject import direct_answer_score, relevant_to_question
-            topical = 1.0 if relevant_to_question(query, sentence) else 0.0
-            ranked.append((topical + direct_answer_score(query, sentence) * .35 + relevance * 0.72 + specificity * 0.14 + normative * 0.14, sentence[:1200]))
+            topical = 1.0
+            ranked.append((topical + direct * .35 + relevance * 0.72 + specificity * 0.14 + normative * 0.14, sentence[:1200]))
         claims: list[Claim] = []
         freshness, _ = classify_freshness(query)
         now = datetime.now(UTC).isoformat()
@@ -239,5 +253,5 @@ class ClaimExtractor:
     @staticmethod
     def _scope(text: str) -> str:
         years = re.findall(r"\b(?:19|20)\d{2}\b", text)
-        versions = re.findall(r"(?i)\bv?\d+(?:\.\d+){1,3}\b", text)
+        versions = re.findall(r"(?i)\b(?:v\s*|version\s+|release\s+)(\d+(?:\.\d+){1,3})\b", text)
         return " ".join([*years, *versions])

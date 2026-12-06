@@ -91,7 +91,7 @@ def test_a_slow_search_reports_back_once_when_it_finishes():
     research.release.set()
     assert wait_for(lambda: delivered)
     time.sleep(0.1)
-    assert len(delivered) == 1 and "I finished looking up \"shams al marif\"" in delivered[0][1]
+    assert len(delivered) == 1 and delivered[0][1].startswith("The answer, with sources")
 
 
 def test_a_replaced_turn_does_not_lose_the_answer():
@@ -105,7 +105,7 @@ def test_a_failed_search_says_so_plainly():
     jobs, delivered = jobs_with(FakeResearch(fail=True), inline_seconds=0.1)
     job = jobs.start("nothing findable")
     jobs.wait_inline(job)
-    assert wait_for(lambda: delivered) and "couldn't find a reliable answer" in delivered[0][1]
+    assert wait_for(lambda: delivered) and "before a supported answer" in delivered[0][1]
 
 
 def test_cancel_stops_a_search_and_nothing_is_delivered():
@@ -125,7 +125,7 @@ def test_an_overdue_search_says_it_is_still_going():
     jobs.wait_inline(jobs.start("very slow"))
     assert wait_for(lambda: delivered) and "still searching" in delivered[0][1]
     research.release.set()
-    assert wait_for(lambda: len(delivered) == 2) and "I finished" in delivered[1][1]
+    assert wait_for(lambda: len(delivered) == 2) and delivered[1][1].startswith("The answer")
 
 
 def test_status_before_any_search_is_honest():
@@ -143,26 +143,33 @@ def test_redeliver_sends_an_answer_whose_turn_was_suppressed():
 
 # ------------------------------------------------------------------ trust and books
 def claim(text, status, domains, against=()):
-    evidence = [SimpleNamespace(source_url=f"https://{domain}/page", independence_group="") for domain in domains]
+    from app.research.models import SupportType
+    evidence = [SimpleNamespace(source_url=f"https://{domain}/page", support_type=SupportType.DIRECT)
+                for domain in domains]
     contradictions = [SimpleNamespace(source_url=f"https://{domain}/x", independence_group="") for domain in against]
     return SimpleNamespace(text=text, status=status, evidence=evidence, contradictions=contradictions)
 
 
-def test_the_verdict_separates_confirmed_disputed_and_single_source():
-    result = SimpleNamespace(confidence=0.7, claims=[
+def test_the_verdict_counts_cited_source_groups_without_repeating_claims():
+    sources = [SimpleNamespace(final_url=f"https://{domain}/page", independence_group=domain)
+               for domain in ("britannica.com", "jstor.org", "blog.example", "onesite.example")]
+    result = SimpleNamespace(answer="Written by al-Buni [1] [2]. Dated to the 9th century [3]. Has 40 chapters [4].",
+                             sources=sources, confidence=0.7, claims=[
         claim("Written by al-Buni", ClaimStatus.SUPPORTED, ["britannica.com", "jstor.org"]),
         claim("Dated to the 9th century", ClaimStatus.DISPUTED, ["blog.example"], against=["wikipedia.org"]),
         claim("Has 40 chapters", ClaimStatus.SUPPORTED, ["onesite.example"]),
     ])
     text = verdict(result)
-    assert "✓ Confirmed by 2 independent sources: Written by al-Buni" in text
-    assert "✗ Disputed by wikipedia.org: Dated to the 9th century" in text
-    assert "? Only one source says: Has 40 chapters" in text
+    assert "2 distinct source groups" in text
+    assert "Written by al-Buni" not in text and "%" not in text
 
 
 def test_copies_on_one_site_do_not_count_as_independent():
-    result = SimpleNamespace(confidence=0.5, claims=[claim("x", ClaimStatus.SUPPORTED, ["a.com", "www.a.com"])])
-    assert "Only one source" in verdict(result)
+    sources = [SimpleNamespace(final_url=f"https://{domain}/page", independence_group="a.com")
+               for domain in ("a.com", "www.a.com")]
+    result = SimpleNamespace(answer="x [1] [2]", sources=sources,
+                             claims=[claim("x", ClaimStatus.SUPPORTED, ["a.com", "www.a.com"])])
+    assert "one identified source group" in verdict(result)
 
 
 class Catalogues:
@@ -188,13 +195,14 @@ def test_books_are_found_in_public_catalogues_and_unrelated_titles_dropped():
 def test_the_answer_carries_the_verdict_and_the_catalogue(monkeypatch):
     import app.research.catalogs as catalogs
 
-    monkeypatch.setattr(catalogs, "find_books", lambda query: [{"catalogue": "Internet Archive", "title": "Shams Al Marif",
-                                                                "author": "", "year": "", "access": "digitised text",
-                                                                "url": "https://archive.org/details/x"}])
+    monkeypatch.setattr(catalogs, "find_books", lambda query: pytest.fail("Formatting repeated a network request"))
     result = SimpleNamespace(answer="Answer [1].", confidence=0.7,
-                             claims=[claim("Written by al-Buni", ClaimStatus.SUPPORTED, ["a.org", "b.org"])])
+                             claims=[claim("Written by al-Buni", ClaimStatus.SUPPORTED, ["a.org", "b.org"])],
+                             trace={"catalogue_results": [{"catalogue": "Internet Archive", "title": "Shams Al Marif",
+                                                           "author": "", "year": "", "access": "digitised text",
+                                                           "url": "https://archive.org/details/x"}]})
     text = compose_answer("shams al marif", "find the book shams al marif", result)
-    assert text.startswith("Answer [1].") and "How far to trust this" in text and "public book catalogues" in text
+    assert text.startswith("Answer [1].") and "public book catalogues" in text
 
 
 # ------------------------------------------------------------------ what to search for
@@ -309,3 +317,17 @@ def test_research_through_the_assistant_acknowledges_then_reports_back(monkeypat
         get_output().remove_listener(listener)
         runtime.session.pending_learning = None
         runtime.close()
+
+
+def test_run_diagnostics_read_sources_as_objects_or_dictionaries():
+    # A source in a result rebuilt from saved data is a dictionary. Searches' diagnostics raised AttributeError on one,
+    # inside the image-research hand-off, which then never hid its window (2026-11-20).
+    from types import SimpleNamespace
+
+    from app.research.jobs import diagnostics_text
+
+    result = SimpleNamespace(stop_reason="sufficient_validated_evidence", trace={}, metrics=None, knowledge_gaps=[],
+                             errors=[], sources=[{"final_url": "https://a.example/1"},
+                                                 SimpleNamespace(final_url="https://b.example/2"), {}])
+    text = diagnostics_text(SimpleNamespace(result=result))
+    assert "https://a.example/1" in text and "https://b.example/2" in text

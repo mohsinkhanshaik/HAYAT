@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,8 +45,11 @@ SELF_PROTECTED = (
     "config/permissions.yaml",
     "app/safety/authority.py",
     "app/safety/permissions.py",
+    "app/safety/approvals.py",
     "app/safety/approval_records.py",
     "app/safety/elevation.py",
+    "app/tools/registry.py",
+    "app/agents/repair.py",
     "data/memory/authority.db",
 )
 
@@ -152,7 +156,8 @@ class RepairReport:
 
     @property
     def improved(self) -> bool:
-        if not (self.before and self.after and self.before.tests and self.after.tests):
+        if not (self.changed_files and not self.reverted and self.before and self.after
+                and self.before.tests and self.after.tests):
             return False
         return self.after.tests.better_than(self.before.tests)
 
@@ -202,6 +207,8 @@ class RepairAgent(SpecialistAgent):
         r"how are you|health|report)\b"
     )
     _FIX_INTENT = re.compile(r"(?i)\b(?:fix|repair|heal|correct|resolve|make it work)\b")
+    _LOCAL_TOOLS = frozenset({"search_files", "get_file_info", "read_file",
+                              "read_editable_file", "edit_file", "save_edited_file"})
 
     def run(self, goal: str, intent: Any = None, session: Any = None) -> TaskOutcome:
         """Entry point used by ManagerAgent. Returns a normal TaskOutcome.
@@ -218,7 +225,7 @@ class RepairAgent(SpecialistAgent):
         task_id = report.task_ids[-1] if report.task_ids else f"repair-{int(time.time())}"
         return TaskOutcome(
             task_id=task_id, goal=goal,
-            complete=report.improved or (report.before is not None and report.before.healthy),
+            complete=report.improved if wants_fix else report.before is not None,
             summary=self.explain(report),
             plan=[], history=[],
             reflection={"repair_report": report.to_dict()},
@@ -339,7 +346,8 @@ class RepairAgent(SpecialistAgent):
 
     # --------------------------------------------------------------- repair
 
-    def repair(self, goal: str = "", *, session: Any = None, apply_changes: bool = True) -> RepairReport:
+    def repair(self, goal: str = "", *, session: Any = None, apply_changes: bool = True,
+               authorized: bool = False) -> RepairReport:
         """Fix what is broken, and prove it before believing it.
 
         Returns an honest report in every case, including "nothing was wrong"
@@ -358,12 +366,32 @@ class RepairAgent(SpecialistAgent):
             report.outcome = "Diagnosis only; no changes were attempted."
             return report
 
+        repair_goal = self._repair_goal(goal, before)
+        if self.runtime is not None and not authorized:
+            broker = getattr(getattr(self.runtime, "registry", None), "approvals", None)
+            if broker is None or not broker.authorize(
+                "repair_hayat", "Allow a source change and local regression tests for this repair?",
+                {"goal": goal, "observed_problems": before.problems()[:5],
+                 "failing_tests": before.tests.failing_tests[:10] if before.tests else []},
+            ):
+                report.outcome = "The diagnosis is ready. Source changes require approval of the proposed repair."
+                return report
+
+        if (before.tests is None or before.tests.exit_code not in {0, 1}
+                or not before.tests.passed + before.tests.failed + before.tests.errors
+                or (self.runtime is not None and self._git("ls-files", "-z") is None)):
+            report.outcome = "The repair needs a completed local test baseline and a readable Git workspace."
+            return report
+
         self._workspace_snapshot = self._capture_snapshot()
         baseline_commit = before.head
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             report.attempts = attempt
             try:
-                outcome = self.core.run(self._repair_goal(goal, before), session=session)
+                registry = getattr(getattr(self.core, "executor", None), "registry", None)
+                scope = registry.restrict_tools(self._LOCAL_TOOLS, self._validate_repair_path) if registry else nullcontext()
+                with scope:
+                    outcome = self.core.run(repair_goal, session=session)
             except Exception as exc:
                 self._revert(baseline_commit)
                 report.reverted = not bool(self._changed_since(baseline_commit))
@@ -396,7 +424,7 @@ class RepairAgent(SpecialistAgent):
             report.after = after
 
             verified = bool(after.tests and before.tests and after.tests.preserves_coverage(before.tests))
-            if verified and (after.healthy or after.tests.better_than(before.tests)):
+            if changed and verified and after.doctor_ok is not False and after.tests.better_than(before.tests):
                 report.reverted = False
                 report.outcome = (
                     f"Repaired on attempt {attempt}. "
@@ -410,11 +438,22 @@ class RepairAgent(SpecialistAgent):
                 report.reverted = True
 
         report.after = self.diagnose()
-        report.outcome = (
-            f"Could not repair this in {self.MAX_ATTEMPTS} attempts without making it worse. "
-            "The working tree is back where it started. Diagnosis is in the report."
-        )
+        report.reverted = not bool(self._changed_since(baseline_commit))
+        report.outcome = f"No repair was verified in {self.MAX_ATTEMPTS} attempts."
+        if not report.reverted:
+            report.outcome += " Some changes could not be restored."
         return report
+
+    def _validate_repair_path(self, tool: str, arguments: dict[str, Any]) -> None:
+        root = self.project_root.resolve()
+        target = (root / str(arguments.get("path", "."))).resolve()
+        try:
+            relative = target.relative_to(root)
+        except ValueError:
+            raise PermissionError("Repair tools are limited to the approved project.") from None
+        if tool in {"edit_file", "save_edited_file"}:
+            if _is_self_protected(relative.as_posix()) or relative.parts[:1] not in {("app",), ("tests",)}:
+                raise PermissionError("This path is outside the approved source repair scope.")
 
     def _repair_goal(self, goal: str, diagnosis: Diagnosis) -> str:
         """Hand the model evidence, not a request to imagine the problem."""

@@ -67,9 +67,96 @@ def _words(line: str) -> str:
     return " ".join(line.split()).strip(" ,;:")
 
 
+#: Lines written for the record, not for the ear: provenance and audit notes, research report scaffolding, sources.
+#: Said aloud they made HAYAT sound like a machine reading its log ("12 asterisk 12 equals 144. Calculated locally
+#: from your numbers." -- live voice test, 2026-11-12).
+_FOR_THE_RECORD = re.compile(
+    r"(?i)^\s*(?:calculated locally\b|worked out from\b|nothing was sent out\b|sources?:|reason:\s*\d+\s+validated|"
+    r"important caveat:|how far to trust this|overall confidence:|confidence is low\b|\(\d+ other pages\b|"
+    r"\[\d+\]\s|answer:\s*$|still unanswered:|how it works:\s*$|how the parts fit together:\s*$|"
+    r"[-•]\s*only one source says|\?\s*only one source says|i finished looking up\b)")
+#: "$126$", "$$18 \\times 7$$": maths typeset for a screen.
+_TEX = re.compile(r"\${1,2}([^$\n]{1,120}?)\${1,2}")
+_TEX_WORDS = ((r"\\times", " times "), (r"\\cdot", " times "), (r"\\div", " divided by "), (r"\\approx", " about "),
+              (r"\\pm", " plus or minus "), (r"\\le(?:q)?", " at most "), (r"\\ge(?:q)?", " at least "),
+              (r"\\%", " percent"), (r"\\,", ""), (r"\\text\{([^}]*)\}", r"\1"),
+              (r"\\frac\{([^}]*)\}\{([^}]*)\}", r"\1 over \2"), (r"\^\{?2\}?", " squared"), (r"\^\{?3\}?", " cubed"),
+              (r"[{}\\]", ""))
+
+
+def _is_math(match: re.Match[str]) -> bool:
+    """Typeset maths, not two prices: "$126$" and "$18 \\times 7$" are; "$5 and $10", "$5-$10" are not."""
+    inner, after = match.group(1), match.string[match.end():match.end() + 1]
+    if re.search(r"\\(?:[a-zA-Z]+|%)", inner):
+        return True
+    if re.fullmatch(r"\s*[A-Za-z](?:[_^]\{?[\w+\-]{1,8}\}?)?\s*", inner):     # a variable: "$x$", "$Q_{24}$"
+        return True
+    return bool(re.fullmatch(r"[\d\s.,+\-*/=()×÷^]+", inner)) and re.search(r"\d", inner) is not None \
+        and not after.isdigit()
+
+
+#: Commands as the symbols they print. Taking the backslashes and braces away instead turned "$19.6\\%$" into nothing
+#: readable, "\\frac{42.1}{23}" into "frac42.123" and "\\approx" into "approx" (red-team audit P11h, P01; 2026-11-29).
+_TEX_SYMBOLS = (("times", "×"), ("cdot", "×"), ("div", "÷"), ("approx", "≈"), ("pm", "±"), ("leq", "≤"),
+                ("le", "≤"), ("geq", "≥"), ("ge", "≥"), ("neq", "≠"), ("ne", "≠"), ("sum", "Σ"), ("prod", "∏"),
+                ("infty", "∞"), ("pi", "π"), ("rightarrow", "→"), ("to", "→"), ("ldots", "…"), ("cdots", "…"),
+                ("left", ""), ("right", ""), ("quad", " "), ("qquad", " "))
+
+
+def _part(value: str) -> str:
+    """One side of a fraction, in brackets when it is more than one number or name."""
+    value = value.strip()
+    return value if re.fullmatch(r"[\w.]+", value) else f"({value})"
+
+
+def plain_math(text: str) -> str:
+    """Typeset maths as plain text: "$18 \\times 7 = 126$" -> "18 × 7 = 126", "$126$" -> "126"."""
+    def unwrap(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        if not _is_math(match):
+            return match.group(0)
+        inner = re.sub(r"\\text(?:rm|bf)?\{([^}]*)\}", r"\1", inner)
+        for _ in range(3):      # a fraction inside a fraction is unwrapped from the inside out
+            inner = re.sub(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}", lambda m: f"{_part(m[1])}/{_part(m[2])}", inner)
+        inner = re.sub(r"\\sqrt\{([^{}]*)\}", lambda m: f"√{_part(m[1])}", inner)
+        inner = re.sub(r"\\(?:bar|overline)\{(\w)\}", "\\1\u0304", inner)
+        for name, symbol in _TEX_SYMBOLS:
+            inner = re.sub(rf"\\{name}(?![a-zA-Z])", symbol, inner)
+        inner = inner.replace("\\%", "%")
+        inner = re.sub(r"_\{([^{}]*)\}|_(\w)", lambda m: m[1] or m[2], inner)
+        inner = re.sub(r"\\[,;:! ]", " ", inner)
+        return " ".join(re.sub(r"[{}\\]", "", inner).split())
+    return _TEX.sub(unwrap, str(text or ""))
+
+
+def for_the_ear(text: str) -> str:
+    """A reply rewritten to be said: record-keeping lines left out, maths in words."""
+    kept = []
+    for line in str(text or "").splitlines():
+        if _FOR_THE_RECORD.search(line):
+            continue
+        line = _TEX.sub(lambda match: _tex_words(match.group(1)) if _is_math(match) else match.group(0), line)
+        line = re.sub(r"^\s*[-•*]\s+", "", line)  # a list dash is not said
+        line = re.sub(r"\s?\[\d+\](?:\s?\[\d+\])*", "", line)  # nor citation numbers: "[3]"
+        line = re.sub(r"([$€£]\d[\d,.]*)\s?[-–]\s?(?=[$€£]\d)", r"\1 to ", line)  # "$5-$10" is a range
+        # "12 * 12 = 144" -> "12 times 12 is 144".
+        line = re.sub(r"(?<=\d)\s*[*×x]\s*(?=\d)", " times ", line)
+        line = re.sub(r"(?<=\d)\s*÷\s*(?=\d)", " divided by ", line)
+        line = re.sub(r"(?<=\d)\s*/\s*(?=\d)(?![\d/]*\d{4})", " divided by ", line)
+        line = re.sub(r"(?<=[\d)])\s*=\s*(?=[\d(-])", " is ", line)
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _tex_words(inner: str) -> str:
+    for pattern, words in _TEX_WORDS:
+        inner = re.sub(pattern, words, inner)
+    return " ".join(inner.split())
+
+
 def speakable(text: str, limit: int = 320) -> str:
     """The reply to say aloud: words for symbols, no codes, whole sentences up to about `limit` characters."""
-    lines = [for_speech(line) for line in str(text or "").splitlines()]
+    lines = [for_speech(line) for line in for_the_ear(text).splitlines()]
     lines = [line for line in lines if line.strip()]
     if not lines:
         return ""

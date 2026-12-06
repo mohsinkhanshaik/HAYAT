@@ -58,21 +58,31 @@ def test_failed_result_cannot_replace_session_targets():
     assert session.last_browser_tab == {'url': 'https://real.test'}
 
 
-def make_agent(tmp_path, plan, max_steps):
+def make_agent(tmp_path, plan, max_steps, reads=()):
+    """`reads` names the tools the fake registry describes as low-risk reads: since 2026-11-20 only those, with a
+    retryable failure class, get their one retry (app/agent/core.py)."""
     from app.agent.core import Agent
     from app.memory.database import MemoryDatabase
     memory = MemoryDatabase(tmp_path / 'accuracy.db')
     memory.initialize()
     planner = SimpleNamespace(create_plan=Mock(return_value=plan), replan=Mock(return_value=[]),
                               last_knowledge_ids=[], last_direct_response=None)
-    registry = SimpleNamespace(reset_budget=Mock())
+    from contextlib import nullcontext
+
+    def spec(name):
+        if name not in reads:
+            raise KeyError(name)
+        return SimpleNamespace(risk='low', permission='filesystem_read')
+
+    registry = SimpleNamespace(budget_scope=nullcontext, get=spec)
     executor = SimpleNamespace(registry=registry, execute=Mock(return_value=ToolResult('test', False, error='failure')))
     return Agent(planner, executor, Verifier(), memory, max_steps=max_steps)
 
 
 def test_retries_stop_at_the_total_call_budget(tmp_path):
     from app.agent.planner import PlanStep
-    agent = make_agent(tmp_path, [PlanStep('Try a read', 'test', {}, max_retries=10)], 2)
+    agent = make_agent(tmp_path, [PlanStep('Try a read', 'test', {}, max_retries=10)], 2, reads={'test'})
+    agent.executor.execute.return_value = ToolResult('test', False, error='ReadTimeout: timed out', failure_class='TIMEOUT')
     outcome = agent.run('Read the file')
     assert not outcome.complete
     assert agent.executor.execute.call_count == 2

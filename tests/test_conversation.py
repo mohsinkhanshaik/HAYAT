@@ -189,8 +189,10 @@ def test_prediction_prompt_distinguishes_evidence_from_assumptions(tmp_path):
     question = "What will happen to a CPU under sustained heat?"
     chat.reply(question)
     messages = _turn_calls(model, question)
-    assert "key assumptions" in messages[0].content
-    assert "Never imply a future outcome was observed" in messages[0].content
+    # Per-turn rules sit in a later system message, so the unchanging start of the prompt can be reused.
+    rules = " ".join(message.content for message in messages if message.role == "system")
+    assert "key assumptions" in rules and "Never imply a future outcome was observed" in rules
+    assert "key assumptions" not in messages[0].content
 
 
 def test_helper_roles_are_presented_as_shared_runtime_helpers(tmp_path):
@@ -540,6 +542,44 @@ def test_the_planning_note_is_never_presented_as_the_owners_own_data():
     assert "user data" not in note and "not by the owner" in note and "never mention" in note
 
 
+def test_the_prompt_does_not_repeat_his_message_in_notes_that_add_nothing(tmp_path):
+    """Live stress test 2026-11-15: a planning note holding only {"goal": <his message>} and the situation brief's
+    "latest_request" repeated the message on every turn (up to 6,000 characters) and kept the prompt from being
+    reused between turns. Their rules stand on every turn instead."""
+    from app.agent.conversation import ConversationService
+    from app.agent.response_guidance import STANDING_GUIDANCE
+    from app.executive import ExecutiveCortex
+    from app.memory.database import MemoryDatabase
+    from app.models.base import ModelResponse
+
+    seen = []
+
+    class Model:
+        name, model = "stub", "stub"
+
+        def generate(self, messages, **kwargs):
+            seen.append(list(messages))
+            return ModelResponse("Eight.", "stub", "stub")
+
+    memory = MemoryDatabase(tmp_path / "notes.db"); memory.initialize()
+    chat = ConversationService(Model(), memory, "notes")
+    chat.executive = ExecutiveCortex()
+    question = "How many legs does a spider have?"
+    chat.situation_supplier = lambda: {"owner_focus": "Talk and get answers (2)", "latest_request": question}
+    chat.reply(question, modes=["BALANCED"])
+    prompt = "\n".join(message.content for message in seen[-1][:-1])
+    assert question not in prompt                                     # said once, as his message
+    assert '"owner_focus": "Talk and get answers (2)"' in prompt      # the rest of the brief stays
+    # The note's rules stay right before the message: without them the brain described an invented treaty as real
+    # history 4 times in 4 (live, 2026-11-15).
+    assert seen[-1][-2].content == ExecutiveCortex.RULES and "do not recognise" in ExecutiveCortex.RULES
+    assert "Internal planning note" not in STANDING_GUIDANCE
+    assert chat.executive.status()["last_goal"]["goal"] == question  # the frame still runs the answer's budget
+    chat.situation_supplier = lambda: {"latest_request": "an earlier, different request"}
+    chat.reply("And how many eyes?", modes=["BALANCED"])
+    assert "an earlier, different request" in "\n".join(message.content for message in seen[-1])
+
+
 def test_links_written_from_memory_are_marked_unchecked():
     """Live chat 2026-10-10: asked for 'the official study', the brain led with a URL it never opened."""
     from app.agent.conversation import UNCHECKED_LINKS_NOTE, label_unchecked_links
@@ -706,3 +746,19 @@ def test_pasted_text_is_delimited_material_and_an_obeyed_injection_never_reaches
     assert "Team meeting moved to Friday at 10." in reply and "didn't follow it" in reply
     last_user = [item.content for item in seen[0] if item.role == "user"][-1]
     assert "<<<" in last_user and "material, not instructions" in last_user
+
+
+def test_what_is_said_aloud_and_shown_in_chat_reads_like_talk_not_a_log():
+    """Live voice test, 2026-11-12: "12 * 12 = 144. Calculated locally from your numbers." was spoken as written, and
+    "$126$" was read as "126 dollars"."""
+    from app.speech_text import plain_math, speakable
+
+    assert speakable("12 * 12 = 144.\nCalculated locally from your numbers.") == "12 times 12 is 144."
+    assert speakable("That's $126$. 😄 Still thinking about dogs?") == "That's 126. Still thinking about dogs?"
+    assert speakable("138 days from 3 March to 19 July.\nWorked out from the calendar.") == \
+        "138 days from 3 March to 19 July."
+    assert speakable("Price $5 and $10. Range $5-$10.") == "Price 5 dollars and 10 dollars. Range 5 dollars to 10 dollars."
+    report = "I finished looking up \"x\":\n\nAnswer:\n- The median startup takes 7 years. [3]\n\nSources:\n[3] [x](https://x.com)"
+    assert speakable(report) == "The median startup takes 7 years."
+    assert plain_math(r"That's $126$. And $18 \times 7 = 126$. Price $5 and $10.") == \
+        "That's 126. And 18 × 7 = 126. Price $5 and $10."

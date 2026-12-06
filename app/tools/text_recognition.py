@@ -19,7 +19,8 @@ _SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif", ".webp"}
 
 def register_text_recognition_tools(registry: ToolRegistry) -> None:
     def read_text_from_image(path: str) -> dict[str, Any]:
-        target = Path(path).expanduser()
+        permissions = getattr(registry, "permissions", None)
+        target = permissions.local_path(path) if permissions is not None else Path(path).expanduser()
         if not target.is_file():
             return {"available": False, "text": "", "reason": f"No file at {target}.", "path": str(target)}
         if target.suffix.lower() not in _SUFFIXES:

@@ -397,8 +397,33 @@ class IntelligenceManager(ExplorationServices):
         expected, _rejected = normalize_extended(feed, records)
         return snapshot['events'] != expected
 
+    @property
+    def fetcher(self):
+        return self._fetcher
+
+    @fetcher.setter
+    def fetcher(self, value):
+        # A fetcher handed in later (a test's fake, a replacement) serves the cameras too, until a camera fetcher is
+        # set again: a camera fetcher left behind would keep reaching the network the replacement was meant to stand for.
+        self._fetcher, self._camera_fetcher = value, None
+
+    @property
+    def camera_fetcher(self):
+        """Public cameras' fetcher (catalogs, stills, playlists): the shared one unless the runtime gave cameras one that
+        may go direct while the Tor route is on (the owner's choice, app/privacy_masks.cameras_direct)."""
+        return self._camera_fetcher or self._fetcher
+
+    @camera_fetcher.setter
+    def camera_fetcher(self, value):
+        self._camera_fetcher = value
+
+    def _fetcher_for(self, feed):
+        """Camera networks go through the camera fetcher; every other feed through the shared one."""
+        return self.camera_fetcher if feed.key.startswith('cameras') else self.fetcher
+
     def _fetch_feed(self, feed, content_types):
         """One catalog response, or every page of a paged ArcGIS layer merged into one."""
+        fetcher = self._fetcher_for(feed)
         url = resolved_url(feed)
         if feed.format == 'static':
             from types import SimpleNamespace
@@ -410,13 +435,13 @@ class IntelligenceManager(ExplorationServices):
         if feed.format == 'tarktee':
             # Two DATEX II documents: where each camera is, and its latest image.
             from app.intelligence.providers import tarktee_cameras
-            locations = self.fetcher.fetch(url, feed.max_bytes, content_types, timeout=feed.timeout)
-            images = self.fetcher.fetch(url.replace('roadCameraLocations', 'roadCameraImages'), feed.max_bytes, content_types,
-                                        timeout=feed.timeout)
+            locations = fetcher.fetch(url, feed.max_bytes, content_types, timeout=feed.timeout)
+            images = fetcher.fetch(url.replace('roadCameraLocations', 'roadCameraImages'), feed.max_bytes, content_types,
+                                   timeout=feed.timeout)
             return images, tarktee_cameras(locations.content, images.content)
         if not feed.pages:
-            resource = (self.fetcher.fetch(url, feed.max_bytes, content_types, timeout=feed.timeout) if feed.timeout
-                        else self.fetcher.fetch(url, feed.max_bytes, content_types))
+            resource = (fetcher.fetch(url, feed.max_bytes, content_types, timeout=feed.timeout) if feed.timeout
+                        else fetcher.fetch(url, feed.max_bytes, content_types))
             if feed.format == 'rss':
                 from app.intelligence.reports import parse_rss
                 return resource, parse_rss(resource.content)
@@ -445,7 +470,7 @@ class IntelligenceManager(ExplorationServices):
             return resource, xml_records(resource.content) if feed.format == 'xml' else json.loads(resource.content)
         features, offset, resource = [], 0, None
         for _page in range(feed.pages):
-            resource = self.fetcher.fetch(f'{url}&resultOffset={offset}', 8 * 1024 * 1024, content_types)
+            resource = fetcher.fetch(f'{url}&resultOffset={offset}', 8 * 1024 * 1024, content_types)
             page = json.loads(resource.content)
             if not isinstance(page, dict) or not isinstance(page.get('features'), list):
                 raise ValueError('ArcGIS layer returned no features array.')
@@ -961,6 +986,8 @@ class IntelligenceManager(ExplorationServices):
         if not self.stop():
             return False
         self.fetcher.close()
+        if self.camera_fetcher is not self.fetcher:
+            self.camera_fetcher.close()
         return True
 
     def _cache_knowledge(self, feed, rows, resource):

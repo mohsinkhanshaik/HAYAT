@@ -16,7 +16,7 @@ Extend `ExecutionMode`/profiles in `app/modes.py`, intent resolution tests, rout
 
 ## Add a skill
 
-Skills under `data/skills` are declarative YAML. Validate inputs/tools/success criteria with the existing loader. Generated candidates stay untrusted until `/skill promote NAME`.
+Skills under `data/skills` are declarative YAML. Validate inputs/tools/success criteria with the existing loader. Generated candidates stay untrusted until `/skill promote NAME`, which checks every step against the registered tools first and records where the skill came from; a trusted skill changed afterwards is held until trusted again. See [skills](skills.md) for provenance, rollback and what is held.
 
 ## Add research, camera, or embedding backends
 

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import replace
 
 from app.research.citation_validator import CitationValidator
 from app.research.models import Claim, ClaimStatus, Evidence, SourceDocument, SupportType
-from app.research.text import jaccard, token_set
+from app.research.text import stable_id, token_set
 
 
 class EvidenceVerifier:
@@ -15,8 +16,10 @@ class EvidenceVerifier:
         self.citations = CitationValidator()
 
     def verify_claims(self, claims: list[Claim], sources: list[SourceDocument]) -> tuple[list[Claim], float, dict[str, int | float]]:
-        claims, validation = self.citations.validate_all(claims, sources)
         self._merge_support(claims)
+        for claim in claims:
+            claim.contradictions.clear()
+        claims, validation = self.citations.validate_all(claims, sources)
         self._detect_contradictions(claims)
         for claim in claims:
             claim.confidence = self._confidence(claim, sources)
@@ -38,20 +41,36 @@ class EvidenceVerifier:
 
     @staticmethod
     def _merge_support(claims: list[Claim]) -> None:
-        for index, claim in enumerate(claims):
-            for other in claims[index + 1:]:
-                if jaccard(claim.text, other.text) >= 0.72:
-                    existing = {(evidence.source_url, evidence.excerpt) for evidence in claim.evidence}
-                    claim.evidence.extend(evidence for evidence in other.evidence if (evidence.source_url, evidence.excerpt) not in existing)
+        unique: dict[tuple[str, str], Claim] = {}
+        seen: dict[tuple[str, str], set[tuple[str, str, str]]] = defaultdict(set)
+        for claim in claims:
+            key = (CitationValidator._normalize(claim.text).rstrip("."), claim.scope.casefold())
+            canonical = unique.setdefault(key, claim)
+            evidence_rows = list(claim.evidence)
+            if canonical is claim:
+                canonical.evidence = []
+            for evidence in evidence_rows:
+                identity = (evidence.source_url, evidence.source_hash, evidence.excerpt)
+                if identity not in seen[key]:
+                    seen[key].add(identity)
+                    canonical.evidence.append(replace(
+                        evidence, claim_id=canonical.claim_id,
+                        evidence_id=stable_id("evidence", canonical.claim_id, *identity),
+                    ))
+        claims[:] = unique.values()
 
     def _detect_contradictions(self, claims: list[Claim]) -> None:
         for index, claim in enumerate(claims):
             for other in claims[index + 1:]:
-                if not self._same_scope(claim, other):
+                if ClaimStatus.UNVERIFIED in {claim.status, other.status}:
                     continue
                 if self.contradiction_reason(claim, other):
                     for evidence in other.evidence:
-                        claim.contradictions.append(self._as_contradiction(evidence))
+                        if evidence.support_type == SupportType.DIRECT:
+                            claim.contradictions.append(self._as_contradiction(evidence, claim.claim_id))
+                    for evidence in claim.evidence:
+                        if evidence.support_type == SupportType.DIRECT:
+                            other.contradictions.append(self._as_contradiction(evidence, other.claim_id))
                     claim.status = ClaimStatus.DISPUTED
                     other.status = ClaimStatus.DISPUTED
 
@@ -81,7 +100,7 @@ class EvidenceVerifier:
         inferred = [evidence for evidence in claim.evidence if evidence.support_type == SupportType.INFERRED]
         groups = {evidence.independence_group or evidence.source_url for evidence in [*direct, *inferred]}
         evidence_quality = sum(quality_by_url.get(evidence.source_url, evidence.quality) for evidence in [*direct, *inferred]) / max(1, len([*direct, *inferred]))
-        directness = min(1.0, len(direct) * 0.55 + len(inferred) * 0.22)
+        directness = 0.55 if direct else 0.22 if inferred else 0.0
         independence = min(1.0, len(groups) / 3)
         conflict_penalty = min(0.45, len(claim.contradictions) * 0.16)
         primary_bonus = 0.06 if any(evidence.source_url in primary_urls for evidence in direct) else 0.0
@@ -96,8 +115,9 @@ class EvidenceVerifier:
         right_years = set(re.findall(r"\b(?:19|20)\d{2}\b", right.text))
         if left_years and right_years and left_years != right_years:
             return False
-        left_versions = set(re.findall(r"(?i)\bv?\d+(?:\.\d+){1,3}\b", left.text))
-        right_versions = set(re.findall(r"(?i)\bv?\d+(?:\.\d+){1,3}\b", right.text))
+        version = r"(?i)\b(?:v\s*|version\s+|release\s+)(\d+(?:\.\d+){1,3})\b"
+        left_versions = set(re.findall(version, left.text))
+        right_versions = set(re.findall(version, right.text))
         if left_versions and right_versions and left_versions != right_versions:
             return False
         return True
@@ -147,7 +167,7 @@ class EvidenceVerifier:
             r"usd|dollars?|euros?|pounds?|million|billion|trillion|degrees?"
         )
         found: dict[str, set[str]] = defaultdict(set)
-        for match in re.finditer(rf"\b(\d+(?:\.\d+)?)\s*({units})\b", text, re.I):
+        for match in re.finditer(rf"\b(\d+(?:\.\d+)?)\s*({units})(?!\w)", text, re.I):
             unit = match.group(2).casefold()
             aliases = {"%": "percent", "percentage": "percent", "frames per second": "fps"}
             found[aliases.get(unit, unit)].add(match.group(1))
@@ -162,6 +182,6 @@ class EvidenceVerifier:
         return False
 
     @staticmethod
-    def _as_contradiction(evidence: Evidence) -> Evidence:
-        from dataclasses import replace
-        return replace(evidence, stance="contradicting")
+    def _as_contradiction(evidence: Evidence, claim_id: str) -> Evidence:
+        return replace(evidence, stance="contradicting", claim_id=claim_id,
+                       evidence_id=stable_id("conflict", claim_id, evidence.evidence_id))

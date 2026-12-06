@@ -135,10 +135,13 @@ class Completeness:
     artifact_issue: str = ""
     word_count: int = 0
     reasons: list[str] = field(default_factory=list)
+    #: He asked for the reply to end "Answer: ...", and no such line is in it.
+    answer_line_missing: bool = False
 
     @property
     def needs_continuation(self) -> bool:
-        return bool(self.truncated or self.missing or self.too_shallow or self.artifact_issue)
+        return bool(self.truncated or self.missing or self.too_shallow or self.artifact_issue
+                    or self.answer_line_missing)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -287,7 +290,15 @@ _FORMAT_DIRECTIVE_END = re.compile(
     # "Check the free disk space and tell me the number": how to answer, not a second topic (live, 2026-11-12: a
     # correct "3.15 TB" ended "I could not properly cover: tell me the number").
     r"(?:and\s+)?(?:just\s+)?(?:tell|give|show)\s+me\s+(?:the|that|just\s+the)\s+(?:number|answer|result|figure|amount|"
-    r"total|value)s?)[\s.!?]*$")
+    r"total|value)s?|"
+    # "Show your working briefly, then give the final answer on the last line as 'Answer: <answer>'": how to lay the
+    # answer out. Read as a topic, a correct "12/35" ended "I could not properly cover: ..." quoting the whole question
+    # (benchmark, 2026-11-21).
+    r"(?:show|give|explain)\s+(?:your|the)\s+(?:working|work|reasoning|steps)(?:\s+(?:briefly|first))?[\s,;]*"
+    r"(?:(?:and|then)\s+)?(?:(?:give|put|write|state)\s+(?:the\s+|your\s+)?(?:final\s+)?answer(?:\s+on\s+(?:the|a)\s+"
+    r"(?:last|final|separate|own)\s+line)?(?:\s+as\s+['\"“‘][^'\"”’]*['\"”’])?)?|"
+    r"(?:then\s+)?(?:give|put|write|state)\s+(?:the\s+|your\s+)?final\s+answer(?:\s+on\s+(?:the|a)\s+(?:last|final|"
+    r"separate|own)\s+line)?(?:\s+as\s+['\"“‘][^'\"”’]*['\"”’])?)[\s.!?]*$")
 #: One-answer lookups. Deep mode still reasons carefully about them, but the
 #: answer is a fact, a name, a number or a translation, not an essay: "Which
 #: country does she live in?" came back as "Canada" plus 296 padded words.
@@ -468,7 +479,27 @@ def required_topics(text: str) -> list[str]:
     # only if it names something past the filler.
     real = [part for part in parts if _has_subject(part) and not re.fullmatch(
         r'(?i)\s*in (?:a|the|this) (?:fictional|hypothetical|imaginary) [\w -]+', part.strip())]
+    # A stated fact is the question's data, not a part of it to cover: "A train leaves at 05:25 and the journey takes
+    # ..." made "A train leaves at 05:25" a topic, and eight correct word-problem answers ended "I could not properly
+    # cover: A train leaves at 05:25" (benchmark, 2026-11-21). A clause with its own verb that neither asks nor
+    # requests is data; a bare subject ("photosynthesis", "tax evasion") is still something asked for.
+    real = [part for part in real if not _STATED_FACT.search(part) or _asks(part)]
     return real if len(real) > 1 else []
+
+
+def _asks(part: str) -> bool:
+    """Whether a part asks or requests something, after any lead-in: "Back to the trip: what was my budget"."""
+    return "?" in part or any(_ASKS_OR_REQUESTS.match(clause) for clause in re.split(r"[:;,]\s*", part))
+
+
+_STATED_FACT = re.compile(
+    r"(?i)\b(?:is|are|was|were|has|have|had|holds?|held|takes?|took|leaves?|left|costs?|weighs?|contains?|lives?|"
+    r"lived|moved|moves|starts?|started|travels?|runs?|ran|grew|grows|plays?|played|says?|said|finished|gets?|got|"
+    r"makes?|made|uses?|used|bought|sold|earns?|earned|pays?|paid|drives?|drove|walks?|walked|sits?|stands?)\b")
+_ASKS_OR_REQUESTS = re.compile(
+    r"(?i)^\s*(?:(?:and|also|then|so|but)[,\s]+)*(?:what|which|who|whom|whose|when|where|why|how|tell|explain|"
+    r"describe|list|give|show|write|compare|find|make|create|summari[sz]e|translate|plan|outline|name|define|"
+    r"calculate|convert)\b")
 
 
 #: Words that add emphasis or ask for effort but never name a subject. A
@@ -568,6 +599,10 @@ def assess(answer: str, *, question: str = "", depth: Depth | None = None,
         result.truncated = True
         result.reasons.append("the reply ends mid-sentence")
 
+    if answer_line_asked(question) and not _has_answer_line(body):
+        result.answer_line_missing = True
+        result.reasons.append("it does not end with the 'Answer: ...' line he asked for")
+
     from app.code_completion import code_issue, code_task
 
     result.artifact_issue, artifact_reason = code_issue(body, question)
@@ -586,7 +621,7 @@ def assess(answer: str, *, question: str = "", depth: Depth | None = None,
     # A reply that asks for the missing detail is complete as it stands: "Book
     # it for tomorrow." got a clarifying question, was sent back twice as "45
     # words for a deep answer" and grew to 233 words.
-    if floor and _asks_for_detail(body):
+    if floor and (_asks_for_detail(body) or _checked_composite_witness(question, body)):
         floor = 0
     if floor and not program_requested and len(words) < floor:
         result.too_shallow = True
@@ -595,6 +630,69 @@ def assess(answer: str, *, question: str = "", depth: Depth | None = None,
 
     result.complete = not result.needs_continuation
     return result
+
+
+#: "... then give the final answer on the last line as 'Answer: <answer>'", "Give three numbers on the last line as
+#: 'Answer: x, y, z'": the line he asked the reply to end with.
+_ANSWER_LINE_ASKED = re.compile(r"(?i)\bon\s+(?:the|a)\s+(?:last|final)\s+line\b[^.?!]{0,12}?['\"“‘]\s*(?:final\s+)?"
+                                r"answer\s*:")
+_ANSWER_LINE = re.compile(r"(?i)^\W*(?:final\s+)?answer\s*\**\s*[:=]\s*\**\s*\S")
+#: The answer said at the end of the last sentence instead of on a line of its own: "... is negative. Answer: Infinity".
+_INLINE_ANSWER = re.compile(r"(?i)(?<=[.!?)\]])\s+(\**(?:final\s+)?answer\s*\**\s*[:=]\s*\**\s*\S.*)$")
+
+
+def answer_line_asked(question: str) -> bool:
+    """Whether he asked for the reply to end with an "Answer: ..." line."""
+    return bool(_ANSWER_LINE_ASKED.search(str(question or "")))
+
+
+def _has_answer_line(body: str) -> bool:
+    lines = [line for line in str(body or "").splitlines() if line.strip()]
+    return any(_ANSWER_LINE.match(line.strip()) for line in lines) or bool(lines and _INLINE_ANSWER.search(lines[-1]))
+
+
+def answer_line_last(answer: str, question: str) -> str:
+    """The reply with the "Answer: ..." line he asked for on its own, at the end.
+
+    A forecast gave "Q25: 133.9 / Q26: 135.8 / Q27: 137.6", then its assumptions and its evidence, and the line asked
+    for came nowhere (red-team audit P01, 2026-11-29). The line in the wrong place is moved here, an answer at the end
+    of the last sentence put on its own line; a reply without one is sent back by `assess`.
+    """
+    if not answer_line_asked(question):
+        return answer
+    lines = str(answer or "").rstrip().splitlines()
+    marked = [index for index, line in enumerate(lines) if _ANSWER_LINE.match(line.strip())]
+    if not marked:
+        inline = _INLINE_ANSWER.search(lines[-1]) if lines else None
+        if inline is None:
+            return answer
+        lines[-1] = lines[-1][:inline.start()].rstrip()
+        return "\n".join(lines).rstrip() + "\n\n" + inline.group(1).strip()
+    if marked[-1] == len(lines) - 1 or not "".join(lines[marked[-1] + 1:]).strip():
+        return answer
+    line = lines.pop(marked[-1])
+    return "\n".join(lines).rstrip() + "\n\n" + line.strip()
+
+
+def _checked_composite_witness(question: str, answer: str) -> bool:
+    """A verified nontrivial factorization completes a primality question at any depth.
+
+    This affects prose length only; model escalation and truncated-output checks
+    still run. No amount of extra prose strengthens a witnessed counterexample.
+    """
+    import math
+    # Models often bold each factor separately. Strip paired emphasis without
+    # removing single asterisks, which are also multiplication operators.
+    answer = re.sub(r"(\*\*|__)(.+?)\1", r"\2", answer)
+    query = re.fullmatch(r"(?i)\s*(?:think\s+harder\s*:\s*)?is\s+(\d[\d,]{0,15})\s+(?:a\s+)?prime(?:\s+number)?[?.!]*\s*", question)
+    if not query or not re.search(r"(?i)^\s*no\b|\bnot (?:a )?prime\b|\bcomposite\b", answer):
+        return False
+    number = int(query[1].replace(",", ""))
+    for expression in re.findall(r"\b\d[\d,]*(?:\s*[×x*]\s*\d[\d,]*)+", answer):
+        factors = [int(n.replace(",", "")) for n in re.split(r"\s*[×x*]\s*", expression)]
+        if all(1 < factor < number for factor in factors) and math.prod(factors) == number:
+            return True
+    return False
 
 
 _CLARIFYING = re.compile(
@@ -625,6 +723,11 @@ def _ends_finished(body: str) -> bool:
     if _UNFINISHED_TAIL.search(tail):
         return False
     if len(tail.split()) <= 12:
+        return True
+    # A labelled final answer closes the reply whatever its last character is: "Answer: A, A, B" and "Answer: (2, -3)
+    # facing east" were judged cut off, and the brain was sent back to continue an answer it had finished (red-team
+    # audit, 2026-11-22: nearly every worked reasoning reply paid a second model call for it).
+    if re.match(r"(?i)^\W*(?:final\s+)?answer\s*\**\s*[:=]\s*\**\s*\S", tail.splitlines()[-1].strip()):
         return True
     # No colon here: _UNFINISHED_TAIL already rejects it, and rightly --
     # "Here is the list:" with no list after it is a sentence that stopped.
@@ -668,6 +771,10 @@ def continuation_request(assessment: Completeness, question: str, answer_so_far:
         parts.append(
             f"Your answer was cut off. Continue from exactly where it stopped: "
             f"...{tail}\nDo not restate anything; carry straight on.")
+    if assessment.answer_line_missing and not assessment.truncated:
+        parts.append(
+            "He asked for the reply to end with a line starting 'Answer:'. Write only that line now, with the final "
+            "answer you reached above, in the form he asked for. Nothing before it and nothing after it.")
     if assessment.too_shallow and not assessment.missing:
         # Asked for "how it works, why, and a concrete example", the brain wrote those as labelled sections
         # ("How it works:", "Why it works:", "Concrete Example:", even a "Conclusion:"), which read like a report.
@@ -693,6 +800,12 @@ def merge(previous: str, addition: str) -> str:
         return first
     if not first:
         return second
+    # Too short for the overlap below, a continuation that only says again how the answer ends adds nothing: "... can
+    # be arbitrarily large. Answer: Infinity" became "... Answer: Infinity Answer: Infinity" (red-team audit, 2026-11-29).
+    def squashed(value: str) -> str:
+        return " ".join(re.sub(r"[^\w%.-]+", " ", value.lower()).split()).strip(" .")
+    if squashed(second) and squashed(first).endswith(squashed(second)):
+        return first
     tail_words = first.split()[-40:]
     for size in range(min(len(tail_words), 25), 4, -1):
         overlap = " ".join(tail_words[-size:])
@@ -708,6 +821,8 @@ def merge(previous: str, addition: str) -> str:
     if not second:
         return first
     joiner = "" if first.endswith(("\n", " ")) else (" " if not first.endswith((".", "!", "?")) else "\n\n")
+    if _ANSWER_LINE.match(second):
+        joiner = "\n\n"         # the line he asked the reply to end with stands on its own
     return f"{first}{joiner}{second}".strip()
 
 

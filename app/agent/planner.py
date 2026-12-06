@@ -39,12 +39,13 @@ class Planner:
     def create_plan(self, goal: str, context: AgentContext | None = None, intent: Any | None = None, session: Any | None = None) -> list[PlanStep]:
         self.last_knowledge_ids = []
         self.last_direct_response = None
+        self.last_plan_continues = False
         deterministic = self._deterministic_plan(goal, intent, session)
         if deterministic:
             self.last_candidate_tools = [step.tool for step in deterministic]
             return deterministic
         if self.model:
-            return self._model_plan(goal, context, intent)
+            return self._exact_text(self._model_plan(goal, context, intent), intent)
         if getattr(intent, "entities", {}).get("preferred_shell"):
             raise ValueError("I need the local planning model to turn that task into a shell command. "
                              "You can also give me an exact command after 'Run CMD:' or 'Run PowerShell:'.")
@@ -53,6 +54,28 @@ class Planner:
     def _deterministic_plan(self, goal: str, intent: Any | None = None, session: Any | None = None) -> list[PlanStep] | None:
         normalized = " ".join(goal.lower().split())
         names = self.registry.names()
+        from app.avatar.chat import direct_plan as avatar_plan
+        command = getattr(intent, "entities", {}).get("avatar_command")
+        if command and command["tool"] in {"avatar_status", "avatar_expression"} and command["tool"] in names:
+            return [PlanStep("Direct the live face", command["tool"], command["arguments"], max_retries=0)]
+        forget = (getattr(intent, "entities", None) or {}).get("forget_memory")
+        if forget and "memory_forget_matching" in names:
+            return [PlanStep("Forget what the owner asked to forget.", "memory_forget_matching",
+                             {"subject": str(forget), "confirm": True}, {"type": "tool_success"}, 0)]
+        drive = (getattr(intent, "entities", None) or {}).get("disk_space")
+        if drive is not None and "disk_space" in names:
+            return [PlanStep("Measure free and used space now.", "disk_space", {"drive": drive} if drive else {},
+                             {"type": "tool_success"}, 0)]
+        arithmetic = (getattr(intent, "entities", None) or {}).get("file_arithmetic")
+        if arithmetic and "python_execute_code" in names:
+            from app.intent.local_files import file_arithmetic_program
+
+            return [PlanStep(f"Work out the new number in {arithmetic['path']} exactly and save it back.",
+                             "python_execute_code", {"code": file_arithmetic_program(arithmetic)},
+                             {"type": "tool_success"}, 0)]
+        avatar = avatar_plan(goal, names)
+        if avatar:
+            return [PlanStep(**step) for step in avatar]
         from app.startup import readiness_request
         if readiness_request(goal) and 'startup_readiness' in names:
             return [PlanStep('Inspect local startup readiness without starting optional services.',
@@ -160,7 +183,8 @@ class Planner:
         from app.email_check import direct_email_check_plan
         from app.location_privacy import direct_privacy_plan
         from app.privacy_masks import direct_masks_plan
-        device_plan = (direct_masks_plan(goal, names) or direct_privacy_plan(goal, names) or direct_device_plan(goal, names) or direct_csi_plan(goal, names) or direct_network_plan(goal, names)
+        from app.research.access_routes import direct_access_plan
+        device_plan = (direct_masks_plan(goal, names) or direct_access_plan(goal, names) or direct_privacy_plan(goal, names) or direct_device_plan(goal, names) or direct_csi_plan(goal, names) or direct_network_plan(goal, names)
                        or direct_text_plan(goal, names) or direct_face_setup_plan(goal, names) or direct_image_tool_plan(goal, names)
                        or direct_image_source_plan(goal, names, getattr(session, 'last_file', None))
                        or direct_email_check_plan(goal, names)
@@ -328,11 +352,23 @@ class Planner:
         # carefully formed URL. Requiring ``https://`` is why "visit
         # hamuzair.com" used to fall through to conversation.
         url_match = re.search(
-            r"(?<![@\w])(?:(?:https?://)?(?:www\.)?)"
+            r"(?<![@\w/\\.])(?:(?:https?://)?(?:www\.)?)"
             r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
             r"(?:\.[a-z]{2,})+(?:/[^\s<>\]\[\)\(]*)?",
             goal, re.IGNORECASE,
         )
+        # "items.csv" and "wf/w04/note.txt" are files, not hosts: "Create the file wf/w01/items.csv ..." was planned as
+        # a download of https://items.csv, and "write ... into wf/w04/note.txt" as a capture of a web page (benchmark,
+        # 2026-11-21). A bare name ending in a file extension is a web address only with a scheme or "www.".
+        from app.intent.local_files import FILE_EXTENSIONS
+
+        # Images, media, archives and programs too: "In rt/W03 there is a screenshot, screenshot.png ... Look at it"
+        # was captured as the web page https://screenshot.png (red-team audit, 2026-11-22).
+        not_hosts = (FILE_EXTENSIONS + "|png|jpe?g|gif|webp|bmp|svg|ico|tiff?|heic|mp3|wav|flac|ogg|m4a|mp4|mov|avi|"
+                     "mkv|webm|zip|7z|rar|tar|gz|exe|dll|msi|bin|dat|iso")
+        if url_match and not re.match(r"(?i)https?://|www\.", url_match.group(0)) and re.search(
+                rf"(?i)\.(?:{not_hosts})$", url_match.group(0).split("/")[0]):
+            url_match = None
         entity_url = str(entities.get("url") or "").strip()
         capture_requested = bool(entities.get("web_capture")) or any(
             phrase in normalized for phrase in (
@@ -413,7 +449,10 @@ class Planner:
             return [PlanStep(
                 "Generate the requested image locally, retain it, and record reproducibility metadata.",
                 "generate_image",
-                {"prompt": str(entities.get("prompt") or goal), "quality": "ultra", "style": visual_style, "enhance": True},
+                {"prompt": str(entities.get("prompt") or goal), "quality": entities.get("quality", "ultra"),
+                 "style": visual_style, "enhance": True,
+                 **{k: entities[k] for k in ("scenes", "reference", "seed") if entities.get(k) is not None
+                    and entities.get(k) != ""}},
                 {"type": "image_created"},
                 0,
             )]
@@ -472,10 +511,26 @@ class Planner:
         if application_match:
             application = application_match.group(1).replace(" ", "_")
             return [PlanStep(f"Launch {application}.", "launch_application", {"application": application}, {"type": "application_window_exists", "application": application})]
+        literal_file = re.fullmatch(
+            r"(?is)(?:please\s+)?(?:create|make|write)\s+(?:a\s+)?(?:text\s+)?file\s+(?:called|named)\s+"
+            r"([\w.-]+)\s+with\s+(?:the\s+)?text\s*:\s*(.+)", goal.strip())
+        if literal_file and {"write_file", "read_file"} <= set(names):
+            path, content = literal_file.groups()
+            return [
+                PlanStep("Write the supplied text to the named file.", "write_file", {"path": path, "content": content},
+                         {"type": "tool_success"}),
+                PlanStep("Read back the supplied text.", "read_file", {"path": path},
+                         {"type": "content_contains", "value": content}),
+            ]
         file_match = re.fullmatch(r"create (?:a )?(text )?file (?:called|named) (.+?) containing (.+?)[.!]?", normalized)
         if file_match:
             path = self._artifact_path(self._spoken_filename(file_match.group(2), text_file=bool(file_match.group(1))))
-            content = file_match.group(3).rstrip(".")
+            # His words as he wrote them: the match above runs on a lowercased copy, and its group took "containing
+            # exactly: alpha beta gamma" as the text, so "exactly: alpha beta gamma" was written (live stress test,
+            # 2026-11-15). The router's reading keeps his case and leaves out "exactly" and a "then ..." instruction.
+            from app.intent.router import IntentRouter
+
+            content = IntentRouter._requested_text(goal) or file_match.group(3).rstrip(".")
             return [
                 PlanStep("Create the requested text file.", "write_file", {"path": path, "content": content}, {"type": "file_exists", "path": path}),
                 PlanStep("Read the file back to verify its contents.", "read_file", {"path": path}, {"type": "content_contains", "value": content}),
@@ -525,7 +580,12 @@ class Planner:
                 PlanStep("Create the requested Python script.", "write_file", {"path": "data/artifacts/hello_from_ai.py", "content": "print(\"Hello from my AI\")\n"}, {"type": "file_exists", "path": "data/artifacts/hello_from_ai.py"}),
                 PlanStep("Execute the Python script.", "python_execute_file", {"path": "data/artifacts/hello_from_ai.py"}, {"type": "stdout_contains", "value": "Hello from my AI"}),
             ]
-        if ("what files" in normalized or "list" in normalized) and ("project" in normalized or "folder" in normalized):
+        # A request to list, as words: "average() crashes on an empty list" in "In the folder swe/t02 ..." listed the
+        # project and stopped (benchmark, 2026-11-21). Work on named files is planned in full instead.
+        from app.intent.local_files import local_work_request
+
+        if (re.search(r"\bwhat files\b|^(?:please\s+)?(?:list|show)\b", normalized)
+                and re.search(r"\b(?:project|folder)\b", normalized) and not local_work_request(goal)):
             return [PlanStep("List the project folder.", "list_folder", {"path": ".", "recursive": False}, {"type": "tool_success"})]
         return None
 
@@ -572,7 +632,120 @@ class Planner:
         raise ValueError('No direct plan matches this request and the local planning model is unavailable. '
                          'No substitute action was executed; use an exact supported command or restore the model.')
 
-    def _model_plan(self, goal: str, context: AgentContext | None, intent: Any | None = None, retry_empty: bool = True) -> list[PlanStep]:
+    #: A plan may stop after the steps that find something out ("continue_after"); the agent then plans the rest from
+    #: what they returned, at most this many more times. Plans are otherwise fixed before anything runs, and a step
+    #: cannot use an earlier step's output, so "read scores.txt, work out the average, write report.md" had to write
+    #: the report before the file was read (benchmark, 2026-11-21).
+    PLAN_PHASES = 5
+    #: Steps that find something out. A plan that continues is cut after its first run of these: the model planned
+    #: "write items.csv, calculate the total, save the total" and continued, so the total it saved was its own guess.
+    FINDING_TOOLS = frozenset({"read_file", "list_folder", "search_files", "file_exists", "get_file_info", "calculate",
+                               "python_execute_file", "python_execute_code", "read_editable_file",
+                               "read_document_for_edit", "read_spreadsheet_for_edit", "knowledge_search", "web_search",
+                               "public_web_fetch"})
+    _CONTINUE_RULE = ("If a later step needs something you cannot know yet -- what a file says, a folder's listing, a "
+                      "program's output, a calculation's result -- return only the steps up to and including the one "
+                      "that finds it out, and set continue_after to true: you will be asked again with their results. "
+                      "Never write file content, a count or a value you have not read or calculated.")
+    #: Local work that derives a file's content from another file's data: records sorted, filtered or reformatted,
+    #: numbers kept, summed, counted or changed. Typed by hand, such content came out wrong: "highest priority first"
+    #: in the wrong order (W09), two of three even numbers and the wrong sum (W14), and "add 41 to the number in that
+    #: file" planned with a placeholder until the budget ran out (W11) (red-team audit, 2026-11-22).
+    #: Records reordered, picked or rewritten, or a value in a file changed: only a program does these reliably, so
+    #: they get Python alone (no calculate to transcribe numbers into).
+    _TRANSFORMS = re.compile(
+        r"(?i)\b(?:sort(?:ed|s|ing)?|order(?:ed)?|rank(?:ed)?|highest|lowest|ascending|descending|filter(?:ed)?|"
+        r"keep\s+only|only\s+the|remove\s+duplicates|dedupe|de-duplicate|unique|distinct|group(?:ed)?\s+by|reformat|"
+        r"transform|one\s+(?:line|row)\s+per|for\s+each\s+(?:line|row|record|task|item))\b"
+        r"|\b(?:add|subtract|multiply|divide|increase|decrease|double|halve|triple|increment|decrement)\b.{0,40}?"
+        r"\b(?:number|value|count|amount|total)\s+(?:in|of|from|stored\s+in)\b"
+        # "rename get_total to compute_total everywhere it is used": the plan read the files and stopped (W08h).
+        r"|\b(?:rename|replace)\b.{0,60}?\b(?:everywhere|throughout|across|in\s+(?:all|every|each)|wherever)\b")
+    #: One figure from a file's numbers ("work out the total, save it in total.txt"): calculate does these well after
+    #: a read (benchmark, 2026-11-21), and Python is offered beside it.
+    _AGGREGATES = re.compile(r"(?i)\b(?:sum|total|average|mean|median|count|tally)\b")
+    _DERIVE_RULE = ("Content derived from a file's data -- records sorted, filtered or reformatted, numbers kept, summed, "
+                    "counted or changed -- is made by one python_execute_code step whose program reads the input "
+                    "file(s), computes it, writes every requested output file itself and prints what it wrote. Read "
+                    "an input first (continue_after) when you need to see its layout. Never type derived content into "
+                    "write_file yourself: values copied by hand get dropped, reordered or guessed. Order by the values "
+                    "as the words say: 'highest first', 'largest first' or 'descending' puts the biggest value first, "
+                    "so 'highest priority first' with a numeric priority puts the largest priority number first; "
+                    "'lowest first' or 'ascending' the smallest. If you assume anything else about what a value "
+                    "means, the program prints that assumption.")
+
+    @classmethod
+    def _derives(cls, goal: str) -> bool:
+        """Local work that makes one file's content from another's data: Python is offered for it."""
+        from app.intent.local_files import local_work_request, request_words
+
+        work = local_work_request(goal)
+        words = request_words(goal)
+        return bool(work and not work.get("read_only") and (cls._TRANSFORMS.search(words) or cls._AGGREGATES.search(words)))
+
+    @classmethod
+    def _transforms(cls, goal: str) -> bool:
+        """Derived work a program must do: records reordered, picked or rewritten, or a value in a file changed."""
+        from app.intent.local_files import request_words
+
+        return cls._derives(goal) and bool(cls._TRANSFORMS.search(request_words(goal)))
+
+    @staticmethod
+    def _exact_text(steps: list[PlanStep], intent: Any | None) -> list[PlanStep]:
+        """The owner's exact text where a model plan writes it with its whitespace drifted.
+
+        "Create the file rt/T01/hello.txt containing exactly: Grüße aus Köln ..." was planned, and written, as
+        " Grüße aus Köln ..." with a leading space the owner never typed (red-team audit, 2026-11-22).
+        """
+        text = str((getattr(intent, "entities", None) or {}).get("text") or "")
+        if not text.strip():
+            return steps
+        from app.intent.normalize import normalize
+
+        def same(content: str) -> bool:
+            # Whitespace drifted, or characters the plan lost on the way (the ☕ in "café crème ☕ 490", red-team audit
+            # 2026-11-22: written as "café crème 490"): the same text once both are normalised.
+            return content.strip() == text.strip() or normalize(content).text.strip() == normalize(text).text.strip()
+
+        for step in steps:
+            content = (step.arguments or {}).get("content")
+            if step.tool in {"write_file", "append_file"} and isinstance(content, str) and content != text \
+                    and same(content):
+                step.arguments["content"] = text
+        return steps
+
+    def _up_to_the_finding(self, steps: list[PlanStep]) -> list[PlanStep]:
+        """The steps up to the first finding-out step, and only further reads straight after it.
+
+        What follows is planned from their results: a calculation planned in the same breath as the read it needs was
+        "calculate(parse_scores_and_compute_stats())", before the scores were known (live, 2026-11-21).
+        """
+        reads = self.FINDING_TOOLS - {"calculate"}
+        found = False
+        for index, step in enumerate(steps):
+            if found and (step.tool not in reads or steps[index - 1].tool not in reads):
+                return steps[:index]
+            if step.tool in self.FINDING_TOOLS:
+                found = True
+        return steps
+
+    def continue_plan(self, goal: str, context: AgentContext, intent: Any | None = None,
+                      known: set | None = None) -> list[PlanStep]:
+        """The next steps of a plan that stopped to look first, planned from what its steps returned ([] when done).
+
+        ``known`` holds the (tool, arguments) keys of finding-out steps that already ran: planned again they would
+        cut the plan before the step that needs them. The model planned "read tags.py for its hash, then edit_file"
+        and the cut kept only the read, which had run already, so the right edit never ran (benchmark, 2026-11-21).
+        """
+        self.last_plan_continues = False
+        self._known = known or set()
+        try:
+            return self._model_plan(goal, context, intent, retry_empty=False, continuing=True)
+        finally:
+            self._known = set()
+
+    def _model_plan(self, goal: str, context: AgentContext | None, intent: Any | None = None, retry_empty: bool = True,
+                    continuing: bool = False) -> list[PlanStep]:
         candidates = set(self._candidate_tools(goal))
         preferred_shell = getattr(intent, "entities", {}).get("preferred_shell")
         required_shell_tool = "powershell" if preferred_shell == "powershell" else "terminal" if preferred_shell == "cmd" else None
@@ -608,8 +781,21 @@ class Planner:
             "researched_knowledge": self._knowledge_context(goal),
             "available_tools": tool_info,
             "rules": [UNTRUSTED_DATA_NOTICE, "Satisfy the user's final goal, not merely one tool call.", "Use only listed tools.", f"Return at most {self.max_steps} steps.", "Choose only tools whose stated purpose fits this request. Do not add tools just because they are available.", "When two tools can do the job, prefer the one with less impact and better observed reliability; too few past calls is unknown, not proof of reliability.", "Each step description must state its purpose and expected effect. Use a read-only observation before a state-changing step when it reduces uncertainty.", "Select explicit measurable postconditions and include every step required by the interpreted intent.", "When the goal needs several independent look-ups or reads (several places, files, sources), give each its own step, next to each other: consecutive read-only steps run at the same time.", "Never claim success."],
-            "output": {"response_type": "action", "response": None, "goal": goal, "success_criteria": ["measurable final state"], "steps": [{"description": "...", "tool": "tool_name", "arguments": {}, "expected": {"type": "tool_success"}, "max_retries": 2}]},
+            "output": {"response_type": "action", "response": None, "goal": goal, "success_criteria": ["measurable final state"], "steps": [{"description": "...", "tool": "tool_name", "arguments": {}, "expected": {"type": "tool_success"}, "max_retries": 2}], "continue_after": False},
         }
+        prompt["rules"].append(self._CONTINUE_RULE)
+        derives = "python_execute_code" in candidates and self._transforms(goal)
+        if derives:
+            prompt["rules"].append(self._DERIVE_RULE)
+        if "calculate" in candidates and not derives:
+            prompt["rules"].append("Work out every total, average, percentage or conversion with the calculate tool, "
+                                   "never in your head; plan it as its own step and continue_after it.")
+        if continuing:
+            prompt["rules"].append("task_history_untrusted lists the steps that already ran and what each returned. Do "
+                                   "not plan any of them again. Plan only what is still missing to reach the goal, "
+                                   "using the returned values exactly; return no steps when nothing is missing. "
+                                   "observation_untrusted.named_paths_not_on_disk_yet lists files the goal names "
+                                   "that do not exist: an output the goal asks for among them is not done yet.")
         if any(name.startswith('computer_') for name in candidates):
             prompt['rules'].extend([
                 'Prefer named application or browser operations with readback over coordinate guesses. Observe the target before desktop input and observe the application after it.',
@@ -653,7 +839,8 @@ class Planner:
                         "required": ["description", "tool", "arguments", "expected", "max_retries"],
                         "additionalProperties": False,
                     },
-                }
+                },
+                "continue_after": {"type": "boolean"},
             },
             "required": ["steps"],
             "additionalProperties": False,
@@ -680,7 +867,27 @@ class Planner:
                 data = parse_json_object(repaired.content)
             except (ValueError, json.JSONDecodeError) as second_exc:
                 raise ValueError(f"Planner returned malformed JSON twice; giving up rather than retrying indefinitely. Last error: {type(second_exc).__name__}: {second_exc}") from second_exc
+        broken = uncompilable_code(data)
+        if broken:
+            # A planned program that does not compile is sent back once with the compiler's words; it is never run.
+            fix_messages = planning_messages + [
+                Message("assistant", json.dumps(data, default=str)),
+                Message("user", json.dumps({"error": broken, "instruction": (
+                    "The Python code in that plan does not compile, so nothing was run. Return the corrected, "
+                    "complete plan as strict JSON. Write the strings inside the Python code with single quotes, so "
+                    "that no double quote has to be escaped inside the JSON string.")}, default=str)),
+            ]
+            fixed = self.model.generate(fix_messages, temperature=0.0, response_schema=response_schema, max_tokens=2048)
+            try:
+                data = parse_json_object(fixed.content)
+            except (ValueError, json.JSONDecodeError) as exc:
+                raise ValueError(f"Planner returned Python that does not compile ({broken}), and its correction was "
+                                 "not valid JSON; nothing was run.") from exc
+            still = uncompilable_code(data)
+            if still:
+                raise ValueError(f"Planner returned Python that does not compile, twice; nothing was run. {still}")
         self.last_direct_response = str(data.get("response") or "").strip() or None
+        self.last_raw_plan = str(response.content or "")[:2000]   # read by the agent's log when a continuation is empty
         steps = []
         raw_steps = data.get('steps', [])
         if not isinstance(raw_steps, list) or len(raw_steps) > self.max_steps:
@@ -700,6 +907,27 @@ class Planner:
             if item["tool"] == "terminal" and preferred_shell == "cmd":
                 arguments["interpreter"] = "cmd"
             steps.append(PlanStep(item.get("description", item["tool"]), item["tool"], arguments, expected, retries))
+        self.last_plan_continues = bool(data.get("continue_after")) and bool(steps)
+        known = getattr(self, "_known", None) or set()
+        if known:
+            import json as _json
+
+            steps = [step for step in steps if not (step.tool in self.FINDING_TOOLS and (
+                step.tool, _json.dumps(step.arguments or {}, sort_keys=True, default=str)) in known)]
+        # Not left to the model's flag: a step after a finding-out step was decided before the finding (the total in
+        # "calculate, then save the total" was its own guess, 69.40 for 43.60, live 2026-11-21). It is planned again
+        # from what the finding returned.
+        cut = self._up_to_the_finding(steps)
+        if len(cut) < len(steps):
+            steps, self.last_plan_continues = cut, True
+        # Work on named files that ends on a finding is asked what remains (perhaps nothing): "write items.csv,
+        # calculate the total" ended there, called itself done and never saved the total (live, 2026-11-21).
+        from app.intent.local_files import local_work_request
+
+        if steps and steps[-1].tool in self.FINDING_TOOLS and local_work_request(goal):
+            self.last_plan_continues = True
+        if not steps and continuing:
+            return []
         if not steps:
             response_type = data.get("response_type")
             action_required = getattr(intent, "is_action", True) if intent is not None else response_type not in {"conversation", "question"}
@@ -905,6 +1133,46 @@ class Planner:
                        for term in terms)
 
         names = self.registry.names()
+        # Work on files named by path gets only the tools for it. The general rules below offered it ~60 (a path
+        # looks like a domain, so every browser tool; "score" brought the job tools; "run" a shell), and in the
+        # desktop window's 8,192 tokens their schemas crowded out the task history: the continuation re-read the file
+        # it had just read, and a plan ran "mkdir" in a shell (benchmark, 2026-11-21).
+        from app.intent.local_files import local_work_request, request_words
+
+        if work := local_work_request(goal):
+            focused = {"system_status", "list_folder", "read_file", "search_files", "file_exists", "get_file_info",
+                       "create_folder", "move_file", "copy_file", "append_file", "write_file", "edit_file", "calculate",
+                       "read_editable_file", "save_edited_file"}
+            if (work["coding"] or re.search(r"(?i)\b(?:run|execute|test)\b", request_words(goal))
+                    or self._derives(goal)):
+                focused |= {"python_execute_file", "python_execute_code"}
+            if self._transforms(goal):
+                # One way to compute it: offered calculate too, the brain planned "calculate(<previous_result.content>
+                # + 41)" and never wrote the result back (W11, live 2026-11-29).
+                focused.discard("calculate")
+            if mentions("pdf", "docx", "word", "spreadsheet", "xlsx", "excel", "presentation", "pptx", "powerpoint"):
+                focused |= {"write_pdf", "write_docx", "write_spreadsheet", "write_presentation", "read_document_for_edit",
+                            "read_spreadsheet_for_edit", "edit_document_text", "edit_spreadsheet_cells"}
+            if re.search(r"(?i)\b(?:zip|unzip|archive|extract|compress|decompress)\w*", request_words(goal)):
+                focused |= {"zip_folder", "extract_zip"}
+            # An image in the work is looked at with the vision model or read with OCR: "In rt/W03 there is a
+            # screenshot, screenshot.png ... fix the label" planned a web-page capture of "screenshot.png", the
+            # only screenshot tool it was offered (red-team audit, 2026-11-22).
+            if re.search(r"(?i)\.(?:png|jpe?g|gif|webp|bmp|tiff?)\b|\b(?:screenshot|photo|picture|image|scan)s?\b",
+                         goal):
+                focused |= {"describe_image", "read_text_from_image"}
+            # "Remove the background from product.png": the tool that does it (red-team G12, UNSUPPORTED before).
+            from app.tools.image_tools import background_request
+
+            if background_request(goal):
+                focused.add("local_image_remove_background")
+            # A question about files only reads them (red-team audit, 2026-11-22): nothing that writes, moves or
+            # deletes is offered to a plan that was asked what a file says.
+            if work.get("read_only"):
+                focused -= {"create_folder", "move_file", "copy_file", "append_file", "write_file", "edit_file",
+                            "save_edited_file", "write_pdf", "write_docx", "write_spreadsheet", "write_presentation",
+                            "edit_document_text", "edit_spreadsheet_cells", "zip_folder", "extract_zip"}
+            return sorted(name for name in focused if name in names)
         prefixes: set[str] = set()
         explicit: set[str] = {"system_status"}
         writes_wanted = self.names_a_destination(lowered)
@@ -934,6 +1202,9 @@ class Planner:
             explicit.add("download_public_file")
         if mentions("code", "project", "error", "traceback", "syntax"):
             explicit.update({"code_monitor_status", "code_scan", "code_explain_error"})
+        if mentions("serena", "refactor", "symbol", "function", "method", "class", "code"):
+            prefixes.add("serena_")
+            explicit.update({"mcp_servers", "mcp_tools", "mcp_read_tool"})
         if mentions("python", "script", "code", "execute", "run", "test"):
             prefixes.add("python_")
             writes_wanted = True
@@ -1104,6 +1375,32 @@ def media_quality(text: str) -> str:
         if pattern.search(text):
             return tier
     return "ultra"
+
+
+#: Plan steps whose argument is Python source, by tool: the argument that holds it.
+_SOURCE_ARGUMENT = {"python_execute_code": "code"}
+
+
+def uncompilable_code(data: dict[str, Any]) -> str:
+    """The compiler's words for the first planned program that does not compile, or "" when every one does.
+
+    Under schema-constrained decoding a double quote the brain left unescaped inside the JSON string ends the string:
+    "Remove the duplicate lines ..." planned a program that stopped at `print(f`, and it was run and failed with
+    "'(' was never closed", which ended the task (red-team audit T30, live 2026-11-29). Nothing has run at this point.
+    """
+    for number, item in enumerate(data.get("steps") or [], start=1):
+        if not isinstance(item, dict) or not isinstance(item.get("arguments"), dict):
+            continue
+        code = item["arguments"].get(_SOURCE_ARGUMENT.get(str(item.get("tool")), ""))
+        if not isinstance(code, str):
+            continue
+        try:
+            compile(code, f"<step {number}>", "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            return f"step {number}: {type(exc).__name__}: {exc.msg} (line {exc.lineno})"
+        except (ValueError, OverflowError) as exc:
+            return f"step {number}: {type(exc).__name__}: {exc}"
+    return ""
 
 
 def parse_json_object(text: str) -> dict[str, Any]:

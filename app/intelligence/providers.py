@@ -32,6 +32,7 @@ MEDIA_HOSTS = {
     'cameras_iceland': ({'www.vegagerdin.is'}, set(), set()),
     'cameras_toronto': ({'opendata.toronto.ca'}, set(), set()),
     'cameras_calgary': ({'trafficcam.calgary.ca'}, set(), set()),
+    'cameras_queensland': ({'cameras.qldtraffic.qld.gov.au'}, set(), set()),
     # Illinois and Michigan image servers disallow automated retrieval in robots.txt:
     # HAYAT links to the publisher's own viewer instead of fetching their images.
     'cameras_illinois': (set(), set(), {'travelmidwest.com', 'www.travelmidwest.com'}),
@@ -140,6 +141,9 @@ def camera_url(url, feed, *, video=False, page=False):
         pattern = (r'/livetraffic-webcams/cameras/[A-Za-z0-9_-]+\.jpe?g' if host == 'webcams.transport.nsw.gov.au'
                    else r'/cameras/[A-Za-z0-9_-]+\.jpe?g')
         return url if host in images and re.fullmatch(pattern, path) and not parts.query and not parts.fragment else ''
+    if key == 'cameras_queensland':
+        return url if (host in images and re.fullmatch(r'(?:/[\w-]+){1,2}/[\w-]+\.jpe?g', path, re.I)
+                       and not parts.query and not parts.fragment) else ''
     if key == 'cameras_lyon':
         return url if host in images and re.fullmatch(r'/files/rdata/pvo_patrimoine_voirie\.pvocameracriter/[A-Za-z0-9_-]{1,40}\.JPG', path) and not parts.query and not parts.fragment else ''
     if key == 'cameras_nyc':
@@ -250,7 +254,7 @@ def open_camera_items(feed, payload):
     if key == 'cameras_volcanoes':
         return payload.get('webcams') if isinstance(payload, dict) else None
     if key in ('cameras_nsw', 'cameras_lyon', 'cameras_finland', 'cameras_quebec', 'cameras_iowa', 'cameras_alertca', 'cameras_illinois', 'cameras_toronto',
-               'cameras_washington', 'cameras_norway', 'cameras_valencia'):
+               'cameras_washington', 'cameras_norway', 'cameras_valencia', 'cameras_queensland'):
         return payload.get('features') if isinstance(payload, dict) else None
     if key == 'cameras_singapore':
         items = payload.get('items') if isinstance(payload, dict) else None
@@ -492,6 +496,13 @@ def open_camera(feed, item):
             point = point[0]
         return camera(feed, props['REC_ID'], ' / '.join(part for part in (text(props.get('MAINROAD')).title(), text(props.get('CROSSROAD')).title()) if part),
                       point, 'City of Toronto', 'Canada', image=props.get('IMAGEURL'), refresh=120, city='Toronto', state='Ontario')
+    if key == 'cameras_queensland':
+        props = item['properties']
+        return camera(feed, props['id'], text(props.get('description')), (item.get('geometry') or {}).get('coordinates'),
+                      'Queensland Department of Transport and Main Roads', 'Australia',
+                      image=text(props.get('image_url')).replace('http://', 'https://', 1),
+                      direction=text(props.get('direction')), region=text(props.get('district')),
+                      city=text(props.get('locality')), state='Queensland')
     if key == 'cameras_calgary':
         image = text((item.get('camera_url') or {}).get('url'))
         return camera(feed, image.rsplit('/', 1)[-1] or item.get('camera_location'), text(item.get('camera_location')),

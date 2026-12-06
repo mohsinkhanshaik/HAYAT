@@ -15,6 +15,8 @@ from app.research.text import jaccard, tokens
 RUMOUR_QUERY = re.compile(
     r"(?i)\b(?:conspirac\w*|hoax\w*|myths?|debunk\w*|fake[ds]?|faking|staged|cover[- ]?ups?|inside job|false flag|"
     r"chemtrails?|flat earth|earth (?:is |really )?flat|is it true|really (?:happen\w*|real|true)|fact[ -]?check)\b")
+SIMPLE_LOOKUP = re.compile(r"(?i)^\s*(?:what (?:is|was|are)\b|who (?:is|was)\b|when did\b|"
+                           r"how (?:fast|old|long|high)\b|(?:the )?(?:capital(?: city)?|currency|population) of\b)")
 
 
 @dataclass(slots=True)
@@ -32,8 +34,9 @@ class ResearchQueryPlanner:
     MODES = {"QUICK", "NORMAL", "DEEP", "PRIMARY_ONLY", "LOCAL_KNOWLEDGE_ONLY", "ADVERSARIAL"}
 
     def plan(self, question: str, mode: str, budget: ResearchBudget, primary_only: bool = False) -> list[PlannedQuery]:
-        clean = self._clean(question)
-        installed = self.installed_versions(clean)
+        disclose = re.compile(r"(?i)\b(?:use|include|share) my installed versions? in (?:the |this )?(?:web |public )?search\b")
+        clean = self._clean(disclose.sub("", question))
+        installed = self.installed_versions(clean) if disclose.search(question) else {}
         version_context = " ".join(f"{name} {version}" for name, version in installed.items())
         subject = self._search_subject(clean)
         versioned_subject = f"{subject} {version_context}".strip()
@@ -45,7 +48,8 @@ class ResearchQueryPlanner:
         technical = technical_question(clean)
         scientific = any(word in lower for word in ("paper", "study", "effect", "evidence", "research", "dataset", "sample"))
         changing = bool(re.search(r"\b(?:current|latest|recent|today|releases?|versions?|prices?|news)\b", lower))
-        disputed = mode == "ADVERSARIAL" or any(word in lower for word in ("opposing", "against", "controvers", "conflict", "contradict", "disputed", "whether", "does"))
+        disputed = mode == "ADVERSARIAL" or bool(RUMOUR_QUERY.search(lower)) or any(
+            word in lower for word in ("opposing", "against", "controvers", "conflict", "contradict", "disputed"))
         comparison = any(word in lower for word in ("compare", "versus", " vs ", "difference", "approaches"))
         comparison_entities = self._comparison_entities(clean)
         # A tax question is answered by the state's or country's own revenue agency.
@@ -109,6 +113,12 @@ class ResearchQueryPlanner:
                     remainder.append(candidate)
             deduplicated = diverse + remainder
         return deduplicated[: budget.searches]
+
+    @classmethod
+    def simple_lookup(cls, question: str) -> bool:
+        return bool(SIMPLE_LOOKUP.search(question) and cls.complexity(question) == 1
+                    and not technical_question(question) and not RUMOUR_QUERY.search(question)
+                    and not re.search(r"(?i)\b(?:latest|current|today|news|and|or)\b", question))
 
     @staticmethod
     def complexity(question: str) -> int:

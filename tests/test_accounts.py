@@ -271,7 +271,8 @@ def test_chat_routes_and_replies():
     assert account_request("search notion for invoices")["arguments"]["params"] == {"query": "invoices"}
     assert account_request("connect my gmail account") == {"tool": "account_status", "arguments": {"provider": "google"}}
     assert account_request("which accounts are connected?")["tool"] == "account_status"
-    for text in ("what is gmail?", "send an email to bob", "check my email"):
+    assert account_request("check my email")["arguments"] == {"provider": "auto_mail", "operation": "inbox"}
+    for text in ("what is gmail?", "send an email to bob"):
         assert account_request(text) is None
     assert direct_plan("my github notifications", TOOL_NAMES)["tool"] == "account_read"
     rows = {"read_view": True, "name": "Google", "label": "Latest Gmail messages", "rows": [{"title": "Meeting", "detail": "Sam", "unread": True}]}
@@ -428,6 +429,66 @@ def test_a_waiting_browser_sign_in_can_be_cancelled(setup):
     setup.manager.cancel_browser("google")
     worker.join(10)
     assert errors and "cancelled" in str(errors[0])
+
+
+def test_human_verification_keeps_the_same_oauth_attempt_and_then_finishes(setup):
+    states, outcome, errors = [], {}, []
+    _browser_sign_in(setup, lambda redirect, state: states.append((redirect, state)))
+
+    def run():
+        try:
+            outcome.update(setup.manager.sign_in_browser("google", timeout=.25))
+        except Exception as exc:
+            errors.append(exc)
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        assert _wait_for(lambda: states and setup.manager.browser_link("google"), 5)
+        link = setup.manager.browser_link("google")
+        progress = setup.manager.wait_for_browser_verification("google")
+        assert progress["phase"] == "awaiting_human_verification"
+        assert 0 < progress["remaining_seconds"] <= 1800
+        assert not any(word in progress for word in ("state", "code", "token", "link", "verifier"))
+        assert not setup.manager.status("google")["connected"]
+        with pytest.raises(RuntimeError, match="already in progress"):
+            setup.manager.sign_in_browser("google", timeout=.01)
+        time.sleep(.3)   # past the original timeout; the provider's human check is still pending
+        assert worker.is_alive() and setup.manager.browser_link("google") == link
+        redirect, state = states[0]
+        setup.manager.finish_browser_from_address("google", f"{redirect}?state={state}&code=auth-code")
+        worker.join(5)
+        assert not errors and outcome["connected_as"] == "owner@gmail.com"
+        assert setup.manager.browser_status("google")["phase"] == "idle"
+        assert len(states) == 1
+    finally:
+        setup.manager.cancel_browser("google")
+        worker.join(5)
+
+
+def test_verification_wait_still_allows_cancel_and_rejects_late_callbacks():
+    listener = Loopback("test-state")
+    try:
+        listener.extend_for_verification(1)
+        listener.cancel()
+        assert not listener.feed("?state=test-state&code=late")
+        with pytest.raises(PermissionError, match="cancelled"):
+            listener.wait(.01)
+        with pytest.raises(ValueError, match="already"):
+            listener.extend_for_verification(900)
+    finally:
+        listener.close()
+
+
+def test_expired_sign_in_cannot_be_revived_by_a_callback_or_extension():
+    listener = Loopback("test-state")
+    try:
+        with pytest.raises(TimeoutError, match="expired"):
+            listener.wait(.001)
+        assert not listener.feed("?state=test-state&code=late")
+        with pytest.raises(ValueError, match="already"):
+            listener.extend_for_verification(900)
+    finally:
+        listener.close()
 
 
 def test_check_confirms_the_sign_in_and_finds_a_lost_or_refused_one(setup):

@@ -158,7 +158,7 @@ def test_the_check_tests_each_network_and_reports_plainly(expanded):  # noqa: F8
 
 
 @pytest.mark.parametrize("text,arguments", [
-    ("test the cameras", {}), ("test all the public cameras", {}), ("are the cameras actually working?", {}),
+    ("test the cameras", {}), ("are the cameras actually working?", {}),
     ("test cameras in Texas", {"query": "Texas"}), ("are the cameras in Delaware working", {"query": "Delaware"}),
     ("which cameras are broken?", {}),
 ])
@@ -231,3 +231,90 @@ def test_the_atlas_marks_cameras_whose_last_check_failed(expanded):  # noqa: F81
     assert flags[identifier].endswith("b")
     script = (Path(__file__).parents[1] / "app/assets/intelligence-map/map.js").read_text(encoding="utf-8")
     assert "row.flags.includes('b')" in script and "last check failed" in script
+
+
+# ------------------------------------------------------------------ every camera, not a sample (2026-11-15)
+def test_every_camera_is_checked_recorded_and_not_asked_again_too_soon(expanded):  # noqa: F811
+    from app.intelligence.camera_health import check_every_camera
+    from app.intelligence.providers import camera_url
+
+    rows = list(expanded.store.latest("cameras_london")["events"].values())
+    stills = [row for row in rows if camera_url(row["details"].get("image_url"), "cameras_london")]
+    value = check_every_camera(expanded, feed="cameras_london", recheck_hours=0, streams=False)
+    assert value["every_camera"] and value["checked"] == len(stills) >= 1 and value["working"] == len(stills)
+    recorded = expanded.store.camera_health([row["id"] for row in stills])
+    assert len(recorded) == len(stills) and {record["verdict"] for record in recorded.values()} == {"working"}
+    text = "\n".join(report_lines(value))
+    assert text.startswith("Every camera checked:") and "sampled" not in text
+    again = check_every_camera(expanded, feed="cameras_london", recheck_hours=6, streams=False)
+    assert again["checked"] == 0 and again["skipped_recent"] == len(stills)    # resumes; nothing asked twice
+    expanded.fetcher.image = card_bytes()
+    carded = check_every_camera(expanded, feed="cameras_london", recheck_hours=0, streams=False)
+    assert carded["working"] == 0 and carded["networks"][0]["verdicts"] == {"card": len(stills)}
+
+
+def test_no_publisher_gets_more_than_its_share_of_requests_at_once(expanded):  # noqa: F811
+    import threading
+    import time
+
+    from app.intelligence.camera_health import check_every_camera
+
+    real, busy, peak, lock = expanded.camera_fetcher, {}, {}, threading.Lock()
+
+    class Counting:
+        def fetch(self, url, *args, **kwargs):
+            from urllib.parse import urlsplit
+            host = urlsplit(url).hostname
+            with lock:
+                busy[host] = busy.get(host, 0) + 1
+                peak[host] = max(peak.get(host, 0), busy[host])
+            time.sleep(0.02)
+            try:
+                return real.fetch(url, *args, **kwargs)
+            finally:
+                with lock:
+                    busy[host] -= 1
+
+        def close(self):
+            pass
+
+    expanded.camera_fetcher = Counting()
+    value = check_every_camera(expanded, recheck_hours=0, streams=False, per_host=2, workers=16)
+    assert value["checked"] > 10 and peak and max(peak.values()) <= 2
+
+
+def test_the_full_check_runs_in_the_background_with_progress_and_a_stop(expanded):  # noqa: F811
+    import time
+
+    from app.intelligence.camera_health import CameraSweep, sweep_lines
+
+    sweep = CameraSweep(expanded)
+    assert sweep_lines(sweep.status())[0].startswith("No full camera test has run yet")
+    started = sweep.start(feed="cameras_london", recheck_hours=0, streams=False)
+    assert started["sweep"] and started.get("just_started")
+    for _ in range(200):
+        if not sweep.running:
+            break
+        time.sleep(0.05)
+    finished = sweep.status()
+    assert not finished["running"] and finished["result"]["every_camera"]
+    assert sweep_lines(finished)[0].startswith("Every camera checked:")
+    stopped = CameraSweep(expanded)
+    stopped._stop.set()                                        # a stop before any camera is reached
+    from app.intelligence.camera_health import check_every_camera
+    value = check_every_camera(expanded, feed="cameras_london", recheck_hours=0, streams=False, stop=stopped._stop)
+    assert value["stopped"] and value["checked"] == 0
+
+
+@pytest.mark.parametrize("text,tool,arguments", [
+    ("test every camera", "intelligence_camera_check_all", {}),
+    ("test all cameras", "intelligence_camera_check_all", {}),
+    ("test all the public cameras", "intelligence_camera_check_all", {}),
+    ("check every single camera", "intelligence_camera_check_all", {}),
+    ("camera test status", "intelligence_camera_check_status", {}),
+    ("how is the camera test going?", "intelligence_camera_check_status", {}),
+    ("stop the camera test", "intelligence_camera_check_status", {"stop": True}),
+    ("test all cameras in Texas", "intelligence_camera_check", {"query": "Texas"}),
+])
+def test_asking_for_every_camera_starts_the_full_check(text, tool, arguments):
+    assert explore_request(text) == {"tool": tool, "arguments": arguments}

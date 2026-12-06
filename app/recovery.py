@@ -51,9 +51,13 @@ INTERRUPTED = "interrupted"
 class CrashRecovery:
     """Detects an unclean shutdown and reconciles what it left behind."""
 
+    #: The liveness marker; tests point it into their sandbox (tests/conftest.py), so a test runtime that is never
+    #: closed cannot leave a dead process's marker for the owner's next start to read as a crash.
+    MARKER = PROJECT_ROOT / "data" / "runtime-alive.json"
+
     def __init__(self, memory: Any, marker: Path | None = None) -> None:
         self.memory = memory
-        self.marker = Path(marker) if marker else PROJECT_ROOT / "data" / "runtime-alive.json"
+        self.marker = Path(marker) if marker else Path(self.MARKER)
         self.previous: dict[str, Any] = {}
         self.unclean = False
         self._owner_token = uuid.uuid4().hex

@@ -402,6 +402,15 @@ def fit_model_messages(messages, prompt_tokens: int):
         # Leading assistant/tool messages have no retained question. Only keep
         # them if they are essential, as determined above.
     kept = set(required)
+    # The prompt's unchanging start goes in before anything that changes per turn, when it fits. Dropped on some turns
+    # and kept on others (the capability list, under the default 8,192-token window), the start differed between
+    # turns and the model server read the whole prompt again every time (measured live, 2026-11-15).
+    for index, item in enumerate(messages):
+        if index not in kept and isinstance(item, Message) and item.optional_context and item.stable_start:
+            cost = message_tokens(item)
+            if spent + cost <= prompt_tokens:
+                kept.add(index)
+                spent += cost
     for exchange in reversed(exchanges):
         remaining = [index for index in exchange if index not in kept]
         cost = sum(message_tokens(messages[index]) for index in remaining)

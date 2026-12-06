@@ -6,7 +6,10 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Sequence
+import httpx
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from dataclasses import fields
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -16,7 +19,7 @@ from app.models.base import Message, ModelProvider
 from app.research.citations import citation_list, markdown_sources
 from app.research.citation_validator import CitationValidator
 from app.research.claims import ClaimExtractor
-from app.research.deduplication import canonicalize_url
+from app.research.deduplication import canonicalize_url, document_urls
 from app.research.extractor import ContentExtractor
 from app.research.fetcher import PublicFetcher
 from app.research.freshness import classify_freshness
@@ -26,10 +29,12 @@ from app.research.knowledge import KnowledgeStore
 from app.research.models import Claim, ClaimStatus, ResearchBudget, ResearchMetrics, ResearchResult, SearchResult, SourceDocument, SupportType
 from app.research.query_planner import ResearchQueryPlanner
 from app.research.ranking import score_for_query
-from app.research.safety import validate_public_url
+from app.research.safety import check_public_query, validate_public_url
 from app.research.search import SearchProviderChain, WebSearchProvider, build_search_provider
+from app.research.senses import Reading, admits
 from app.research.skill_learning import ResearchSkillLearner
 from app.research.sources import is_probably_official
+from app.research.subject import STATUS_QUESTION, relevant_to_question
 from app.research.text import jaccard, stable_id, token_set
 from app.research.verifier import EvidenceVerifier
 from app.logging import log_swallowed
@@ -44,10 +49,14 @@ MODE_ALIASES = {"fast": "QUICK", "quick": "QUICK", "normal": "NORMAL", "deep": "
 class ResearchManager:
     def __init__(self, settings: dict[str, Any], model: ModelProvider | None = None, search_provider: WebSearchProvider | None = None, knowledge: KnowledgeStore | None = None) -> None:
         self.settings = settings
+        self.external_access = lambda: True
         self.model = model
         self.search = search_provider or build_search_provider(settings)
+        from app.research.access_routes import research_user_agent
+        #: Kept to rebuild the identity when the owner adds or removes a research contact.
+        self.base_user_agent = str(settings.get("user_agent", "AI-Research/2.0"))
         self.fetcher = PublicFetcher(
-            str(settings.get("user_agent", "AI-Research/2.0")), float(settings.get("request_timeout_seconds", 20)),
+            research_user_agent(self.base_user_agent), float(settings.get("request_timeout_seconds", 20)),
             float(settings.get("per_domain_delay_seconds", 0.35)), bool(settings.get("respect_robots_txt", True)),
         )
         self.extractor = ContentExtractor()
@@ -59,13 +68,46 @@ class ResearchManager:
         self.knowledge = knowledge or KnowledgeStore(settings.get("database", "data/knowledge/knowledge.db"))
         self.knowledge.initialize()
         self.skill_learner = ResearchSkillLearner(self.knowledge)
+        from app.research.access_routes import AccessRecovery
+        #: Why pages refused, and the publisher's permitted alternatives (app/research/access_routes.py).
+        self.access = AccessRecovery(self.fetcher, self.extractor, self.knowledge)
         self.browser: Any | None = None
         #: Built lazily; the model may not exist when this is constructed.
         self._comprehension: Any | None = None
         self.last_understanding: Any | None = None
 
+    @property
+    def fetcher(self) -> Any:
+        return self._fetcher
+
+    @fetcher.setter
+    def fetcher(self, value: Any) -> None:
+        """A replaced fetcher (onion research, tests) is the one recovery uses too."""
+        self._fetcher = value
+        if isinstance(value, PublicFetcher):
+            value.request_allowed = self.external_requests_allowed
+        access = self.__dict__.get("access")
+        if access is not None:
+            access.fetcher = value
+
+    @property
+    def route_kind(self) -> str:
+        return str(getattr(self._fetcher, "route_kind", "") or "direct")
+
     def attach_browser(self, browser: Any) -> None:
         self.browser = browser
+
+    def attach_accounts(self, accounts: Any) -> None:
+        """The owner's sign-ins, used for research reads only for accounts the owner allowed (access_routes)."""
+        self.access.credentials.accounts = accounts
+
+    def refresh_identity(self) -> str:
+        """Apply the owner's research contact (or its removal) to the next request; returns the identity now used."""
+        from app.research.access_routes import research_user_agent
+        agent = research_user_agent(self.base_user_agent)
+        if agent != self.fetcher.user_agent:
+            self.fetcher.set_user_agent(agent)
+        return agent
 
     def capture_page(self, url: str, topic: str = "", *, remember: bool = True,
                      scroll_page: bool = True, max_scrolls: int = 20) -> ResearchResult:
@@ -103,12 +145,12 @@ class ResearchManager:
         sources = self.independence.annotate([source])
         metrics.pages_retrieved = 1
         metrics.bytes_downloaded = source.bytes_downloaded
-        metrics.independent_sources = self.independence.independent_count(sources)
 
         excerpt = "" if poisoning["quarantine"] else self._relevant_excerpt(source.text, query)
         claims = self.claim_extractor.extract(query, source, excerpt, max_claims=12)
         claims, confidence, validation = self.verifier.verify_claims(claims, sources)
-        claims = self._deduplicate_claims(claims)
+        metrics.independent_sources = len(self._evidence_groups(
+            [claim for claim in claims if claim.status == ClaimStatus.SUPPORTED], sources))
         metrics.validation_ms = int(validation["validation_ms"])
         metrics.claims_supported = sum(
             claim.status in {ClaimStatus.SUPPORTED, ClaimStatus.PARTIALLY_SUPPORTED}
@@ -151,6 +193,9 @@ class ResearchManager:
     def close(self) -> None:
         self.fetcher.close()
 
+    def external_requests_allowed(self) -> bool:
+        return self.settings.get("external_requests", True) is True and self.external_access()
+
     def budget(self, mode: str, query: str = "") -> ResearchBudget:
         normalized = self.normalize_mode(mode)
         key = {"QUICK": "fast", "PRIMARY_ONLY": "normal", "LOCAL_KNOWLEDGE_ONLY": "fast", "ADVERSARIAL": "deep"}.get(normalized, normalized.lower())
@@ -161,7 +206,7 @@ class ResearchManager:
         if normalized == "QUICK":
             from app.research.ranking import technical_question
             technical = technical_question(query)
-            budget.searches = 2 if technical else 1
+            budget.searches = min(budget.searches, 2 if technical else 1)
             budget.pages = min(budget.pages, 3 if complexity <= 2 else 5)
             budget.min_sources = 1 if complexity == 1 else 2
         elif normalized in {"NORMAL", "PRIMARY_ONLY"}:
@@ -171,6 +216,14 @@ class ResearchManager:
             budget.pages = min(budget.pages, 12 + complexity * 4)
             budget.min_sources = min(6, 2 + complexity)
         budget.max_workers = min(int(self.settings.get("max_concurrency", 3)), max(1, budget.pages))
+        if normalized in {"QUICK", "NORMAL"} and ResearchQueryPlanner.simple_lookup(query):
+            budget.searches = min(budget.searches, 1)
+            budget.pages = min(budget.pages, 3)
+            budget.max_workers = 1
+        elif normalized in {"QUICK", "NORMAL"} and STATUS_QUESTION.search(query):
+            budget.searches = min(budget.searches, 2)
+            budget.pages = min(budget.pages, 4)
+            budget.max_workers = 1
         return budget
 
     @staticmethod
@@ -194,30 +247,64 @@ class ResearchManager:
         return [item.text for item in self.query_planner.plan(query, self.normalize_mode(mode), budget, official_only)]
 
     def research_onion(self, query: str, level: str = 'deep') -> ResearchResult:
+        if not self.external_requests_allowed():
+            raise PermissionError("External research requests are disabled.")
+        check_public_query(query)
         from app.research.onion import research_onion
         return research_onion(self, query, level)
 
     def research_tor_web(self, query: str, level: str = 'deep') -> ResearchResult:
+        if not self.external_requests_allowed():
+            raise PermissionError("External research requests are disabled.")
+        check_public_query(query)
         from app.research.onion import research_tor_web
         return research_tor_web(self, query, level)
 
     def research(self, query: str, level: str = "normal", official_only: bool = False, remember: bool = True,
-                 *, _budget: ResearchBudget | None = None, _person=None) -> ResearchResult:
+                 *, _budget: ResearchBudget | None = None, _person=None, _catalog: bool = False) -> ResearchResult:
+        from app.research.request_budget import RequestBudget, active
+
+        mode = self.normalize_mode(level)
+        allowed = self.external_requests_allowed
+        if mode != "LOCAL_KNOWLEDGE_ONLY" and allowed():
+            check_public_query(query)
+        else:
+            mode = "LOCAL_KNOWLEDGE_ONLY"
+        budget = _budget or self.budget(mode, query)
+        outer = active.get()
+        if outer is not None:
+            return self._research(query, mode, official_only, remember, budget, _person, _catalog)
+        limit = int(self.settings.get("max_http_requests", 5 * budget.pages + 3 * budget.searches + 2))
+        requests = RequestBudget(budget.max_seconds, max(0, limit), allowed)
+        token = active.set(requests)
+        try:
+            result = self._research(query, mode, official_only, remember, budget, _person, _catalog)
+            self._record_request_counts(result, requests.counts)
+            return result
+        finally:
+            active.reset(token)
+
+    @staticmethod
+    def _record_request_counts(result: ResearchResult, counts: dict[str, int]) -> None:
+        result.trace["request_counts"] = dict(counts)
+        result.metrics.browser_navigations = counts.get("browser", 0)
+        result.metrics.http_requests = sum(counts.values()) - result.metrics.browser_navigations
+
+    def _research(self, query, level, official_only, remember, budget, _person, catalog) -> ResearchResult:
         mode = self.normalize_mode(level)
         official_only = official_only or mode == "PRIMARY_ONLY"
         from app.research.world_brief import requested_sectors, research_world
-        if _person is None and not self.settings.get('onion_research') and requested_sectors(query):
-            return research_world(self, query, mode, _budget or self.budget(mode, query),
+        if mode != "LOCAL_KNOWLEDGE_ONLY" and _person is None and not self.settings.get('onion_research') and requested_sectors(query):
+            return research_world(self, query, mode, budget,
                                   official_only=official_only, remember=remember)
         started = time.perf_counter()
         started_at = datetime.now(UTC).isoformat()
         run_id = f"research-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
-        budget = _budget or self.budget(mode, query)
         metrics = ResearchMetrics()
         errors: list[str] = []
         trace: dict[str, Any] = {"started_at": started_at, "mode": mode, "budget": {name: getattr(budget, name) for name in budget.__slots__}, "known": [], "unknown": [query], "uncertain": [], "disputed": [], "needs_current_check": []}
 
-        local = self._local_answer(query, mode, metrics, run_id, started, trace) if _person is None else None
+        local = self._local_answer(query, mode, metrics, run_id, started, trace) if _person is None or mode == "LOCAL_KNOWLEDGE_ONLY" else None
         if local:
             return local
 
@@ -241,23 +328,37 @@ class ResearchManager:
                    else self.query_planner.plan(search_query, mode, budget, official_only))
         metrics.queries_generated = len(planned)
         trace["queries"] = [item.to_dict() for item in planned]
-        found: list[SearchResult] = []
+        from app.research.us_authorities import government_source, leads as government_leads, sections, source_passages
+        found: list[SearchResult] = government_leads(query) if _person is None and not self.settings.get("onion_research") else []
+        seed_urls = {item.url for item in found}
+        government_only = bool(seed_urls and re.search(r"(?i)\bofficial sources\b", query))
+        coverage_sections = sections(query) if seed_urls else []
+        trace["official_starting_pages"] = list(item.url for item in found)
         if _person and _person.profile_url:
             found.append(SearchResult(_person.name, _person.profile_url, '', urlsplit(_person.profile_url).hostname or '', rank=0))
         search_started = time.perf_counter()
         for planned_query in planned:
-            if time.perf_counter() - started >= budget.max_seconds:
+            if time.perf_counter() - started >= budget.max_seconds * (.45 if seed_urls else 1):
+                break
+            if (metrics.searches + metrics.queries_reused >= max(1, budget.searches - 1)
+                    and len(found) >= budget.min_sources and mode in {"NORMAL", "PRIMARY_ONLY"}
+                    and self.settings.get("second_look", True) and _person is None):
                 break
             if _person:
                 search = (self.search.search_wide if mode in {'DEEP', 'ADVERSARIAL'}
                           and isinstance(self.search, SearchProviderChain) else self.search.search)
-                results = search(planned_query.text, limit=min(10, budget.pages))
+                results = search(planned_query.text, limit=min(10, 2 * budget.pages))
                 for item in results:
                     item.query_intent = planned_query.intent
                 cache_hit = False
             else:
-                results, cache_hit = self._search_cached(planned_query.text, budget, planned_query.intent,
-                                                       wide=mode in {'DEEP', 'ADVERSARIAL'})
+                try:
+                    results, cache_hit = self._search_cached(planned_query.text, budget, planned_query.intent,
+                                                           wide=mode in {'DEEP', 'ADVERSARIAL'} and metrics.searches == 0)
+                except (OSError, httpx.HTTPError) as exc:
+                    errors.append(f"Search: {type(exc).__name__}: {exc}")
+                    metrics.failures += 1
+                    break
             metrics.searches += 0 if cache_hit else 1
             metrics.cache_hits += int(cache_hit)
             metrics.queries_reused += int(cache_hit)
@@ -275,45 +376,84 @@ class ResearchManager:
                 from app.research.people import blocked_source
                 if blocked_source(item.url):
                     continue
-            canonical = canonicalize_url(item.url)
-            if official_only and not is_probably_official(item.url, query, item.title):
+            try:
+                canonical = canonicalize_url(item.url)
+                if urlsplit(canonical).scheme not in {"http", "https"} or not urlsplit(canonical).hostname:
+                    continue
+            except ValueError:
+                continue
+            if government_only and not government_source(item.url):
+                continue
+            if readings and not admits(readings, f"{item.title} {item.snippet}"):
+                trace["wrong_sense_leads"] = trace.get("wrong_sense_leads", 0) + 1
+                continue
+            if official_only and item.url not in seed_urls and not is_probably_official(item.url, query, item.title):
                 continue
             score, _, _, _ = score_for_query(item.url, item.title, query, item.published_at)
             prior_failures = self.knowledge.route_failure_count(item.url)
             item.quality = round(max(0.0, score - min(0.20, prior_failures * 0.03)), 3)
             previous = unique.get(canonical)
+            metrics.duplicates += int(previous is not None)
             if previous is None or item.quality > previous.quality:
                 unique[canonical] = item
-            else:
-                metrics.duplicates += 1
-        ranked = sorted(unique.values(), key=lambda item: (-item.quality, item.rank))
+        ranked = sorted(unique.values(), key=lambda item: (
+            item.url not in seed_urls, item.rank if item.url in seed_urls else -item.quality, item.rank))
+        # Keep a bounded reserve until retrieval has succeeded. Trimming to pages here
+        # used to discard every alternative in fast mode (one page), before a refusal
+        # could give its slot to another source. Successful runs still read only pages.
         if mode in {'DEEP', 'ADVERSARIAL'} and _person is None:
             from app.research.discovery import diverse_sources
-            ranked = diverse_sources(ranked, budget.pages)
+            starting_pages = [item for item in ranked if item.url in seed_urls][:budget.pages]
+            selected = starting_pages + diverse_sources([item for item in ranked if item.url not in seed_urls],
+                                                        max(0, budget.pages - len(starting_pages)))
+            ranked = selected + [item for item in ranked if item not in selected][:budget.pages]
         else:
-            ranked = ranked[:budget.pages]
+            ranked = ranked[:2 * budget.pages]
         trace["sources_considered"] = [{"url": item.url, "title": item.title, "quality": item.quality, "query_intent": item.query_intent} for item in ranked]
 
         retrieval_options = {'cache_sources': False} if _person else {}
         follow_slots = min(4, budget.pages // 4) if mode in {'DEEP', 'ADVERSARIAL'} and _person is None else 0
         initial = ranked[:max(1, budget.pages - follow_slots)]
+        access_notes: list[Any] = []
+        retrieval_options['notes'] = access_notes
         documents = self._retrieve_bounded(initial, query, budget, started, metrics, errors, **retrieval_options)
+        # A page that refused HAYAT, with nothing from its publisher to read instead, gives its slot to the next
+        # search result on a host that has not refused this run: the best permitted alternative is another source.
+        unrecovered = [note for note in access_notes if not note.alternative]
+        if unrecovered and len(ranked) > len(initial) and time.perf_counter() - started < budget.max_seconds:
+            from app.research.access_routes import HOST_WIDE
+            refused_hosts = {note.diagnosis.host for note in access_notes if note.diagnosis.kind in HOST_WIDE}
+            spare = [item for item in ranked[len(initial):]
+                     if (urlsplit(item.url).hostname or '').lower() not in refused_hosts][:len(unrecovered)]
+            if spare:
+                trace['replacement_sources'] = [item.url for item in spare]
+                ranked = ranked[:len(initial)] + [item for item in ranked[len(initial):] if item not in spare]
+                documents.extend(self._retrieve_bounded(spare, query, budget, started, metrics, errors, **retrieval_options))
         if follow_slots and time.perf_counter() - started < budget.max_seconds:
             from app.research.discovery import followup_sources
-            seen_links = {canonicalize_url(item.url) for item in initial} | {canonicalize_url(item.final_url) for item in documents}
+            seen_links = ({canonicalize_url(item.url) for item in initial}
+                          | {canonicalize_url(url) for url in trace.get('replacement_sources', [])}
+                          | {canonicalize_url(item.final_url) for item in documents})
             links = followup_sources(documents, query, seen_links,
-                                     follow_slots, official_only)
+                                     follow_slots, official_only or government_only)
             # If documents expose no relevant new links, use the reserved search candidates.
             links.extend(item for item in ranked[len(initial):] if canonicalize_url(item.url) not in
                          {canonicalize_url(link.url) for link in links})
             links = links[:follow_slots]
             trace['followed_links'] = [item.to_dict() for item in links]
             documents.extend(self._retrieve_bounded(links, query, budget, started, metrics, errors, **retrieval_options))
-        if not documents and ranked and self.browser is not None:
+        if not documents and ranked and self.browser is not None and time.perf_counter() - started < budget.max_seconds:
             try:
                 from app.privacy_masks import ROUTE
                 if ROUTE.proxy is not None:
                     raise PermissionError("Direct browser fallback is disabled while Tor is required.")
+                from app.research.access_routes import PROTECTIVE
+                if (any(note.diagnosis.kind in PROTECTIVE | {"not_found", "gone"} for note in access_notes)
+                        or not self.access.allows_browser(ranked[0].url)):
+                    # A real browser can pass checks that refused HAYAT's reader; sending one would be getting
+                    # around the refusal, not reading the page.
+                    raise PermissionError("Browser fallback skipped: the page refused automated reading "
+                                          "(see the access notes).")
                 if _person:
                     validate_public_url(ranked[0].url)
                 documents.append(self._browser_fetch(ranked[0], query))
@@ -326,14 +466,20 @@ class ResearchManager:
                 if _person is None:
                     self.knowledge.record_failure(ranked[0].url, "playwright", detail)
         render_options = {'remember_failures': False, 'public_only': True} if _person else {}
-        documents = self._render_thin_documents(documents, query, budget, started, metrics, errors, **render_options)
+        focused = ResearchQueryPlanner.simple_lookup(query) or STATUS_QUESTION.search(query)
+        if not focused or not any(self._has_direct_answer(doc, query) for doc in documents):
+            documents = self._render_thin_documents(documents, query, budget, started, metrics, errors, **render_options)
         if _person:
             documents = [document for document in documents if _person.admits(document)]
             trace['person_scope'] = {'name': _person.name, 'context': _person.context,
                                      'identity_verified': False, 'source_matches_kept_separate': True}
         poisoning_reports: list[dict[str, Any]] = []
         accepted_documents: list[SourceDocument] = []
-        for document in self._deduplicate_documents(documents):
+        deduplicated = self._deduplicate_documents(documents)
+        metrics.duplicates += len(documents) - len(deduplicated)
+        for document in deduplicated:
+            if government_only and not government_source(document.final_url):
+                continue
             assessment = assess_prompt_injection(document.text)
             document.metadata["knowledge_poisoning_defense"] = assessment
             document.quality = round(document.quality * float(assessment["trust_multiplier"]), 4)
@@ -346,44 +492,71 @@ class ResearchManager:
         trace["poisoning_defense"] = poisoning_reports
         documents = self.independence.annotate(accepted_documents)
         documents.sort(key=lambda source: source.quality, reverse=True)
-        metrics.independent_sources = self.independence.independent_count(documents)
 
         claims: list[Claim] = []
-        excerpts: list[str] = []
         for source in documents:
             excerpt = self._relevant_excerpt(source.text, query)
-            excerpts.append(excerpt)
-            claims.extend(self.claim_extractor.extract(query, source, excerpt))
+            claims.extend(self.claim_extractor.extract(query, source, excerpt,
+                                                       relevance=lambda text: relevant_to_question(query, text)
+                                                       and admits(readings, text)))
+            if government_source(source.final_url):
+                passages = list(source_passages(source)) if coverage_sections else []
+                for label, pattern in coverage_sections:
+                    match = re.compile(pattern, re.I).search
+                    hits = [block for block in passages if 35 <= len(block) <= 1200 and match(block)]
+                    if hits:
+                        requirements = [block for block in hits if re.search(
+                            r"(?i)\b(?:must|have to|need|required|eligible|qualification|may|shall|adjusted)\b", block)]
+                        evidence_passages = (requirements or hits)[:18]
+                        claims.extend(self.claim_extractor.extract(
+                            label, source, "\n".join(evidence_passages), max_claims=7, relevance=match,
+                            passages=evidence_passages,
+                            strict_complete=not label.endswith("filing requirements")))
         # A claim its source supports is still not evidence for a question it
         # is not about; keep only claims that touch the question's subject.
-        from app.research.subject import relevant_to_question
-
         if _person:
             from app.research.people import public_work_claim
             claims = [claim for claim in claims if public_work_claim(claim.text) and _person.mentions(claim.text)
                       and all(public_work_claim(evidence.excerpt) for evidence in claim.evidence)]
-        off_topic = [claim for claim in claims if not relevant_to_question(query, claim.text)] if _person is None else []
+        off_topic = [claim for claim in claims if not relevant_to_question(query, claim.text)
+                     and not any(re.search(pattern, claim.text, re.I) for _, pattern in coverage_sections)] if _person is None else []
         if off_topic:
             claims = [claim for claim in claims if claim not in off_topic]
             trace["off_topic_claims_dropped"] = [claim.text[:160] for claim in off_topic[:10]]
         claims, confidence, validation = self.verifier.verify_claims(claims, documents)
         metrics.validation_ms = int(validation["validation_ms"])
-        claims = self._deduplicate_claims(claims)
         # Never for onion or Tor-web research: their pages must come through Tor, and a follow-up search would
         # go to the ordinary web. They plan with their own planner, which has no notion of a subject either.
-        if (_person is None and self.settings.get("second_look", True) and not self.settings.get("onion_research")
-                and hasattr(self.query_planner, "_search_subject")):
+        primary_urls = {document.final_url for document in documents if document.primary}
+        from app.research.subject import direct_answer_score
+
+        focused_answer = bool(focused and any(
+            claim.status == ClaimStatus.SUPPORTED and direct_answer_score(query, claim.text) > 0
+            and any(e.source_url in primary_urls and e.support_type == SupportType.DIRECT for e in claim.evidence)
+            for claim in claims
+        ))
+        if focused_answer:
+            trace["second_look"] = {"ran": False, "queries": [], "skipped": "the focused question had direct primary evidence"}
+        elif (_person is None and self.settings.get("second_look", True) and not self.settings.get("onion_research")
+              and hasattr(self.query_planner, "_search_subject")):
             # Read, notice what is still unknown, look again for exactly that (app/research/deepening.py).
             documents, claims, confidence = self._second_look(
                 query, mode, budget, started, metrics, errors, trace, documents, claims, confidence,
-                official_only, [item.text for item in planned], poisoning_reports)
+                official_only or government_only, [round_["query"] for round_ in trace.get("search_rounds", [])], poisoning_reports,
+                notes=access_notes, government_only=government_only, readings=readings)
+        # Why sources refused, what was read instead: shown with the answer (jobs.compose_answer) and kept in the run.
+        trace["access"] = [note.to_dict() for note in access_notes]
         stored_conflict_sources = self.knowledge.annotate_stored_conflicts(claims) if _person is None else []
         if stored_conflict_sources:
             documents.extend(self._stored_source(row) for row in stored_conflict_sources)
             documents = self.independence.annotate(self._deduplicate_documents(documents))
-            metrics.independent_sources = self.independence.independent_count(documents)
             confidence = round(confidence * 0.78, 3)
-        metrics.claims_supported = sum(claim.status in {ClaimStatus.SUPPORTED, ClaimStatus.PARTIALLY_SUPPORTED} for claim in claims)
+        if government_only:
+            documents = [document for document in documents if government_source(document.final_url)]
+        supported = [claim for claim in claims if claim.status == ClaimStatus.SUPPORTED
+                     and self.citations.citations_for_claim(claim, documents)]
+        metrics.independent_sources = len(self._evidence_groups(supported, documents))
+        metrics.claims_supported = len(supported)
         metrics.claims_disputed = sum(claim.status == ClaimStatus.DISPUTED for claim in claims)
         metrics.claims_unsupported = sum(claim.status == ClaimStatus.UNVERIFIED for claim in claims)
 
@@ -392,35 +565,58 @@ class ResearchManager:
             from app.research.people import person_answer
             confidence = min(confidence, .6)  # claim support never establishes a person's identity
             answer = person_answer(_person, documents, claims)
+        elif coverage_sections:
+            answer, uncovered = self._answer_sections(
+                coverage_sections, documents, claims,
+                current_required=bool(re.search(r"(?i)\b(?:current|latest|up[- ]to[- ]date)\b", query)),
+            )
+            trace["uncovered_sections"] = uncovered
         else:
             answer = self._synthesize(query, documents, claims, confidence, metrics)
+        if not documents and access_notes:
+            answer = self._unanswered_because(access_notes) or answer
         notes = [item.note for item in readings if item.note]
         if notes and answer:
             answer = " ".join(notes) + "\n\n" + answer
         metrics.synthesis_ms = int((time.perf_counter() - synthesis_started) * 1000)
-        usable_claims = [claim for claim in claims if claim.status != ClaimStatus.UNVERIFIED]
-        complete = bool(documents and usable_claims and answer)
+        usable_claims = [claim for claim in claims if claim.status in {ClaimStatus.SUPPORTED, ClaimStatus.DISPUTED}
+                         and self.citations.citations_for_claim(claim, documents)]
+        complete = bool(documents and usable_claims and answer and not trace.get("uncovered_sections"))
         if not documents:
-            fallback = self._cached_fallback(query, metrics, run_id, started, trace, errors, mode) if _person is None else None
+            fallback = self._cached_fallback(query, metrics, run_id, started, trace, errors, mode) if _person is None and not government_only else None
             if fallback:
                 return fallback
             stop_reason = "no_retrievable_evidence"
         elif not usable_claims:
             stop_reason = "no_validated_claims"
+        elif trace.get("uncovered_sections"):
+            stop_reason = "missing_requested_coverage"
         elif time.perf_counter() - started >= budget.max_seconds:
             stop_reason = "time_budget_reached"
-        elif metrics.independent_sources >= budget.min_sources and metrics.claims_supported >= 1:
+        elif any(len(self._evidence_groups([claim], documents)) >= budget.min_sources for claim in supported):
             stop_reason = "sufficient_validated_evidence"
         else:
             stop_reason = "best_available_evidence"
         metrics.total_ms = int((time.perf_counter() - started) * 1000)
         gaps = self._knowledge_gaps(query, claims, documents, budget)
+        if catalog and _person is None and not self.settings.get("onion_research"):
+            from app.research.catalogs import find_books
+
+            trace["catalogue_results"] = find_books(query)
         trace.update({
             "sources_used": [{"url": source.final_url, "hash": source.content_hash, "type": source.source_type, "primary": source.primary, "independence_group": source.independence_group} for source in documents],
-            "claims": [{"id": claim.claim_id, "text": claim.text, "status": claim.status.value, "confidence": claim.confidence, "citations": self.citations.citations_for_claim(claim, documents)} for claim in claims],
-            "confidence": confidence, "stop_reason": stop_reason,
+            "claims": [{"id": claim.claim_id, "text": claim.text, "status": claim.status.value,
+                        "citations": self.citations.citations_for_claim(claim, documents),
+                        "supporting_evidence": [e.evidence_id for e in claim.evidence if e.support_type == SupportType.DIRECT],
+                        "contradicting_evidence": [e.evidence_id for e in claim.contradictions]} for claim in claims],
+            "claim_support": {kind.value: sum(e.support_type == kind for claim in claims for e in claim.evidence)
+                              for kind in SupportType},
+            "score_kind": "uncalibrated evidence ranking", "stop_reason": stop_reason,
         })
-        result = ResearchResult(run_id, query, answer, documents, claims, citation_list(documents), confidence, complete, stop_reason, metrics, gaps, errors[-20:], mode, trace)
+        cited = {int(index) for index in re.findall(r"\[(\d+)\]", answer)}
+        result = ResearchResult(run_id, query, answer, documents, claims,
+                                citation_list(documents, cited if _person is None else None),
+                                confidence, complete, stop_reason, metrics, gaps, errors[-20:], mode, trace)
         if _person:
             # Keep provenance and supported excerpts, without returning unrelated
             # page contact blocks through headings, tables, links or raw text.
@@ -435,6 +631,11 @@ class ResearchManager:
             result.sources = projected
             result.knowledge_gaps += ['Same-name sources have not been resolved to one identity.']
         if remember and complete and _person is None:
+            from app.research.request_budget import active
+
+            request_budget = active.get()
+            if request_budget is not None:
+                self._record_request_counts(result, request_budget.counts)
             knowledge_started = time.perf_counter()
             self.knowledge.store_result(result, mode)
             candidate = self.skill_learner.consider(query, mode)
@@ -494,8 +695,9 @@ class ResearchManager:
         """Discover public registry metadata, without promoting it into scientific claims or knowledge."""
         from app.research.public_data import PublicData, discovery_report
         mode = self.normalize_mode(level)
-        if mode == 'LOCAL_KNOWLEDGE_ONLY':
-            raise ValueError('Public-data discovery needs internet access; local-only mode does not query registries.')
+        if mode == 'LOCAL_KNOWLEDGE_ONLY' or not self.external_requests_allowed():
+            raise PermissionError('Public-data discovery requires authorized internet access.')
+        check_public_query(query)
         started = time.perf_counter()
         value = PublicData(self.fetcher).search(query, kind, limit=2 if mode == 'QUICK' else 10 if mode == 'DEEP' else 5)
         sources = []
@@ -679,18 +881,23 @@ class ResearchManager:
         return ResearchResult(run_id, query, answer, sources, [], citation_list(sources), float(cached["confidence"]) * (0.75 if cached.get("stale") else 0.9), bool(sources), "offline_cached_knowledge", metrics, ["Network evidence unavailable; cached answer requires freshness review."], errors[-20:], mode, trace)
 
     def _search_cached(self, query: str, budget: ResearchBudget, intent: str, *, wide: bool = False) -> tuple[list[SearchResult], bool]:
+        from app.models.streaming import check_cancelled
+
+        check_cancelled()
+        check_public_query(query)
         freshness, _ = classify_freshness(query)
         from app.privacy_masks import ROUTE
         proxy, route_version = ROUTE.snapshot()
         strategy = 'wide' if wide and hasattr(self.search, 'search_wide') else 'fallback'
+        limit = min(20 if wide else 10, 2 * budget.pages)
         key = stable_id("query", getattr(self.search, "name", "search"), strategy,
-                        f'tor:{route_version}' if proxy else 'direct', query.lower())
+                        f'tor:{route_version}' if proxy else 'direct', str(limit), query.lower())
         cached = self.knowledge.get_cached_query(key)
         if cached is not None:
             return [SearchResult(**{**item, 'query_intent': intent}) for item in cached], True
         started = time.perf_counter()
         search = self.search.search_wide if strategy == 'wide' else self.search.search
-        results = search(query, limit=min(20 if wide else 10, budget.pages))
+        results = search(query, limit=limit)
         elapsed = int((time.perf_counter() - started) * 1000)
         for result in results:
             result.query_intent = intent
@@ -703,20 +910,27 @@ class ResearchManager:
         return results, False
 
     def _retrieve_bounded(self, ranked: list[SearchResult], query: str, budget: ResearchBudget, started: float, metrics: ResearchMetrics,
-                          errors: list[str], *, cache_sources: bool = True) -> list[SourceDocument]:
+                          errors: list[str], *, cache_sources: bool = True, notes: list[Any] | None = None) -> list[SourceDocument]:
+        from app.models.streaming import check_cancelled
+
         documents: list[SourceDocument] = []
         low_gain_streak = 0
         known_tokens: set[str] = set()
         fetch_started = time.perf_counter()
+        notes = notes if notes is not None else []
         for offset in range(0, len(ranked), budget.max_workers):
+            check_cancelled()
             remaining_bytes = budget.max_bytes - metrics.bytes_downloaded
             if time.perf_counter() - started >= budget.max_seconds or low_gain_streak >= 3 or remaining_bytes <= 0:
                 break
             batch = ranked[offset:offset + budget.max_workers]
             per_page_bytes = max(1, min(4 * 1024 * 1024, remaining_bytes // len(batch)))
+            # What is left of the run's time, shared by a refused page's alternatives so recovery never overruns.
+            spare_seconds = max(1.0, min(20.0, budget.max_seconds - (time.perf_counter() - started)))
             with ThreadPoolExecutor(max_workers=budget.max_workers, thread_name_prefix="research-fetch") as pool:
                 fetch = self._fetch_extract_cached if cache_sources else self._fetch_extract_uncached
-                futures = {pool.submit(fetch, item, query, per_page_bytes): item for item in batch}
+                futures = {pool.submit(copy_context().run, self._read_or_recover, fetch, item, query, per_page_bytes, notes, spare_seconds): item
+                           for item in batch}
                 for future in as_completed(futures):
                     item = futures[future]
                     metrics.pages_attempted += 1
@@ -740,13 +954,64 @@ class ResearchManager:
                         errors.append(detail)
                         if cache_sources:
                             self.knowledge.record_failure(item.url, type(exc).__name__, str(exc))
+            if (budget.max_workers == 1 and (ResearchQueryPlanner.simple_lookup(query) or STATUS_QUESTION.search(query))
+                    and any(doc.primary and self._has_direct_answer(doc, query) for doc in documents)):
+                break
         metrics.fetch_ms += int((time.perf_counter() - fetch_started) * 1000)
         return documents
 
+    def _read_or_recover(self, fetch: Any, item: SearchResult, query: str, max_bytes: int, notes: list[Any],
+                         seconds: float) -> tuple[SourceDocument, int, bool]:
+        """Read one page. When it refuses, say why and read the same item through the publisher's own permitted
+        channel (API, feed) if there is one. A refusal already known on this route skips the doomed request."""
+        from app.research.access import diagnose
+        from app.research.access_routes import AccessFailure, skipped_by_owner
+
+        skip = skipped_by_owner(item.url, self.route_kind)
+        if skip is not None:
+            notes.append(skip)
+            raise AccessFailure(skip)
+        known = self.access.remembered(item.url)
+        failure: BaseException | None = None
+        if known is None:
+            try:
+                return fetch(item, query, max_bytes)
+            except Exception as exc:
+                diagnosis = diagnose(exc, item.url, route=self.route_kind)
+                if diagnosis.kind in {"route_changed", "tor_required"}:
+                    raise                      # not the publisher's answer; nothing to explain or work around
+                failure = exc
+        else:
+            diagnosis = known.diagnosis
+        document, note = self.access.recover(item.url, diagnosis, query, max_bytes, seconds)
+        note.remembered = known is not None
+        self.access.remember(note)
+        notes.append(note)
+        if document is not None:
+            document.published_at = document.published_at or item.published_at
+            return document, 0, False
+        if failure is not None:
+            raise failure
+        raise AccessFailure(note)
+
+    def _check_page(self, resource: Any) -> dict[str, Any]:
+        """Refuse a 200 that is really a refusal page; report what the publisher asks about keeping copies."""
+        from app.research.access import RefusalPage, no_archive, page_refusal, paywalled
+
+        refusal = page_refusal(resource, self.route_kind)
+        if refusal is not None:
+            raise RefusalPage(refusal)
+        if not 200 <= resource.status_code < 300 or not resource.content:
+            raise ValueError("The publisher returned no readable document.")
+        return {"paywalled": paywalled(resource), "no_archive": no_archive(resource)}
+
     def _fetch_extract_uncached(self, item: SearchResult, query: str, max_bytes: int) -> tuple[SourceDocument, int, bool]:
         resource = self.fetcher.fetch(item.url, max_bytes)
+        checks = self._check_page(resource)
         document, extraction_ms = self.extractor.extract(resource, query)
         document.published_at = document.published_at or item.published_at
+        if checks["paywalled"]:
+            document.metadata["access"] = {"paywalled": True}
         return document, extraction_ms, False
 
     def _fetch_extract_cached(self, item: SearchResult, query: str, max_bytes: int) -> tuple[SourceDocument, int, bool]:
@@ -787,12 +1052,28 @@ class ResearchManager:
                 self.knowledge.cache_source(document, expiry.isoformat(), stale_entry.get("etag"), stale_entry.get("last_modified"))
                 self.knowledge.record_source_performance(document.domain, True, resource.elapsed_ms, document.quality)
                 return document, 0, True
+            checks = self._check_page(resource)
             document, extraction_ms = self.extractor.extract(resource, query)
             document.published_at = document.published_at or item.published_at
-            document.canonical_url = canonicalize_url(document.canonical_url or document.final_url)
+            cache_url = canonicalize_url(document.final_url)
+            try:
+                declared = canonicalize_url(document.canonical_url or document.final_url)
+                if declared in document_urls(document):
+                    cache_url = declared
+            except ValueError:
+                pass
+            if checks["paywalled"]:
+                document.metadata["access"] = {"paywalled": True}
             freshness, _ = classify_freshness(query)
             expiry = datetime.now(UTC) + self._ttl(freshness)
-            self.knowledge.cache_source(document, expiry.isoformat(), resource.headers.get("etag"), resource.headers.get("last-modified"))
+            if checks["no_archive"]:
+                # The publisher asks that copies not be kept (noarchive): use the page for this answer only.
+                document.metadata["no_archive"] = True
+            else:
+                from dataclasses import replace
+
+                self.knowledge.cache_source(replace(document, canonical_url=cache_url), expiry.isoformat(),
+                                            resource.headers.get("etag"), resource.headers.get("last-modified"))
             self.knowledge.record_source_performance(document.domain, True, resource.elapsed_ms, document.quality)
             return document, extraction_ms, False
         except Exception as exc:
@@ -887,9 +1168,16 @@ class ResearchManager:
     def _browser_fetch(self, item: SearchResult, query: str, *, scroll_page: bool = False,
                        max_scrolls: int = 20) -> SourceDocument:
         from app.privacy_masks import ROUTE
+        from app.research.request_budget import request_timeout
         if ROUTE.proxy is not None:
             raise PermissionError("Direct browser rendering is disabled while Tor is required.")
-        self.browser.navigate(item.url, "networkidle")
+        request_timeout(20, kind="browser")
+        if not self.external_requests_allowed():
+            raise PermissionError("External research requests are disabled.")
+        navigation = self.browser.navigate(item.url, "networkidle") or {}
+        status = navigation.get("status")
+        if type(status) is int and not 200 <= status < 400:
+            raise ValueError(f"The rendered page returned HTTP {status}.")
         scroll_result = (
             self.browser.scroll_through(max_scrolls=max_scrolls)
             if scroll_page and hasattr(self.browser, "scroll_through") else None
@@ -909,15 +1197,21 @@ class ResearchManager:
     def _second_look(self, query: str, mode: str, budget: ResearchBudget, started: float, metrics: ResearchMetrics,
                      errors: list[str], trace: dict[str, Any], documents: list[SourceDocument], claims: list[Claim],
                      confidence: float, official_only: bool, used_queries: list[str],
-                     poisoning_reports: list[dict[str, Any]]) -> tuple[list[SourceDocument], list[Claim], float]:
+                     poisoning_reports: list[dict[str, Any]], *,
+                     notes: list[Any] | None = None, government_only: bool = False,
+                     readings: Sequence[Reading] = ()) -> tuple[list[SourceDocument], list[Claim], float]:
         """Search again for what the first pass left unknown, and fold what is found into the same checks."""
         from app.research.deepening import FOLLOWUP_PAGES, plan_second_look, skipped
         from app.research.subject import relevant_to_question
+        from app.research.us_authorities import government_source
 
         elapsed = time.perf_counter() - started
         subject = self.query_planner._search_subject(self.query_planner._clean(query))
+        supported_groups = len(self._evidence_groups(
+            [claim for claim in claims if getattr(claim.status, "value", "") == "SUPPORTED"
+             and getattr(claim, "evidence", None)], documents))
         plan = plan_second_look(query, subject, claims, documents, min_sources=budget.min_sources,
-                                independent_sources=self.independence.independent_count(documents),
+                                independent_sources=supported_groups,
                                 used_queries=used_queries, mode=mode)
         record: dict[str, Any] = {"ran": False, **plan.to_dict()}
         trace["second_look"] = record
@@ -929,10 +1223,19 @@ class ResearchManager:
         record["ran"] = True
         read = {canonicalize_url(item) for document in documents for item in (document.url, document.final_url)}
         found: dict[str, SearchResult] = {}
-        for text in plan.queries:
+        remaining_searches = max(0, budget.searches - len(used_queries))
+        if not remaining_searches:
+            record["ran"] = False
+            record["skipped"] = "the index-search budget was exhausted"
+            return documents, claims, confidence
+        for text in plan.queries[:remaining_searches]:
             if time.perf_counter() - started >= budget.max_seconds:
                 break
-            results, cache_hit = self._search_cached(text, budget, "second_look", wide=mode in {"DEEP", "ADVERSARIAL"})
+            try:
+                results, cache_hit = self._search_cached(text, budget, "second_look")
+            except (OSError, httpx.HTTPError) as exc:
+                errors.append(f"Follow-up search: {type(exc).__name__}: {exc}")
+                break
             metrics.searches += 0 if cache_hit else 1
             metrics.cache_hits += int(cache_hit)
             metrics.queries_generated += 1
@@ -940,18 +1243,26 @@ class ResearchManager:
                 canonical = canonicalize_url(item.url)
                 if canonical in read or canonical in found or skipped(item.url, plan):
                     continue
+                if readings and not admits(readings, f"{item.title} {item.snippet}"):
+                    continue
+                if government_only and not government_source(item.url):
+                    continue
                 if official_only and not is_probably_official(item.url, query, item.title):
                     continue
                 score, _, _, _ = score_for_query(item.url, item.title, f"{query} {' '.join(plan.focus)}", item.published_at)
                 item.quality = round(max(0.0, score - min(0.20, self.knowledge.route_failure_count(item.url) * 0.03)), 3)
                 item.query_intent = "second_look"
                 found[canonical] = item
-        candidates = sorted(found.values(), key=lambda item: (-item.quality, item.rank))[:FOLLOWUP_PAGES.get(mode, 2)]
-        fresh = self._retrieve_bounded(candidates, query, budget, started, metrics, errors)
+        remaining_pages = max(0, budget.pages - metrics.pages_attempted)
+        candidates = sorted(found.values(), key=lambda item: (-item.quality, item.rank))[
+            :min(remaining_pages, FOLLOWUP_PAGES.get(mode, 2))]
+        fresh = self._retrieve_bounded(candidates, query, budget, started, metrics, errors, notes=notes)
         fresh = self._render_thin_documents(fresh, query, budget, started, metrics, errors)
         accepted: list[SourceDocument] = []
         for document in self._deduplicate_documents(fresh):
             if canonicalize_url(document.final_url) in read:
+                continue
+            if government_only and not government_source(document.final_url):
                 continue
             assessment = assess_prompt_injection(document.text)
             document.metadata["knowledge_poisoning_defense"] = assessment
@@ -972,22 +1283,27 @@ class ResearchManager:
         combined = self.independence.annotate(self._deduplicate_documents([*documents, *accepted]))
         combined.sort(key=lambda source: source.quality, reverse=True)
         focus = f"{query} {' '.join(plan.focus)}".strip()
-        new_urls = {canonicalize_url(document.final_url) for document in accepted}
         extracted: list[Claim] = []
-        for source in combined:
-            # A page found for a gap is read for that gap; the first pass's pages are read as before.
-            lens = focus if canonicalize_url(source.final_url) in new_urls else query
-            extracted.extend(self.claim_extractor.extract(query, source, self._relevant_excerpt(source.text, lens)))
-        extracted = [claim for claim in extracted if relevant_to_question(query, claim.text)]
-        verified, new_confidence, validation = self.verifier.verify_claims(extracted, combined)
+        for source in accepted:
+            extracted.extend(self.claim_extractor.extract(query, source, self._relevant_excerpt(source.text, focus)))
+        extracted = [claim for claim in extracted if relevant_to_question(query, claim.text) and admits(readings, claim.text)]
+        # A targeted follow-up must retain the already checked findings from
+        # the first pass, including claims extracted for a named subquestion.
+        from copy import deepcopy
+        def first_pass_copy():
+            copied = deepcopy(claims)
+            for claim in copied:
+                claim.contradictions.clear()
+            return copied
+
+        verified, new_confidence, validation = self.verifier.verify_claims([*first_pass_copy(), *extracted], combined)
         metrics.validation_ms += int(validation["validation_ms"])
-        verified = self._deduplicate_claims(verified)
         from app.research.deepening import coverage
 
         # A new page stays only if a usable claim rests on it; otherwise it was a wrong turn (a company that
         # shares the subject's initials, a page about something else) and must not appear among the sources.
         cited = {canonicalize_url(evidence.source_url) for claim in verified if claim.status != ClaimStatus.UNVERIFIED
-                 for evidence in claim.evidence}
+                 for evidence in claim.evidence if evidence.support_type == SupportType.DIRECT}
         useful = [document for document in accepted if canonicalize_url(document.final_url) in cited]
         record["unused_new_sources"] = [document.final_url for document in accepted if document not in useful]
         supported_after = sum(claim.status in {ClaimStatus.SUPPORTED, ClaimStatus.PARTIALLY_SUPPORTED} for claim in verified)
@@ -999,9 +1315,11 @@ class ResearchManager:
         record.update({"supported_before": supported_before, "supported_after": supported_after,
                        "uncovered_after": uncovered_after, "independent_before": independent_before,
                        "independent_after": independent_after})
+        conflicts_added = sum(claim.status == ClaimStatus.DISPUTED for claim in verified) > sum(
+            claim.status == ClaimStatus.DISPUTED for claim in claims)
         gained = (useful and (supported_after > supported_before or independent_after > independent_before
-                              or len(uncovered_after) < len(plan.uncovered)))
-        if not gained or supported_after < supported_before:
+                              or len(uncovered_after) < len(plan.uncovered) or conflicts_added))
+        if not gained or (supported_after < supported_before and not conflicts_added):
             # Nothing was added (or a page displaced better claims): the first pass stands, unchanged.
             record["kept_first_pass"] = True
             self._keep_open_question(plan.covered, plan.uncovered, record)
@@ -1009,10 +1327,11 @@ class ResearchManager:
         self._keep_open_question(covered_after, uncovered_after, record)
         if len(useful) < len(accepted):
             # Claims are checked again against only the pages that stay, so no citation points at a dropped page.
+            kept_urls = {document.final_url for document in kept}
+            kept_claims = [claim for claim in extracted if any(evidence.source_url in kept_urls for evidence in claim.evidence)]
             verified, new_confidence, validation = self.verifier.verify_claims(
-                [claim for claim in extracted], kept)
+                [*first_pass_copy(), *kept_claims], kept)
             metrics.validation_ms += int(validation["validation_ms"])
-            verified = self._deduplicate_claims(verified)
         record["new_sources"] = [document.final_url for document in useful]
         metrics.independent_sources = independent_after
         return kept, verified, new_confidence
@@ -1051,31 +1370,75 @@ class ResearchManager:
     @staticmethod
     def _deduplicate_documents(documents: list[SourceDocument]) -> list[SourceDocument]:
         result: list[SourceDocument] = []
-        for document in documents:
-            url = canonicalize_url(document.canonical_url or document.final_url)
-            if any(url == canonicalize_url(existing.canonical_url or existing.final_url) or document.content_hash == existing.content_hash or jaccard(document.text[:20_000], existing.text[:20_000]) >= 0.92 for existing in result):
+        seen_urls: set[str] = set()
+        seen_hashes: set[str] = set()
+        for document in sorted(documents, key=lambda item: (-item.quality, item.final_url, item.url)):
+            urls = document_urls(document)
+            duplicate = bool(seen_urls & urls or (document.content_hash and document.content_hash in seen_hashes))
+            seen_urls.update(urls)
+            if document.content_hash:
+                seen_hashes.add(document.content_hash)
+            if duplicate:
                 continue
             result.append(document)
         return result
 
+    #: Failures that say the publisher could not be reached, in the access vocabulary (app/research/access.py KINDS).
+    UNREACHABLE = frozenset({"timeout", "dns", "refused", "network", "server_error"})
+
+    @classmethod
+    def _unanswered_because(cls, notes: list[Any]) -> str:
+        """Why nothing could be read, when every unrecovered source failed for reasons of one family; else "".
+
+        Until 2026-11-20 these sentences named two kinds that do not exist (network_timeout, dns_failure) and covered
+        6 of the 15 refusal kinds, so a DNS failure or a contact-details policy fell through to a generic sentence."""
+        from app.research.access_routes import PROTECTIVE
+
+        kinds = {note.diagnosis.kind for note in notes if not note.alternative}
+        restricted = PROTECTIVE - {"owner_skipped"}
+        if not kinds:
+            return ""
+        if kinds <= cls.UNREACHABLE:
+            return "The publishers could not be reached in time to verify an answer."
+        if kinds == {"owner_skipped"}:
+            return "Your access policy skips the sites found for this question, so I couldn’t verify an answer."
+        if kinds <= restricted | {"owner_skipped"}:
+            return "The available publishers restricted access, so I couldn’t verify an answer."
+        if kinds <= restricted | cls.UNREACHABLE | {"owner_skipped"}:
+            return ("Some publishers could not be reached in time and the others restricted access, so I couldn’t "
+                    "verify an answer.")
+        return ""
+
     @staticmethod
-    def _deduplicate_claims(claims: list[Claim]) -> list[Claim]:
-        result: list[Claim] = []
-        for claim in sorted(claims, key=lambda item: item.confidence, reverse=True):
-            existing = next((item for item in result if jaccard(claim.text, item.text) >= 0.84), None)
-            if existing:
-                seen = {(evidence.source_url, evidence.excerpt) for evidence in existing.evidence}
-                existing.evidence.extend(evidence for evidence in claim.evidence if (evidence.source_url, evidence.excerpt) not in seen)
-                existing.confidence = max(existing.confidence, claim.confidence)
-            else:
-                result.append(claim)
-        return result
+    def _evidence_groups(claims: list[Claim], sources: list[SourceDocument]) -> set[str]:
+        indexed = {source.final_url: source for source in sources}
+        return {indexed[evidence.source_url].independence_group for claim in claims for evidence in claim.evidence
+                if evidence.support_type == SupportType.DIRECT and evidence.source_url in indexed
+                and indexed[evidence.source_url].independence_group}
+
+    def _has_direct_answer(self, document: SourceDocument, query: str) -> bool:
+        from app.research.subject import direct_answer_score
+
+        claims = self.claim_extractor.extract(query, document, self._relevant_excerpt(document.text, query))
+        return any(direct_answer_score(query, claim.text) > 0 and
+                   self.citations._normalize(claim.text) in self.citations._normalize(document.text)
+                   for claim in claims)
 
     @staticmethod
     def _relevant_excerpt(text: str, query: str, limit: int = 2400) -> str:
         from app.research.claims import contextual_passages, is_page_furniture
+        from app.research.subject import _stems, direct_answer_score
+
         terms = token_set(query)
-        chunks = [chunk for chunk in contextual_passages(text) if 35 <= len(chunk) <= 1600 and not is_page_furniture(chunk)]
+        chunks = [chunk for chunk in contextual_passages(text)
+                  if 18 <= len(chunk) <= 1600 and (len(chunk) >= 35 or direct_answer_score(query, chunk) > 0)
+                  and not is_page_furniture(chunk)]
+        on_topic = [chunk for chunk in chunks if relevant_to_question(query, chunk)]
+        # A specific question with no on-topic passage must not fall through
+        # to the start of an unrelated page.
+        if not on_topic and _stems(query):
+            return ""
+        chunks = on_topic or chunks
         ranked = sorted(enumerate(chunks), key=lambda item: (len(terms & token_set(item[1])), -item[0]), reverse=True)
         selected: list[str] = []
         for _, chunk in ranked:
@@ -1085,16 +1448,90 @@ class ResearchManager:
                 break
         # Ranked passages may be far apart in the source. A newline prevents
         # the claim extractor from inventing a sentence across those gaps.
-        return sanitize_for_synthesis("\n".join(selected)[:limit] or text[:limit].strip())
+        return sanitize_for_synthesis("\n".join(selected)[:limit])
+
+    def _answer_sections(self, sections, sources, claims, *, current_required=False):
+        from app.research.us_authorities import government_source
+
+        cited: set[int] = set()
+        shown: set[str] = set()
+        uncovered: list[str] = []
+        lines = []
+        for label, pattern in sections:
+            candidates = []
+            for claim in claims:
+                if claim.status not in {ClaimStatus.SUPPORTED, ClaimStatus.PARTIALLY_SUPPORTED} or not re.search(pattern, claim.text, re.I):
+                    continue
+                indices = self.citations.citations_for_claim(claim, sources)
+                indices = [i for i in indices if government_source(sources[i - 1].final_url)]
+                if label.startswith("Federal filing"):
+                    indices = [i for i in indices if sources[i - 1].domain.endswith("irs.gov")]
+                elif label.startswith("California filing"):
+                    indices = [i for i in indices if sources[i - 1].domain.endswith("ftb.ca.gov")]
+                if label.endswith("filing requirements") and not re.search(
+                    r"(?i)\b(?:income|citizens|residents?|self-employment|filing status)\b", claim.text
+                ):
+                    continue
+                if re.match(r"(?i)^(?:are required|you can also|if you.re still|if you do not owe)\b", claim.text):
+                    continue
+                if label == "O-1 extraordinary ability" and not re.search(
+                    r"(?i)\b(?:sustained|acclaim|evidence|award|achievement in|petition for an alien)\b", claim.text
+                ):
+                    continue
+                if not indices:
+                    continue
+                requirement = bool(re.search(r"(?i)\b(?:must|have to|need|required|eligible|qualification|may|shall|"
+                                             r"standard deduction|filing requirement|adjust\w*|deductions?)\b", claim.text))
+                if requirement:
+                    dedicated = any(re.search(r"check-if-you-need-to-file-a-tax-return|do-you-need-to-file|inflation-adjusted-tax-items",
+                                              sources[i - 1].final_url) for i in indices)
+                    candidates.append((dedicated, claim.confidence, claim.text, indices))
+            lines.append(f"### {label}")
+            if not candidates:
+                uncovered.append(label)
+                lines.append("The retrieved official evidence did not establish this part.")
+            used = []
+            section_citations: set[int] = set()
+            for _, _, statement, indices in sorted(candidates, reverse=True):
+                if statement in shown or any(jaccard(statement, prior) >= .55 for prior in used):
+                    continue
+                lines.append(f"- {statement} " + " ".join(f"[{i}]" for i in indices))
+                cited.update(indices)
+                section_citations.update(indices)
+                shown.add(statement)
+                used.append(statement)
+                if len(used) == 2:
+                    break
+            if candidates and not used:
+                lines.append("See the related eligibility evidence above.")
+                section_citations.update(i for _, _, _, indices in candidates for i in indices)
+            if current_required and section_citations and all(
+                re.search(r"/(?:CFR|FR)-20\d{2}-", sources[i - 1].final_url) for i in section_citations
+            ):
+                uncovered.append(label)
+                lines.append("The sources for this section are dated regulatory publications. Current applicability remains open.")
+            lines.append("")
+        if any("CFR-2025" in sources[i - 1].final_url for i in cited):
+            lines.append("The 2025 annual CFR is a dated edition. Later amendments and current filing instructions require a separate check.")
+        if cited:
+            lines.extend(["", "Sources:", markdown_sources(sources, cited)])
+        return "\n".join(lines), uncovered
 
     def _synthesize(self, query: str, sources: list[SourceDocument], claims: list[Claim], confidence: float, metrics: ResearchMetrics) -> str:
         from app.research.subject import direct_answer_score
-        supported = [claim for claim in claims if claim.status != ClaimStatus.UNVERIFIED and self.citations.citations_for_claim(claim, sources)]
+        from app.research.subject import relevant_to_question
+
+        if not sources:
+            return "No readable public evidence was retrieved for this question."
+        supported = [claim for claim in claims
+                     if claim.status != ClaimStatus.UNVERIFIED
+                     and relevant_to_question(query, claim.text)
+                     and self.citations.citations_for_claim(claim, sources)]
         supported, stale_reply, recent_caveat = self._recent_event_evidence(query, sources, supported)
         if stale_reply:
             return stale_reply + "\n\nSources:\n" + markdown_sources(sources)
         premise_note = self._unsupported_premise(query, supported)
-        record_note = self._official_record(query)
+        record_note = self._official_record(query, excluding=[claim.text for claim in supported])
         if record_note:
             premise_note = record_note + ("\n\n" + premise_note if premise_note else "")
         future_note = self._future_value_note(query)
@@ -1125,60 +1562,66 @@ class ResearchManager:
         # verified claims and citations. Spend a local-model call only when
         # the request asks for connective reasoning: mechanism, cause,
         # comparison, or a multi-part explanation.
-        if self.model and self.settings.get("model_synthesis", True) and needs_explanation and len(supported) >= 3:
-            packets = [{"claim": claim.text, "status": claim.status.value, "confidence": claim.confidence, "citations": self.citations.citations_for_claim(claim, sources)} for claim in supported[:10]]
+        from app.policy.cost import is_local_endpoint
+
+        endpoint = getattr(self.model, "base_url", None)
+        local_model = self.model and (endpoint is None or is_local_endpoint(endpoint))
+        if local_model and self.settings.get("model_synthesis", True) and needs_explanation and len(supported) >= 3:
+            packets = [{"claim": claim.text, "status": claim.status.value, "citations": self.citations.citations_for_claim(claim, sources)}
+                       for claim in supported[:10] if claim.status == ClaimStatus.SUPPORTED]
             try:
                 metrics.model_calls += 1
                 response = self.model.generate([
-                    Message("system", f"Synthesize only the validated claims supplied. {EXTERNAL_DATA_RULE} Every factual sentence must cite one or more supplied citation numbers. Do not add facts."),
-                    Message("user", f"Question: {query}\nValidated claim packets: {json.dumps(packets)}\nReturn: answer, brief reason, important caveat."),
-                ], temperature=0.0)
+                    Message("system", f"{EXTERNAL_DATA_RULE} Select and order up to six useful supplied statements. "
+                            "Copy each statement verbatim on its own line, followed by its citation numbers. Output only those lines."),
+                    Message("user", f"Question: {query}\nEvidence: {json.dumps(packets)}"),
+                ], temperature=0.0, max_tokens=500)
+                usage = getattr(response, "usage", {}) or {}
+                for field, keys in (("model_input_tokens", ("prompt_tokens", "input_tokens", "prompt_eval_count")),
+                                    ("model_output_tokens", ("completion_tokens", "output_tokens", "eval_count"))):
+                    count = next((usage[key] for key in keys if type(usage.get(key)) is int), None)
+                    if count is not None:
+                        setattr(metrics, field, count)
+                metrics.model_usage_reported = any(type(usage.get(key)) is int for key in (
+                    "prompt_tokens", "input_tokens", "prompt_eval_count",
+                )) and any(type(usage.get(key)) is int for key in ("completion_tokens", "output_tokens", "eval_count"))
                 content = response.content.strip()
-                if self._model_answer_valid(content, supported, sources):
+                if (not getattr(response, "truncated", False) and not any(claim.status == ClaimStatus.DISPUTED for claim in supported)
+                        and self._model_answer_valid(content, supported, sources)):
                     if premise_note:
                         content = premise_note + "\n\n" + content
                     if recent_caveat:
                         content += "\n\nImportant caveat: " + recent_caveat
-                    return content + "\n\nSources:\n" + markdown_sources(sources)
+                    cited = {int(number) for number in re.findall(r"\[(\d+)\]", content)}
+                    return content + "\n\nSources\n" + markdown_sources(sources, cited)
             except Exception:
                 log_swallowed(_log, "model synthesis of validated claims")
         lines = [premise_note, ""] if premise_note else []
-        lines.append("What the pages say (some only describe the claim):" if record_note else "Answer:")
-        for claim in supported[:6]:
+        if record_note:
+            lines.append("What the retrieved pages say")
+        selected = supported[:6]
+        selected_statements = {CitationValidator._normalize(claim.text) for claim in selected}
+        shown_conflicts: set[str] = set()
+        for claim in selected:
             cites = "".join(f" [{index}]" for index in self.citations.citations_for_claim(claim, sources))
             qualifier = "Evidence is disputed: " if claim.status == ClaimStatus.DISPUTED else ""
             lines.append(f"- {qualifier}{claim.text}{cites}")
             if claim.status == ClaimStatus.DISPUTED:
                 by_url = {source.final_url: index for index, source in enumerate(sources, 1)}
-                seen: set[tuple[str, str]] = set()
                 for evidence in claim.contradictions:
-                    key = (evidence.source_url, evidence.excerpt)
-                    if key in seen:
+                    key = CitationValidator._normalize(evidence.excerpt)
+                    if key in selected_statements or key in shown_conflicts:
                         continue
-                    seen.add(key)
+                    shown_conflicts.add(key)
                     citation = f" [{by_url[evidence.source_url]}]" if evidence.source_url in by_url else ""
                     lines.append(f"  - Conflicting evidence: {evidence.excerpt}{citation}")
-        independent = self.independence.independent_count(sources)
-        lines.extend(["", f"Reason: {len(supported)} validated claim(s) from {independent} independent evidence group(s); calibrated confidence {confidence:.2f}."])
         disputed = sum(claim.status == ClaimStatus.DISPUTED for claim in supported)
-        caveat = f"Important caveat: {disputed} claim(s) have credible conflicting evidence." if disputed else "Important caveat: source and confidence scores are heuristics; inspect primary evidence for high-impact decisions."
-        if recent_caveat:
-            caveat = "Important caveat: " + recent_caveat
-        lines.extend([caveat, ""])
-        # The claims are what is true. This is what they mean together --
-        # mechanism, how the parts relate, and which parts got no answer at
-        # all. Without it, "explain taxation, tax evasion and tax returns"
-        # was filed as understood on the strength of one penalty rate.
-        understanding = self.comprehend(
-            query, supported, sources, confidence, use_model=needs_explanation,
-        )
-        if understanding is not None and not understanding.shallow:
-            body = understanding.render()
-            if body:
-                lines.extend([body, ""])
+        caveat = recent_caveat or ("The retrieved evidence disagrees." if disputed else "")
+        if caveat:
+            lines.extend(["", caveat])
         # Only pages the answer cites; the rest are counted, not listed as if they supported it.
         cited = {int(number) for number in re.findall(r"\[(\d+)\]", "\n".join(lines)) if 0 < int(number) <= len(sources)}
-        lines.extend(["Sources:", markdown_sources(sources, cited or None)])
+        lines.extend(["", "Sources", markdown_sources(sources, cited)])
         return "\n".join(lines)
 
     #: "What will Bitcoin's closing price be on 3 March 2027?" / "Who will win the 2034 World Cup?"
@@ -1207,7 +1650,7 @@ class ResearchManager:
                                "real", "really", "true", "truth", "staged", "fact", "check", "debunked", "happen",
                                "happened", "was", "were", "the", "did", "does", "cover", "inside", "job", "false"})
 
-    def _official_record(self, query: str) -> str | None:
+    def _official_record(self, query: str, *, excluding: list[str] | None = None) -> str | None:
         """For a rumour question, the verified official-page facts on its subject, to lead the answer.
 
         Pages that retell a conspiracy are "validated" in the sense that they
@@ -1231,13 +1674,18 @@ class ResearchManager:
             log_swallowed(_log, "reading official records for a rumour question")
             return None
         lines = []
+        seen = {CitationValidator._normalize(statement) for statement in excluding or []}
         for item in claims:
-            evidence = [row for row in item.get("evidence", []) if _official_url(str(row.get("final_url") or ""))]
+            evidence = [row for row in item.get("evidence", []) if _official_url(str(row.get("final_url") or ""))
+                        and row.get("support_type") == SupportType.DIRECT and row.get("stance") == "supporting"
+                        and CitationValidator.same_proposition(item.get("claim_text", ""), row.get("excerpt", ""))]
+            signature = CitationValidator._normalize(str(item.get("claim_text", "")))
             words = token_set(str(item.get("claim_text", "")) + " " + str(item.get("topic", "")), 4)
-            if (not evidence or item.get("stale") or item.get("status") == ClaimStatus.DISPUTED.value
+            if (not evidence or signature in seen or item.get("stale") or item.get("status") == ClaimStatus.DISPUTED.value
                     or len(subject & words) < min(2, len(subject))):
                 continue
             source = evidence[0]
+            seen.add(signature)
             host = urlsplit(str(source["final_url"])).hostname or ""
             lines.append(f"- {item['claim_text']} — {source.get('title') or host} ({source['final_url']})")
             if len(lines) == 3:
@@ -1343,25 +1791,33 @@ class ResearchManager:
             return None
 
     def _model_answer_valid(self, answer: str, claims: list[Claim], sources: list[SourceDocument]) -> bool:
-        by_index = {index: source for index, source in enumerate(sources, 1)}
-        factual = [line.strip() for line in answer.splitlines() if len(token_set(line)) >= 4 and not line.lower().startswith(("answer", "reason", "caveat"))]
-        if not factual:
+        lines = [line.strip().lstrip("-• ") for line in answer.splitlines() if line.strip()]
+        if not 1 <= len(lines) <= 6:
             return False
-        for line in factual:
-            cited = [int(value) for value in re.findall(r"\[(\d+)\]", line)]
-            if not cited or any(index not in by_index for index in cited):
+        seen: set[str] = set()
+        for line in lines:
+            match = re.fullmatch(r"(.+?)\s*((?:\[\d+\]\s*)+)", line)
+            if not match:
                 return False
-            candidates = [claim for claim in claims if any(evidence.source_url == by_index[index].final_url for evidence in claim.evidence for index in cited)]
-            if not candidates or max(jaccard(line, claim.text) for claim in candidates) < 0.28:
+            statement, references = match.groups()
+            cited = [int(value) for value in re.findall(r"\[(\d+)\]", references)]
+            normalized = self.citations._normalize(statement).rstrip(".")
+            if normalized in seen or len(cited) != len(set(cited)):
                 return False
+            if not any(claim.status == ClaimStatus.SUPPORTED and self.citations.same_proposition(statement, claim.text)
+                       and set(cited) <= set(self.citations.citations_for_claim(claim, sources)) for claim in claims):
+                return False
+            seen.add(normalized)
         return True
 
     @staticmethod
     def _knowledge_gaps(query: str, claims: list[Claim], sources: list[SourceDocument], budget: ResearchBudget) -> list[str]:
         gaps: list[str] = []
-        independent = SourceIndependenceAnalyzer.independent_count(sources)
+        independent = max((len(ResearchManager._evidence_groups([claim], sources))
+                           for claim in claims if claim.status == ClaimStatus.SUPPORTED), default=0)
         if independent < budget.min_sources:
-            gaps.append(f"Only {independent} independent evidence group(s) were validated; target was {budget.min_sources}.")
+            gaps.append(f"The strongest claim had direct support from {independent} distinct source groups. "
+                        f"The corroboration target was {budget.min_sources}.")
         if any(claim.status == ClaimStatus.DISPUTED for claim in claims):
             gaps.append("Credible sources disagree or use incompatible definitions; the disagreement remains explicit.")
         if not any(source.published_at or source.updated_at for source in sources) and classify_freshness(query)[0] in {"live", "time_sensitive", "slow_changing"}:

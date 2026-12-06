@@ -52,7 +52,8 @@ def test_real_agent_reports_active_retries_then_clears_current_evidence(tmp_path
     def measured():
         attempts.append(1)
         if len(attempts) == 1:
-            raise RuntimeError('Transient fixture error')
+            # A transient failure, as classified (TIMEOUT): since 2026-11-20 only those are retried.
+            raise TimeoutError('Transient fixture timeout')
         return {'value': 42}
     def finish():
         reached.set()

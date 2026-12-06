@@ -125,6 +125,20 @@ def test_devices_speed_samples_and_controls_change_real_settings(voice_page):
     assert studio.actions == ["toggle", "wake_word"]
 
 
+def test_rejected_speech_and_enrollment_are_visible(voice_page):
+    page, voice, studio, _examples, parent = voice_page
+    page.update({}, status() | {"last_heard": "what time is it", "last_decision": {
+        "accepted": False, "speaker": "other", "reason": "someone else talking"}})
+    parent.update()
+    assert "Heard: what time is it" in page.detail.get()
+    assert "Ignored" in page.detail.get()
+    assert "saved speaker" in page.detail.get()
+    calls = []
+    voice.enroll_voice = lambda: calls.append(True) or True
+    page.learn_voice()
+    assert calls == [True] and "spoken enrollment prompts" in studio.statuses[-1]
+
+
 def test_conversation_and_live_events_come_from_the_session(voice_page):
     page, voice, _studio, _examples, parent = voice_page
     page.update({}, status("ready"))

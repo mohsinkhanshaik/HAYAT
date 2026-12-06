@@ -199,7 +199,8 @@ def test_rumour_answers_lead_with_the_official_record_on_the_same_subject():
 
     def claim(text, topic, url):
         return {"claim_text": text, "topic": topic, "stale": False, "status": "SUPPORTED",
-                "evidence": [{"final_url": url, "title": "Official page"}]}
+                "evidence": [{"final_url": url, "title": "Official page", "excerpt": text,
+                              "support_type": "DIRECT", "stance": "supporting"}]}
 
     claims = [
         claim("The current warming trend is clearly the result of human activities since the mid-1800s.",

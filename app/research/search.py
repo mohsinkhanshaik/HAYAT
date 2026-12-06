@@ -5,7 +5,7 @@ import os
 import ipaddress
 import re
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import replace
 from app.security import xml as ET
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -54,9 +54,11 @@ def _search_get(url: str, *, require_tor: bool = False, **kwargs):
 
 def _routed_search_get(url: str, *, require_tor: bool = False, **kwargs):
     from app.privacy_masks import ROUTE
+    from app.research.request_budget import request_timeout
 
     route = ROUTE.snapshot()
     if route[0] is None and not require_tor:
+        kwargs["timeout"] = request_timeout(kwargs.get("timeout", 20), kind="search_http")
         response = httpx.get(url, trust_env=False, **kwargs)
         if ROUTE.snapshot() != route:
             response.close()
@@ -242,7 +244,7 @@ class SearchProviderChain(WebSearchProvider):
         coverage.extend({'provider': provider.name, 'usable_results': 0, 'status': 'not_applicable', 'errors': []}
                         for provider in self.providers if provider not in active)
         with ThreadPoolExecutor(max_workers=min(3, max(1, len(active))), thread_name_prefix='search-index') as pool:
-            futures = [pool.submit(read, provider) for provider in active]
+            futures = [pool.submit(copy_context().run, read, provider) for provider in active]
             for provider, future in zip(active, futures):
                 rows, failures = future.result()
                 errors.extend(failures)
@@ -291,6 +293,9 @@ class SearchProviderChain(WebSearchProvider):
         self._coverage.set(())
         if not isinstance(query, str) or not query.strip():
             return []
+        from app.research.safety import check_public_query
+
+        check_public_query(query)
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError('Search limit must be an integer from 1 to 50.')
         domains = [str(domain).casefold().strip().removeprefix('*.').lstrip('.') for domain in domains or []]

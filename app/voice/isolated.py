@@ -19,6 +19,15 @@ def _worker(connection, config):
                 if operation == "warmup":
                     provider.warmup()
                     result = None
+                elif operation == "transcribe_plain":
+                    # The same recording with no name hints: what the wake guard compares a doubtful call
+                    # against (app/voice/wake_guard.py). With the hints, noise is written as "HAYAT Jarvis HAYAT".
+                    kept = provider.hotwords, provider.initial_prompt, provider.multi_decode
+                    provider.hotwords, provider.initial_prompt, provider.multi_decode = "", "", False
+                    try:
+                        result = asdict(provider.transcribe(audio))
+                    finally:
+                        provider.hotwords, provider.initial_prompt, provider.multi_decode = kept
                 else:
                     result = asdict(provider.transcribe(audio))
                 connection.send({"result": result})
@@ -114,6 +123,44 @@ class SpeechWorker:
         finally:
             self._lane.release()
 
+def kokoro_worker(connection, config):
+    """Kokoro-82M (Apache-2.0) in its own process, on the CPU: the GPU belongs to the brain.
+
+    Measured 2026-11-12 on the owner's machine: 5.9 s of speech in 0.92 s (6.4x real time) with the full-precision
+    model; the int8 model was slower on this CPU (1.5x) and CUDA needs cuDNN, which is not installed.
+    """
+    try:
+        engine = None
+        while True:
+            operation, request = connection.recv()
+            try:
+                import numpy as np
+                if engine is None:
+                    import onnxruntime
+                    from kokoro_onnx import Kokoro
+
+                    options = onnxruntime.SessionOptions()
+                    options.intra_op_num_threads = int(config.get("threads", 6))
+                    session = onnxruntime.InferenceSession(config["model_path"], options,
+                                                           providers=["CPUExecutionProvider"])
+                    engine = Kokoro.from_session(session, config["voices_path"])
+                if operation == "warmup":
+                    engine.create("Okay.", voice=request["voice"], speed=1.0, lang="en-us")
+                    connection.send({"result": None})
+                    continue
+                samples, rate = engine.create(request["text"], voice=request["voice"],
+                                              speed=max(0.5, min(2.0, float(request.get("speed", 1.0)))),
+                                              lang=str(request.get("lang") or "en-us"))
+                samples = np.clip(np.asarray(samples, dtype="<f4"), -1, 1)
+                connection.send({"result": {"samples": samples.tobytes(), "sample_rate": int(rate)}})
+            except Exception as exc:
+                connection.send({"error": f"{type(exc).__name__}: {exc}"})
+    except (EOFError, BrokenPipeError):
+        pass
+    finally:
+        connection.close()
+
+
 class IsolatedWhisperSTT(SpeechWorker):
     name = "faster_whisper"
 
@@ -126,6 +173,16 @@ class IsolatedWhisperSTT(SpeechWorker):
         if len(audio.samples) > 16000 * 600 * max(1, audio.channels):
             raise ValueError("Speech recordings are limited to ten minutes")
         result = self._request("transcribe", audio, cancel)
+        if result is None:
+            return Transcription("")
+        result["alternatives"] = tuple(result.get("alternatives", ()))
+        return Transcription(**result)
+
+    def transcribe_plain(self, audio, cancel=None):
+        """The recording heard with no name hints (hotwords and prompt off), for the wake guard's second listen."""
+        if audio.sample_rate != 16000:
+            raise ValueError("Speech recognition requires 16 kHz PCM audio")
+        result = self._request("transcribe_plain", audio, cancel)
         if result is None:
             return Transcription("")
         result["alternatives"] = tuple(result.get("alternatives", ()))

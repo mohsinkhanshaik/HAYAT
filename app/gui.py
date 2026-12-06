@@ -965,7 +965,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                                         activeforeground=self.WHITE, bd=0, font=("Segoe UI", 10))
         header.add(ttk.Button(header, text='Stop & correct', command=self._stop_and_correct, style='Hayat.TButton'))
         self.chat_actions_menu.add_command(label='How to use this page', command=self._open_page_guide)
-        self.chat_actions_menu.add_command(label='Continue from earlier?', command=self._open_chat_rewind)
+        self.chat_actions_menu.add_command(label='Continue from earlier…', command=self._open_chat_rewind)
         self.chat_actions_menu.add_command(label="Save transcript", command=self.save_transcript)
         self.chat_actions_menu.add_command(label="Team workspace", command=self._open_team_workspace)
         self.chat_actions_menu.add_command(label="Reasoning desk", command=self._open_reasoning_desk)
@@ -1214,6 +1214,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                                ("Switch window… (Ctrl+`)", self._open_window_switch),
                                ("Command Center (everything live)", self._open_command_center),
                                ("Voice", lambda: self._open_control_studio("voice")),
+                               ("HAYAT's face (live, lip-synced)", self._open_face_window),
+                               ("HAYAT's face: expression library", self._open_face_library),
                                ("Models", lambda: self._open_control_studio("models")),
                                ("Learn a language", self._open_learn),
                                ("Learning atlas", self._open_learning_atlas),
@@ -1242,6 +1244,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                                ('Around me (hazard radar)', self._open_radar),
                                ('Location privacy (who can see where you are)', self._open_location_privacy),
                                ('Keys (unlock cameras and stock prices)', self._open_keys),
+                               ('Research access (contact, robots.txt, site rules)', self._open_research_access),
                                ('Trade Center (crypto, stocks, world events)', self._open_markets),
                                ('Web3 explorer & agentic web (Web 4.0)', self._open_web3),
                                ('Accounts & sign-in (Google, Microsoft, GitHub…)', self._open_accounts),
@@ -1941,7 +1944,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 ("Portfolio & net worth", self._open_portfolio, "portfolio net worth holdings stocks crypto cash usd assets"),
                 ("Global intelligence", self._open_intelligence, "world events earthquakes cameras map news"),
                 ("World atlas (browser)", self._open_atlas, "map browser trade chokepoints video wall"),
-                ("Keys", self._open_keys, "api keys 511 wsdot finnhub")):
+                ("Keys", self._open_keys, "api keys 511 wsdot finnhub"),
+                ("Research access", self._open_research_access,
+                 "robots txt research contact user agent site rules refused blocked publisher api feed")):
             commands.append(WorkspaceCommand(label, opener, words))
         commands.extend(WorkspaceCommand("Open " + key, lambda name=key: self.show_view(name), "workspace search")
                         for key in ("memory", "history", "tasks", "task_graph", "gallery", "models", "background"))
@@ -2246,6 +2251,18 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
         self._expand_all_button = control("▼ Expand all", "Open every panel in this column.", self._expand_all_panels)
         self._collapse_all_button = control("▶ Collapse all", "Fold every panel to its one-line summary.", self._collapse_all_panels)
+        self._panel_bar = bar
+        face = control("☺ Show face", "HAYAT's face, lip-synced to her voice and following your pointer. Hidden, it "
+                       "takes no room and draws nothing.", self._toggle_face_panel)
+        face.pack_configure(side="left")
+        self._face_toggle = face
+
+    def _toggle_face_panel(self) -> None:
+        hidden = not self._face_hidden()
+        self._folds.set(self.FACE_PANEL, hidden)
+        self._show_face_panel(hidden)
+        if not hidden:
+            self.right_rail.canvas.yview_moveto(0)          # it opens at the top of the column
 
     def _keep_chrome_above(self) -> None:
         """Stack the header and status bars over a docked movable card.
@@ -2272,6 +2289,24 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         column = rail.body
         self.right_rail = rail
         self._build_panel_bulk_controls(column)
+        # Her face, lip-synced to her voice; it draws only while it can be seen (app/gui_face.py). Folded it takes no
+        # room at all: Global intelligence must stay in view beside the chat at 1536x900 (the owner's earlier
+        # request), and even a folded panel's title pushed it out of view. "☺ Show face" above opens it.
+        face = section(column, type(self), title="HAYAT · face", action=("Open window", self._open_face_window))
+        from app.gui_face import FaceView
+        self.face_view = FaceView(face.body, type(self), self)
+        self.face_view.pack(fill="x")
+        self._face_panel = face
+
+        def show_face(hidden: bool) -> None:
+            if hidden:
+                face.pack_forget()
+            elif not face.winfo_manager():
+                face.pack(fill="x", pady=(0, 8), after=self._panel_bar)
+            self._face_toggle.configure(text="☺ Show face" if hidden else "☺ Hide face")
+
+        self._show_face_panel = show_face
+        show_face(self._face_hidden())
         from app.gui_chat_details import ChatDetails
         self.chat_details = ChatDetails(column, self)
 
@@ -3001,8 +3036,12 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 reply = self.runtime.assistant.handle(text, source="gui")
                 check_cancelled()
             if reply.display_response:
-                self._post(self._append, "assistant", f"HAYAT\n{reply.display_response}")
-                outbound = (getattr(getattr(reply, "response", None), "metadata", None) or {}).get("outbound")
+                from app.execution import execution_scope
+
+                metadata = getattr(getattr(reply, "response", None), "metadata", None) or {}
+                with execution_scope(turn_id=metadata.get("turn_id"), task_id=getattr(reply, "task_id", None)):
+                    self._post(self._append, "assistant", f"HAYAT\n{reply.display_response}")
+                outbound = metadata.get("outbound")
                 if outbound:
                     self._post(self._append_privacy_line, outbound)
                 from app.gui_reading import changes_of, topic_of
@@ -3121,8 +3160,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if failures is None:
             return
         try:
-            recorded = getattr(failures, 'last', None)
-            if recorded is not None and getattr(exc, 'hayat_failure_id', None) == recorded.failure_id:
+            recorded = getattr(exc, 'hayat_failure_id', None)
+            if recorded and failures.get(recorded) is not None:
                 return  # The shared turn boundary already retained the actual failed request.
             request = getattr(exc, 'hayat_failed_request', text)
             failures.from_exception(exc, stage=stage, user_request=str(request),
@@ -3386,7 +3425,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         """
         from app.gui_rich import find_images
 
-        for path in find_images(text):
+        for path in find_images(text, limit=6):
             self._embed_image_file(path)
 
     def _insert_formatted(self, body: str, tag: str) -> None:
@@ -3592,35 +3631,37 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
     def _embed_image_file(self, path: Any) -> None:
         """One image shown inline at a readable size, opening full size on a click."""
+        photo = None
+        detail = ""
         try:
-            from PIL import Image, ImageTk
-
+            from PIL import ImageTk
             from app.gui_image_card import preview_box
+            from app.image_preview import thumbnail
 
-            with Image.open(path) as source:
-                source.load()
-                full_width, full_height = source.width, source.height
-                image = source.copy()
-                # Sized to the conversation, not a fixed 380x260: a 2048 px render
-                # shown as a stamp hid exactly the detail it was made for.
-                width = self.chat.winfo_width()
-                # Before the first layout the text widget reports 1 px; assume a typical conversation.
-                image.thumbnail(preview_box(width if width > 200 else 820), Image.LANCZOS)
-                photo = ImageTk.PhotoImage(image, master=self.chat)
-        except Exception:
-            return
-        self._inline_images.append(photo)
+            width = self.chat.winfo_width()
+            image, (full_width, full_height), size = thumbnail(path, preview_box(width if width > 200 else 820))
+            photo = ImageTk.PhotoImage(image, master=self.chat)
+            detail = f"  ({full_width}x{full_height}, {size // 1024} KB)"
+        except Exception as exc:
+            self._record_failure("Rendering an inline image", exc, stage="image_preview")
         # A tag unique to this picture, bound to open exactly it -- the loop
         # variable trap (every link opening the last image) is why the path is
         # bound as a default argument.
         self._media_serial += 1
         tag = f"openimg_{self._media_serial}"
-        start = self.chat.index("end-1c")
-        self.chat.image_create("end", image=photo, padx=6, pady=6)
-        self.chat.tag_add(tag, start, "end-1c")
-        kb = path.stat().st_size // 1024
+        if photo is not None:
+            try:
+                start = self.chat.index("end-1c")
+                self.chat.image_create("end", image=photo, padx=6, pady=6)
+                self.chat.tag_add(tag, start, "end-1c")
+                self._inline_images.append(photo)
+            except tk.TclError as exc:
+                self._record_failure("Painting an inline image", exc, stage="image_preview_display")
+                photo = None
+        if photo is None:
+            self.chat.insert("end", "\n  Preview unavailable.", "stamp")
         self.chat.insert("end", "\n")
-        self.chat.insert("end", f"  Open full size  ({full_width}x{full_height}, {kb} KB) ↗", tag)
+        self.chat.insert("end", f"  Open full size{detail} ↗", tag)
         self._link_tag(tag, lambda p=path: self._open_file(p))
         from app.gui_image_card import copy_image, generation_record, reveal
 
@@ -3923,6 +3964,10 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         tool = str(payload.get("tool") or "tool")
         kind = str(event.get("event_type") or "")
         if kind == "TOOL_STARTED":
+            if tool == "avatar_expression":
+                from app.avatar_speech import ANIMATION
+                if payload.get("principal") != "REMOTE_OWNER" and not ANIMATION.watched():
+                    self._post(self._open_face_window)
             self._post(self.console.write, "tools", f"{tool} running")
         elif kind == "TOOL_COMPLETED":
             self._post(self.console.write, "tools", f"{tool} done")
@@ -4722,6 +4767,15 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if dialog is not None and dialog.winfo_exists():
             dialog.lift()
             return
+        # He chose "always listen" (in this dialog or by saying so): start without asking every launch.
+        preferences = getattr(voice, "preferences", None)
+        try:
+            always = bool(preferences.load().get("always_listen")) if preferences is not None else False
+        except Exception:
+            always = False
+        if always:
+            self._request_voice("start")
+            return
         from app.gui_windows import place_over
 
         dialog = tk.Toplevel(self.root)
@@ -4748,14 +4802,24 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             if not voice.status().get("enabled"):
                 self._request_voice("start")
 
+        def always() -> None:
+            # Remembered on this computer only (data/memory/voice-preferences.json); "stop always listening" undoes it.
+            if preferences is not None:
+                preferences.save(always_listen=True, mode=None if voice.mode != "push_to_talk" else "wake_word")
+            if voice.mode == "push_to_talk":
+                voice.set_mode("wake_word")
+            allow()
+
         dialog.dismiss_button = ttk.Button(actions, text="Not now", style="Hayat.TButton", command=close)
         dialog.dismiss_button.pack(side="right")
         dialog.allow_button = ttk.Button(actions, text="Allow voice", style="HayatAccent.TButton",
                                          command=allow)
         dialog.allow_button.pack(side="right", padx=(0, 8))
+        dialog.always_button = ttk.Button(actions, text="Always listen", style="Hayat.TButton", command=always)
+        dialog.always_button.pack(side="right", padx=(0, 8))
         dialog.protocol("WM_DELETE_WINDOW", close)
         dialog.bind("<Escape>", lambda _event: (close(), "break")[1])
-        place_over(dialog, self.root, (440, 165))
+        place_over(dialog, self.root, (520, 165))
         dialog.lift()
         dialog.dismiss_button.focus_set()
 
@@ -5251,6 +5315,13 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
     #: Panels folded until the owner opens them: diagnostics he rarely watches, so the radar and sensing come into view.
     FOLDED_BY_DEFAULT = ("System Status", "Secure Access & Memory", "System Info", "Live Console", "Models Available")
+    #: The face panel's own remembered state. It starts hidden so Global intelligence stays in view beside the chat
+    #: at 1536x900 (the owner's earlier request); "☺ Show face" at the top of the column opens it. It is not one of
+    #: the folding panels: Expand all does not start drawing her face.
+    FACE_PANEL = "HAYAT · face"
+
+    def _face_hidden(self) -> bool:
+        return bool(self._folds.state.get(self.FACE_PANEL, True))
 
     @property
     def _folds(self):
@@ -5554,6 +5625,16 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             window.lift()
             return
         self._keys_window = KeysWindow(self)
+
+    def _open_research_access(self) -> None:
+        """The owner's research choices: contact, robots.txt, the GitHub sign-in, site rules, recent refusals."""
+        from app.gui_research_access import ResearchAccessWindow
+        window = getattr(self, '_research_access_window', None)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+            return
+        self._research_access_window = ResearchAccessWindow(self)
 
     def _open_my_cameras(self) -> None:
         """The owner's own cameras, added by exact address; logins stay in the credential store."""
@@ -5877,6 +5958,28 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             return
         self._learning_atlas = LearningAtlas(self)
 
+    def _open_face_window(self) -> None:
+        """HAYAT's face in a window of its own, larger than the panel in the right column."""
+        from app.gui_face import FaceWindow
+
+        window = getattr(self, "_face_window", None)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+            return
+        self._face_window = FaceWindow(self)
+
+    def _open_face_library(self) -> None:
+        """Every expression, gesture and state of her face, tried live, with her behaviour switches."""
+        from app.gui_face_library import FaceLibraryWindow
+
+        window = getattr(self, "_face_library", None)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+            return
+        self._face_library = FaceLibraryWindow(self)
+
     def _open_learn(self, course: str = "arabic") -> None:
         """The Learn window: the Arabic course with listening, speaking and an on-screen keyboard."""
         from app.gui_learn import LearnStudio
@@ -6191,7 +6294,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         menu.add_command(label="Copy entire chat  Ctrl+Shift+C", command=self.copy_chat)
         menu.add_command(label="Select visible chat  Ctrl+A", command=self._select_chat)
         menu.add_separator()
-        menu.add_command(label="Continue from earlier?", command=self._open_chat_rewind)
+        menu.add_command(label="Continue from earlier…", command=self._open_chat_rewind)
         menu.add_command(label="Save entire chat…", command=self.save_transcript)
         try:
             menu.tk_popup(event.x_root, event.y_root)
@@ -6260,6 +6363,10 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if not paths:
             return
         names = ", ".join(Path(item).name for item in paths[:3])
+        image_paths = [str(Path(path).resolve()) for path in paths
+                       if Path(path).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}]
+        if image_paths:
+            self.runtime.session.select_images(image_paths)
         more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
         self.show_view('chat')
         self._append('user', f'You\nAttached {names}{more}')
@@ -6813,6 +6920,56 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             return
         callback(*args)
 
+    def _confirm_desktop_update(self, callback) -> str:
+        if self._closed:
+            return "disconnected"
+        ready = threading.Event()
+        cancelled = threading.Event()
+        status = "timed_out"
+
+        def apply() -> None:
+            nonlocal status
+            if cancelled.is_set():
+                return
+            try:
+                if self.root.state() in {"iconic", "withdrawn"} or not self.root.winfo_viewable():
+                    status = "hidden"
+                else:
+                    callback()
+                    self.root.update_idletasks()
+                    status = "displayed"
+            finally:
+                ready.set()
+
+        self._post(apply)
+        if not ready.wait(3):
+            cancelled.set()
+        return status
+
+    def prepare_remote_avatar(self) -> str:
+        status = self._confirm_desktop_update(self._open_face_window)
+        if status != "displayed":
+            return status
+        view = self._face_window.view
+        deadline = time.monotonic() + 6
+        while not self._closed and not view._closed.is_set() and time.monotonic() < deadline:
+            if view._shown and view._active:
+                return "displayed"
+            if view.error:
+                return "unavailable"
+            time.sleep(.025)
+        return "unavailable"
+
+    def display_remote_reply(self, question: str, answer: str) -> str:
+        def append() -> None:
+            self.show_view("chat")
+            self._append("user", f"You · web\n{question}")
+            self._append("assistant", f"HAYAT\n{answer}")
+        return self._confirm_desktop_update(append)
+
+    def display_remote_research_result(self, job_id: str, answer: str) -> str:
+        return self._confirm_desktop_update(lambda: self._append("assistant", f"HAYAT · {job_id}\n{answer}"))
+
     def _post(self, callback: Any, *args: Any) -> None:
         """Hand work to the UI thread, dropping it if the window is gone.
 
@@ -6824,7 +6981,19 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if threading.get_ident() == self._ui_thread_id:
             self._run_scheduled(callback, *args)
             return
-        self._ui_queue.put((callback, args))
+        from app.execution import current_context, execution_scope
+
+        context = current_context()
+        if not context.is_empty:
+            def correlated(*values):
+                with execution_scope(context=context):
+                    try:
+                        callback(*values)
+                    except Exception as exc:
+                        self._record_failure(getattr(callback, "__name__", "Display update"), exc, stage="gui_display")
+            self._ui_queue.put((correlated, args))
+        else:
+            self._ui_queue.put((callback, args))
 
     def _drain_ui(self) -> None:
         if self._closed:
@@ -6930,7 +7099,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         except Exception:
             log_swallowed(_log, "stopping the camera on close", level=logging.WARNING)
         try:
-            self.runtime.close()
+            from app.runtime import close_with_reason
+
+            close_with_reason(self.runtime, "the desktop window was closed")
         finally:
             self._inline_images.clear()
             getattr(self.root, "_hayat_icons", {}).clear()

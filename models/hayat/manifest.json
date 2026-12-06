@@ -2,11 +2,11 @@
   "schema_version": 1,
   "name": "hayat:latest",
   "kind": "ollama_custom_identity_model",
-  "base_model": "qwen3.6-35b-a3b-uncensored:q4_k_m",
+  "base_model": "qwen4-35b-a3b-abliterated:ud-q4_k_xl",
   "weights": "inherited_foundation_weights",
   "adapter": null,
   "local_only": true,
   "automatic_training": false,
   "automatic_promotion": false,
-  "provenance_note": "HAYAT is a distinct local Ollama identity package derived from Qwen3.6-35B-A3B Uncensored foundation weights (qwen3.5 before 2026-10-04); it is not a from-scratch foundation model."
+  "provenance_note": "HAYAT is a distinct local Ollama identity package derived from Qwen4-35B-A3B abliterated foundation weights (Qwen3.6-35B-A3B Uncensored from 2026-10-04 to 2026-12-05, qwen3.5 before that); it is not a from-scratch foundation model."
 }

@@ -13,6 +13,9 @@ class Message:
     # Set only by prompt builders for reference snapshots/recaps. Providers
     # receive role/content only; this never grants source text authority.
     optional_context: bool = False
+    #: Optional, but part of the conversation prompt's unchanging start (app/models/prompt_cache.py): kept before
+    #: anything per-turn when it fits, so the start is the same on every turn and the model server can reuse it.
+    stable_start: bool = False
 
 
 @dataclass(slots=True)

@@ -56,6 +56,25 @@ class Verifier:
             passed = state in {'TESTED', 'TEST_FAILED', 'NEEDS_VALIDATION'} and bool(output.get('rounds'))
             return Verification(passed, f'Workbench run state={state}; validates run completion only, not invention novelty.', output)
         if kind == "tool_success":
+            if result.tool == "avatar_expression":
+                from app.avatar.director import DIRECTOR
+                state = DIRECTOR.state()
+                held = state["held"]
+                if output.get("action") == "held":
+                    ok = held is not None and held[:2] == (output.get("name"), output.get("intensity"))
+                elif output.get("action") == "played":
+                    ok = any(g[0] == output.get("gesture_id") and g[1:3] == (output.get("name"), output.get("intensity"))
+                             for g in state["gestures"])
+                else:
+                    ok = held is None and output.get("action") == "released"
+                revision = output.get("control_revision")
+                if revision is not None:
+                    ok = ok and state["revision"] == revision
+                receipt = state.get("displayed")
+                shown = bool(receipt and revision is not None and receipt[0] == revision)
+                return Verification(ok, "Checked the shared animation controller.",
+                                    {"held": held, "control_revision": revision, "display_verified": shown,
+                                     "display_receipt": receipt if shown else None})
             if result.tool in {"generate_image", "generate_video"}:
                 return self.check({"type": "image_created" if result.tool == "generate_image" else "video_created"}, result)
             if output.get("ok") is False:
@@ -75,7 +94,15 @@ class Verifier:
                 return Verification(False, "file_exists criterion requires a path in the expectation or tool output.", output)
             path = Path(requested_path)
             if not path.is_absolute():
-                path = PROJECT_ROOT / path
+                # The file tools resolve a relative path against their own root (the permissions' project root,
+                # which the owner's settings or an evaluation can move); the absolute path the tool reports having
+                # written is the file to check. Checking PROJECT_ROOT instead judged a real write as failed and sent
+                # the agent through 274 s of retries, PowerShell and an invented script (live stress test, 2026-11-15).
+                reported = Path(str(output.get("path") or ""))
+                if reported.is_absolute() and reported.parts[-len(path.parts):] == path.parts:
+                    path = reported
+                else:
+                    path = PROJECT_ROOT / path
             exists = path.is_file()
             return Verification(exists, f"File {'exists' if exists else 'does not exist'}: {path}", str(path))
         if kind == "exists_true":
@@ -135,14 +162,23 @@ class Verifier:
             passed = exists and complete and size_matches
             return Verification(passed, f"file_exists={exists}; complete={complete}; size_matches={size_matches}", output)
         if kind == "image_created":
+            if "outputs" in output:
+                rows = output["outputs"]
+                paths = [row.get("path") for row in rows if isinstance(row, dict)]
+                valid = (output.get("ok") is True and 0 < len(rows) == output.get("requested_count")
+                         and len(set(paths)) == len(rows)
+                         and all(self.check(expected, ToolResult(result.tool, True, row)).passed for row in rows))
+                return Verification(valid, "Checked count, distinct paths and decoded every image.", {"paths": paths})
             path_value = str(output.get("path") or "")
             path = Path(path_value) if path_value else None
             exists = bool(path and path.is_file())
             png = False
             if path and exists:
                 try:
-                    with path.open("rb") as source:
-                        png = source.read(8) == b"\x89PNG\r\n\x1a\n"
+                    from PIL import Image
+                    with Image.open(path) as picture:
+                        picture.load()
+                        png = picture.format == "PNG"
                 except OSError:
                     pass
             passed = output.get("ok") is True and exists and png

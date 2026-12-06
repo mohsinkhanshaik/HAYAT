@@ -241,9 +241,13 @@ def choose_brain(ram_gib: float | None, installed: set[str], wanted: str = "") -
 def brain_modelfile(key: str) -> Path:
     """HAYAT's Modelfile built on the chosen brain: the same identity and settings, only FROM changes."""
     source = ROOT / "models" / "hayat" / "Modelfile"
-    if key == "35b":
-        return source
     lines = source.read_text(encoding="utf-8").splitlines()
+    # The repository's Modelfile names the owner's own foundation, which can be newer than the published package a
+    # fresh install pulls (since 2026-12-05 the owner's is Qwen4; the published 35B package is still Qwen3.6): build
+    # on what was installed, never on a model this computer does not have.
+    first_from = next((line for line in lines if line.startswith("FROM ")), "")
+    if first_from == f"FROM {BRAINS[key]['base']}":
+        return source
     swapped = [f"FROM {BRAINS[key]['base']}" if line.startswith("FROM ") else line for line in lines]
     # The full brain's vision projector has no counterpart on the small model: keep one FROM line only.
     first = next(index for index, line in enumerate(swapped) if line.startswith("FROM "))

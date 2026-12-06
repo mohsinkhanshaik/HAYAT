@@ -4,50 +4,79 @@ import re
 from collections import defaultdict
 from urllib.parse import urlsplit
 
+from app.research.deduplication import canonicalize_url
 from app.research.models import SourceDocument
 from app.research.text import jaccard, stable_id
 
 
 def registrable_domain(host: str) -> str:
-    labels = host.lower().split(".")
-    return ".".join(labels[-2:]) if len(labels) >= 2 else host.lower()
+    labels = host.lower().strip(".").split(".")
+    compound = len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in {
+        "ac", "co", "com", "edu", "gov", "net", "org",
+    }
+    return ".".join(labels[-3:] if compound else labels[-2:])
 
 
 class SourceIndependenceAnalyzer:
     def annotate(self, sources: list[SourceDocument]) -> list[SourceDocument]:
-        clusters: list[tuple[str, str]] = []
-        for source in sources:
-            group = ""
-            sample = source.text[:12_000]
-            for existing_group, existing_text in clusters:
-                if jaccard(sample, existing_text) >= 0.82:
-                    group = existing_group
-                    break
-            if not group:
-                root = registrable_domain(source.domain)
-                lineage = self._lineage_hint(source)
-                group = stable_id("lineage", lineage or root)
-                clusters.append((group, sample))
-            source.independence_group = group
-            source.lineage_urls = self._referenced_origins(source)
+        roots = [registrable_domain(source.domain) for source in sources]
+        origins = [self._referenced_origins(source) for source in sources]
+        publishers = [self._publisher(source) for source in sources]
+        parents = list(range(len(sources)))
+
+        def representative(index: int) -> int:
+            while parents[index] != index:
+                index = parents[index]
+            return index
+
+        for index, source in enumerate(sources):
+            urls = {canonicalize_url(source.final_url), *origins[index]}
+            for other in range(index):
+                previous = sources[other]
+                shared_origin = bool(urls & {canonicalize_url(previous.final_url), *origins[other]})
+                same_publisher = (roots[index] == roots[other]
+                                  or bool(publishers[index] and publishers[index] == publishers[other]))
+                copied = bool(source.text and previous.text
+                              and jaccard(source.text[:12_000], previous.text[:12_000]) >= 0.82)
+                if same_publisher or shared_origin or copied:
+                    parents[representative(index)] = representative(other)
+        for index, source in enumerate(sources):
+            source.independence_group = stable_id("lineage", roots[representative(index)])
+            source.lineage_urls = origins[index]
         return sources
 
     @staticmethod
-    def _lineage_hint(source: SourceDocument) -> str:
-        metadata = str(source.metadata).lower()
-        match = re.search(r"(?:source|via|originally published)[^h]{0,40}(https?://[^\s'\"]+)", metadata)
-        return match.group(1) if match else ""
+    def _publisher(source: SourceDocument) -> str:
+        publisher = source.metadata.get("publisher") or source.metadata.get("og:site_name")
+        if not publisher:
+            for node in source.metadata.get("json_ld") or []:
+                if isinstance(node, dict) and node.get("publisher"):
+                    publisher = node["publisher"]
+                    break
+        if not publisher and (source.author or "").casefold() in {"reuters", "associated press", "agence france-presse"}:
+            publisher = source.author
+        if isinstance(publisher, dict):
+            publisher = publisher.get("name")
+        return str(publisher or "").strip().casefold()
 
     @staticmethod
     def _referenced_origins(source: SourceDocument) -> list[str]:
-        own = registrable_domain(source.domain)
         values: list[str] = []
-        for link in source.links[:300]:
-            host = urlsplit(link.get("url", "")).hostname or ""
-            root = registrable_domain(host)
-            if root and root != own and root not in values:
-                values.append(root)
-        return values[:20]
+        candidates = [source.canonical_url, *source.lineage_urls,
+                      *(source.metadata.get(key) for key in ("original_url", "source_url", "syndicated_from"))]
+        candidates.extend(link.get("url") for link in source.links[:300]
+                          if re.search(r"(?i)\b(?:originally published|republished from|syndicated from|original article|source)\b",
+                                       str(link.get("text") or "")))
+        for value in candidates:
+            if not isinstance(value, str):
+                continue
+            try:
+                parts = urlsplit(value)
+                if parts.scheme in {"http", "https"} and parts.hostname and not parts.username:
+                    values.append(canonicalize_url(value))
+            except ValueError:
+                continue
+        return list(dict.fromkeys(values))[:20]
 
     @staticmethod
     def independent_count(sources: list[SourceDocument]) -> int:

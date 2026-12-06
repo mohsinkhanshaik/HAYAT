@@ -174,6 +174,8 @@ _ROOT = re.compile(_LEAD_ASK + r"(square|cube)\s+root\s+of\s+(" + _NUMBER + r")[
 
 def _percent_or_root(value: str) -> str | None:
     """"15% of 240" and "the square root of 144": exact, said with the working."""
+    value = re.sub(r'(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d.,])',
+                   lambda match: match[0].replace(',', ''), value)
     match = _PERCENT_OF.match(value)
     if match:
         rate, symbol, amount = Fraction(Decimal(match[1])), match[2], Fraction(Decimal(match[3]))
@@ -194,6 +196,65 @@ def _percent_or_root(value: str) -> str | None:
                  else format(root.quantize(Decimal("0.000001")), "f").rstrip("0").rstrip("."))
         return f"The {match[1].lower()} root of {match[2]} is {shown}.\nCalculated locally from your numbers."
     return None
+
+
+_BIGGER = r"larger|bigger|greater|higher|more|smaller|less|lower"
+_WHICH = re.compile(r"(?i)^which\s+(?:one\s+|number\s+)?is\s+(?:the\s+)?(" + _BIGGER + r")\s*[,:]?\s+(.+?)\s+or\s+(.+?)"
+                    r"[?.!]*(?:\s+(?:please\s+)?(?:give|show)(?:\s+me)?\s+(?:the\s+|both\s+)?(?:numbers|values|working)[.!]?)?$")
+_IS_MORE = re.compile(r"(?i)^is\s+(.+?)\s+(" + _BIGGER + r")\s+than\s+(.+?)[?.!]*$")
+
+
+def _as_expression(words: str) -> str | None:
+    """'2 to the power 10', '17 squared', '3 times 12' as an expression the evaluator takes, or None."""
+    expression = re.sub(r'(?i)\s+squared\b', '**2', re.sub(r'(?i)\s+cubed\b', '**3', words.strip()))
+    for spoken, operator in [('raised to the power of', '**'), ('raised to the power', '**'), ('to the power of', '**'),
+                             ('to the power', '**'), ('multiplied by', '*'), ('divided by', '/'), ('times', '*'),
+                             ('plus', '+'), ('minus', '-')]:
+        expression = re.sub(r'(?i)\b' + spoken + r'\b', operator, expression)
+    expression = expression.replace('×', '*').replace('÷', '/').replace('−', '-').replace('^', '**').replace(',', '')
+    expression = re.sub(r'(?i)^the\s+(?:number\s+)?', '', expression).strip()
+    if not expression or len(expression) > 120 or not re.fullmatch(r'[\d\s.+*/()\-]+', expression):
+        return None
+    return expression
+
+
+def comparison_answer(text: str) -> str | None:
+    """Which of two computable quantities is larger, worked out exactly.
+
+    Live stress test 2026-11-15: asked "Which is larger, 2 to the power 10 or 10 to the power 3?", the model wrote
+    "2^10 = 1024. 10^3 = 1000. 10 to the power of 3 is larger." The numbers were right and the comparison wrong; a
+    comparison of two expressions is now calculated, never guessed.
+    """
+    value = ' '.join(str(text or '').split())
+    which, asked = _WHICH.match(value), _IS_MORE.match(value)
+    if which:
+        word, left, right = which[1].lower(), which[2], which[3]
+    elif asked:
+        left, word, right = asked[1], asked[2].lower(), asked[3]
+    else:
+        return None
+    sides = [_as_expression(left), _as_expression(right)]
+    if None in sides:
+        return None
+    try:
+        values = [_evaluate(side) for side in sides]
+    except (ValueError, SyntaxError, DecimalException, OverflowError, RecursionError, ZeroDivisionError):
+        return None
+    shown = [re.sub(r'\*\*', '^', side).replace(' ', '') for side in sides]
+    first, second = values
+    if first == second:
+        return (f"They are equal: {shown[0]} = {_format(first)} and {shown[1]} = {_format(second)}."
+                "\nCalculated locally from your numbers.")
+    wants_smaller = word in {"smaller", "less", "lower"}
+    winner = 0 if (first < second) == wants_smaller else 1
+    loser = 1 - winner
+    relation = "smaller" if wants_smaller else "larger"
+    lead = (f"Yes: {shown[0]} is {relation}" if asked and winner == 0 else
+            f"No: {shown[0]} is not {relation}" if asked else f"{shown[winner]} is {relation}")
+    worked = [label if label == _format(number) else f"{label} = {_format(number)}"
+              for label, number in zip(shown, values, strict=True)]
+    return (f"{lead}: {worked[0]} and {worked[1]}; the difference is "
+            f"{_format(abs(values[winner] - values[loser]))}.\nCalculated locally from your numbers.")
 
 
 def calculation_answer(text: str) -> str | None:
@@ -219,6 +280,9 @@ def calculation_answer(text: str) -> str | None:
     special = _percent_or_root(value)
     if special is not None:
         return special
+    compared = comparison_answer(value)
+    if compared is not None:
+        return compared
     expression = re.sub(r"(?i)^(?:what(?:'s|’s|\s+is)|whats|how\s+much\s+is|calculate|compute|evaluate|work\s+out|solve)\s+", '', value)
     # "17 squared minus 4 squared" is 17**2 - 4**2.
     expression = re.sub(r'(?i)\s+squared\b', '**2', re.sub(r'(?i)\s+cubed\b', '**3', expression))

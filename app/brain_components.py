@@ -565,13 +565,20 @@ def model_outcomes(path: Path | str | None) -> dict[str, Any]:
         with sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True, timeout=2) as db:
             rows = db.execute(
                 "SELECT model, COUNT(*), SUM(CASE WHEN success=1 AND corrected=0 THEN 0 ELSE 1 END), MAX(timestamp), "
-                "(SELECT success FROM model_task_outcomes o WHERE o.model=m.model AND verified=1 ORDER BY id DESC LIMIT 1) "
+                "(SELECT success=1 AND corrected=0 FROM model_task_outcomes o WHERE o.model=m.model AND verified=1 ORDER BY id DESC LIMIT 1) "
                 "FROM model_task_outcomes m WHERE verified=1 GROUP BY model").fetchall()
+            vision_rows = db.execute(
+                "SELECT model, COUNT(*), SUM(CASE WHEN success=1 AND corrected=0 THEN 0 ELSE 1 END), MAX(timestamp), "
+                "(SELECT success=1 AND corrected=0 FROM model_task_outcomes o WHERE o.model=m.model "
+                "AND verified=1 AND task_type='vision' ORDER BY id DESC LIMIT 1) "
+                "FROM model_task_outcomes m WHERE verified=1 AND task_type='vision' GROUP BY model").fetchall()
     except sqlite3.Error:
         return {}
     return {str(model): Count(int(calls), int(failed or 0), _epoch(stamp) if stamp else None,
                               None if last is None else bool(last))
-            for model, calls, failed, stamp, last in rows}
+            for model, calls, failed, stamp, last in [*rows, *[
+                (f"vision/{model}", calls, failed, stamp, last)
+                for model, calls, failed, stamp, last in vision_rows]]}
 
 
 def states(components: Iterable[Component], usage: Any, *, models: dict[str, Any] | None = None,
@@ -597,7 +604,12 @@ def states(components: Iterable[Component], usage: Any, *, models: dict[str, Any
             counts, unit = ([tiers[key]] if key in tiers else []), "authority decisions (failures = denials)"
         elif component.kind == "model":
             model = component.detail.split(" / ", 1)[-1]
-            counts, unit = ([models[model]] if model in models else []), "verified model outcomes"
+            if component.component_id == "model:vision_model":
+                model = f"vision/{model}"
+                unit = "verified outcomes explicitly recorded as vision"
+            else:
+                unit = "verified model outcomes across task types (shared model history)"
+            counts = [models[model]] if model in models else []
         elif component.probe == "events":
             # The event log's own numbers are everything it holds.
             counts, unit = list(sources.values()), "events recorded (failures = degraded reports)"
@@ -749,6 +761,8 @@ def describe(component: Component, state: State | None, *, parent_label: str = "
                      f"Last {outcome} at {when}" + (f" ({state.note})" if state.note else "") + ".")
     else:
         lines.append(f"Recorded: none yet ({state.unit or 'not logged per component'}).")
+    if component.kind in {"model", "policy"}:
+        lines.append("Historical records are not a current readiness check or a measure of intelligence.")
     if state.readiness:
         lines.append(f"Readiness: {state.readiness} · {state.readiness_note}")
     related = [link for link in links if component.component_id in (link.a, link.b)]

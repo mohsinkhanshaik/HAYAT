@@ -137,8 +137,34 @@ class Social:
         raise AssertionError("unexpected " + method + " " + url)
 
 
+#: Server names the stand-in platforms answer for, with public addresses. Any other name is not found, as an unknown
+#: domain is: the Mastodon server check used the machine's real DNS, and these tests failed on 2026-11-28 when this
+#: network's resolver stopped answering for mastodon.social.
+RESOLVES = {"mastodon.social": "151.101.64.1"}
+
+
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, monkeypatch):
+    import ipaddress
+    import socket
+
+    real = socket.getaddrinfo
+
+    def resolve(host, port, *args, **kwargs):
+        name = str(host or "").lower().rstrip(".")
+        address = RESOLVES.get(name)
+        if address is not None:
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))]
+        try:
+            literal = ipaddress.ip_address(name.strip("[]"))
+        except ValueError:
+            literal = None
+        # The sign-in tests' browser comes back to HAYAT's own callback on this computer: no DNS involved.
+        if name == "localhost" or literal is not None:
+            return real(host, port, *args, **kwargs)
+        raise socket.gaierror(11001, "getaddrinfo failed")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
     fake, broker = Social(), Broker()
     manager = AccountManager(broker, tmp_path / "accounts.json", request=fake, open_browser=lambda url: None)
     gate = ConfirmationGate()

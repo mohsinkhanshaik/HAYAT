@@ -318,6 +318,10 @@ def test_new_assistant_reply_preserves_reading_position_and_counts_unread(gui, m
     # Start from a laid-out, still transcript: "near the bottom" is measured from the chat area's height (1 px
     # before the first layout, when this test runs alone) and from any scroll animation still in flight (left by
     # the previous test when the machine is busy). Either one read the owner as following the newest reply.
+    # A withdrawn window may retain a 1-9px transcript despite update(); map it
+    # offscreen so Tk actually negotiates the layout before measuring scrolling.
+    gui.root.geometry("1540x920-4000-4000")
+    gui.root.deiconify()
     gui.root.update()
     scroller = getattr(gui.chat, "_smooth_scroller", None)
     if scroller is not None:
@@ -430,6 +434,13 @@ def _wait_until(gui, predicate, description, timeout=5.0):
         # for seconds. Pump a bounded batch so the deadline stays meaningful.
         for _ in range(20):
             if not gui.root.tk.dooneevent(tkinter._tkinter.DONT_WAIT):
+                break
+        # Due timers as well. Mapping a window queues a <Visibility> event for each of its mapped widgets (Tk on
+        # Windows), and Tcl looks at its timers only once that queue is empty: late in this file, the backlog from the
+        # main window's deiconify() and earlier dialogs outlasted the 5 s at 20 events a pass, so no "after" job ran,
+        # and a check that finished in 0.01 s never reached its window's result poll (2026-11-22).
+        for _ in range(20):
+            if not gui.root.tk.dooneevent(tkinter._tkinter.TIMER_EVENTS | tkinter._tkinter.DONT_WAIT):
                 break
         if predicate():
             return
@@ -2770,9 +2781,10 @@ def test_the_security_window_lists_bans_and_lifts_them(gui, monkeypatch):
 def test_the_studios_menu_holds_every_launcher_and_the_row_stays_compact(gui):
     menu = gui._studios_menu
     labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
-    assert labels == ["What can HAYAT do?", "Switch window… (Ctrl+`)", "Command Center (everything live)", "Voice", "Models", "Learn a language", "Learning atlas", "Mind: topics, growth, scorecard", "Tools & connections", "Research lab: robustness, security, models", "Scientific Workbench: data, statistics, relationships", "Connected AI: OpenAI, Anthropic, Gemini", "Languages & persona",
+    assert labels == ["What can HAYAT do?", "Switch window… (Ctrl+`)", "Command Center (everything live)", "Voice", "HAYAT's face (live, lip-synced)", "HAYAT's face: expression library", "Models", "Learn a language", "Learning atlas", "Mind: topics, growth, scorecard", "Tools & connections", "Research lab: robustness, security, models", "Scientific Workbench: data, statistics, relationships", "Connected AI: OpenAI, Anthropic, Gemini", "Languages & persona",
                       "Searches", 'Reverse engineering (REA)', 'Screen & computer', 'Operation view', 'Private networking', 'Onion page navigator', 'Person detection', 'Enrolled people (local)', 'Local image tools', 'Replica app studio', 'Global intelligence', 'Explore & deep look', 'World atlas & video wall', 'My cameras',
                       'Wi-Fi sensing (CSI, movement, camera check)', 'Router & home network', 'Around me (hazard radar)', 'Location privacy (who can see where you are)', 'Keys (unlock cameras and stock prices)',
+                      'Research access (contact, robots.txt, site rules)',
                       'Trade Center (crypto, stocks, world events)', 'Web3 explorer & agentic web (Web 4.0)',
                       'Accounts & sign-in (Google, Microsoft, GitHub…)', 'Jobs (search, match, apply)', 'HAYAT Wallet (decisions, pots, bills)', 'Portfolio & net worth (USD)', 'Plate recognition (ANPR)',
                       "Knowledge Library", "Security",

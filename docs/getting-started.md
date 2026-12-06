@@ -135,6 +135,7 @@ I'm new here
 
 | Area | What it does | Try saying |
 | --- | --- | --- |
+| **My animated face and expressions** | A digital face whose expressions follow chat and speech. Open Studios > HAYAT's face to see it; try Smile, Wink, Nod, and Reset your face. | "Do you have a face?" |
 | 💬 **Talk and get answers** | Ask anything in your own words. HAYAT answers with an AI model that runs on this computer. | "Explain how compound interest works, simply" |
 | 🎙 **Talk out loud** | Speak to HAYAT and hear it answer, with push-to-talk or hands-free listening. | "Start voice" |
 | 🔎 **Search the internet** | Look things up on the web, read pages and papers, and report back with sources you can check. | "Research the best laptop under 800 dollars" |
@@ -160,7 +161,7 @@ I'm new here
 | 🗣 **Learn languages** | Learn to read, write, listen to and speak Arabic, and chat or hear replies in other languages. | "Teach me Arabic" |
 | 📦 **Install apps and add-ons** | Find and install programs, Python packages and AI models, after you say yes. | "Install VLC" |
 | 🔌 **Connect other services** | Link services such as GitHub through connectors and MCP servers, with keys kept in the Windows credential store. | "Show available connectors" |
-| ⏰ **Automate and remind** | Set rules that react to events, and schedule jobs to run later or every day. | "Remind me every day at 9 to drink water" |
+| ⏰ **Automate and remind** | Countdown timers, alarms and reminders that go off when due (in the chat, aloud and with a chime), rules that react to events, and jobs that run later or every day. | "Start a timer for 10 minutes called tea" |
 | 🩺 **Check itself and stay healthy** | Check its own parts, models and resources, explain its tools, and back up its data. | "Run a self check" |
 | 📚 **Keep learning** | Learn new topics in the background while you are away, and review what it learned. | "What did you learn today?" |
 | 🔑 **Accounts & sign-in** | Connect your own Google, Microsoft, GitHub, Notion and Slack accounts (a code you approve, your browser, or a pasted token; HAYAT never sees your password), then read mail, calendar, files, repositories and channels. Sending waits for your confirmation. | "Check my gmail" |

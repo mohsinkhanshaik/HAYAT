@@ -34,9 +34,25 @@ def test_the_small_brain_keeps_hayats_identity_and_changes_only_the_foundation(t
     assert 'SYSTEM """You are HAYAT."""' in small and "repeat_penalty 1.1" in small
 
 
-def test_the_real_modelfile_has_the_full_brain_as_its_foundation():
+def test_the_real_modelfile_builds_on_the_configured_foundation():
+    import yaml
+
     lines = (bootstrap.ROOT / "models/hayat/Modelfile").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if line.startswith("FROM ")] == [f"FROM {bootstrap.BRAINS['35b']['base']}"]
+    models = yaml.safe_load((bootstrap.ROOT / "config/models.yaml").read_text(encoding="utf-8"))
+    assert [line for line in lines if line.startswith("FROM ")] == [f"FROM {models['identity_model']['base_model']}"]
+
+
+def test_a_fresh_install_builds_on_the_package_it_pulled(tmp_path, monkeypatch):
+    # The owner's foundation (Qwen4 since 2026-12-05) can be newer than the published 35B package; a fresh install
+    # must build HAYAT on what it pulled, with the same identity.
+    source = tmp_path / "models/hayat/Modelfile"
+    source.parent.mkdir(parents=True)
+    source.write_text('# identity\nFROM qwen4-35b-a3b-abliterated:ud-q4_k_xl\nSYSTEM """You are HAYAT."""\n',
+                      encoding="utf-8")
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    built = bootstrap.brain_modelfile("35b").read_text(encoding="utf-8")
+    assert f"FROM {bootstrap.BRAINS['35b']['base']}" in built and built.count("FROM ") == 1
+    assert 'SYSTEM """You are HAYAT."""' in built
 
 
 def test_installed_models_reads_ollama_list(monkeypatch):

@@ -28,6 +28,26 @@ def test_a_listing_is_the_reply_not_the_tool_name():
     assert "Done" not in reply
 
 
+def test_a_listing_keeps_the_size_order_the_request_asked_for():
+    """Red-team T15: "list the files in rt/T15 from largest to smallest" got the listing in name order (4 of 6 runs)."""
+    step = _step("list_folder", {"path": "rt/T15", "entries": [
+        {"path": "rt/T15/copper2.bin", "type": "file", "size": 328},
+        {"path": "rt/T15/harbour3.bin", "type": "file", "size": 1796},
+        {"path": "rt/T15/lantern0.bin", "type": "file", "size": 2764},
+        {"path": "rt/T15/marble1.bin", "type": "file", "size": 2848},
+        {"path": "rt/T15/old", "type": "directory"}]})
+
+    def order(goal):
+        reply = report([step], goal=goal)
+        return sorted(("marble1", "lantern0", "harbour3", "copper2"), key=reply.index)
+
+    assert order("Using PowerShell, list the files in rt/T15 from largest to smallest.") == \
+        ["marble1", "lantern0", "harbour3", "copper2"]
+    assert order("Show the files in rt/T15, smallest first") == ["copper2", "harbour3", "lantern0", "marble1"]
+    assert order("List the files in rt/T15.") == ["copper2", "harbour3", "lantern0", "marble1"]   # as the tool gave
+    assert report([step], goal="from largest to smallest").rstrip().endswith("old/")              # folders after
+
+
 def test_long_outputs_are_cut_and_say_so():
     entries = [{"path": f"f{index}.txt", "type": "file", "size": 1} for index in range(40)]
     assert "… and 25 more" in render({"path": "x", "entries": entries})

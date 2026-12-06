@@ -47,6 +47,6 @@ def test_vad_and_wake_word():
     assert not vad.analyze(np.zeros(800)).is_speech
     assert vad.analyze(np.ones(800) * 0.1).is_speech
     wake = WakeWordDetector("hey ai", ["hey we are"])
-    assert wake.extract_command("Hey AI, open Chrome") == "open chrome"
+    assert wake.extract_command("Hey AI, open Chrome") == "open Chrome"  # his words, as said
     assert wake.extract_command("ordinary conversation") is None
-    assert wake.extract_command("Hey we are, open Chrome") == "open chrome"
+    assert wake.extract_command("Hey we are, open Chrome") == "open Chrome"

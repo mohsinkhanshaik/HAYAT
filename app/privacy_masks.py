@@ -118,6 +118,51 @@ class Route:
 ROUTE = Route()
 
 
+# ------------------------------------------------------------------ public cameras outside the mask
+#: The owner's choice (2026-11-15) that public traffic cameras connect directly while the rest of HAYAT stays on Tor.
+#: Measured that day, one request per network: 80 of 81 camera catalogs loaded directly in under a second, 30 of 81
+#: through Tor (Caltrans, all TxDOT districts, NYC, London, Madrid, Quebec and others refuse or time out Tor exits).
+#: The publishers see the owner's address when cameras load; nothing else HAYAT fetches leaves the mask.
+_CAMERAS_DIRECT: tuple[tuple[str, int, int], bool] | None = None
+
+
+def cameras_direct() -> bool:
+    """Whether public camera catalogs, stills and stream playlists go out directly while the Tor route is on."""
+    global _CAMERAS_DIRECT
+    try:
+        stat = SETTINGS_FILE.stat()
+    except OSError:
+        return False
+    stamp = (str(SETTINGS_FILE.resolve()), stat.st_mtime_ns, stat.st_size)
+    if _CAMERAS_DIRECT is not None and _CAMERAS_DIRECT[0] == stamp:
+        return _CAMERAS_DIRECT[1]
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    value = isinstance(data, dict) and data.get("cameras_direct") is True
+    _CAMERAS_DIRECT = (stamp, value)
+    return value
+
+
+def set_cameras_direct(on: bool) -> dict[str, Any]:
+    """Record the owner's choice; every other setting in the file is kept."""
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.is_file() else {}
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["cameras_direct"] = bool(on)
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    partial = SETTINGS_FILE.with_suffix(".partial")
+    partial.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(partial, SETTINGS_FILE)
+    return {"cameras_direct": bool(on),
+            "note": ("Public cameras now connect directly; the rest of HAYAT still uses the privacy route when it is on."
+                     if on else "Public cameras follow the privacy route again (through Tor when it is on).")}
+
+
 # ------------------------------------------------------------------ the computer's own connection
 
 _NET_SCRIPT = r"""
@@ -552,6 +597,15 @@ def masks_request(text: str) -> dict[str, Any] | None:
         return {"tool": "hayat_mask_on", "arguments": {}}
     if re.fullmatch(r"(?:please\s+)?(?:unmask|stop\s+masking)\s+hayat|(?:please\s+)?(?:turn|switch)\s+off\s+(?:tor|the\s+(?:tor\s+)?mask)", value):
         return {"tool": "hayat_mask_off", "arguments": {}}
+    # Public cameras alone, outside or inside the mask (privacy_masks.cameras_direct).
+    if re.fullmatch(r"(?:please\s+)?(?:let|make)\s+(?:the\s+)?(?:public\s+)?cameras?\s+(?:connect|go|load)\s+directly"
+                    r"|(?:please\s+)?(?:let\s+)?(?:the\s+)?(?:public\s+)?cameras?\s+bypass\s+(?:tor|the\s+mask)"
+                    r"|(?:please\s+)?(?:don'?t|do\s+not)\s+(?:route|send)\s+(?:the\s+)?(?:public\s+)?cameras?\s+(?:through|via|over)\s+tor"
+                    r"|(?:public\s+)?cameras?\s+direct(?:ly)?", value):
+        return {"tool": "cameras_route_direct", "arguments": {}}
+    if re.fullmatch(r"(?:please\s+)?(?:route|send|put)\s+(?:the\s+)?(?:public\s+)?cameras?\s+(?:back\s+)?(?:through|via|over|on)\s+tor"
+                    r"|(?:please\s+)?mask\s+(?:the\s+)?(?:public\s+)?cameras?(?:\s+too)?", value):
+        return {"tool": "cameras_route_masked", "arguments": {}}
     browser = re.fullmatch(r"(?:please\s+)?(?:open|start|launch)\s+(?:a\s+|the\s+)?(?:masked|private|anonymous|hidden|tor)\s+"
                            r"(edge|chrome)?\s*(?:browser|window)?(?:\s+(?:through|via|over)\s+tor)?|browse\s+(?:anonymously|privately|through\s+tor)",
                            value)
@@ -598,6 +652,18 @@ def register_privacy_mask_tools(registry: Any, masks: PrivacyMasks) -> PrivacyMa
         "Stop Tor and send HAYAT's web reading out directly again.",
         {"type": "object", "properties": {}, "additionalProperties": False}, "low", "application_launch",
         lambda: masks.tor.stop())
+    registry.register(
+        "cameras_route_direct",
+        "Let public traffic cameras (Global Intelligence catalogs, stills and stream playlists) connect directly while "
+        "the rest of HAYAT stays on the privacy route. The camera publishers then see this computer's address. Many of "
+        "them refuse or time out Tor exits (50 of 81 networks, measured 2026-11-15). Only on the owner's request.",
+        {"type": "object", "properties": {}, "additionalProperties": False}, "medium", "application_launch",
+        lambda: set_cameras_direct(True))
+    registry.register(
+        "cameras_route_masked",
+        "Send public cameras through the privacy route again, like the rest of HAYAT (through Tor when it is on).",
+        {"type": "object", "properties": {}, "additionalProperties": False}, "low", "application_launch",
+        lambda: set_cameras_direct(False))
     registry.register(
         "masked_browser_open",
         "Open the owner's own Edge or Chrome in a separate profile that goes through HAYAT's Tor (Tor must be on): sites "

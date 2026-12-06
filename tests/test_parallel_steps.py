@@ -175,3 +175,36 @@ def test_it_can_be_switched_off(tmp_path):
     agent.parallel_steps = False
     assert agent.run("two lookups").complete
     assert not overlaps(clock, "a", "b")
+
+
+def test_cancellation_releases_the_task_while_a_read_is_stalled(tmp_path):
+    plan = [step("stall", "a"), step("lookup", "b"), step("save_note", "never")]
+    agent, clock, _, registry = _agent(tmp_path, plan)
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    outcomes = []
+
+    def stall(name):
+        started.set()
+        release.wait(5)
+        return {"name": name}
+
+    registry.register("stall", "Reads.", SCHEMA, "low", "public_api_get", stall)
+
+    def run():
+        outcomes.append(agent.run("two reads then a write"))
+        finished.set()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        assert started.wait(2)
+        assert agent.cancel_current()
+        assert finished.wait(.6), "The foreground task is still waiting for an unresponsive read"
+        assert not outcomes[0].complete and "cancelled" in outcomes[0].summary
+        assert not outcomes[0].history
+        agent.planner.plan = [step("save_note", "next")]
+        assert agent.run("run the next task").complete
+        assert "never" not in clock.attempts
+    finally:
+        release.set()
+        thread.join(5)

@@ -72,6 +72,10 @@ pytest-timeout>=2.3,<3
 ruff>=0.16.9,<0.17
 # OpenCV 5 moves Haar/HOG into contrib; retain the verified detector API used by local perception.
 opencv-python-headless>=4.14,<5
+# HAYAT's face (app/avatar): drawn off screen with OpenGL 3.3 on the graphics chip the brain does not use.
+# glcontext is moderngl's context backend. Both MIT.
+moderngl>=5.13,<6
+glcontext>=3.1,<4
 prompt_toolkit>=3.0.50,<4
 winsdk>=1.0.0b10,<2; sys_platform == "win32"
 # Windows APIs used for the clipboard, window handles, active-window tracking

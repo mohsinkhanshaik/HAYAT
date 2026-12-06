@@ -110,13 +110,17 @@ class VoicePage:
                                                         command=self.open_reference_voice))
         self.listening_button = controls.add(ttk.Button(controls, text="Listening settings…", style="Hayat.TButton",
                                                         command=self.open_listening_settings))
+        self.enroll_button = controls.add(ttk.Button(controls, text="Learn my voice", style="Hayat.TButton",
+                                                      command=self.learn_voice))
         if self.voice is None or not hasattr(self.voice, "configure_listening"):
             self.listening_button.state(["disabled"])
         if self.voice is None or not hasattr(self.voice, "use_reference_voice"):
             self.reference_button.state(["disabled"])
         self.detail = DisplayVar(self.page, "Voice off")
-        tk.Label(self.main, textvariable=self.detail, bg=p.BLACK, fg=p.HOLO, anchor="w", justify="left",
-                 font=("Segoe UI", 9)).pack(fill="x")
+        self.detail_label = tk.Label(self.main, textvariable=self.detail, bg=p.BLACK, fg=p.HOLO, anchor="w", justify="left",
+                                     wraplength=500, font=("Segoe UI", 9))
+        self.detail_label.pack(fill="x")
+        self.main.bind("<Configure>", lambda event: self.detail_label.configure(wraplength=max(220, event.width - 12)), add="+")
         conversation = self._card(self.main, "Conversation")
         conversation.pack(fill="both", expand=True, pady=(6, 0))
         from app.gui_theme import DarkScrolledText
@@ -343,10 +347,12 @@ class VoicePage:
             self._stage = stage
             self._draw_pipeline(stage)
         self.toggle.configure(text="Stop voice" if enabled else "Start voice")
+        self.enroll_button.configure(text="Learning your voice…" if voice.get("enrolling") else "Learn my voice")
+        self.enroll_button.state(["disabled"] if voice.get("enrolling") else ["!disabled"])
         for mode, button in self.mode_buttons.items():
             button.configure(style="HayatChosen.TButton" if voice.get("mode") == mode else "Hayat.TButton")
         from app.gui_voice import voice_summary
-        self.detail.set(f"{voice_summary(voice)} · {STATE_TEXT.get(state, state)}" + (f" · {voice['last_error']}" if voice.get("last_error") else ""))
+        self.detail.set(voice_summary(voice))
         recognition = voice.get("last_recognition") or {}
         if recognition:
             score = recognition.get("confidence")
@@ -355,6 +361,12 @@ class VoicePage:
                 observed += f" · recognition score {score:.0%}"
             observed += f" · {recognition.get('duration_ms', 0)} ms"
             self.detail.set(self.detail.get() + "\n" + observed)
+        heard = voice.get("last_heard")
+        if heard:
+            decision = voice.get("last_decision") or {}
+            self.detail.set(self.detail.get() + f"\nHeard: {heard}\n"
+                            + ("Accepted" if decision.get("accepted") else "Ignored")
+                            + f" · {decision.get('reason', 'No decision recorded')}")
         tts = getattr(self.voice, "tts", None)
         self.config_vars["tts"].set(f"{voice.get('tts_provider', 'unavailable')}" + (f" · {tts.voice_name}" if getattr(tts, "voice_name", None) else ""))
         stt = getattr(self.voice, "stt", None)
@@ -396,6 +408,14 @@ class VoicePage:
             canvas.create_image(x, 28, image=image)
             canvas.create_text(x, 58, text=title, fill=p.WHITE if on else p.MUTED, font=("Segoe UI Semibold", 9))
             canvas.create_text(x, 73, text=detail, fill=p.MUTED, font=("Segoe UI", 8))
+
+    def learn_voice(self) -> None:
+        if self.voice is None or not callable(getattr(self.voice, "enroll_voice", None)):
+            self.studio.set_status("Speaker enrollment is unavailable in this runtime.", "voice")
+            return
+        started = self.voice.enroll_voice()
+        self.studio.set_status("Follow the spoken enrollment prompts; use your own voice." if started else
+                               "Enrollment could not start. Check microphone availability and Voice Studio diagnostics.", "voice")
 
     def _paint_events(self) -> None:
         events = list(self.events)[-7:]

@@ -114,6 +114,11 @@ must shall than then into onto over under very much many most more less least su
 good great nice cool okay common practices practice limitations trade offs tradeoffs failure failures modes mode
 diagnostic signals internally mechanisms matter work works working today learn learned learning required stuff
 """.split())
+STATUS_QUESTION = re.compile(r"(?i)\b(?:which|what)\s+(?:http\s+)?status(?:\s+code)?\b")
+HTTP_STATUS_ANSWER = re.compile(
+    r"(?i)\b(?:HTTP(?:\s+status)?|status(?:\s+code)?|returns?|responds?\s+with)\s+[1-5]\d\d\b"
+    r"|\b(?:bad request|not found|unauthorized|forbidden|too many requests|service unavailable)\b"
+)
 
 
 def _stems(text: str) -> set[str]:
@@ -132,20 +137,33 @@ def relevant_to_question(question: str, claim: str) -> bool:
     letters = re.findall(r"[^\W\d_]", question)
     if not letters or sum(char.isascii() for char in letters) / len(letters) < 0.9:
         return True
+    if STATUS_QUESTION.search(question) and not HTTP_STATUS_ANSWER.search(claim):
+        return False
     subject = _stems(question)
     if len(subject) < 1:
         return True
+    claim_stems = _stems(claim)
     # A relation question needs its named subject, not merely the relation's
     # words. A "Capital City Quiz" project is not evidence for Australia's
     # capital just because it shares "capital" and "city" with the request.
     relation = re.search(r"(?i)\b(?:capital(?: city)?|population|currency|official language)\s+of\s+(.+?)(?:[?!.]|$)", question)
     if relation:
         anchor = _stems(relation[1])
-        if anchor and not anchor.intersection(_stems(claim)):
+        if anchor and not anchor.intersection(claim_stems):
             return False
         if re.search(r"(?i)\bcapital(?: city)?\s+of\b", question) and not re.search(r"(?i)\bcapital(?:s)?\b|\bseat of (?:the )?(?:national )?government\b", claim):
             return False
-    return bool(subject & _stems(claim))
+    shared = subject & claim_stems
+    if not shared:
+        return False
+    # One incidental word is not a subject. "My friend" matching a grammar
+    # lesson, or "collapsed" matching a bridge, was accepted as evidence
+    # (stress test, 2026-11-15). A question with three or more content stems
+    # needs two of them in the claim. Shorter questions still match on one,
+    # so "the symbol for gold" can be answered by a sentence about gold.
+    if len(subject) >= 3 and len(shared) < 2:
+        return False
+    return True
 
 
 _COPULA = re.compile(r"(?i)\b(?:is|was|means|denotes)\b")
@@ -163,6 +181,8 @@ def direct_answer_score(question: str, claim: str) -> int:
     "Canberra is the national capital" answers a capital question more directly
     than a historical paragraph that happens to repeat its subject words.
     """
+    if STATUS_QUESTION.search(question):
+        return int(bool(HTTP_STATUS_ANSWER.search(claim)))
     if not re.match(r"(?i)^\s*(?:what|who)(?:\s+is|'s)\b", question):
         return 0
     wanted = _stems(question)

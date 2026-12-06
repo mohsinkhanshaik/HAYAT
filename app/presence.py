@@ -154,10 +154,12 @@ def greeting(session: Any = None, identity: Any = None) -> str:
 #: no feelings to report, but it does have a state, and saying so honestly is
 #: warmer than deflecting.
 _HOW_ARE_YOU = (
-    "Good — everything's running clean. You?",
+    # Answered like a person, not a status page: "everything's running clean" and "nothing broken" were HAYAT
+    # reporting on itself when he only asked how it was (live voice test, 2026-11-12).
+    "Pretty good, thanks. How about you?",
     "All good here. How's your day going?",
-    "Fine, nothing broken. 🙂 How about you?",
-    "Good. Quiet so far. How are you doing?",
+    "Not bad at all. 🙂 How about you?",
+    "Good, thanks for asking. How are you doing?",
 )
 _HOW_ARE_YOU_BUSY = (
     "Busy — still on {topic}. You alright?",

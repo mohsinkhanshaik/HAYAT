@@ -538,7 +538,8 @@ def test_a_generated_image_reply_names_the_file_not_just_the_tool(tmp_path):
                      "verification": {"passed": True}}]})()
 
     img_path = tmp_path / "x.png"
-    img_path.write_bytes(b"\x89PNG\r\n\x1a\nimage")
+    from PIL import Image
+    Image.new("RGB", (8, 8), "red").save(img_path)
     ok = AssistantService._generated_media_reply(
         outcome("generate_image", {"ok": True, "path": str(img_path), "seconds": 12.0}))
     assert str(img_path) in ok and "ready" in ok.lower()
@@ -561,7 +562,8 @@ def test_image_followup_delivers_the_file_without_an_image_criterion(tmp_path):
     from app.assistant import AssistantService
 
     image = tmp_path / "made.png"
-    image.write_bytes(b"\x89PNG\r\n\x1a\nimage")
+    from PIL import Image
+    Image.new("RGB", (8, 8), "red").save(image)
     outcome = SimpleNamespace(complete=True, needs_user_input=False, history=[{
         "tool": "generate_image",
         "result": {"success": True, "output": {"ok": True, "path": str(image)}},
@@ -592,7 +594,10 @@ def test_generic_tool_check_requires_generated_image_file(tmp_path):
     verifier = Verifier()
     output = {"ok": True, "path": str(image)}
     assert not verifier.check({"type": "tool_success"}, ToolResult("generate_image", True, output)).passed
-    image.write_bytes(b"\x89PNG\r\n\x1a\nimage")
+    image.write_bytes(b"\x89PNG\r\n\x1a\ntruncated")
+    assert not verifier.check({"type": "tool_success"}, ToolResult("generate_image", True, output)).passed
+    from PIL import Image
+    Image.new("RGB", (8, 8), "red").save(image)
     assert verifier.check({"type": "tool_success"}, ToolResult("generate_image", True, output)).passed
 
 
@@ -653,11 +658,13 @@ def test_a_too_large_frame_steps_down_instead_of_failing(tmp_path, monkeypatch):
     gen.verdict = lambda: {"runnable": True, "placement": "GPU"}
 
     sizes_tried = []
+    edit_sources = []
 
     class _Popen:
         def __init__(self, cmd, **kw):
             self._w = int(cmd[cmd.index("-W") + 1])
             sizes_tried.append(self._w)
+            edit_sources.append((cmd[cmd.index("--init-img") + 1], cmd[cmd.index("--strength") + 1]))
         def communicate(self, timeout=None):
             # 768 OOMs; 512 "succeeds" (writes the target so is_file() passes).
             if self._w > 512:
@@ -684,9 +691,10 @@ def test_a_too_large_frame_steps_down_instead_of_failing(tmp_path, monkeypatch):
     monkeypatch.setattr(res, "heavy", _heavy)
     monkeypatch.setattr(d, "validate_png", lambda *a, **k: (True, "ok"))
 
-    result = gen.generate("a crowded market", quality="ultra")
+    result = gen.generate("a crowded market", quality="ultra", reference="source.png", strength=.72)
     assert 768 in sizes_tried, "it should try the big size first"
     assert 512 in sizes_tried, "and step down after OOM"
+    assert edit_sources == [("source.png", "0.72")] * len(sizes_tried)
     assert result.ok, result.detail
 
 

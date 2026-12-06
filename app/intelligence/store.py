@@ -43,6 +43,21 @@ class IntelligenceStore:
             db.execute('DELETE FROM camera_health WHERE at < ?', ((datetime.now(UTC) - timedelta(days=30)).isoformat(timespec='seconds'),))
         self.write(commit)  # bumps the revision, so open windows redraw their camera columns
 
+    def record_cameras(self, rows):
+        """Many checks in one transaction, each (event_id, feed, ok, verdict, detail): the full camera check writes
+        tens of thousands, which one transaction each would make a minutes-long job of its own."""
+        from datetime import UTC, datetime
+        moment = datetime.now(UTC).isoformat(timespec='seconds')
+        values = [(event_id, feed, moment, int(bool(ok)), verdict, str(detail)[:300])
+                  for event_id, feed, ok, verdict, detail in rows]
+        if not values:
+            return
+        def commit(db):
+            db.executemany('INSERT INTO camera_health VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET '
+                           'feed=excluded.feed, at=excluded.at, ok=excluded.ok, verdict=excluded.verdict, '
+                           'detail=excluded.detail', values)
+        self.write(commit)
+
     def camera_health_stamp(self):
         """(rows, newest check, working): changes when a camera is checked or its verdict flips (even within the
         same second), so windows know to redraw."""

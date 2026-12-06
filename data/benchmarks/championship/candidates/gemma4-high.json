@@ -1,0 +1,4 @@
+{"name": "gemma4-high", "endpoint": "http://127.0.0.1:8091/v1", "model": "gemma-4-26b-a4b-it-ud-q4kxl", "api": "openai",
+ "params": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "max_tokens": 8000},
+ "template": {"enable_thinking": true},
+ "notes": "Gemma 4 26B-A4B-it with thinking on; 8k cap incl. thinking (HAYAT DEEP advice is capped at 4k; 8k is the same generous budget for every model)"}

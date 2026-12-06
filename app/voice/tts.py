@@ -203,6 +203,14 @@ class PiperTTS(TextToSpeechProvider):
 
     # ------------------------------------------------------------- the voice
 
+    def use_voice(self, name: str) -> None:
+        """Speak with another downloaded voice from now on (the model loads on the next sentence)."""
+        name = str(name or "").strip()
+        if not name or not (self.voice_root / f"{name}.onnx").is_file():
+            raise ValueError(f"The voice {name or '(none)'} is not downloaded.")
+        with self._load_lock:
+            self.voice_name, self._voice = name, None
+
     @property
     def model_path(self) -> Path:
         return self.voice_root / f"{self.voice_name}.onnx"
@@ -333,7 +341,121 @@ class PiperTTS(TextToSpeechProvider):
         }
 
 
-class IsolatedPiperTTS(PiperTTS):
+class StreamingSpeech:
+    """Say a reply from a speech plan (app/voice/expression.py), one sentence at a time.
+
+    Each sentence gets its own pace and the gap after it, a soft breath before a long one, and the owner's taught
+    pronunciations. The next sentence is made while this one plays, so speech starts after the first sentence
+    instead of after the whole reply, and "stop" takes effect within a twentieth of a second.
+    """
+
+    #: The speaking style the owner chose (warm, calm, energetic) and his pronunciations; set by the voice manager.
+    style: str | None = None
+    lexicon: dict | None = None
+    BLOCK_SECONDS = 0.05
+    #: Silence written first, while the output device wakes up.
+    WAKE_SECONDS = 0.15
+
+    def _render(self, text: str, speed: float):
+        """(float32 mono samples, sample rate) for one sentence, or None when cancelled."""
+        raise NotImplementedError
+
+    def _open_stream(self, rate: int):
+        import sounddevice as sd
+
+        stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=self.output_device)
+        stream.start()
+        return stream
+
+    def speak_planned(self, text: str):
+        """Play the plan; returns all samples played (for tests and measurements), or None if nothing was said."""
+        import queue
+
+        import numpy as np
+
+        from app.voice import expression
+        from app.avatar_speech import ANIMATION
+
+        animate = not getattr(self, "_avatar_silent", False)
+
+        segments = expression.plan_speech(text, style_key=self.style, feeling=expression.RECENT.current(),
+                                          lexicon=self.lexicon, base_speed=bounded(self.speed, 0.5, 2.0, 1.0))
+        if not segments:
+            return None
+        ready: queue.Queue = queue.Queue(maxsize=3)
+
+        def produce() -> None:
+            try:
+                for segment in segments:
+                    if self._stop.is_set():
+                        break
+                    rendered = self._render(segment.text, segment.speed)
+                    if rendered is not None:
+                        animation = ANIMATION.prepare(*rendered, segment.text) if animate else None
+                        ready.put((segment, *rendered, animation))
+            except Exception as exc:
+                ready.put(exc)
+            finally:
+                ready.put(None)
+
+        threading.Thread(target=produce, name="ai-tts-render", daemon=True).start()
+        stream, played, rate = None, [], None
+        volume = bounded(getattr(self, "volume", 1.0), 0, 2, 1)
+        try:
+            while not self._stop.is_set():
+                try:
+                    item = ready.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    break
+                if isinstance(item, Exception):
+                    raise item
+                segment, samples, current, animation = item
+                if rate is not None and current != rate:
+                    raise ValueError("Speech output changed sample rate mid-reply.")
+                rate = current
+                parts = []
+                if segment.sigh_before:
+                    parts += [expression.breath_sound(rate, exhale=True, seed=len(played)),
+                              np.zeros(int(rate * 0.12), dtype=np.float32)]
+                elif segment.breath_before:
+                    parts += [expression.breath_sound(rate, seed=len(played)),
+                              np.zeros(int(rate * 0.06), dtype=np.float32)]
+                lead_seconds = sum(len(part) for part in parts) / rate
+                parts += [np.clip(np.asarray(samples, dtype=np.float32) * volume, -1, 1),
+                          np.zeros(int(rate * segment.pause_after), dtype=np.float32)]
+                audio = np.concatenate(parts)
+                if stream is None:
+                    stream = self._open_stream(rate)
+                    # A sound device that was asleep drops what it gets first: "Jarvis, how's it going?" played as
+                    # the first reply was heard back as "It's hers." (live audio test, 2026-11-12).
+                    stream.write(np.zeros((int(rate * self.WAKE_SECONDS), 1), dtype=np.float32))
+                self.envelope.start(audio, rate)
+                if animate:
+                    ANIMATION.start(animation, offset=lead_seconds + float(getattr(stream, "latency", 0.0)))
+                block = max(1, int(rate * self.BLOCK_SECONDS))
+                for start in range(0, len(audio), block):
+                    if self._stop.is_set():
+                        break
+                    stream.write(audio[start:start + block].reshape(-1, 1))
+                played.append(audio)
+        finally:
+            self.envelope.stop()
+            if animate:
+                ANIMATION.stop()
+            if stream is not None:
+                try:
+                    stream.stop(); stream.close()
+                except Exception:
+                    log_swallowed(_log, "closing the speech stream")
+        if played and rate:
+            # What was actually said, so HAYAT can recognise its own voice when the microphone hears it.
+            self.last_played = (np.concatenate(played), rate)
+        return np.concatenate(played) if played else None
+
+
+class IsolatedPiperTTS(StreamingSpeech, PiperTTS):
     """Native synthesis stays in a restartable process; playback remains local."""
 
     def __init__(self, config, devices=None):
@@ -341,9 +463,32 @@ class IsolatedPiperTTS(PiperTTS):
         from app.voice.isolated import SpeechWorker, piper_worker
         self._synth = SpeechWorker({**config, "model_path": str(self.model_path)}, worker=piper_worker)
 
+    def use_voice(self, name: str) -> None:
+        # The worker process loaded the old voice's model: "use the male voice" changed the name and kept the
+        # sound until it was told the new model and restarted.
+        super().use_voice(name)
+        self._synth.config["model_path"] = str(self.model_path)
+        with self._synth._lane:
+            self._synth._dispose()
+
     def close(self):
         self.stop()
         self._synth.close()
+
+    def _worker(self, text: str) -> None:
+        try:
+            self.speak_planned(text)
+        except Exception:
+            log_swallowed(_log, "speaking a reply", level=logging.WARNING)
+
+    def _render(self, text: str, speed: float):
+        import numpy as np
+
+        self._synth.reopen()
+        result = self._synth._request("synthesize", (text, bounded(speed, 0.5, 2.0, 1.0)), self._stop)
+        if not result or not result["samples"]:
+            return None
+        return np.frombuffer(result["samples"], dtype="<f4"), result["sample_rate"]
 
     def _synthesize(self, text):
         text = spoken_text(text)
@@ -381,15 +526,169 @@ class IsolatedPiperTTS(PiperTTS):
         return path
 
 
+KOKORO_ROOT = VOICE_ROOT / "kokoro"
+#: American English voices in voices-v1.0.bin, best first by the model card's own grades (af_heart A, af_bella A-).
+KOKORO_VOICES = ("af_heart", "af_bella", "af_nicole", "af_sarah", "af_nova", "af_sky", "af_alloy", "af_aoede",
+                 "af_jessica", "af_kore", "af_river", "am_michael", "am_fenrir", "am_puck", "am_adam", "am_echo",
+                 "am_eric", "am_liam", "am_onyx")
+#: "Use the male voice" names a Piper voice; Kokoro answers with its own voice of the same kind.
+KOKORO_FOR_PIPER = {"en_US-ryan-high": "am_michael", "en_US-lessac-high": "af_heart",
+                    "en_US-lessac-medium": "af_heart"}
+
+
+class KokoroTTS(StreamingSpeech, TextToSpeechProvider):
+    """Kokoro-82M: the most natural open voice that fits beside the brain (Apache-2.0 weights, kokoro-onnx MIT).
+
+    Chosen 2026-11-12 after the owner said Piper "still feels like computer". Kokoro is a StyleTTS2-style model:
+    its intonation follows the sentence (a question rises, a list keeps going), which Piper's VITS voices flatten.
+    Larger expressive models (Orpheus 3B, Dia 1.6B) can laugh and sigh but need the GPU the 22 GB brain already
+    fills. Runs on the CPU in its own process, 6.4x faster than real time here.
+    """
+
+    name = "kokoro"
+
+    def __init__(self, config: dict, devices: DeviceManager | None = None) -> None:
+        kokoro = dict(config.get("kokoro") or {})
+        self.root = Path(kokoro.get("root", KOKORO_ROOT))
+        self.model_path = self.root / str(kokoro.get("model", "kokoro-v1.0.onnx"))
+        self.voices_path = self.root / str(kokoro.get("voices", "voices-v1.0.bin"))
+        self.voice_name = str(kokoro.get("voice", "af_heart"))
+        if self.voice_name not in KOKORO_VOICES:
+            self.voice_name = "af_heart"
+        #: eSpeak language for the phonemes; English unless a measurement asks Kokoro's Hindi voice to speak Hindi.
+        self.lang = str(kokoro.get("lang", "en-us"))
+        self.speed = float(config.get("speed", 1.0))
+        self.volume = float(config.get("volume", 1.0))
+        self.devices = devices or DeviceManager()
+        self.output_device = self.devices.resolve(config.get("output_device", "auto"), "output")
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        from app.voice.isolated import SpeechWorker, kokoro_worker
+
+        self._synth = SpeechWorker({"model_path": str(self.model_path), "voices_path": str(self.voices_path),
+                                    "threads": int(kokoro.get("threads", 6)),
+                                    "worker_timeout_seconds": config.get("worker_timeout_seconds", 120)},
+                                   worker=kokoro_worker)
+
+    @property
+    def installed(self) -> bool:
+        import importlib.util
+
+        return self.model_path.is_file() and self.voices_path.is_file() \
+            and importlib.util.find_spec("kokoro_onnx") is not None
+
+    def use_voice(self, name: str) -> None:
+        chosen = KOKORO_FOR_PIPER.get(str(name or "").strip(), str(name or "").strip())
+        if chosen not in KOKORO_VOICES:
+            raise ValueError(f"The voice {name or '(none)'} is not one of Kokoro's American voices.")
+        self.voice_name = chosen
+
+    def list_voices(self) -> list[str]:
+        return list(KOKORO_VOICES) if self.installed else []
+
+    @property
+    def is_speaking(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def speak(self, text: str, wait: bool = False) -> None:
+        text = spoken_text(text)
+        if not text:
+            return
+        self.stop()
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._worker, args=(text,), name="ai-tts-kokoro", daemon=True)
+        self._thread.start()
+        if wait:
+            self._thread.join()
+
+    def _worker(self, text: str) -> None:
+        try:
+            self.speak_planned(text)
+        except Exception:
+            log_swallowed(_log, "speaking a reply", level=logging.WARNING)
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=3)
+
+    def warmup(self) -> None:
+        """Load the model before the first reply (about a second), so the first sentence is not late."""
+        self._synth.reopen()
+        self._synth._request("warmup", {"voice": self.voice_name})
+
+    def _render(self, text: str, speed: float):
+        import numpy as np
+
+        self._synth.reopen()
+        result = self._synth._request("synthesize", {"text": text, "voice": self.voice_name, "lang": self.lang,
+                                                     "speed": bounded(speed, 0.5, 2.0, 1.0)}, self._stop)
+        if not result or not result["samples"]:
+            return None
+        return np.frombuffer(result["samples"], dtype="<f4"), result["sample_rate"]
+
+    def synthesize_to_array(self, text: str):
+        """Say it now and return what was played."""
+        self._stop.clear()
+        return self.speak_planned(spoken_text(text))
+
+    def synthesize_to_file(self, text: str, path: Path) -> Path:
+        """Write the planned speech (pauses and breaths included) to a wav without playing it."""
+        import numpy as np
+
+        class _Silent:
+            def write(self, block):
+                pass
+
+            def stop(self):
+                pass
+
+            def close(self):
+                pass
+
+        self._stop.clear()
+        opener, self._open_stream = self._open_stream, lambda rate: _Silent()
+        was_silent, self._avatar_silent = getattr(self, "_avatar_silent", False), True
+        try:
+            samples = self.speak_planned(spoken_text(text))
+        finally:
+            self._open_stream = opener
+            self._avatar_silent = was_silent
+        if samples is None:
+            raise ValueError("No speech audio was generated.")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as target:
+            target.setnchannels(1); target.setsampwidth(2); target.setframerate(24000)
+            target.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+        return path
+
+    def close(self) -> None:
+        self.stop()
+        self._synth.close()
+
+    def status(self) -> dict[str, Any]:
+        return {"provider": self.name, "voice": self.voice_name, "installed": self.installed,
+                "model": str(self.model_path), "voices_available": self.list_voices(), "speaking": self.is_speaking,
+                "local_only": True, "system_speech": False, "voice_cloning": False, "style": self.style}
+
+
 def create_tts_provider(config: dict, devices: DeviceManager | None = None) -> TextToSpeechProvider:
     """Build the configured speech provider.
 
-    Piper is the default: it is the one that does not depend on the operating
-    system's speech stack. Windows SAPI stays reachable by configuration so a
+    Kokoro is the default English voice when its files are present, Piper when they are not (Piper is also what
+    speaks every other language). Windows SAPI stays reachable by configuration so a
     machine without a downloaded voice is not left mute, and `auto` falls back
     to it only when no Piper voice is present.
     """
     provider = str(config.get("provider", "piper")).lower()
+    if provider == "kokoro":
+        kokoro = KokoroTTS(config, devices)
+        if kokoro.installed:
+            return kokoro
+        _log.warning("Kokoro voice files are not installed (scripts/setup_kokoro_voice.py); speaking with Piper.")
+        provider = "piper"
     if provider == "xtts":
         from app.voice.cloning import LocalVoiceCloneTTS
         return LocalVoiceCloneTTS(config, devices)

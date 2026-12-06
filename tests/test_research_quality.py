@@ -96,6 +96,9 @@ def test_query_planner_is_bounded_and_semantically_deduplicated():
 def test_query_planner_adds_installed_version_context_for_technical_research(monkeypatch):
     monkeypatch.setattr("app.research.query_planner.importlib.metadata.version", lambda name: "9.8.7" if name.lower() == "httpx" else None)
     planned = ResearchQueryPlanner().plan("How does HTTPX configure timeouts?", "NORMAL", ResearchBudget(searches=4), True)
+    assert all("9.8.7" not in item.text for item in planned)
+    planned = ResearchQueryPlanner().plan("How does HTTPX configure timeouts? Use my installed version in the search.",
+                                          "NORMAL", ResearchBudget(searches=4), True)
     assert any("9.8.7" in item.text for item in planned)
 
 

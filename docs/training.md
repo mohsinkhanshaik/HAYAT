@@ -1,5 +1,35 @@
 # Verified training-data pipeline
 
+## November 15 update: can the brain itself be fine-tuned here? Measured: no
+
+`/training estimate` now includes **base_model_fit** (`app/training/fit.py`): the model's architecture read from its
+own GGUF header (no weights loaded), its parameter count, and the GPU memory each method needs, against the memory
+free now. For the brain (`hayat:latest`, Qwen3.6-35B-A3B) on this laptop:
+
+| | |
+| --- | --- |
+| Parameters | 34.7B, of which 32.2B in 256 experts (8 used per token): about 3.5B active per token |
+| QLoRA (4-bit base, LoRA rank 16, sequence 1024) | about 19.9 GiB of GPU memory: 17.1 GiB is the 4-bit weights alone |
+| LoRA (bf16 base) | about 67 GiB |
+| Full fine-tuning | about 519 GiB |
+| This GPU | RTX 5060 Laptop, 7.96 GiB |
+| Largest model QLoRA can train here | about 8B parameters |
+| A trainable (Hugging Face bf16) copy of the brain | about 65 GiB to download |
+
+A mixture-of-experts model must hold every expert while training, not only the 3.5B a token uses, so no method fits.
+bitsandbytes' 4-bit training keeps the weights on the GPU, so the 25 GiB of free RAM does not change this. The brain
+therefore stays unchanged; the adapter lane remains the October one (a 4B model, which fits).
+
+**Data, counted the same day (read-only):** 195 records: 49 training-ready and 8 held-out (52 of them seeds, 5 from
+real use: 4 verified task repairs and 1 correction), 117 automatically collected candidates waiting for review in
+the Training view, 18 rejected. The owner's verdict record held 3 verdicts, all "misunderstood". The gate is 1,000.
+
+**What changed:** the chat's reply bar now feeds the pipeline (`app.owner_feedback.offer_to_training`). Wrong with
+the right answer typed in becomes a verified preference pair, filed like an explicit correction; Helpful becomes a
+candidate for review (while private collection is on). Typed verdicts are not used: what follows "that's wrong"
+more often restates the question than answers it. No training was run: 57 approved examples against a gate of
+1,000 would measure noise, and the owner's gate is not lowered here.
+
 October 23 update: a new isolated 24-step continuation and Q4/Q8 exports have
 completed. Training now binds tokenizer/template/system assets, rejects shared
 prompts across splits and reserved evaluation prompts, and writes completion

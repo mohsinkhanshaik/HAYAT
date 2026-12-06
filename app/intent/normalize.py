@@ -59,10 +59,10 @@ _SUBSTITUTIONS = {
     "wat": "what", "wht": "what", "wat's": "what's", "hw": "how", "wen": "when",
     "wher": "where", "wich": "which", "shud": "should", "wud": "would",
     "cud": "could", "dont": "don't", "cant": "can't", "wont": "won't",
-    "im": "I'm", "ive": "I've", "id": "I'd", "isnt": "isn't", "didnt": "didn't",
+    "im": "I'm", "ive": "I've", "isnt": "isn't", "didnt": "didn't",
     "doesnt": "doesn't", "wasnt": "wasn't", "couldnt": "couldn't",
     "shouldnt": "shouldn't", "wouldnt": "wouldn't", "thats": "that's",
-    "whats": "what's", "hows": "how's", "lets": "let's", "its": "it's",
+    "whats": "what's", "hows": "how's",
     "gonna": "going to", "wanna": "want to", "gotta": "got to",
     "abt": "about", "acc": "account", "acess": "access", "acsess": "access",
     "recieve": "receive", "seperate": "separate", "occured": "occurred",
@@ -80,6 +80,35 @@ _SUBSTITUTIONS = {
     "freind": "friend", "beleive": "believe", "wierd": "weird", "untill": "until",
 }
 
+#: Real words that are also texting shorthand, read from the words around them: "its raining" is "it's", "in its
+#: original order" is not (the goal planned for "keeping each in its original order" read "it's", red-team audit,
+#: 2026-11-29); "ok lets go" is "let's", "he lets me" is not; "id like a coffee" is "I'd", "show my user id" is not.
+_IT_IS_NEXT = frozenset(
+    "a an the not so very too really just ok okay fine all over here there now been about time going gonna getting "
+    "still already almost always never my your his her our their this that done finished broken ready true false late "
+    "early cold hot good bad great nice cool weird possible impossible important easy hard free open closed fair "
+    "funny".split())
+_LETS_AFTER = frozenset("ok okay so then now and alright yes yeah well right cool great".split())
+_LETS_OBJECTS = frozenset("me him her them us you it".split())
+_I_WOULD_NEXT = frozenset("like love rather prefer say be have need want go suggest recommend think guess appreciate "
+                          "imagine hate never really better also just".split())
+_CONTEXTUAL = frozenset({"its", "lets", "id"})
+
+
+def _shorthand_in_context(bare: str, previous: str, following: str) -> str | None:
+    """What an ambiguous word stands for here, or None to keep it as written."""
+    low = bare.lower()
+    before, after = previous.lower().strip(".,!?;:\"'"), following.lower().strip(".,!?;:\"'")
+    if low == "its":
+        return "it's" if after in _IT_IS_NEXT or (len(after) > 4 and after.endswith("ing")) else None
+    if low == "lets":
+        starts = not previous or previous[-1:] in ".!?,;:" or before in _LETS_AFTER
+        return "let's" if starts and after not in _LETS_OBJECTS else None
+    if low == "id":
+        return "I'd" if after in _I_WOULD_NEXT else None
+    return None
+
+
 #: Runs of the same letter that are emphasis rather than spelling.
 # Letters only: "1,000 seconds" once became "1,00 seconds" and "₹5,000" "₹5,00".
 _STRETCHED = re.compile(r"([^\W\d_])\1{2,}")
@@ -95,7 +124,7 @@ _STRETCHED = re.compile(r"([^\W\d_])\1{2,}")
 #: altering what was asked for.
 _DICTATION = re.compile(
     r"\b(?:saying|says|say|type|typing|write|writing|note that|message|text|"
-    r"content|titled|named|called)\b\s*[:\-\"']?\s*",
+    r"content|contents|containing|titled|named|called)\b\s*[:\-\"']?\s*",
     re.IGNORECASE,
 )
 
@@ -128,12 +157,17 @@ class Normalized:
         }
 
 
-def _fix_word(word: str) -> str:
+def _fix_word(word: str, previous: str = "", following: str = "") -> str:
     """Repair one token, preserving the capitalisation the writer used."""
     bare = word.strip(".,!?;:\"'")
     if not bare:
         return word
-    replacement = _SUBSTITUTIONS.get(bare.lower())
+    if bare.lower() in _CONTEXTUAL:
+        replacement = _shorthand_in_context(bare, previous, following)
+        if replacement is None:
+            return word
+    else:
+        replacement = _SUBSTITUTIONS.get(bare.lower())
     if replacement is None:
         # "soooo" -> "soo" keeps it a word without inventing a different one.
         collapsed = _STRETCHED.sub(r"\1\1", bare)
@@ -155,21 +189,25 @@ def normalize(text: str) -> Normalized:
     original = " ".join(str(text).strip().split())
     working = original
 
-    # Emoji first: "📷 what's this" is a request to look through the camera,
-    # and a bare "👍" is an answer. Left in place they break verb-first
-    # patterns exactly the way a leading "HAYAT." did.
-    if contains_emoji(working):
-        translated = translate(working)
-        if translated:
-            working = translated
-
     # Anything after a dictation marker is content, and is carried through
-    # untouched: not de-addressed, not spell-corrected, not trimmed.
+    # untouched: not de-addressed, not spell-corrected, not trimmed -- and not
+    # stripped of its emoji. "Create hello.txt containing exactly: ... café
+    # crème ☕ 490" lost its ☕ to the emoji step below, which used to run first,
+    # and a brain that copied the cleaned request wrote the file without it
+    # (red-team T01, 2026-12-05).
     dictation = _DICTATION.search(working)
     payload = ""
     if dictation:
         payload = working[dictation.start():]
         working = working[: dictation.start()].rstrip()
+
+    # Emoji next, in the instruction only: "📷 what's this" is a request to look
+    # through the camera, and a bare "👍" is an answer. Left in place they
+    # break verb-first patterns exactly the way a leading "HAYAT." did.
+    if contains_emoji(working):
+        translated = translate(working)
+        if translated or not payload:
+            working = translated or working
 
     address = ""
     match = _LEADING_ADDRESS.match(working)
@@ -195,8 +233,9 @@ def normalize(text: str) -> Normalized:
 
     corrections: list[tuple[str, str]] = []
     words = []
-    for word in working.split():
-        fixed = _fix_word(word)
+    tokens = working.split()
+    for index, word in enumerate(tokens):
+        fixed = _fix_word(word, tokens[index - 1] if index else "", tokens[index + 1] if index + 1 < len(tokens) else "")
         if fixed != word:
             corrections.append((word, fixed))
         words.append(fixed)

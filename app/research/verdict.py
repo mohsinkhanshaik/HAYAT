@@ -1,53 +1,41 @@
-"""Which findings are confirmed, which are disputed, and which rest on one source.
-
-Research already scored each claim against its evidence; the answer did not
-say so. "Find by yourself which is correct and which is false" is answered
-here from that evidence: a claim is called confirmed only when independent
-sources (different sites, not copies of each other) agree, disputed when
-credible evidence contradicts it, and single-source otherwise.
-"""
+"""Describe the evidence behind an answer without converting scores to odds."""
 from __future__ import annotations
 
+import re
 from typing import Any
-from urllib.parse import urlparse
 
-from app.research.models import ClaimStatus
-
-
-def _independent(evidence: list[Any]) -> int:
-    groups = set()
-    for item in evidence:
-        group = getattr(item, "independence_group", "") or urlparse(getattr(item, "source_url", "") or "").netloc
-        groups.add(group.lower().removeprefix("www."))
-    groups.discard("")
-    return len(groups)
-
-
-def _short(text: str, limit: int = 140) -> str:
-    text = " ".join(str(text).split())
-    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+from app.research.models import ClaimStatus, SupportType
 
 
 def verdict(result: Any) -> str:
-    claims = list(getattr(result, "claims", []) or [])
-    if not claims:
-        return ""
-    confirmed = [claim for claim in claims if claim.status == ClaimStatus.SUPPORTED and _independent(claim.evidence) >= 2]
-    disputed = [claim for claim in claims if claim.status == ClaimStatus.DISPUTED or claim.contradictions]
-    single = [claim for claim in claims if claim not in confirmed and claim not in disputed
-              and claim.status != ClaimStatus.SUPERSEDED]
-    lines = ["How far to trust this:"]
-    for claim in confirmed[:3]:
-        lines.append(f"  ✓ Confirmed by {_independent(claim.evidence)} independent sources: {_short(claim.text)}")
-    for claim in disputed[:3]:
-        against = ", ".join(sorted({urlparse(item.source_url).netloc.removeprefix('www.') for item in claim.contradictions
-                                    if getattr(item, 'source_url', '')}))[:120]
-        lines.append(f"  ✗ Disputed{' by ' + against if against else ''}: {_short(claim.text)}")
-    for claim in single[:2]:
-        lines.append(f"  ? Only one source says: {_short(claim.text)}")
-    if len(lines) == 1:
-        return ""
-    confidence = float(getattr(result, "confidence", 0.0) or 0.0)
-    lines.append(f"  Overall confidence: {confidence:.0%}"
-                 + (" -- check the primary sources before relying on it." if confidence < 0.6 else "."))
-    return "\n".join(lines)
+    from app.research.citation_validator import CitationValidator
+
+    sources = getattr(result, "sources", ()) or ()
+    body = re.split(r"\nSources:?\s*\n", str(getattr(result, "answer", "")), maxsplit=1)[0]
+    groups = {source.final_url: (index, source.independence_group) for index, source in enumerate(sources, 1)
+              if source.independence_group}
+    counts: list[int] = []
+    for claim in getattr(result, "claims", ()) or ():
+        if claim.status != ClaimStatus.SUPPORTED:
+            continue
+        key = CitationValidator._normalize(claim.text).rstrip(".")
+        cited = {int(number) for line in body.splitlines() if key in CitationValidator._normalize(line)
+                 for number in re.findall(r"\[(\d+)\]", line)}
+        supporting = {groups[item.source_url][1] for item in claim.evidence
+                      if item.support_type == SupportType.DIRECT and item.source_url in groups
+                      and groups[item.source_url][0] in cited}
+        if supporting:
+            counts.append(len(supporting))
+    if counts and all(count == 1 for count in counts):
+        return "Each cited finding has direct support from one identified source group."
+    if counts and max(counts) > 1:
+        return f"The most corroborated finding has direct support from {max(counts)} distinct source groups."
+    return ""
+
+
+def evidence_status(result: Any) -> str:
+    if any(item.status == ClaimStatus.DISPUTED for item in getattr(result, "claims", ()) or ()):
+        return "Disputed"
+    if getattr(result, "complete", False):
+        return "Cited" if getattr(result, "citations", ()) else "Available"
+    return "Limited" if getattr(result, "claims", ()) else "Unavailable"

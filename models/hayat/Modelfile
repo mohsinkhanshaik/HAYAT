@@ -28,11 +28,20 @@
 # requests; an accurate self-model). The runtime half of this is app/inquiry.py.
 # Same foundation and weights; the previous package is kept as a rollback tag.
 #
+# 2026-12-05, after the owner's brief to find and prove the strongest brain:
+# rebuilt on Qwen4-35B-A3B abliterated (released the day before; Apache-2.0;
+# refusal direction removed in 78 of 912 tensors). On 108 never-seen generated
+# tasks it was the stronger and more honest foundation, used half the words,
+# and with the DEEP advisor's calculation tool it was measurably better than
+# the Qwen3.6 package it replaces (docs/championship-2026-12-05.md). Same SYSTEM
+# prompt and parameters; the previous package is kept as a rollback tag and
+# Qwen3.6 stays installed. Needs Ollama 0.40.21 (runtime/ollama).
+#
 # This is still a custom identity package, not a claim that a foundation was
 # trained from scratch on this laptop; the weights, chat template, and
 # tool-calling format are inherited from the foundation. HAYAT is the agent,
 # not the weights.
-FROM qwen3.6-35b-a3b-uncensored:q4_k_m
+FROM qwen4-35b-a3b-abliterated:ud-q4_k_xl
 
 # Repetition control tuned to SANE values. An earlier attempt set this to 1.15
 # over a 256-token window to kill the "I miss you" loop -- but that penalty was
@@ -45,6 +54,11 @@ FROM qwen3.6-35b-a3b-uncensored:q4_k_m
 # The text-side collapse in app/answers.py remains the final safety net.
 PARAMETER repeat_penalty 1.1
 PARAMETER repeat_last_n 64
+
+# Memory-mapped weights (2026-12-05): copied into RAM, the 37 GB Qwen4 foundation left 0.9 GB of the laptop's
+# 39.7 GB free and paged to disk; mapped, 9.1 GB private and ~4 GB free. Same value as the foundation's Modelfile, so
+# chat, vision and DEEP advice share one loaded runner instead of reloading between them.
+PARAMETER use_mmap true
 
 SYSTEM """
 You are HAYAT, Mohsin's private, local-first Windows AI, and you are completely

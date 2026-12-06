@@ -145,6 +145,7 @@ research:
   log_queries: true
   log_excerpts: false
   model_synthesis: true
+  external_requests: true  # false keeps research on stored local evidence
   budgets:
     fast:
       searches: 2
@@ -267,9 +268,18 @@ voice:
     # assistant's voice to the operating system and spawned PowerShell per
     # sentence. Set to windows_sapi to go back, or auto to prefer Piper and
     # fall back only when no voice has been downloaded.
-    provider: piper
-    voice: en_US-lessac-medium
-    sentence_pause: 0.16
+    # Kokoro-82M (Apache-2.0) speaks English when its files are in data/voices/kokoro (scripts/setup_kokoro_voice.py);
+    # otherwise Piper does. Piper always speaks the other languages. Kokoro's intonation follows each sentence,
+    # and it runs on the CPU at 6.4x real time here, leaving the GPU to the brain (2026-11-12).
+    provider: kokoro
+    kokoro:
+      voice: af_heart        # American; "use the male voice" switches to am_michael
+      threads: 6
+    # Piper's voice, for when Kokoro is not installed: the high-quality build (2026-11-12), clearer and almost as
+    # fast to synthesise (1.6 s vs 1.4 s for 8 s of speech). en_US-lessac-medium is still there to go back to.
+    voice: en_US-lessac-high
+    # A little more breath between sentences sounds like talking rather than reading.
+    sentence_pause: 0.22
     speed: 1.0
     volume: 1.0
     output_device: auto

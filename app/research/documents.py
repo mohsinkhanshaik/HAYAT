@@ -164,7 +164,8 @@ class PublicDocumentLearner:
                 query, source, self._unwrap_for_claims(chunk), max_claims=4,
                 strict_complete=True,
             ))
-        claims = self.research._deduplicate_claims(claims)
+        # verify_claims merges repeated assertions (overlapping chunks yield the same sentence twice) with their
+        # evidence; ResearchManager._deduplicate_claims, which this called, no longer exists (removed 2026-11-20).
         claims, confidence, validation = self.research.verifier.verify_claims(claims, [source])
         metrics = ResearchMetrics(
             fetch_ms=resource.elapsed_ms, pages_attempted=1, pages_retrieved=1,

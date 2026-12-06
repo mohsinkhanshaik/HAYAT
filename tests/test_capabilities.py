@@ -35,6 +35,24 @@ def test_each_area_is_explained_for_a_beginner():
         assert len(capability.summary) < 220, capability.key
 
 
+def test_face_questions_and_actions_use_real_tools(runtime, monkeypatch):
+    from app.avatar import asset, director
+    # Tool handlers import the director at registration; inspect the actual shared director.
+    monkeypatch.setattr(asset, "available", lambda: True)
+    director.DIRECTOR.release()
+    try:
+        answer = runtime.assistant.handle("Do you have a face?").display_response
+        from app.avatar.library import PRESETS
+        assert "animated digital face" in answer and str(len(PRESETS)) in answer
+        answer = runtime.assistant.handle("Smile").display_response
+        assert director.DIRECTOR.state()["held"][0] == "Happy", answer
+        runtime.assistant.handle("Reset your face")
+        assert director.DIRECTOR.state()["held"] is None
+        assert "avatar" in runtime.state.summary()
+    finally:
+        director.DIRECTOR.release()
+
+
 @pytest.mark.parametrize("capability", [c for c in capabilities.CATALOG if c.tools], ids=lambda c: c.key)
 def test_every_example_reaches_the_tools_behind_its_area(runtime, capability):
     planner = Planner(runtime.registry)

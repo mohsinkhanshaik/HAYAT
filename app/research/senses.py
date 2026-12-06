@@ -16,6 +16,7 @@ answer keep the owner's words. The table is small and written by hand; a word no
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -149,3 +150,17 @@ def search_text(question: str, readings: list[Reading]) -> str:
     for reading in readings:
         text = re.sub(rf"(?i)\b({re.escape(reading.word)}s?)\b", rf"\1 {reading.meaning.qualifier}", text, count=1)
     return text
+
+
+def admits(readings: Sequence[Reading], text: str) -> bool:
+    """Drop leads that clearly match a competing sense of the requested term."""
+    words = set(_WORD.findall(text.casefold()))
+    for reading in readings:
+        if reading.word not in words and reading.word + "s" not in words:
+            continue
+        selected = _clue_score(reading.meaning, words)
+        competing = max((_clue_score(other, words) for other in MEANINGS[reading.word]
+                         if other is not reading.meaning), default=0)
+        if competing >= 2 and competing > selected:
+            return False
+    return True

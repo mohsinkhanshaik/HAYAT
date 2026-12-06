@@ -72,8 +72,16 @@ ROUTES: tuple[tuple[re.Pattern[str], str, str], ...] = (
 _NOTION = _compile(r"search\s+(?:my\s+)?notion\s+(?:for\s+)?(?P<query>.{1,120}?)")
 _STATUS = _compile(r"(?:which|what)\s+(?:of\s+my\s+)?accounts\s+(?:are|is)\s+(?:connected|linked|signed\s+in)|(?:show\s+)?my\s+connected\s+accounts"
                    r"|account\s+status")
+_GENERIC_INBOX = _compile(_SHOW + r"(?:latest|lastest|last|newest|recent|new|unread)?\s*(?:e-?mails?|mail|inbox)")
+_API_CHECK = _compile(r"(?:(?:you|u)\s+have\s+)?(?:api\s+)?(?:connections?|connectors?|connect)\s+(?:so\s+)?check\s*(?:out|them)?"
+                     r"|(?:check|show|list)\s+(?:your|the|my)?\s*(?:api\s+)?(?:connections|connectors)")
 _PROVIDER_NAMES = (r"google|gmail|microsoft|outlook|hotmail|github|notion|slack|linkedin|bluesky|mastodon|reddit|x|twitter|telegram|"
                    r"discord|facebook|instagram|threads|youtube")
+_ACCESS_CLAIM = _compile(r"(?:you|u)\s+(?:are\s+connected\s+(?:with|to)|have\s+(?:the\s+)?(?:access|acess)\s+(?:to|of))\s+"
+                         r"(?P<provider>" + _PROVIDER_NAMES + r")")
+_MAIL_CORRECTION = _compile(r"(?:you|u)\s+have\s+(?:the\s+)?(?:access|acess)\s+(?:to|of)\s+"
+                            r"(?P<provider>gmail|outlook)\s+(?:so\s+)?(?:look|read|check|show)\s+(?:my\s+|the\s+)?"
+                            r"(?:mail|emails?|inbox)(?:\s+instead\s+of\s+.{1,80})?")
 #: "is my bluesky connected", "check my accounts", "test my google sign-in": a live check, not the saved note.
 _CHECK = _compile(r"(?:(?:is|are)\s+(?:my\s+)?(?P<provider>" + _PROVIDER_NAMES + r")(?:\s+account)?\s+(?:really\s+|still\s+|actually\s+)?"
                   r"(?:connected|linked|signed\s+in|working)"
@@ -129,6 +137,17 @@ def account_request(text: str) -> dict[str, Any] | None:
         return None  # a bare "instagram" or "outlook" names the app or the site, not a read
     if _OPEN_ONLY.match(value) and not _CONTENT.search(value):
         return None
+    if match := _ACCESS_CLAIM.match(value):
+        word = match["provider"].lower()
+        return {"tool": "account_check", "arguments": {"provider": PROVIDER_WORDS.get(word, word)}}
+    if match := _MAIL_CORRECTION.match(value):
+        gmail = match["provider"].lower() == "gmail"
+        return {"tool": "account_read", "arguments": {"provider": "google" if gmail else "microsoft",
+                                                        "operation": "gmail_inbox" if gmail else "mail_inbox"}}
+    if _API_CHECK.match(value):
+        return {"tool": "account_status", "arguments": {}}
+    if _GENERIC_INBOX.match(value):
+        return {"tool": "account_read", "arguments": {"provider": "auto_mail", "operation": "inbox"}}
     if match := _CHECK.match(value):
         word = (match["provider"] or match["one"] or match["to"] or "").lower()
         return {"tool": "account_check", "arguments": {"provider": PROVIDER_WORDS.get(word, word)} if word else {}}

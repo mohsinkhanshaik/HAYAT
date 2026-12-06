@@ -267,6 +267,21 @@ def test_short_creative_pieces_stay_in_the_chat(prompt):
     assert IntentRouter().route(prompt).classification_source == "creative_writing"
 
 
+@pytest.mark.parametrize("prompt", ["Write a 3,000 word essay about the history of bridges.",
+                                    "write a 500-word article on solar power", "Write a 1,200-word essay on tides",
+                                    "Write a short letter to my neighbour about the hedge",
+                                    "Write a two-minute speech for a wedding"])
+def test_a_text_piece_with_a_length_stays_in_the_chat(prompt):
+    # Red-team audit A37: "3,000" (a comma) broke the rule and the essay was planned as a computer task.
+    assert IntentRouter().route(prompt).classification_source == "creative_writing"
+
+
+@pytest.mark.parametrize("prompt", ["Write a 3,000 word essay about bridges and save it to bridges.txt",
+                                    "Write a letter to my landlord and email it to him"])
+def test_a_text_piece_for_a_file_or_an_email_is_still_a_task(prompt):
+    assert IntentRouter().route(prompt).classification_source != "creative_writing"
+
+
 @pytest.mark.parametrize("prompt", ["Make it funnier. Only the slogan.", "Now make it shorter", "rewrite it more formal",
                                     "Can you make that a bit catchier?"])
 def test_revising_text_just_written_is_a_followup(prompt):

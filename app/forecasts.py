@@ -30,8 +30,14 @@ from app.logging import log_swallowed
 _log = logging.getLogger(__name__)
 
 VERDICTS = ("right", "partly", "wrong", "unclear")
+#: Until 2026-11-21 "will bitcoin be above 100k next week?" and "what will gold be next month?" were not read as
+#: forecasts, so HAYAT's answers to them were never kept and never judged: accuracy was measured on fewer of them.
 PREDICTION = re.compile(r"(?i)\b(?:predict(?:ion|ions)?|forecast(?:s|ing)?|outlook|projection|will\b.{0,60}\b(?:rise|fall|"
-                        r"grow|drop|win|lose|happen|reach|increase|decrease|recover)|what\s+(?:will|would)\s+happen)\b")
+                        r"grow|drop|win|lose|happen|reach|increase|decrease|recover)|what\s+(?:will|would)\s+happen"
+                        r"|will\b.{0,60}\bbe\s+(?:above|below|over|under|higher|lower|more\s+than|less\s+than|"
+                        r"back\s+(?:above|below)|worth\s+(?:more|less))"
+                        r"|what\s+will\b.{0,60}\bbe\s+(?:in\s+20\d\d|next\s+(?:week|month|quarter|year)|by\s+(?:the\s+end|20\d\d)|"
+                        r"tomorrow)|(?:odds|chances?|likelihood|probability)\s+(?:of|that))\b")
 #: Replies that are not the forecast: a refusal, a question back, or "I'm searching" (the answer comes later).
 _NOT_A_FORECAST = re.compile(r"(?i)^(?:i (?:can't|cannot|won't)|i'm not able|which |what do you mean|could you clarify"
                              r"|i'?m (?:searching|looking)|i am (?:searching|looking)|looking (?:it|that) up)")

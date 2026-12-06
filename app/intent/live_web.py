@@ -189,7 +189,8 @@ _OWN_ACCOUNTS = re.compile(
 
 def about_own_accounts(text: str) -> bool:
     value = " ".join(str(text or "").split())
-    return bool(_OWN_ACCOUNTS.search(value)) and not _WEB_VERB.search(value)
+    from app.accounts_chat import account_request
+    return (bool(_OWN_ACCOUNTS.search(value)) or account_request(value) is not None) and not _WEB_VERB.search(value)
 
 
 #: Asking about the world, rather than saying something about oneself. Needed
@@ -327,16 +328,33 @@ _COMPUTE_CUE = re.compile(
 #: A time somewhere else ("what time is it in Tokyo") still goes to the web.
 _LOCAL_CLOCK = re.compile(
     r"(?i)^(?:so\s+|and\s+|ok(?:ay)?\s+|hey\s+)?(?:"
-    r"what(?:'s|\s+is)\s+the\s+(?:time|date|day)|what\s+time\s+is\s+it|"
+    r"what(?:'s|\s+is)\s+the\s+(?:time|date|day)(?!\s*(?:-\s*)?(?:difference|zone|gap|offset|change))|"
+    r"what\s+time\s+is\s+it|"
     r"what\s+(?:day|date)\s+is\s+(?:it|today)|what(?:'s|\s+is)\s+today'?s\s+date|"
     r"what\s+day\s+of\s+the\s+week\s+is\s+it)\b"
 )
-_ELSEWHERE = re.compile(r"(?i)\b(?:in|at)\s+(?!my\b|here\b|the\s+moment\b)[a-z]")
+# "What's the time difference between London and Lisbon?" was answered with the time here (live stress test,
+# 2026-11-15): two places, or another place, are not this computer's clock.
+_ELSEWHERE = re.compile(r"(?i)\b(?:in|at)\s+(?!my\b|here\b|the\s+moment\b)[a-z]|\bbetween\s+\w+|\bvs\.?\s|\bversus\b")
+
+
+#: Analysing figures the question supplies: a forecast, a trend or an outlier in a series given in full.
+_ANALYSIS_CUE = re.compile(
+    r"(?i)\b(?:forecast\w*|predict\w*|projection|extrapolat\w*|trend\w*|anomal\w*|outliers?|median|mean|standard\s+"
+    r"deviation|variance|correlat\w*|regression|estimate|next\s+(?:\w+\s+){0,2}(?:quarters?|months?|years?|weeks?|days?|"
+    r"values?|numbers?|terms?|readings?|points?)|which\s+(?:reading|value|number|point|day|month|quarter)s?)\b")
 
 
 def is_self_contained_calculation(value: str) -> bool:
-    """The numbers needed are in the question, so the answer is worked out, not looked up."""
-    return len(_QUANTITY.findall(value)) >= 2 and bool(_COMPUTE_CUE.search(value))
+    """The numbers needed are in the question, so the answer is worked out, not looked up.
+
+    A whole series counts too: "Here are 24 quarterly sales figures ... Forecast the next three quarters" was sent to
+    web research for the words "sales figures" and answered about "consecutive numbers" (red-team audit,
+    2026-11-22). Five or more figures and a forecast, trend or outlier question is analysis of the data given.
+    """
+    quantities = len(_QUANTITY.findall(value))
+    return (quantities >= 2 and bool(_COMPUTE_CUE.search(value))) or (quantities >= 5 and
+                                                                       bool(_ANALYSIS_CUE.search(value)))
 
 
 def is_local_clock_question(value: str) -> bool:
@@ -404,6 +422,12 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
     # "can you browse the web?" answered by browsing the web.
     if is_wellbeing_question(value):
         return None
+    # Someone in danger now is answered at once from what the brain knows (call for help, then first aid), never sent
+    # to a background search: "My friend collapsed and isn't breathing. What do I do right now?" was (2026-11-15).
+    from app.medical_emergency import medical_emergency
+
+    if medical_emergency(value):
+        return None
     # A greeting can introduce a real request: "hi, search for today's jobs".
     # Do not let the loose personal-remark guard hide an explicit lookup.
     web_verb = _WEB_VERB.search(value)
@@ -436,7 +460,7 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
     if _OWN_PAST.search(value) and not _WEB_VERB.search(value):
         return None
     # "Read my latest email" is about the owner's own accounts, not the web.
-    if _OWN_ACCOUNTS.search(value) and not _WEB_VERB.search(value):
+    if about_own_accounts(value):
         return None
     from app.dates import date_answer
 
@@ -462,13 +486,17 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
 
         if authorities_for(value) or re.search(r"\b(?:20\d\d|current|this year|now)\b", value, re.I):
             return LiveWebNeed("tax_rule", clean_query(value))
+    if (re.match(r"(?i)^(?:explain|what are|show me|compare)\b", value)
+            and re.search(r"(?i)\b(?:current|latest|recent|eligibility|requirements?|official sources)\b", value)
+            and re.search(r"(?i)\b(?:tax obligations|immigration pathways?|H-1B|STEM OPT|O-1|employment-based permanent residence)\b", value)):
+        return LiveWebNeed("current_tax_or_immigration", clean_query(value))
     # A named state's business, unemployment, labor, contracting or legal rule: the
     # agency's current page, not a remembered rule from another state or year.
     from app.research.state_agencies import agencies_for as state_agencies
 
     if not re.match(r"(?i)(?:i|i'm|my|we|our)\b", value) and state_agencies(value):
         return LiveWebNeed("state_rule", clean_query(value))
-    if is_self_contained_calculation(value) or is_local_clock_question(value):
+    if is_self_contained_calculation(value) or is_local_clock_question(value) or world_time_zone(value):
         return None
     # "I love rainy weather" and "the weather is nice today" share an opinion;
     # they ask nothing, and were sent to web research for the word "weather".
@@ -493,8 +521,65 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
 
 
 _PERSONAL_ADVICE = re.compile(
-    r"(?i)\b(?:what\s+would\s+you\s+do|what\s+should\s+i\s+do|should\s+i\b|any\s+advice|what\s+do\s+you\s+(?:think|suggest|"
+    r"(?i)\b(?:what\s+would\s+you\s+do|what\s+(?:should|do|can|shall)\s+i\s+do|should\s+i\b|any\s+advice|what\s+do\s+you\s+(?:think|suggest|"
     r"recommend)|help\s+me\s+(?:decide|figure)|what\s+(?:would|do)\s+you\s+(?:recommend|suggest)|where\s+do\s+i\s+start)")
+
+
+_WORLD_TIME = re.compile(
+    r"(?i)^(?:so\s+|and\s+|ok(?:ay)?\s+|hey\s+)?(?:what(?:'s|\s+is)\s+the\s+(?:current\s+)?(?:local\s+)?time|what\s+time\s+"
+    r"is\s+it|(?:the\s+)?current\s+time|local\s+time|time)\s+(?:right\s+now\s+|now\s+)?(?:in|at)\s+"
+    r"(?P<place>[a-z][a-z .'-]{1,40}?)(?:\s+(?:right\s+)?now)?\s*[?.!]*$")
+#: Places with no time zone of their own name (countries, and big cities inside another city's zone).
+_PLACE_ZONES = {
+    "india": "Asia/Kolkata", "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
+    "bangalore": "Asia/Kolkata", "bengaluru": "Asia/Kolkata", "hyderabad": "Asia/Kolkata", "chennai": "Asia/Kolkata",
+    "japan": "Asia/Tokyo", "china": "Asia/Shanghai", "beijing": "Asia/Shanghai", "uk": "Europe/London",
+    "england": "Europe/London", "britain": "Europe/London", "germany": "Europe/Berlin", "france": "Europe/Paris",
+    "spain": "Europe/Madrid", "italy": "Europe/Rome", "uae": "Asia/Dubai", "pakistan": "Asia/Karachi",
+    "islamabad": "Asia/Karachi", "lahore": "Asia/Karachi", "san francisco": "America/Los_Angeles",
+    "seattle": "America/Los_Angeles", "california": "America/Los_Angeles", "washington": "America/New_York",
+    "boston": "America/New_York", "miami": "America/New_York", "dallas": "America/Chicago", "houston": "America/Chicago",
+    "texas": "America/Chicago", "saudi arabia": "Asia/Riyadh", "mecca": "Asia/Riyadh", "makkah": "Asia/Riyadh",
+    "medina": "Asia/Riyadh", "australia": "Australia/Sydney", "canada": "America/Toronto", "russia": "Europe/Moscow",
+    "brazil": "America/Sao_Paulo", "korea": "Asia/Seoul", "south korea": "Asia/Seoul", "egypt": "Africa/Cairo",
+    "turkey": "Europe/Istanbul", "kenya": "Africa/Nairobi", "nigeria": "Africa/Lagos", "mexico": "America/Mexico_City",
+}
+
+
+def world_time_zone(text: str) -> str | None:
+    """The IANA time zone of the place a "what time is it in <place>" question names, or None."""
+    match = _WORLD_TIME.match(" ".join(str(text or "").split()))
+    if not match:
+        return None
+    place = match["place"].strip(" .?'").lower()
+    if place in _PLACE_ZONES:
+        return _PLACE_ZONES[place]
+    try:
+        from zoneinfo import available_timezones
+    except ImportError:
+        return None
+    wanted = place.replace(" ", "_")
+    return next((zone for zone in sorted(available_timezones()) if zone.rsplit("/", 1)[-1].lower() == wanted), None)
+
+
+def world_clock_answer(text: str, now=None) -> str | None:
+    """The time somewhere else, from this computer's clock and the time-zone database, never from a search.
+
+    "What time is it in Tokyo right now?" went to web research and came back as page titles with no time in them
+    (red-team audit, 2026-11-22).
+    """
+    zone = world_time_zone(text)
+    if zone is None:
+        return None
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    moment = (now or datetime.now(UTC)).astimezone(ZoneInfo(zone))
+    hour = moment.strftime("%I").lstrip("0") or "12"
+    offset = moment.strftime("%z")
+    return (f"In {zone.rsplit('/', 1)[-1].replace('_', ' ')} it's {hour}:{moment.strftime('%M %p')} on "
+            f"{moment.strftime('%A')}, {moment.day} {moment.strftime('%B %Y')} ({moment.tzname()}, UTC{offset[:3]}:"
+            f"{offset[3:]}), from this computer's clock and the time-zone database.")
 
 
 def local_clock_answer(now=None) -> str:

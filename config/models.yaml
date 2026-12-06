@@ -1,10 +1,19 @@
-# hayat:latest is the main identity model. Since 2026-10-04 its Modelfile
-# derives from Qwen3.6-35B-A3B Uncensored (models/foundations/), a mixture-of-
-# experts model that uses ~3B of its 35B parameters per token, and adds HAYAT's
-# identity, direct-answer contract, evidence rules, and bounded action policy.
-# It is the default for conversation, reasoning, research synthesis, and coding.
-# Measured on this laptop it beat the previous qwen3.5 9B foundation on hard
-# reasoning and recent facts (docs/models.md).
+# hayat:latest is the main identity model. Since 2026-12-05 its Modelfile
+# derives from Qwen4-35B-A3B abliterated (models/foundations/qwen4-35b-a3b-
+# abliterated.Modelfile): released 2026-12-04 under Apache-2.0, a mixture-of-
+# experts model using ~3B of its 35B parameters per token plus a 20B n-gram
+# lookup table, with graded reasoning, and with its refusal direction removed
+# (78 of 912 tensors) as the owner's uncensored brain. It needs Ollama 0.40.21.
+# In the 2026-12-05 championship (docs/championship-2026-12-05.md: 108 generated,
+# answer-checked tasks never seen before) bare and without thinking it scored
+# 90/105 against the previous Qwen3.6-35B-A3B Uncensored's 87/105, with half
+# the words and no hallucination; Qwen4 (official build) with the sandboxed
+# calculation tool (see escalation_model.compute) scored 69/72 against
+# Qwen3.6's 61/72, the one measurable improvement (p = 0.02). Removing refusals
+# cost nothing measurable (official Qwen4 92/105). The previous foundation stays installed
+# for rollback. It adds HAYAT's identity, direct-answer contract, evidence
+# rules, and bounded action policy, and is the default for conversation,
+# reasoning, research synthesis, and coding.
 #
 # The same foundation also does vision and DEEP-mode advice. Ollama keeps one
 # copy of shared weights loaded, so nothing is swapped in and out of the 8 GB
@@ -47,31 +56,35 @@ embedding_model:
   allow_cloud: false
 vision_model:
   provider: ollama
-  model: qwen3.6-35b-a3b-uncensored:q4_k_m
+  model: qwen4-35b-a3b-abliterated:ud-q4_k_xl
 # In DEEP mode this model writes a second opinion before HAYAT answers;
 # pleasantries stay on HAYAT. It is HAYAT's own foundation without HAYAT's
-# identity prompt, so it shares the loaded weights and costs no reload. Measured
-# 2026-10-04 it answered 8 of 8 check questions at ~31 tokens/s, where the
-# previous advisor (Qwen3.8 27B Uncensored, still installed) answered 7 of 8 at
-# 3.2 tokens/s. num_ctx is the starting window; the desktop's resource mode
-# then resizes it with every other HAYAT model so Ollama never reloads the
-# shared weights to resize them. It thinks before advising: on 22 hard
-# questions and coding tasks that scored 22 of 22 against 20 without thinking,
-# at about three times the time (~1,300 thinking tokens each), so
-# max_advice_tokens, which counts thinking too, is 4000 (~2 minutes at most).
+# identity prompt, so it shares the loaded weights and costs no reload.
+# num_ctx is the starting window; the desktop's resource mode then resizes it
+# with every other HAYAT model so Ollama never reloads the shared weights.
+# compute: the advisor may run short calculations in app/compute_sandbox.py
+# (app/models/computing.py): on the championship's counting, route, planning and
+# program-tracing tasks the calculation tool turned confident slips into exact
+# answers (Qwen4 88% -> 94% overall, confident errors 8 -> 3). think: the
+# previous foundation thought before advising, but under its cap it ran out of
+# room before answering (18-task profile: 13 right thinking, 15 not thinking;
+# five answers never came). Qwen4 takes a level (low/medium/high/xhigh/max,
+# app/models/local.think_value); see docs/championship-2026-12-05.md for the
+# level chosen and why. max_advice_tokens counts thinking too.
 # Choosing DEEP preloads it. Remove this block to turn it off.
 escalation_model:
   provider: ollama
-  model: qwen3.6-35b-a3b-uncensored:q4_k_m
+  model: qwen4-35b-a3b-abliterated:ud-q4_k_xl
   use_for: [deep_mode]
   timeout_seconds: 300
   num_ctx: 16384
-  think: true
+  think: false
+  compute: true
   max_advice_tokens: 4000
 identity_model:
   provider: ollama
   model: hayat:latest
-  base_model: qwen3.6-35b-a3b-uncensored:q4_k_m
+  base_model: qwen4-35b-a3b-abliterated:ud-q4_k_xl
   kind: ollama_custom_identity_model
   foundation_independent: false
 providers:

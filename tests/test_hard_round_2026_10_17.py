@@ -40,7 +40,8 @@ def route(text):
     # Not account requests: the app or site, a question, or prose.
     ("open outlook", None), ("open microsoft", None), ("open linkedin", None), ("launch outlook", None),
     ("instagram", None), ("outlook", None), ("what is mastodon", None), ("toot toot", None),
-    ("post-mortem: the outage was dns", None), ("i post to bluesky every day", None), ("check my email", None),
+    ("post-mortem: the outage was dns", None), ("i post to bluesky every day", None),
+    ("check my email", "account_read:auto_mail:inbox"),
 ])
 def test_account_routing(text, expected):
     assert route(text) == expected

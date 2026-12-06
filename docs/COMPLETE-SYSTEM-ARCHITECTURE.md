@@ -147,7 +147,7 @@ sequenceDiagram
 
 1. CLI, GUI, or voice calls the same `AssistantService.handle(text, source)`.
 2. A `TurnRecord` is created and advanced through structured statuses.
-3. A newer user turn supersedes older active turns. Late results from an older worker cannot overwrite the newer conversation.
+3. Turns are answered one at a time, in the order they arrived (`app/turn_queue.py`): a request that arrives while another is being answered waits its turn (`TURN_QUEUED`) and gets its own answer. Only a cancel ("never mind", "cancel that", "stop") or a correction ("actually ...", "no, I meant ...") supersedes earlier turns: a cancel all of them, a correction the latest. Superseding sets the turn's cancel event, which stops its model calls at once (`app/models/streaming.py` `cancel_scope`, `post_cancellable`), and a superseded turn can never present its result.
 4. The intent router normalizes text and classifies meaning.
 5. Modes, child/guardian policy, privacy state, session references, and active project are added.
 6. The request follows a deterministic, conversational, research, learning, diagnostic, or action path.

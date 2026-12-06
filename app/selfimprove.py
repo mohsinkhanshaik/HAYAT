@@ -497,7 +497,7 @@ class SelfImprovement:
                     "detail": f"handed {queued} conflicting claim pairs to the background learner to settle"}
 
         if proposal.action.startswith("ask the repair specialist"):
-            return self.change_own_code(proposal.action, proposal_id=proposal.proposal_id)
+            return self.change_own_code(proposal.action, proposal_id=proposal.proposal_id, authorized=approved)
 
         # Anything with no way to carry it out stays a recommendation. Saying
         # so is better than pretending to act.
@@ -521,7 +521,7 @@ class SelfImprovement:
             ).fetchone()
         return row is not None
 
-    def change_own_code(self, goal: str, *, proposal_id: str = "") -> dict[str, Any]:
+    def change_own_code(self, goal: str, *, proposal_id: str = "", authorized: bool = False) -> dict[str, Any]:
         """Change HAYAT's own source, and prove it before keeping it.
 
         Mohsin approved this. What makes it safe is not that he approved it --
@@ -545,7 +545,8 @@ class SelfImprovement:
         if repair is None:
             return {"changed": False, "reason": "the repair specialist is not available"}
         try:
-            report = repair.repair(goal, apply_changes=True)
+            options = {"authorized": True} if authorized else {}
+            report = repair.repair(goal, apply_changes=True, **options)
         except Exception as exc:
             return {"changed": False, "reason": f"the attempt failed outright: {exc}"}
 

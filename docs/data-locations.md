@@ -21,6 +21,9 @@ All default mutable data remains under `D:\AI\data`.
 | `data/memory/jobs.db` | schedules and execution state |
 | `data/knowledge/knowledge.db` | sources, claims, evidence, caches |
 | `data/models/` | project-local speech/model assets |
+| `data/avatar/references/` | the photos HAYAT's face is built from (`front.jpg` is the face at rest); see HAYAT's face |
+| `data/avatar/hayat/` | the built face: geometry and expression channels (`face.npz`, `face.json`), the photo layers, atlas and per-pixel rest depth |
+| `data/avatar/build/` | the build's measurements and caches (landmarks per photo, depth estimates, the head model cache) and `shots/` with test poses |
 | `data/embeddings/` | embedding/index assets when produced |
 | `data/downloads/` | governed downloads and audit registry |
 | `data/logs/` | structured runtime logs, including the rotating process log `hayat.log` |

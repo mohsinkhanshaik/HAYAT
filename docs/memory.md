@@ -77,6 +77,21 @@ Before the change, the answer was not retrieved at all at 600 and the top result
 
 This keeps SQLite authoritative, adds no dependency, sends nothing off the machine, and leaves the vector format and reindex path unchanged. A dedicated vector index remains a reasonable future option; it is not required to remove the correctness defect.
 
+### Each memory's text is read once, not on every recall (2026-11-15)
+
+Timed on a copy of the owner's memory (902 memories averaging 10,000 characters, one of 540 KB): a recall took
+**374 ms** (median), against 36 ms on the synthetic 2,000-memory benchmark. Most of it was repeated work: every query
+tokenised around 650 candidates' full text, found their capitalised names with a regex and parsed their stored vectors
+from JSON (about 10 KB each for the neural ones). All of that follows from a memory's content alone, so it is now
+kept between queries (`_row_features`, `_row_neural_vector` in `app/memory/database.py`), keyed by the memory's id
+and the SHA-256 of its exact content: edited content gets fresh features, and content that no longer matches its
+digest is dropped before ranking, as before, so it never reaches the cache. The cache is bounded by entries and by
+words held (13 MB for the owner's memories warm; at most about 100 MB).
+
+Result on copies of the same database, committed code against the new: identical items in identical order with
+identical scores when run back to back; **360–414 ms → 157–172 ms** median per recall (2.3–2.4× faster). SQL
+fetching (about a quarter of what is left) is unchanged. Tests: `tests/test_memory_feature_cache.py`.
+
 ## Recall integrity across links and indexes (2026-11-11)
 
 Three defects in recall were found by reading the graph and index paths, and fixed with tests in
