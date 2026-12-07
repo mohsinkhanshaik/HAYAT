@@ -245,8 +245,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 pass
         self.root.minsize(*minimum_size((self.root.winfo_screenwidth(), self.root.winfo_screenheight())))
         try:
-            saved_window = json.loads((runtime.memory.path.parent / "appearance.json")
-                                      .read_text(encoding="utf-8")).get("window")
+            saved_window = json.loads(self._appearance_file.read_text(encoding="utf-8")).get("window")
         except (OSError, ValueError, AttributeError):
             saved_window = None
         self._saved_window = saved_window if isinstance(saved_window, dict) else None
@@ -366,7 +365,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         )
         self.show_view("chat")
         try:
-            appearance = json.loads((runtime.memory.path.parent / "appearance.json").read_text(encoding="utf-8"))
+            appearance = json.loads(self._appearance_file.read_text(encoding="utf-8"))
             self._theme_name = appearance.get("theme", "Nebula")
             self._set_workspace_motion(appearance.get("motion", True))
             self._text_scale = appearance.get("text_scale", 1.0)
@@ -2765,7 +2764,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
     def _save_appearance(self, **changes: Any) -> bool:
         """Merge settings into appearance.json atomically; False if it could not be written."""
-        path = self.runtime.memory.path.parent / "appearance.json"
+        path = self._appearance_file
         try:
             try:
                 settings = json.loads(path.read_text(encoding="utf-8"))
@@ -5337,6 +5336,11 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         from app.config import PROJECT_ROOT
 
         return PROJECT_ROOT / "data" / "gui-panels.json"
+
+    @property
+    def _appearance_file(self) -> Path:
+        """The look the owner chose (theme, motion, text size, Glass opacity) and where the window was left."""
+        return self.runtime.memory.path.parent / "appearance.json"
 
     @property
     def _workspace_file(self) -> Path:

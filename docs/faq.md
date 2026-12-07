@@ -4,7 +4,7 @@
 
 **Does it use OpenAI or cost money?** Default `ZERO-COST` policy blocks paid/cloud providers. `/cost` verifies this. Electricity, hardware, internet, and disk still have real-world costs.
 
-**Does it work offline?** Local conversation, tools, memory, and cached knowledge can work offline. Current facts/web pages cannot be refreshed and must be marked potentially stale.
+**Does it work offline?** Local conversation, tools, memory, and cached knowledge can work offline. Current facts/web pages cannot be refreshed and must be marked potentially stale. Live intelligence says when the internet is down: feeds that could not be refreshed are reported as such, cameras are not marked broken because of an outage on your side, and a shipping chokepoint with no fresh reports is "unknown", not "calm".
 
 **Can it access my camera?** Yes, only explicitly. It starts OFF, Trusted Local Owner mode avoids a redundant prompt for the owner's direct request, privacy mode overrides access, no background recorder exists, and temporary observation frames are deleted.
 
@@ -20,7 +20,7 @@
 
 **Can it delete files?** Recoverable local-owner deletion is pre-authorized, while protected/system paths and driver/system-tool removal are denied. Keep backups.
 
-**Where is data stored?** Under `D:\AI\data`; see [Data locations](data-locations.md).
+**Where is data stored?** In the `data` folder of your HAYAT copy; see [Data locations](data-locations.md).
 
 **Can I disable voice/camera?** Voice is disabled in default config and supports `/voice off`. Camera starts OFF and supports `/camera off`; either feature may also be disabled in settings.
 

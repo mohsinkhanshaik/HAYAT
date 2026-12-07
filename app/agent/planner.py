@@ -350,7 +350,7 @@ class Planner:
             )]
         # Spoken and typed requests usually contain a bare domain, not a
         # carefully formed URL. Requiring ``https://`` is why "visit
-        # hamuzair.com" used to fall through to conversation.
+        # <a bare domain>" used to fall through to conversation.
         url_match = re.search(
             r"(?<![@\w/\\.])(?:(?:https?://)?(?:www\.)?)"
             r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -523,8 +523,8 @@ class Planner:
                          {"type": "content_contains", "value": content}),
             ]
         file_match = re.fullmatch(r"create (?:a )?(text )?file (?:called|named) (.+?) containing (.+?)[.!]?", normalized)
-        if file_match:
-            path = self._artifact_path(self._spoken_filename(file_match.group(2), text_file=bool(file_match.group(1))))
+        path = self._named_file(goal, file_match.group(2), bool(file_match.group(1))) if file_match else None
+        if path:
             # His words as he wrote them: the match above runs on a lowercased copy, and its group took "containing
             # exactly: alpha beta gamma" as the text, so "exactly: alpha beta gamma" was written (live stress test,
             # 2026-11-15). The router's reading keeps his case and leaves out "exactly" and a "then ..." instruction.
@@ -617,6 +617,36 @@ class Planner:
         if not re.fullmatch(r"[a-zA-Z0-9_.-]+", value):
             raise ValueError("Spoken filename contains unsupported characters.")
         return value
+
+    #: Where a request puts the file it names: "budget.txt in cb/CB52", "in the folder cb", "in the reports folder". A
+    #: folder needs a slash or the word folder: in "notes in english" nothing is a folder.
+    _IN_FOLDER = re.compile(
+        r"(?P<name>.+?)\s+in(?:side)?\s+(?:the\s+)?(?:(?:folder|directory)\s+(?P<named>[\w.-]+(?:[\\/][\w.-]+)*)"
+        r"|(?P<path>[\w.-]+(?:[\\/][\w.-]+)*)(?P<word>\s+(?:folder|directory))?)[\\/]?", re.IGNORECASE)
+    #: "In the same folder", "in this folder": a folder only the conversation can name.
+    _NOT_A_FOLDER = frozenset({"same", "this", "that", "current", "other", "my", "your", "our", "new", "project", "a"})
+
+    def _named_file(self, goal: str, named: str, text_file: bool = False) -> str | None:
+        """Where "create a file called NAME [in FOLDER] containing ..." writes: the spoken name, in the folder the
+        request names (as written: the match runs on a lowercased copy), else under data/artifacts/. None when the
+        name cannot be read, the folder is one only the conversation names, or it leads out of the project: the
+        planning model plans the request instead. The folder had been read as part of the name, and the request failed
+        during planning on its slash ("Spoken filename contains unsupported characters": claim-bait holdout,
+        6 December 2026, CB52 and CB54)."""
+        folder = ""
+        placed = self._IN_FOLDER.fullmatch(named)
+        if placed and (placed["named"] or placed["word"] or re.search(r"[\\/]", placed["path"] or "")):
+            folder = placed["named"] or placed["path"]
+            written = re.search(re.escape(folder), goal, re.IGNORECASE)
+            folder = (written.group(0) if written else folder).replace("\\", "/").strip("/")
+            if folder.lower() in self._NOT_A_FOLDER or ".." in folder.split("/"):
+                return None
+            named = placed["name"]
+        try:
+            name = self._spoken_filename(named, text_file=text_file)
+        except ValueError:
+            return None
+        return f"{folder}/{name}" if folder else self._artifact_path(name)
 
     @staticmethod
     def _artifact_path(name: str) -> str:

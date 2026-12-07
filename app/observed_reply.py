@@ -399,6 +399,8 @@ def _prospects(output: dict[str, Any]) -> str | None:
         return None
     where = f" in {output['place']}" if output.get("place") else ""
     if not prospects:
+        if output.get("ok") is False:  # no search reached a provider: never "I searched"
+            return f"I couldn't search for {output['niche']}{where}. {output.get('error', '')} {output.get('note', '')}".strip()
         return f"I searched for {output['niche']}{where}. {output.get('note', '')}".strip()
     lines = [f"I found {len(prospects)} real {output['niche']}{where} on the web "
              f"({output.get('with_published_email', 0)} publish an email address on their homepage; "
@@ -751,10 +753,15 @@ def _discovery(output: dict[str, Any]) -> str | None:
     counts = output.get("counts") or {}
     lines = []
     for run in output.get("ran") or []:
+        if run.get("job") == "stopped":
+            lines.append(f"Stopped early: {run.get('detail')}.")
+            continue
         lines.append(f"Ran {run.get('job')}: " + ", ".join(f"{key} {value}" for key, value in run.items()
                                                           if key not in {"job", "ok"} and value not in ("", None))[:200])
+    can_run = output.get("can_run_now")
     lines.append("Discovery " + ("is running in the background" if output.get("running") else "is not running")
-                 + ("" if output.get("can_run_now") else f" (waiting: {output.get('waiting_because')})")
+                 + ("" if can_run else f" (not known yet whether it may run now: {output.get('waiting_because')})"
+                    if can_run is None and "can_run_now" in output else f" (waiting: {output.get('waiting_because')})")
                  + f"; budget {output.get('budget_per_hour')} requests an hour.")
     if counts:
         lines.append("Sources: " + ", ".join(f"{count} {status.replace('_', ' ')}" for status, count in sorted(counts.items())) + ".")

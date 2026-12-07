@@ -5,13 +5,13 @@
     "app/avatar/build.py": "7a55240506ef054324cd4c5900bf800a81e546928ceb622f5b8d8535622766a5",
     "app/brain_history.py": "f6ad0f7f4af92aff067b755a5e619be2d8c784e19695527d6862c8961acdbaec",
     "app/csi.py": "c9637c57eddf242c1334e0fb05cf1f9b0850c0573ac5c2977b3bcf48db3d3e0d",
-    "app/evaluation/certification.py": "0aab6652b4de9757a47adf58659ebfb77987653ea6479a04901eae29bd3be916",
+    "app/evaluation/certification.py": "f5a2bb940fe19ba0a95c7898b45e0bdfc91fc9820971c2f0bb819534bedeae90",
     "app/evaluation/championship/families/abstraction.py": "f07940f7255fee9aa005192a18583b4408742098957a7759725d2ff896065748",
     "app/evaluation/championship/families/code.py": "43bf689d74ceeaadfb0b22432399bc0032efb522737f1c6906d3a773bd63ff42",
     "app/evaluation/championship/runner.py": "fc4909e30a832ac14326ea44761df51913cf2d138322ce4b9d570f08760a4d10",
     "app/failures.py": "a7056797776f6dd6404673b04dd621c4b12019714ab83f7da6f4b78a3218b017",
     "app/graph_network.py": "3ff4206807320e17f09f36831f4234c2462629b7ee2b691909126b0ac8ee9498",
-    "app/intelligence/discovery.py": "47a4d55a1905cc50a87369328d6ac2b68e6ab2d199ccbeb9369c82c209deb54e",
+    "app/intelligence/discovery.py": "4445b4ce35b48a1cb90e5b9dfa21bae503836c16a41ce501002b0db0fb8ebbee",
     "app/intelligence/store.py": "05fcf564bdcd455ac401b571f3c9603b03def5bc261aea54649f33910899975b",
     "app/invention_sim.py": "4a638b4d8aeb31c03af724dda6a13732eeb0e48723fea021d5c5d9ee3a2f1e66",
     "app/jobs/store.py": "56140b59e42ce6065e15c4f9a40636a8c88ad621eaca12bac64c3298af918872",
@@ -28,7 +28,7 @@
     "app/outbound.py": "18f563b4159b10a3b5c7d16171fe3c4695c6d32af69d5b6d6552be93b4d28d64",
     "app/recovery.py": "5aa41957cb9206057cb978cadd746de19401cd89e9ac496f619d859d42aaf2bd",
     "app/research/knowledge.py": "5dbee23a558a99bad10a9399cfaec5176c59a68aa5c715d64a5f18f13cbea19f",
-    "app/runtime.py": "d0d68767dfe3037d53f43878adf69ab9eb1a70e41b2e8bef236b95930b860e8f",
+    "app/runtime.py": "b955a4ff616d0f189329f3b2de1f84defb9dc5587a01649dda42f600c08ae5b7",
     "app/safety/container_sandbox.py": "af24a9dd1ddabfadaf25bd193a953dae1bac061b326972cfe0c24d46f21d6761",
     "app/tools/terminal.py": "f20996918d38349f11419df67da1f6471e6562c0876d18b6f5e67b81d36fcc00",
     "app/topics.py": "c31ba441f8ef8520b5008951233a0f12bbe0cc2ee17cce71b414803aa3980482",
@@ -129,10 +129,6 @@
     "2c191353fcbc9f7883fa68c7b1df6dc33cd37ce5190cc4bc4ad329ee470fee25": {
       "path": "app/market_intelligence.py",
       "rule": "B608"
-    },
-    "2e321387611078ecfa6ba01a94598eb52aef68971befe3fb3d25132c81d9405a": {
-      "path": "app/evaluation/certification.py",
-      "rule": "B104"
     },
     "2fc81f1a4b22234d51dd6602fa216c822b41c77d14dc4439b1e1f31ecaa77896": {
       "path": "app/memory/retention.py",
@@ -249,6 +245,10 @@
     "8c6d84ee9ed09360e2b6529ceba0d9130dd1ccad39630c6803b1674dee69e503": {
       "path": "scripts/setup_kokoro_voice.py",
       "rule": "B310"
+    },
+    "8ce96dfd5bf9f6acd8cdb51ee554e120571fb79ade6073d6d85b36e03116d430": {
+      "path": "app/evaluation/certification.py",
+      "rule": "B104"
     },
     "8e03309f39634be928a2617eaf1e6eebe7c0761a19eb7ffbeb0a7bd021551005": {
       "path": "app/anpr/store.py",

@@ -148,6 +148,46 @@ def test_a_discovery_cycle_picks_a_strategy_runs_it_and_logs_it(store):
     assert sum(row["runs"] for row in StrategyLog(store).summary(50)) == 12
 
 
+def test_a_search_that_reached_no_provider_is_not_logged_as_a_strategy_that_found_nothing(store):
+    """With the network down a cycle's web search came back empty and was logged as a run that found nothing: that
+    rested the strategy for two weeks and lowered its kind's score, because of an outage."""
+    from app.research.search import unreached
+
+    class Scout:
+        errors = ["duckduckgo: ConnectError: getaddrinfo failed", "bing: ConnectError: getaddrinfo failed"]
+
+        def __init__(self):
+            self.store, self.manager, self.fetcher = store, SimpleNamespace(_matching=lambda *args: ([], [])), None
+
+        def coverage(self):
+            return {"countries": {}}
+
+        def query(self):
+            return "Chile traffic cameras", None
+
+        def web_search(self, query, domains):
+            return []
+
+        def consider(self, url, title, found_by):
+            return True
+
+        def search_unreached(self):
+            return unreached(self.errors)
+
+    scout = Scout()
+    smart = SmartDiscovery(scout, rng=random.Random(4))
+    for kind in ("web", "category"):
+        smart.log.choose = lambda rng, kind=kind: kind
+        result = smart.run()
+        assert result["ok"] is False and result["kind"] == kind
+        assert "could not reach any search provider" in result["error"] and "getaddrinfo" in result["error"]
+    assert StrategyLog(store).summary(50) == []  # nothing rested, no kind marked down
+    scout.errors = ["duckduckgo: no usable results"]  # a provider answered: a search that really found nothing
+    result = smart.run()
+    assert result["ok"] is True and result["found"] == 0
+    assert [row["runs"] for row in StrategyLog(store).summary(50)] == [1]
+
+
 def test_the_report_shows_strategies_categories_and_failed_trials(store):
     scout = SourceScout(store, search=lambda *a: [], fetcher=None)
     StrategyLog(store).record("socrata:traffic", "socrata", "traffic camera", ["https://x.gov/a.json"])

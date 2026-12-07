@@ -13,8 +13,8 @@
 # Joined from its two shards by scripts/gguf_merge.py (byte for byte); needs Ollama 0.40.21 or later:
 #   $env:OLLAMA_HOST = "127.0.0.1:11436"; $env:OLLAMA_MODELS = "D:\AI\runtime\ollama-models"
 #   ..\..\runtime\ollama-0.40.21\ollama.exe create qwen4-35b-a3b-abliterated:ud-q4_k_xl -f qwen4-35b-a3b-abliterated.Modelfile
-FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-abliterated-ud-q4kxl\Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-merged.gguf
-FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-ud-q4kxl\mmproj-F16.gguf
+FROM ./Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-merged.gguf
+FROM ./mmproj-F16.gguf
 RENDERER qwen4
 PARSER qwen4
 PARAMETER temperature 1

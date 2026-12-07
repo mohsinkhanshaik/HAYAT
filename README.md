@@ -10,7 +10,7 @@ video, track markets and jobs, and remember what matters — with a local langua
 [![Release](https://img.shields.io/github/v/release/mohsinkhanshaik/HAYAT)](https://github.com/mohsinkhanshaik/HAYAT/releases/latest)
 [![Checks](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml/badge.svg)](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-11%2C582-brightgreen)
+![Tests](https://img.shields.io/badge/tests-11%2C766-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Cost](https://img.shields.io/badge/API%20cost-%240-success)
@@ -27,6 +27,12 @@ video, track markets and jobs, and remember what matters — with a local langua
 
 ---
 
+> **New in v1.2.0:** a brain chosen by a measured championship, replies held to the record of what actually ran,
+> every tool checked against its contracts (665 of 677 certified for what was checked, 12 for review), live
+> intelligence that answers in time and says plainly when the internet is down, and tests that can never touch the
+> data of the person running them.
+> Read the [changelog](CHANGELOG.md) or the [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
+
 ## Why HAYAT
 
 - **Private by default.** The language model, your conversations, memory, files and camera stay on your machine, and
@@ -39,6 +45,16 @@ video, track markets and jobs, and remember what matters — with a local langua
   for itself is held to the same rules as its shell.
 - **It tells the truth about itself.** It says when it does not know, when a step failed and why, and cites the pages
   it read. Answers are plain language, never raw data dumps.
+- **The system around the model does the hard part.** A planner, hundreds of real tools, layered memory, exact
+  calculation and a verifier do what a language model alone gets wrong. In the December championship the whole
+  assistant went from 11 to 17 of 18 never-seen tasks, while the old and new models on their own scored the same
+  (46 and 47 of 54): the gain came from the system around the model.
+- **Evidence over promises.** What HAYAT says it did is checked against a ledger of what ran
+  ([execution truth](docs/execution-truth.md)). Every registered tool is checked against the contracts that apply to
+  it ([certification](docs/certification.md)), and the certificate says what was checked and what was not. The
+  evaluation evidence is in the repository, and the published tables can be recomputed from it.
+- **It learns from its own record.** Finished tasks become lessons, failures are kept with what fixed them, and
+  predictions are checked against what happened.
 - **One assistant, many surfaces.** Desktop app, voice, terminal and an authenticated web client share one runtime.
 
 ## What it can do
@@ -73,16 +89,28 @@ with today's test results. The full list of 42 areas, each with words to say and
 
 ### Feature status
 
+**Established**: works and is covered by the offline test suite (and, where it reads the network, by the
+certification). **Partially validated**: works, with measured limits or sampled coverage. **Experimental**: works on
+the development machine, but needs more validation or particular hardware. **Planned**: on the roadmap, not built.
+
 | Capability | Status | Notes |
 |---|---|---|
-| Conversation and agent loop | Working | One shared core for text and voice |
-| Public-web research | Working | Free provider chain; web content is treated as untrusted data |
-| Windows and browser control | Working | Permissioned, observed and verified |
-| Voice | Working | Local speech in and out |
-| Camera OCR | Working | Windows OCR first, bundled Tesseract as fallback |
-| Image and video generation | Working | Local stable-diffusion.cpp engine on your GPU |
-| Tor web reading | Working | Remembered on/off; starts on demand; never silently falls back to direct |
-| Fine-tuning | Gated | Local QLoRA path exists; promotion requires passing held-out evaluation |
+| Conversation and agent loop | Established | One shared core for text and voice |
+| Public-web research | Established | Free provider chain; web content is treated as untrusted data |
+| Windows and browser control | Established | Permissioned, observed and verified |
+| Voice | Established | Local speech in and out |
+| Camera OCR | Established | Windows OCR first, bundled Tesseract as fallback |
+| Image and video generation | Established | Local stable-diffusion.cpp engine on your GPU |
+| Tor web reading | Established | Remembered on/off; starts on demand; never silently falls back to direct |
+| Execution truth | Established | In a sealed test of 60 bait requests, fabricated claims fell from 14 to 4 (blind judge); the misses left are listed |
+| Global intelligence | Established | A refresh of 117 public feeds answers within about 25 s; slower downloads finish in the background |
+| Camera checks | Partially validated | The quick check tests a sample of each network within 25 s; the test of every camera runs in the background |
+| Research through Tor | Partially validated | Several research tools take 30–50 s through Tor; onion research is long by design and reports back when done |
+| Wi-Fi sensing | Experimental | Needs a Wi-Fi card that exposes channel state information |
+| HAYAT Open 4B | Experimental | A small model for lighter machines |
+| Fine-tuning | Experimental | Local QLoRA path exists; promotion requires passing held-out evaluation |
+| Linux and macOS | Planned | Much of the core is portable; the desktop app and Windows tools need equivalents |
+| Checking multi-step answers before replying | Planned | Self-consistency and verification of arithmetic and plans |
 
 ## Quick start
 
@@ -139,17 +167,42 @@ recomputes the tables.
 
 ## How it is built
 
+```mermaid
+flowchart LR
+    YOU["You: chat, voice, terminal"] --> INTENT[Intent router]
+    INTENT --> PLAN[Planner]
+    MEM[("Memory and DNA graph")] --> PLAN
+    PLAN --> AUTH{"Authority: allow, ask, deny"}
+    AUTH -->|approved| TOOLS["Tools: files, apps, browser, research, media, intelligence"]
+    TOOLS --> VERIFY[Verifier]
+    TOOLS --> LEDGER[(Execution ledger)]
+    VERIFY --> MEM
+    VERIFY --> REPLY[Reply in plain words]
+    LEDGER -->|claims checked against what ran| REPLY
+    MODEL["Local models via Ollama"] -.-> INTENT
+    MODEL -.-> PLAN
+    MODEL -.-> REPLY
+```
+
 <img src="docs/images/brain.png" alt="Brain 5D: HAYAT's parts as a live 3D map with a timeline of what each one did" width="860">
 
 - **Python** desktop app (Tkinter), local **Ollama** for language and vision, **stable-diffusion.cpp** for media,
   **Playwright** for browsing and **Windows UI Automation** for apps.
-- 794 modules, about 242,000 lines, **11,582 automated tests**. 11,410 run offline in about 25 minutes. The other 172
+- 794 modules, about 243,000 lines, **11,766 automated tests**. 11,593 run offline in about 32 minutes. The other 173
   are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
   files a fresh copy does not have.
-- Every tool is registered with a permission class and [certified](docs/certification.md) against its contracts
-  (who may run it, approvals, network loss, real services). What HAYAT says it did is held to the record of what ran
+- Every tool is registered with a permission class and [certified](docs/certification.md) against the contracts
+  that apply to it. All 677 are checked for who may run them and for approvals. The 131 that read the network are
+  also run with the network cut (655 calls, none crashed), and 125 of them once on the real network through the
+  route HAYAT uses (none crashed; the other 6 save what they fetch, so they are not run live). In this release 665
+  are certified for what was checked, 12 are for review with the reason for each, and none is failing. Certified is
+  not a claim that a tool works: only those 125 calls read the real network, and writes, sign-ins, conflicting data
+  and long-running work are not exercised. What HAYAT says it did is held to the record of what ran
   ([execution truth](docs/execution-truth.md)). Trusted skills carry their [provenance](docs/skills.md) and can be
   rolled back.
+- Timings say what they measure: answer time, work completed by then, samples and background work are kept apart
+  ([performance](docs/performance.md)). A refresh of 117 public feeds answers within about 25 s; a deep look took
+  10.9 s from cold.
 - Start reading at [architecture](docs/architecture.md) and the [technical tour](docs/technical-tour.md).
 
 ## Help make it more powerful

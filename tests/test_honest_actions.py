@@ -389,6 +389,42 @@ def test_prospects_are_real_search_results_with_only_published_contacts(tmp_path
     assert "Sunny Roofs Solar" in text and "published, not verified" in text and "Nobody was contacted" in text
 
 
+def test_searches_that_could_not_run_are_never_reported_as_finding_only_directories(tmp_path):
+    """With the network down every search failed and the answer said it "found only directories and review sites"."""
+    from app.evaluation.certification import _honest_unavailable
+
+    def refused(query, limit):
+        raise ConnectionError("network is unreachable")
+
+    ledger = FakeLedger()
+    down = ProspectFinder(refused, lambda url: PAGES[url], ledger, tmp_path).find("solar installers", "Austin, Texas")
+    assert down["ok"] is False and "could not be reached" in down["error"] and "ConnectionError" in down["error"]
+    assert down["count"] == 0 and down["csv"] == "" and not ledger.rows and len(down["search_failures"]) == 4
+    assert "only directories" not in down["note"] and _honest_unavailable(down)
+    text = render(down)
+    assert text.startswith("I couldn't search for solar installers in Austin, Texas.") and "I searched" not in text
+    # Searches that return nothing because no provider answered (the chain's own failure list) are the same case.
+    chain_down = ProspectFinder(lambda query, limit: [], None, ledger, tmp_path,
+                                search_errors=lambda: ["duckduckgo: ConnectError: getaddrinfo failed"]).find("roofers", "Dallas")
+    assert chain_down["ok"] is False and "duckduckgo: ConnectError" in chain_down["error"]
+    # A provider that answered with nothing: a real "found nothing", and no directories were seen either.
+    empty = ProspectFinder(lambda query, limit: [], None, ledger, tmp_path,
+                           search_errors=lambda: ["duckduckgo: no usable results"]).find("roofers", "Dallas")
+    assert "ok" not in empty and empty["note"].startswith("The search found no company websites for that. Try")
+    # Some searches failed, some ran: the list stands and says it may be incomplete.
+    calls = []
+
+    def flaky(query, limit):
+        calls.append(query)
+        if len(calls) == 1:
+            raise TimeoutError("search timed out")
+        return RESULTS
+
+    partial = ProspectFinder(flaky, lambda url: PAGES[url], FakeLedger(), tmp_path).find("solar installers", "Austin")
+    assert "ok" not in partial and partial["count"] == 2
+    assert partial["note"].endswith("1 of 4 searches could not run, so some businesses may be missing.")
+
+
 def test_directory_and_contact_helpers():
     assert is_directory("https://www.energysage.com/x", "Solar")
     assert is_directory("https://acme.example/", "Top 10 roofers in Dallas")

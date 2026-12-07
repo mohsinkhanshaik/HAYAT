@@ -1202,11 +1202,15 @@ def report(history: list[dict[str, Any]]) -> str | None:
                          + (f" · S&P 500 {signed_pct(value['benchmark']['change_today_pct'])} today" if value.get("benchmark") else "") + ":")
             for entry in value["sectors"]:
                 moves = ", ".join(f"{item['symbol']} {signed_pct(item['change_today_pct'])}" + (" (thin)" if item.get("thin") else "")
-                                  for item in entry["markets"]) or "no tradeable fund"
-                lines.append(f"• {entry['sector']}: {len(entry['events'])} event(s), e.g. {entry['events'][0]['title'][:80]} · {moves}")
+                                  for item in entry["markets"])
+                if entry.get("prices_unread"):  # not read is not the same as "no fund": say which prices are missing
+                    moves = (moves + " · " if moves else "") + "prices not read: " + ", ".join(entry["prices_unread"])
+                lines.append(f"• {entry['sector']}: {len(entry['events'])} event(s), e.g. {entry['events'][0]['title'][:80]} · "
+                             f"{moves or 'no tradeable fund'}")
                 lines.append(f"    why: {entry['why']}")
             if not value["sectors"]:
-                lines.append("No significant event in the period matches a market rule.")
+                lines.append(value.get("events_note") or "No significant event in the period matches a market rule.")
+            lines.extend(f"Not shown: {problem}." for problem in value.get("errors") or [])
             lines.append(value["basis"])
         elif value.get("event_impact"):
             event = value["event"]

@@ -16,7 +16,7 @@ location away, and show you every other way it gets out, with what to do about e
 | Place names on this computer | A Windows location fix used to be sent to BigDataCloud to name the town, so an outside service learned your exact coordinates each time HAYAT looked. Now the name comes from GeoNames' list of about 144,000 places (population over 1,000, CC BY 4.0), installed once into `data/places/`. It comes from the `reverse_geocoder` 1.5.1 file on PyPI, pinned by SHA-256 (GeoNames' own download server asks robots not to fetch). Say "set up private place names", or press the button in the window. Until then, the town is not named at all rather than asked online. |
 | Guard on what leaves | Before any tool that sends a message, posts, writes to a connector, searches the web or reads a public page runs, the tool registry screens its arguments. Text holding your precise coordinates (within 5 km of the latest fix, written as numbers or in a map link) is held, with how to share it on purpose. |
 | Photos | A photo attached to a message has its GPS tags removed: a stripped copy in `data/work/no-gps/` is what gets sent, the original is unchanged, and the result says so. If the tags cannot be removed, the photo is not sent. "Remove the location from holiday.jpg" makes a stripped copy on request. |
-| Public lookups | A position sent to a public service (weather, a deep look) that is within 5 km of you is rounded to one decimal, about 11 km. That is enough for the weather and too coarse to find a house. The fusion "around a place" view rounds the same way when it has to ask online for a place name. |
+| Public lookups | A position sent to a public service (weather, a deep look) that is within 5 km of you is rounded to one decimal, about 11 km. That is enough for the weather and too coarse to find a house. The fusion "around a place" view does not ask online to name a spot near you at all (rounded, it still said roughly where you are, from your internet address): like the location tool, it leaves that spot unnamed until place names are set up. A spot farther away is still named online when they are not. |
 | Nothing kept on disk | The latest fix the guard compares against is held in memory only. It is gone when HAYAT closes, and the guard starts again at the next location reading. |
 | Sharing on purpose | "Share my location once" lets the next message include it. It needs your approval and lasts one send or five minutes, whichever comes first. |
 
@@ -46,11 +46,11 @@ and for photos, "remove the location from <photo>".
 The first live check found:
 - **Location service:** on, with 32 apps allowed.
 - **Apps that read your location in the last 30 days:** Edge, Microsoft Teams, Adobe Acrobat and the Windows COM host, plus HAYAT itself.
-- **Websites allowed your location:** loopnet.com in Edge and chatgpt.com in Chrome.
-- **Your internet address:** places you near Detroit, through T-Mobile.
+- **Websites allowed your location:** one site in Edge and one in Chrome.
+- **Your internet address:** places you in your own metro area, and names your network provider.
 - **Photos:** none of 230 carry GPS tags.
 
-Place names were installed (144,563 places); Southfield, Michigan is now named without anything being sent.
+Place names were installed (144,563 places); the owner's town is now named without anything being sent.
 
 Tests: [tests/test_location_privacy.py](../tests/test_location_privacy.py) (stand-ins for Windows, the
 browsers and the IP service; real photos and place files made in a temporary folder) and the window test
@@ -87,7 +87,7 @@ down or block Tor. HAYAT keeps its robots.txt and rate rules with or without it.
 
 **Live checks, 17 October 2026:**
 - Tor set up (22.5 MB, hash matched, Defender clean) and connected in 12.9 s. check.torproject.org answered `IsTor: true`.
-- Websites placed HAYAT in Stockholm, Sweden, while the computer itself was seen near Detroit through T-Mobile.
+- Websites placed HAYAT in Stockholm, Sweden, while the computer itself was seen in its own metro area through its own provider.
 - Edge with the masked-browser settings (run headless, so no window opened) reached check.torproject.org through Tor (`IsTor: true`); plain Edge reached it directly (`IsTor: false`).
 - Tor was stopped afterwards, and the owner's on/off setting was not changed by the tests.
 

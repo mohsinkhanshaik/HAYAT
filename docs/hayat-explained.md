@@ -40,19 +40,26 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
   them; predictions are checked against what actually happened.
 - **Zero cost, enforced.** Paid APIs and cloud fallbacks are blocked in code, not just turned off.
 - **Plain answers.** Results are explained in words — never raw JSON or dictionaries.
-- **Huge but tested.** About 166,000 lines of Python across 597 modules, with 7,865 automated tests.
+- **Huge but tested.** About 243,000 lines of Python across 794 modules, with 11,766 automated tests.
 
 ## Working status and tests
 
-Measured on 25 October 2026:
+For release v1.2.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 
 | Check | Result |
 | --- | --- |
-| Automated tests in this repository | **7,865** (7,738 offline + 127 opt-in live checks) |
-| Full offline suite, fresh clone with no private data or runtime folder | **7,685 passed, 0 failed**, 53 skipped (optional engines or hardware not present) |
-| Full offline suite on the development machine | **7,718 passed, 0 failed** (after one wording update) |
-| Live checks with the real 35B model (brain, understanding, honesty, hard chat, team work, web routing, Tor, model hardening) | **32 passed** |
-| GitHub automatic checks on every change | Passing (lint + 150 core tests on a clean Windows machine) |
+| Automated tests in this repository | **11,766** (11,593 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
+| Full offline suite on a fresh public build, with no private data or runtime folder | **11,593 passed, 0 failed**, 173 skipped, in about 32 minutes |
+| Tool certification: all 677 tools against admission and approvals; the 131 network-bound tools also with the network cut (655 calls), and 125 of them once on the real network through Tor | **665 certified** for what was checked, 12 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
+| Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
+| GitHub automatic checks on every change | Passing: lint and the core tests on a clean Windows machine |
+
+Earlier measurements (25 October 2026), not repeated for this release:
+
+| Check | Result |
+| --- | --- |
+| Live checks with the real 35B model (brain, understanding, honesty, hard chat, team work, web routing, Tor, model hardening) | 32 passed |
 | Memory "DNA" linked-recall benchmark (2,002 memories, 201 links, 100 recalls) | 100 % complete, 53 ms mean |
 | Tor started on demand, then a real search through it | Ready in 59.5 s; results returned; Tor check confirmed |
 
@@ -64,7 +71,7 @@ Each needs its own setup where noted, and `python scripts/doctor.py` reports wha
 
 ## The brain: how a request becomes an answer
 
-HAYAT's "brain" is a mesh of **21 software subsystems joined by 31 explicit contracts**
+HAYAT's "brain" is a mesh of **21 software subsystems joined by 37 explicit contracts**
 (`app/brain_mesh.py`). They are real program parts, not neurons inside the language model:
 
 ```text
@@ -86,6 +93,11 @@ independently. A step that fails is re-planned with bounded retries, using what 
 - **Default brain:** HAYAT 35B-A3B Uncensored — Qwen3.6-35B-A3B (HauhauCS uncensored build), a mixture-of-experts
   model with about 3 billion active parameters per token. On an 8 GB laptop GPU plus system RAM it ran at about 31
   tokens per second. It also handles vision.
+- **How a brain is chosen:** candidates are compared in an intelligence championship of generated, never-seen tasks
+  checked by code, with paired statistics and a sealed holdout used once. The December 2026 round chose
+  Qwen4-35B-A3B (abliterated) for the development machine; on its own it scored the same as Qwen3.6, which the
+  published HAYAT package still uses. The measured gain came from the system around the model
+  ([championship report](championship-2026-12-05.md)).
 - **Advisors:** other installed models can be consulted — a larger model in DEEP mode, or a specialist that the
   router has *measured* to be better at a kind of task. Their answers come back as a labelled second opinion; HAYAT
   keeps what is right, corrects what is wrong and writes the reply itself (`app/models/council.py`). Advice can

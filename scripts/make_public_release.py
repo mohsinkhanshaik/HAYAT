@@ -13,16 +13,26 @@ To update the published repository afterwards (one normal commit, no history rew
 
 What it does, in order:
 1. exports the committed tree (never uncommitted files, never data/ that git ignores);
-2. removes the build history listed below;
+2. removes the build history listed below, and points Modelfiles at weights beside them instead of at the
+   user folder of the machine that imported them;
 3. copies release/public/ (README, contributing, code of conduct, security,
    issue and pull-request templates, checks) over the export;
 4. turns links that pointed at removed documents into plain text;
-5. initialises a git repository there with a single commit.
+5. checks the result for private details and model weights, and stops if it finds any (see below);
+6. initialises a git repository there with a single commit.
+
+The privacy check looks for every term listed in data/private/release-terms.txt (one per line; git ignores the
+file, and lines starting with "#" are notes), this computer's user folder and its name, case-insensitively, in every
+file of the build. List what must never be published there: the owner's addresses, business, domains, home town,
+precise coordinates. A finding names the file and the line of the list it matched; the term itself is never printed.
+Model weights (.gguf, .safetensors, .ckpt, .pt, .pth) and files over 50 MB stop the release too. To check an existing
+folder, such as the public clone, without building: ``python scripts/make_public_release.py --check D:/HAYAT-github``.
 """
 from __future__ import annotations
 
 import argparse
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -31,6 +41,11 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+#: The owner's own list of words that must never be published (gitignored; see the module docstring).
+PRIVATE_TERMS = ROOT / "data" / "private" / "release-terms.txt"
+#: Weights are published on purpose, separately (Hugging Face model repositories), never inside the code release.
+WEIGHT_SUFFIXES = (".gguf", ".safetensors", ".ckpt", ".pt", ".pth")
+LARGEST_FILE = 50 * 1024 * 1024
 
 #: Dated work reports in docs/ ("gui-review-2026-10-24.md") are build history.
 DATED = re.compile(r"20\d\d-\d\d-\d\d")
@@ -66,6 +81,10 @@ PUBLIC_EDITS = (
 )
 
 
+#: "FROM C:\Users\<someone>\...\model.gguf" in a Modelfile names the file on the machine that imported it.
+MODEL_FILE_PATH = re.compile(r"^FROM [A-Za-z]:[\\/][^\r\n]*[\\/]([^\\/\r\n]+\.gguf)[ \t]*$", re.MULTILINE)
+
+
 def apply_public_edits(target: Path) -> None:
     for name, old, new in PUBLIC_EDITS:
         path = target / name
@@ -75,11 +94,35 @@ def apply_public_edits(target: Path) -> None:
         path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+def relative_model_files(target: Path) -> int:
+    """A public Modelfile reads its GGUF from beside itself (FROM ./model.gguf), not from the owner's user folder."""
+    changed = 0
+    for path in sorted((target / "models").rglob("*.Modelfile")) if (target / "models").is_dir() else []:
+        text = path.read_text(encoding="utf-8")
+        updated = MODEL_FILE_PATH.sub(r"FROM ./\1", text)
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+            changed += 1
+    return changed
+
+
 def export(target: Path) -> None:
     archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", "HEAD"],
                              check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(target, filter="data")
+
+
+def is_private(name: str) -> bool:
+    """Whether a path of the source tree ("docs/x.md", posix and relative) stays out of the public build."""
+    if name in PUBLISHED_REPORTS:
+        return False
+    parts = name.split("/")
+    if parts[0] == "docs" and len(parts) > 1 and DATED.search(parts[1]):
+        return True
+    if len(parts) == 1 and name.endswith(".md") and DATED.search(name):
+        return True
+    return any(name == private or name.startswith(private + "/") for private in PRIVATE_PATHS)
 
 
 def remove_private(target: Path) -> list[str]:
@@ -130,6 +173,68 @@ def unlink_removed(target: Path) -> int:
     return changed
 
 
+def private_terms(path: Path | None = None) -> list[tuple[str, str]]:
+    """(label, term) for each private term: the owner's list, then this computer's user folder and name.
+
+    The label says where a term came from ("release-terms.txt line 3") so a finding can be traced without the term
+    being printed."""
+    path = path or PRIVATE_TERMS
+    terms = []
+    if path.exists():
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            term = line.strip()
+            if term and not term.startswith("#"):
+                terms.append((f"{path.name} line {number}", term))
+    home = str(Path.home())
+    terms += [("this computer's user folder", home), ("this computer's user folder", home.replace("\\", "/"))]
+    # A computer name that is part of the owner's public account names (the public README links them) is not private.
+    computer = os.environ.get("COMPUTERNAME", "").strip()
+    # The README that is published: release/public/ in the source tree; in a public build (where this check also
+    # runs, with its tests) it is the build's own README, and release/ does not exist.
+    readme = ROOT / "release" / "public" / "README.md" if (ROOT / "release").exists() else ROOT / "README.md"
+    public = readme.read_text(encoding="utf-8").casefold() if readme.exists() else ""
+    if len(computer) >= 4 and computer.casefold() not in public:
+        terms.append(("this computer's name", computer))
+    return terms
+
+
+def privacy_findings(target: Path, terms: list[tuple[str, str]]) -> list[str]:
+    """'<file>: <label>' for every private term found in the folder, and every model weight or very large file.
+
+    Every file is read, binary ones included (as text with undecodable bytes dropped), and compared
+    case-insensitively; git's own folder is skipped."""
+    lowered = [(label, term.casefold()) for label, term in terms if term.strip()]
+    found = []
+    for path in sorted(target.rglob("*")):
+        relative = path.relative_to(target)
+        if ".git" in relative.parts or not path.is_file():
+            continue
+        name = relative.as_posix()
+        if path.suffix.lower() in WEIGHT_SUFFIXES:
+            found.append(f"{name}: model weights")
+        if path.stat().st_size > LARGEST_FILE:
+            found.append(f"{name}: {path.stat().st_size:,} bytes, over the {LARGEST_FILE:,}-byte limit")
+        text = path.read_bytes().decode("utf-8", errors="ignore").casefold()
+        found += [f"{name}: {label}" for label, term in lowered if term in text]
+    return found
+
+
+def privacy_gate(target: Path, terms_file: Path | None = None) -> int:
+    """Print what the check found; 0 when the folder may be published, 3 when it may not."""
+    terms_file = terms_file or PRIVATE_TERMS
+    findings = privacy_findings(target, private_terms(terms_file))
+    if not terms_file.exists():
+        print(f"Warning: no private terms list at {terms_file}; only this computer's user folder and name, model "
+              "weights and file sizes were checked.", file=sys.stderr)
+    if findings:
+        print(f"Not published: {len(findings)} privacy findings in {target} (terms are not shown):", file=sys.stderr)
+        for finding in findings:
+            print("  " + finding, file=sys.stderr)
+        return 3
+    print("Privacy check: no private terms, model weights or oversized files.")
+    return 0
+
+
 def commit(target: Path) -> str:
     def git(*args: str) -> str:
         return subprocess.run(["git", "-C", str(target), *args], check=True, capture_output=True, text=True).stdout
@@ -166,13 +271,16 @@ def sync_into(build: Path, repo: Path, message: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("target", type=Path, help="a folder that does not exist yet")
+    parser.add_argument("target", type=Path, help="a folder that does not exist yet (with --check: an existing one)")
     parser.add_argument("--no-commit", action="store_true", help="build the files only")
     parser.add_argument("--update", type=Path, metavar="PUBLIC_CLONE",
                         help="after building into TARGET, commit the result into this existing public clone")
     parser.add_argument("--message", default="Update from the HAYAT source", help="commit message for --update")
+    parser.add_argument("--check", action="store_true", help="only run the privacy check on an existing folder")
     args = parser.parse_args(argv)
     target = args.target.resolve()
+    if args.check:
+        return privacy_gate(target)
     if target.exists():
         print(f"{target} already exists; choose a new folder so nothing is overwritten.", file=sys.stderr)
         return 2
@@ -184,9 +292,13 @@ def main(argv: list[str] | None = None) -> int:
     export(target)
     removed = remove_private(target)
     apply_public_edits(target)
+    relative_model_files(target)
     copy_public(target)
     flattened = unlink_removed(target)
     print(f"Removed {len(removed)} private paths; flattened links in {flattened} documents.")
+    if privacy_gate(target):
+        print(f"Nothing was committed; the build is left in {target} to inspect.", file=sys.stderr)
+        return 3
     if args.update:
         print(f"Public clone: {sync_into(target, args.update.resolve(), args.message)}")
     elif not args.no_commit:

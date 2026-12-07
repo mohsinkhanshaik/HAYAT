@@ -63,9 +63,9 @@ def test_code_monitor_and_project_registration_chat_routes(tmp_path):
 
 
 def test_local_file_handler_accepts_windows_paths_with_spaces():
-    path = r"C:\Users\mohsin khan\Documents\notes.txt"
+    path = r"C:\Users\Jane Doe\Documents\notes.txt"
     assert local_file_request(f"read {path}") == {"file_operation": "read", "path": path}
-    folder = r"C:\Users\mohsin khan\Documents"
+    folder = r"C:\Users\Jane Doe\Documents"
     assert local_file_request(f'list files in "{folder}"') == {
         "file_operation": "list", "path": folder}
 

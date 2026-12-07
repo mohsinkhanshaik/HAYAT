@@ -39,7 +39,7 @@ def test_the_owners_real_typos_are_read_as_meant(typed, meant):
     'search for "helo wrld" exactly',              # quoted text too
     "open D:\\AI\\reprot.docx",                    # paths and file names
     "email bob@exmaple.com",                       # addresses
-    "Ask Jaadoo about Hamuzair",                   # capitalised names inside a sentence
+    "Ask Jaadoo about Zarnavi",                    # capitalised names inside a sentence
     "the GUI and the CSI page",                    # acronyms
     "Python is a language",                        # real words are never changed
 ])
@@ -88,7 +88,7 @@ def test_memory_recall_finds_a_memory_through_a_typo_and_a_synonym(tmp_path):
 
     memory = MemoryDatabase(tmp_path / "recall.db")
     memory.initialize()
-    birthday = memory.store_memory("semantic", "Mohsin's sister's birthday is on 12 May", 0.9, "user")
+    birthday = memory.store_memory("semantic", "Sam's sister's birthday is on 12 May", 0.9, "user")
     photo = memory.store_memory("semantic", "The holiday photo of Lahore is saved in Pictures", 0.9, "user")
     for index in range(20):
         memory.store_memory("semantic", f"Unrelated note number {index} about groceries", 0.5, "user")

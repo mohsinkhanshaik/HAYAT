@@ -39,8 +39,11 @@ def engine():
     return ReverseEngineer(FakeSession())
 
 
-def test_a_link_is_downloaded_locally_then_opened():
+def test_a_link_is_downloaded_locally_then_opened(monkeypatch, tmp_path):
     from app.reverse_engineer import is_url
+    # The download lands in the test's own REA home, not the owner's data/rea-home/downloads (each run had left a
+    # 15-byte jquery.min.js there).
+    monkeypatch.setattr(re_mod, "REA_HOME", tmp_path / "rea-home")
     assert is_url("https://x.com/a.js") and not is_url("/tmp/x") and not is_url(r"C:\a.exe")
     session = FakeSession()
     got = {}

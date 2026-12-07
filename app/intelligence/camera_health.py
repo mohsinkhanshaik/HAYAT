@@ -12,7 +12,10 @@ from __future__ import annotations
 import logging
 import random
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 from urllib.parse import urljoin
@@ -21,6 +24,13 @@ from app.logging import log_swallowed
 
 _log = logging.getLogger(__name__)
 
+#: How long a sampled camera check takes before it answers. Sampling every network (about 75: four stills and two
+#: streams each, one frame decoded from each stream) took about 55 s in the certification's live run. A network being
+#: checked then still finishes and records what it found; networks not reached are named, and the networks checked
+#: longest ago go first, so asking again reaches them.
+CHECK_SECONDS = 25.0
+#: Networks sampled at once.
+CHECK_WORKERS = 8
 #: A failed camera is skipped this long, then tried again: cards and outages usually clear within hours.
 FAILURE_MEMORY = timedelta(hours=6)
 #: Failed checks, with none working, that mark a whole network as down.
@@ -199,9 +209,16 @@ def _networks(manager: Any, feed: str, query: str) -> dict[str, list[dict[str, A
             if row.get("kind") == "public_camera" and row["feed"].startswith("cameras_") and needle in str(row.get("title", "")).lower():
                 grouped.setdefault(row["feed"], []).append(row)
         return grouped
-    keys = [item.key for item in ALL_FEEDS if item.key.startswith("cameras_") and (not feed or item.key == feed
-                                                                                  or item.key.startswith(feed.rstrip("_") + "_"))]
+    keys = _camera_feed_keys(feed)
     return {key: list(((manager.store.latest(key) or {}).get("events") or {}).values()) for key in keys if manager.store.latest(key)}
+
+
+def _camera_feed_keys(feed: str) -> list[str]:
+    """The camera networks a feed names: every one, one network, or a family ("cameras_caltrans")."""
+    from app.intelligence.feeds import ALL_FEEDS
+
+    return [item.key for item in ALL_FEEDS if item.key.startswith("cameras_") and (not feed or item.key == feed
+                                                                                  or item.key.startswith(feed.rstrip("_") + "_"))]
 
 
 def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4, streams: int = 2, decode: bool = True) -> dict[str, Any]:
@@ -225,15 +242,21 @@ def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4
         rows = networks_rows[key]
         stills = pick([row for row in rows if row["details"].get("image_url")], sample)
         videos = pick([row for row in rows if row["details"].get("video_url")], streams)
+        offline = set()  # not checked: this computer was offline (nothing recorded, so an older record must not count)
         for row in stills:
             try:
                 manager.camera_frame(row["id"], fresh=True)
-            except Exception:  # camera_frame recorded the verdict; the check goes on
+            except Exception as exc:  # camera_frame recorded the verdict; the check goes on
+                if manager._offline_now(exc):
+                    offline.add(row["id"])
+                    continue
                 log_swallowed(_log, f"checking camera {row['id']}")
         for row in videos:
-            manager.stream_health(row, decode=decode, timeout=10)
+            if manager.stream_health(row, decode=decode, timeout=10) is None:
+                offline.add(row["id"] + STREAM)
         # A camera's still and its stream are separate records (STREAM suffix): both are counted.
-        checked = [(row, row["id"]) for row in stills] + [(row, row["id"] + STREAM) for row in videos]
+        checked = [(row, record_id) for row, record_id in [(row, row["id"]) for row in stills]
+                   + [(row, row["id"] + STREAM) for row in videos] if record_id not in offline]
         results = manager.store.camera_health([key for _row, key in checked])
         verdicts: dict[str, int] = {}
         for record in results.values():
@@ -243,19 +266,40 @@ def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4
             for row, key in checked if key in results and not results[key]["ok"]))[:3]
         return {"feed": key, "cameras": len(rows), "stills_checked": len(stills), "streams_checked": len(videos),
                 "working": sum(record["ok"] for record in results.values()), "checked": len(results),
-                "verdicts": verdicts, "examples": examples}
+                "verdicts": verdicts, "examples": examples, "offline": len(offline)}
 
-    started = now()
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        networks = list(pool.map(one, keys))
+    def last_checked(key: str) -> str:
+        return max((str((checked_before.get(row["id"] + suffix) or {}).get("at") or "")
+                    for row in networks_rows[key] for suffix in ("", STREAM)), default="")
+
+    started, deadline = now(), time.monotonic() + CHECK_SECONDS
+    networks, unfinished = [], []
+    pool = ThreadPoolExecutor(max_workers=CHECK_WORKERS, thread_name_prefix="hayat-camera-check")
+    try:
+        # Networks checked longest ago (or never) first; each in a copy of the caller's context (Stop, the owner's
+        # robots.txt choice), as when checked on the caller's thread.
+        futures = {key: pool.submit(copy_context().run, one, key) for key in sorted(keys, key=last_checked)}
+        for key, future in futures.items():
+            try:
+                networks.append(future.result(timeout=max(0.0, deadline - time.monotonic())))
+            except FutureTimeout:
+                unfinished.append(key)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)  # one being checked finishes and records; the rest wait
     from app.intelligence.feeds import BY_KEY
     for item in networks:
         item["title"] = BY_KEY[item["feed"]].title if item["feed"] in BY_KEY else item["feed"]
         item["state"] = ("nothing to check" if not item["checked"] else "working" if item["working"] == item["checked"] else "down" if item["working"] == 0
                          else "partly working" if item["checked"] else "nothing to check")
     networks.sort(key=lambda item: ({"down": 0, "partly working": 1, "working": 2}.get(item["state"], 3), item["feed"]))
-    return {"intelligence": True, "explore": "camera_check", "networks": networks,
-            "checked": sum(item["checked"] for item in networks), "working": sum(item["working"] for item in networks),
+    checked, left_out = sum(item["checked"] for item in networks), sum(item["offline"] for item in networks)
+    outage = {"offline": True, "not_checked_offline": left_out} if left_out else {}
+    if left_out and not checked:
+        outage["error"] = "This computer is offline: no camera could be checked, and none is marked as not working."
+    if unfinished:
+        outage["not_checked_in_time"] = [BY_KEY[key].title if key in BY_KEY else key for key in unfinished]
+    return {"intelligence": True, "explore": "camera_check", "networks": networks, **outage,
+            "checked": checked, "working": sum(item["working"] for item in networks),
             "seconds": round((now() - started).total_seconds(), 1),
             "source": "the publishers' own stills and stream playlists, fetched now",
             "basis": "A sample, not every camera. A still counts as working when a real picture arrives that is not the "
@@ -278,6 +322,8 @@ def _still_verdict(manager: Any, feed: str, url: str) -> tuple[bool, str, str]:
         _content, card = picture_state(bytes(resource.content), feed)
     except Exception as exc:  # every failure is a verdict, recorded; the sweep goes on
         text = f'{type(exc).__name__}: {exc}'
+        if manager._offline_now(exc):  # this computer's outage: no verdict on the camera, and the sweep stops
+            return False, 'offline', text[:300]
         return False, 'web_page' if 'text/html' in text else 'error', text[:300]
     return (False, 'card', "the publisher's 'unavailable' card") if card else (True, 'working', '')
 
@@ -338,19 +384,26 @@ def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6
         batch, pending[:] = list(pending), []
         manager.store.record_cameras(batch)
 
+    offline = threading.Event()      # this computer lost its connection: nothing more is checked or recorded
+
     def run(job: tuple[str, dict[str, Any], str, str, str]) -> None:
         key, row, kind, url, record_id = job
-        if stop is not None and stop.is_set():
+        if (stop is not None and stop.is_set()) or offline.is_set():
             return
         with gate_lock:
             gate = gates[urlsplit(url).hostname or ""]
         with gate:
-            if stop is not None and stop.is_set():
+            if (stop is not None and stop.is_set()) or offline.is_set():
                 return
             if kind == "stream":
-                ok = bool(manager.stream_health(row, decode=False, timeout=10))   # records its own verdict
+                ok = manager.stream_health(row, decode=False, timeout=10)   # records its own verdict
+                verdict = "offline" if ok is None else ""
             else:
                 ok, verdict, detail = _still_verdict(manager, key, url)
+            if verdict == "offline":
+                offline.set()
+                return
+            ok = bool(ok)
         with record_lock:
             if kind == "still":
                 pending.append((record_id, key, ok, verdict, detail))
@@ -392,7 +445,8 @@ def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6
     return {"intelligence": True, "explore": "camera_check", "every_camera": True, "networks": networks_out,
             "checked": sum(item["checked"] for item in networks_out),
             "working": sum(item["working"] for item in networks_out), "skipped_recent": skipped,
-            "stopped": bool(stop is not None and stop.is_set()), "seconds": round((now() - started).total_seconds(), 1),
+            "stopped": bool(stop is not None and stop.is_set()) or offline.is_set(), "offline": offline.is_set(),
+            "seconds": round((now() - started).total_seconds(), 1),
             "source": "the publishers' own stills and stream playlists, fetched now",
             "basis": "Every camera with a still or a stream, not a sample. A still counts as working when a real picture "
                      "arrives that is not the publisher's 'unavailable' card; a stream when its playlist lists video "
@@ -424,6 +478,13 @@ class CameraSweep:
         with self._lock:
             if self.running:
                 return self.status()
+            # Nothing to test is said now, as the single-network check says it, not by a background test that
+            # starts "listing the cameras to check" and can only end in that error later. latest_ids() is one query;
+            # reading the networks' cameras is left to the test.
+            stored = self.manager.store.latest_ids()
+            if not any(key in stored for key in _camera_feed_keys(feed)):
+                raise ValueError(f"No connected camera network matches {feed!r}." if feed
+                                 else "No camera network is loaded yet.")
             self._stop.clear()
             self.progress, self.result, self.error = {"done": 0, "total": 0, "working": 0}, None, ""
             self.started_at = now()
@@ -488,11 +549,23 @@ def report_lines(value: dict[str, Any]) -> list[str]:
     if value.get("sweep"):
         return sweep_lines(value)
     every = bool(value.get("every_camera"))
+    if value.get("error") and not value.get("checked"):
+        return [value["error"]]
     lines = [f"{'Every camera checked' if every else 'Camera check'}: {value['working']:,} of {value['checked']:,} "
              f"{'' if every else 'sampled '}cameras working across "
              f"{len(value['networks'])} network{'s' if len(value['networks']) != 1 else ''} ({value['seconds']:g} s)."]
-    if every and value.get("stopped"):
+    if value.get("offline"):
+        lines.append(("This computer went offline, so the check stopped there" if every
+                      else f"This computer was offline for {value.get('not_checked_offline', 0):,} of the checks")
+                     + ": those cameras were not checked, and none is marked as not working because of it.")
+    elif every and value.get("stopped"):
         lines.append("Stopped before the end: the rest were not checked.")
+    late = value.get("not_checked_in_time") or []
+    if late:
+        lines.append(f"{len(late)} more network{'s were' if len(late) != 1 else ' was'} not finished within "
+                     f"{CHECK_SECONDS:g} s: " + ", ".join(late[:6]) + (", ..." if len(late) > 6 else "")
+                     + ". A check already under way still finishes and records what it finds; asking again checks the "
+                       "networks checked longest ago first.")
     for item in value["networks"][:40]:
         if not item["checked"]:
             continue

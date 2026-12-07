@@ -17,9 +17,17 @@ import pytest
 from app import location_privacy as lp
 from app.location_privacy import LocationPrivacy, LocationShield, PlaceIndex, privacy_request
 
-HOME = (42.4734, -83.2219)  # a fix the tests pretend Windows gave
-PLACES = ("lat,lon,name,admin1,admin2,cc\n42.47337,-83.22187,Southfield,Michigan,Oakland County,US\n"
+HOME = (40.0012, -99.9987)  # a synthetic fix the tests pretend Windows gave (open country, no one's address)
+PLACES = ("lat,lon,name,admin1,admin2,cc\n40.00115,-99.99860,Fixtureton,Exampleshire,Sample County,US\n"
           "39.80172,-89.64371,Springfield,Illinois,Sangamon County,US\n51.50853,-0.12574,London,England,,GB\n")
+
+
+@pytest.fixture(autouse=True)
+def stripped_copies_stay_in_the_test_folder(monkeypatch, tmp_path):
+    """A photo the shield strips before sending is copied to data/work/no-gps, the owner's own folder for those
+    copies; here the copies go to the test's folder (two tests had left trip-no-location.jpg there on every run)."""
+    real_strip = lp.strip_gps
+    monkeypatch.setattr(lp, "strip_gps", lambda path, folder=None: real_strip(path, folder or tmp_path / "no-gps"))
 
 
 def places(tmp_path) -> PlaceIndex:
@@ -35,7 +43,7 @@ def photo(tmp_path, name="trip.jpg", gps=True) -> Path:
     exif = Image.Exif()
     exif[0x010F] = "PhoneMaker"
     if gps:
-        exif[0x8825] = {1: "N", 2: (42.0, 28.0, 24.2), 3: "W", 4: (83.0, 13.0, 18.8)}
+        exif[0x8825] = {1: "N", 2: (40.0, 0.0, 4.32), 3: "W", 4: (99.0, 59.0, 55.32)}
     path = tmp_path / name
     image.save(path, exif=exif.tobytes())
     return path
@@ -45,13 +53,31 @@ def photo(tmp_path, name="trip.jpg", gps=True) -> Path:
 
 def test_the_place_is_named_on_this_computer(tmp_path):
     found = places(tmp_path).nearest(*HOME)
-    assert found["label"] == "Southfield, Michigan, United States" and found["county"] == "Oakland County"
+    assert found["label"] == "Fixtureton, Exampleshire, United States" and found["county"] == "Sample County"
     assert found["distance_km"] < 1 and "nothing was sent" in found["source"]
 
 
+def test_a_name_that_holds_a_comma_is_read_whole(tmp_path):
+    """GeoNames quotes 51 names that hold a comma; a split on commas had named Washington '"Washington', in the
+    region ' D.C."' of the country ' D.C."'."""
+    path = tmp_path / "places.csv"
+    path.write_text(PLACES + '38.89511,-77.03637,"Washington, D.C.","Washington, D.C.",,US\n'
+                    '-33.46069,-70.58024,"Villa Presidente Frei, Nunoa, Santiago, Chile",Santiago Metropolitan,'
+                    'Provincia de Santiago,CL\n', encoding="utf-8")
+    index = PlaceIndex(path)
+    washington = index.nearest(38.8895, -77.0353)
+    assert (washington["city"], washington["region"], washington["country_code"]) == \
+        ("Washington, D.C.", "Washington, D.C.", "US")
+    assert washington["label"] == "Washington, D.C., United States"   # a region named like its city is said once
+    santiago = index.nearest(-33.4607, -70.5802)
+    assert santiago["city"] == "Villa Presidente Frei, Nunoa, Santiago, Chile"
+    assert (santiago["county"], santiago["country_code"]) == ("Provincia de Santiago", "CL")
+    assert index.nearest(51.5, -0.1)["city"] == "London"   # unquoted rows read as before
+
+
 def test_a_place_far_from_any_listed_town_says_near(tmp_path):
-    found = places(tmp_path).nearest(41.0, -85.0)
-    assert found["label"].startswith("near Southfield") and "km)" in found["label"]
+    found = places(tmp_path).nearest(41.0, -102.0)
+    assert found["label"].startswith("near Fixtureton") and "km)" in found["label"]
 
 
 def test_installing_keeps_only_a_file_whose_hash_matches(tmp_path, monkeypatch):
@@ -84,7 +110,7 @@ def test_the_pinned_source_is_pypi():
 def test_gps_tags_are_read_and_removed_from_a_copy(tmp_path):
     original = photo(tmp_path)
     lat, lon = lp.photo_gps(original)
-    assert lat == pytest.approx(42.4734, abs=1e-3) and lon == pytest.approx(-83.2219, abs=1e-3)
+    assert lat == pytest.approx(40.0012, abs=1e-3) and lon == pytest.approx(-99.9987, abs=1e-3)
     clean = lp.strip_gps(original, tmp_path / "clean")
     assert lp.photo_gps(clean) is None and lp.photo_gps(original)  # the original is untouched
     from PIL import Image
@@ -102,9 +128,9 @@ def shield_at_home() -> LocationShield:
     return shield
 
 
-@pytest.mark.parametrize("body", ["I'm at 42.47341, -83.22190, come over",
-                                  "https://www.google.com/maps/?q=42.4735,-83.2218",
-                                  "meet at 42.4801 -83.2150 tonight"])
+@pytest.mark.parametrize("body", ["I'm at 40.00121, -99.99870, come over",
+                                  "https://www.google.com/maps/?q=40.0013,-99.9986",
+                                  "meet at 40.0079 -99.9920 tonight"])
 def test_a_message_with_the_owners_coordinates_is_held(body):
     arguments, held, _ = shield_at_home().screen("email_send", "send_message", {"to": "a@b.com", "body": body})
     assert held and "precise coordinates" in held and "share my location once" in held
@@ -112,17 +138,17 @@ def test_a_message_with_the_owners_coordinates_is_held(body):
 
 def test_other_coordinates_and_city_names_pass():
     shield = shield_at_home()
-    for body in ("The Eiffel Tower is at 48.8584, 2.2945", "I live in Southfield", "Version 1.234, 5.678 is out"):
+    for body in ("The Eiffel Tower is at 48.8584, 2.2945", "I live in Fixtureton", "Version 1.234, 5.678 is out"):
         assert shield.screen("email_send", "send_message", {"body": body})[1] is None
 
 
 def test_without_a_fix_nothing_is_held():
-    assert LocationShield().screen("email_send", "send_message", {"body": "42.47341, -83.22190"})[1] is None
+    assert LocationShield().screen("email_send", "send_message", {"body": "40.00121, -99.99870"})[1] is None
 
 
 def test_sharing_once_allows_one_send_then_the_guard_returns():
     shield = shield_at_home()
-    message = {"body": "pick me up at 42.47341, -83.22190"}
+    message = {"body": "pick me up at 40.00121, -99.99870"}
     shield.allow_once(5)
     assert shield.screen("whatsapp_send", "send_message", message)[1] is None
     assert shield.screen("whatsapp_send", "send_message", message)[1]
@@ -130,14 +156,14 @@ def test_sharing_once_allows_one_send_then_the_guard_returns():
 
 
 def test_a_web_search_with_the_owners_coordinates_is_held_too():
-    held = shield_at_home().screen("web_search", "web_search", {"query": "restaurants near 42.4734,-83.2219"})[1]
+    held = shield_at_home().screen("web_search", "web_search", {"query": "restaurants near 40.0012,-99.9987"})[1]
     assert held and "to a website" in held
 
 
 def test_a_public_lookup_near_the_owner_gets_a_rounded_position():
     arguments, held, notes = shield_at_home().screen("intelligence_weather", "public_web_read",
-                                                     {"lat": 42.47341, "lon": -83.2219})
-    assert held is None and arguments == {"lat": 42.5, "lon": -83.2} and "11 km" in notes[0]
+                                                     {"lat": 40.00121, "lon": -99.9987})
+    assert held is None and arguments == {"lat": 40.0, "lon": -100.0} and "11 km" in notes[0]
     far, _, notes = shield_at_home().screen("intelligence_weather", "public_web_read", {"lat": 35.68, "lon": 139.69})
     assert far == {"lat": 35.68, "lon": 139.69} and not notes
 
@@ -153,7 +179,7 @@ def test_photos_attached_to_a_message_are_sent_without_gps(tmp_path):
 
 
 def test_local_tools_are_not_screened():
-    arguments = {"body": "42.47341, -83.22190"}
+    arguments = {"body": "40.00121, -99.99870"}
     assert shield_at_home().screen("memory_save", "filesystem_write_project", arguments) == (arguments, None, [])
 
 
@@ -168,7 +194,7 @@ def test_the_registry_holds_a_send_and_notes_a_stripped_photo(tmp_path):
                       "low", "filesystem_read", lambda body, attachments=None: sent.append((body, attachments)) or {"sent": True})
     registry.get("fake_send").permission = "send_message"
     registry.location_shield = shield_at_home()
-    held = registry.execute("fake_send", {"body": "I'm at 42.47341, -83.22190"})
+    held = registry.execute("fake_send", {"body": "I'm at 40.00121, -99.99870"})
     assert not held.success and held.permission == "LOCATION_PRIVACY" and not sent
     done = registry.execute("fake_send", {"body": "hello", "attachments": [str(photo(tmp_path))]})
     assert done.success and done.output["location_privacy"] == ["GPS location removed from trip.jpg before sending."]
@@ -205,7 +231,7 @@ def test_browser_sites_allowed_the_location_are_found(tmp_path):
     edge = local / "Microsoft/Edge/User Data/Default"
     edge.mkdir(parents=True)
     (edge / "Preferences").write_text(json.dumps({"profile": {"content_settings": {"exceptions": {"geolocation": {
-        "https://www.loopnet.com:443,*": {"setting": 1}, "https://blocked.example:443,*": {"setting": 2}}}}}}))
+        "https://www.homes.example:443,*": {"setting": 1}, "https://blocked.example:443,*": {"setting": 2}}}}}}))
     firefox = roaming / "Mozilla/Firefox/Profiles/abc.default"
     firefox.mkdir(parents=True)
     with closing(sqlite3.connect(lp.Path(firefox / "permissions.sqlite"))) as db:
@@ -214,17 +240,17 @@ def test_browser_sites_allowed_the_location_are_found(tmp_path):
         db.commit()
     sites = lp.browser_sites(local, roaming)
     assert {(row["browser"], row["site"], row["allowed"]) for row in sites} == {
-        ("Edge", "https://www.loopnet.com", True), ("Edge", "https://blocked.example", False),
+        ("Edge", "https://www.homes.example", True), ("Edge", "https://blocked.example", False),
         ("Firefox", "https://maps.example", True)}
 
 
 def privacy(tmp_path, **options) -> LocationPrivacy:
     shield = shield_at_home()
     defaults = dict(places=places(tmp_path), apps=lambda: lp.windows_location_apps(lambda base: WINDOWS),
-                    sites=lambda: [{"browser": "Chrome", "profile": "Default", "site": "https://chatgpt.com", "allowed": True}],
+                    sites=lambda: [{"browser": "Chrome", "profile": "Default", "site": "https://chat.example", "allowed": True}],
                     photo_folders=[tmp_path],
-                    get_json=lambda url: {"success": True, "city": "Detroit", "region": "Michigan", "country": "United States",
-                                          "latitude": 42.33, "longitude": -83.05, "connection": {"isp": "T-Mobile"}})
+                    get_json=lambda url: {"success": True, "city": "Sampleburg", "region": "Exampleshire", "country": "United States",
+                                          "latitude": 40.1912, "longitude": -99.9987, "connection": {"isp": "Example Telecom"}})
     defaults.update(options)
     return LocationPrivacy(shield, **defaults)
 
@@ -233,8 +259,8 @@ def test_the_check_lists_every_way_the_location_gets_out(tmp_path):
     photo(tmp_path)
     report = privacy(tmp_path).check()
     text = " ".join(row["what"] for row in report["findings"])
-    assert "these apps read your location: AcroCEF.exe (" in text and "chatgpt.com" in text
-    assert "near Detroit, Michigan, United States (21 km from you), through T-Mobile" in text
+    assert "these apps read your location: AcroCEF.exe (" in text and "chat.example" in text
+    assert "near Sampleburg, Exampleshire, United States (21 km from you), through Example Telecom" in text
     assert "1 photos in your folders carry GPS tags" in text
     # The owner keeps every Wi-Fi name as it is (2026-10-17): no rename advice, the network name is not even read.
     everything = json.dumps(report)
@@ -261,7 +287,7 @@ def test_device_location_names_the_place_locally_and_sends_nothing(tmp_path, mon
                                                                         "unknown": False, "latitude": HOME[0],
                                                                         "longitude": HOME[1], "accuracy_m": 20}))
     result = inspector.device_location()
-    assert result["place"]["label"] == "Southfield, Michigan, United States" and urls == []
+    assert result["place"]["label"] == "Fixtureton, Exampleshire, United States" and urls == []
     held = lp.SHIELD.screen("email_send", "send_message", {"body": f"at {HOME[0]}, {HOME[1]}"})[1]
     assert held  # the fix reached the guard, in memory
     missing = DeviceInspector(get_json=lambda url: urls.append(url), places=PlaceIndex(tmp_path / "none.csv"),

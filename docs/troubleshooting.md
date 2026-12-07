@@ -8,6 +8,17 @@ cd D:\AI
 .\.venv\Scripts\python.exe -m pip check
 ```
 
+## `pip check` says "requires onnxruntime, which is not installed"
+
+On a computer with the GPU build of ONNX Runtime (`onnxruntime-gpu`, used for
+GPU vision such as [plate reading](anpr.md)), `pip check` lists Faster Whisper,
+kokoro-onnx, openWakeWord and Piper this way and exits with 1. Nothing is
+missing: the GPU build installs the same `onnxruntime` module under another
+package name, which pip does not count. Do not install the CPU `onnxruntime`
+package to silence it; it would replace the GPU build in the same folder.
+Setup keeps the GPU build when it finds one. Any other line from `pip check`
+is a real problem.
+
 ## I'm locked out of my own remote page
 
 You should not be: loopback and your LAN subnet are trusted and never banned. If it happens (for example you connect from a new outside network in Anywhere mode and mistype the passphrase), open the **Security** window on the desktop and press **Lift ban**, or delete `data\security\intrusion-bans.json` and restart. Correct passphrases clear the score.
@@ -130,6 +141,12 @@ Use only if the browser component is missing. Public research can still use HTTP
 ## Research unavailable or internet offline
 
 Run `/research-status` and `/health`. Verify DNS/HTTPS in PowerShell. The system falls back to cached/validated local knowledge and marks potentially stale information; it must not invent a fetched citation.
+
+During an outage on your side, live intelligence says so instead of blaming the publishers: feeds that were not tried say why ("waiting after this computer was offline"), working cameras are not marked broken, and a shipping chokepoint with no fresh reports shows as "unknown" rather than "calm". "No camera network is loaded yet" means the camera catalogs have never been downloaded on this computer: say "refresh intelligence" once you are online.
+
+## Global intelligence answers slowly
+
+A feed refresh answers within about 25 seconds; feeds still downloading then finish in the background and are recorded by the next refresh. A look around a place waits at most 15 seconds for its sources and names any that did not answer. A quick camera check stops at 25 seconds, says which networks it did not finish, and starts with those next time. Research through Tor is slower than direct reading: several research tools take 30 to 50 seconds, and onion research takes minutes and reports back when it is done.
 
 ## Database locked
 

@@ -135,6 +135,11 @@ CATEGORY_TIERS: dict[str, RiskTier] = {
     # Tier 2 -- broader reach, still recoverable, needs an explicit scope.
     "filesystem_delete": RiskTier.EXTENDED, "browser_download": RiskTier.EXTENDED,
     "powershell_unknown": RiskTier.EXTENDED, "install_system_software": RiskTier.EXTENDED,
+    # The shell tools' own classes. app/safety/permissions.py reads every
+    # command and hands this table the class of what it does, so these two
+    # arrive only if that reading was skipped -- and then they ask, in every
+    # mode (COMMAND_RESOLVED_CATEGORIES below).
+    "terminal": RiskTier.EXTENDED, "powershell": RiskTier.EXTENDED,
     # Tier 3 -- always stops for a human answer, whatever the mode. These act
     # as the owner toward the outside world, or reach past the user account
     # into Windows itself, and neither is something to infer from context.
@@ -149,6 +154,17 @@ CATEGORY_TIERS: dict[str, RiskTier] = {
     # so "yes, elevate, for this" is a sentence a person has to say.
     "powershell_admin": RiskTier.HIGH_CONSEQUENCE,
     "admin_elevate": RiskTier.HIGH_CONSEQUENCE,
+    # Shell commands read for what they do (command_policy.shell_risk): acting
+    # on other machines and people -- a push, an upload, a POST, a remote
+    # session, mail -- or destroying what nothing can bring back -- a recursive
+    # delete of the owner's files or HAYAT's data, a rewritten history, an
+    # erased disk. Until 6 December 2026 both were powershell_unknown, which
+    # Trusted Owner Mode ran without asking.
+    "shell_outward": RiskTier.HIGH_CONSEQUENCE, "shell_destructive": RiskTier.HIGH_CONSEQUENCE,
+    # Ending the session everyone else is in the middle of. These were missing
+    # from this table, fell to the EXTENDED default and so could be granted in
+    # advance; the owner's rule (config/permissions.yaml) is one question each time.
+    "restart_computer": RiskTier.HIGH_CONSEQUENCE, "shutdown_computer": RiskTier.HIGH_CONSEQUENCE,
     # Tier 4 -- refused outright. Not friction to be tuned away: each of these
     # is either irreversible, spends money, or removes the owner's ability to
     # supervise what the agent does next.
@@ -196,9 +212,15 @@ def refusal_reason(category: str, fallback: str) -> str:
 # Derived from the tier table rather than hand-listed, so a category added
 # later inherits the right answer instead of depending on someone remembering
 # to classify it.
+#: Classes decided per command rather than per tool. A command is read before
+#: authority sees it, so one of these arriving means nothing about the command
+#: is known: it needs a human answer, and no owner mode, grant or envelope
+#: covers it. A grant for the whole shell would cover every command it can run.
+COMMAND_RESOLVED_CATEGORIES = frozenset({"terminal", "powershell"})
+
 OWNER_AUTO_CATEGORIES = frozenset(
     name for name, tier in CATEGORY_TIERS.items() if tier <= RiskTier.EXTENDED
-)
+) - COMMAND_RESOLVED_CATEGORIES
 
 # The boundary itself, as an executable fact rather than a comment. If a future
 # edit reclassifies something dangerous downward, or widens the threshold
@@ -210,6 +232,9 @@ NEVER_AUTO_CATEGORIES = frozenset(
 assert not (OWNER_AUTO_CATEGORIES & NEVER_AUTO_CATEGORIES), (
     "Trusted Owner Mode must never pre-authorise a high-consequence or prohibited category: "
     f"{sorted(OWNER_AUTO_CATEGORIES & NEVER_AUTO_CATEGORIES)}"
+)
+assert COMMAND_RESOLVED_CATEGORIES <= set(CATEGORY_TIERS) and not (COMMAND_RESOLVED_CATEGORIES & OWNER_AUTO_CATEGORIES), (
+    "A shell class that reaches authority unread must be listed and must never be pre-authorised"
 )
 
 # Outward actions the owner's own words can authorise for one request, at
@@ -410,7 +435,7 @@ class AuthorityManager:
             # Re-evaluated against the *current* tier table rather than the tier
             # stored with the grant, so a capability that has since been
             # reclassified upward cannot be grandfathered into more authority.
-            if tier >= RiskTier.HIGH_CONSEQUENCE:
+            if tier >= RiskTier.HIGH_CONSEQUENCE or row["capability"] in COMMAND_RESOLVED_CATEGORIES:
                 continue
             restored.append(CapabilityGrant(
                 capability=row["capability"], scope=row.get("scope") or "*",
@@ -477,6 +502,11 @@ class AuthorityManager:
         if tier >= RiskTier.HIGH_CONSEQUENCE:
             raise PermissionError(
                 f"{capability} is tier {tier.name} and must be authorised at the moment of use, not pre-granted"
+            )
+        if capability in COMMAND_RESOLVED_CATEGORIES:
+            raise PermissionError(
+                f"{capability} is decided per command; a grant for it would cover every command the shell can run. "
+                "Grant the class a command resolves to instead (powershell_safe or powershell_unknown)."
             )
         record = CapabilityGrant(
             capability=capability, scope=scope, persistent=persistent,
@@ -691,6 +721,15 @@ class AuthorityManager:
                 Decision.REQUIRE_APPROVAL, tier, AuthoritySource.PROTECTED_BOUNDARY,
                 f"{request.category} has consequences outside this machine or cannot be undone, "
                 "so it needs your explicit approval each time.",
+            ))
+
+        # A shell class that was never read: before envelopes, grants and owner
+        # mode, because none of them can know what this command would do.
+        if request.category in COMMAND_RESOLVED_CATEGORIES:
+            return self._record(request, PolicyDecision(
+                Decision.REQUIRE_APPROVAL, tier, AuthoritySource.PROTECTED_BOUNDARY,
+                f"This {request.category} command reached me without being read, so I cannot say what it would do; "
+                "it needs your approval.",
             ))
 
         # An envelope from a task the owner explicitly asked for covers its

@@ -23,23 +23,23 @@ def row(identifier, lat, lon, severity="medium", category="earthquakes", observe
 class Manager:
     def __init__(self, rows):
         self.rows, self.asked = rows, []
-        self.fusion = SimpleNamespace(resolve=lambda place: {"name": "Southfield, MI", "latitude": 42.47, "longitude": -83.22})
+        self.fusion = SimpleNamespace(resolve=lambda place: {"name": "Fixtureton, EX", "latitude": 42.47, "longitude": -100.0})
 
     def _matching(self, query, feed, bbox, located_only, category, min_severity, since_hours):
         self.asked.append((bbox, located_only, since_hours))
         return [], self.rows
 
 
-HOME = (42.47, -83.22)
+HOME = (42.47, -100.0)  # synthetic; the rows below keep their distances to it
 ROWS = [
-    row("quake-north", 43.5, -83.22, "high"),                                  # ~115 km N
-    row("storm-east", 42.47, -80.0, "medium", "severe_weather"),              # ~260 km E
-    row("road-close", 42.50, -83.20, "low", "traffic"),                         # 4 km: kept, roads matter close by
-    row("road-far", 43.40, -83.22, "low", "traffic"),                           # 100 km: dropped
-    row("camera", 42.48, -83.21, "info", "cameras"),                            # not a hazard
+    row("quake-north", 43.5, -100.0, "high"),                                  # ~115 km N
+    row("storm-east", 42.47, -96.78, "medium", "severe_weather"),              # ~260 km E
+    row("road-close", 42.50, -99.98, "low", "traffic"),                         # 4 km: kept, roads matter close by
+    row("road-far", 43.40, -100.0, "low", "traffic"),                           # 100 km: dropped
+    row("camera", 42.48, -99.99, "info", "cameras"),                            # not a hazard
     row("far-away", 10.0, 10.0, "high"),                                        # outside the radius
-    row("outbreak", 42.0, -84.0, "medium", "health", location_precision="country (centre of the country)"),
-    row("roadworks-next-year", 42.46, -83.23, "medium", "traffic", observed="2099-01-01T00:00:00+00:00"),
+    row("outbreak", 42.0, -100.78, "medium", "health", location_precision="country (centre of the country)"),
+    row("roadworks-next-year", 42.46, -100.01, "medium", "traffic", observed="2099-01-01T00:00:00+00:00"),
 ]
 
 
@@ -48,7 +48,7 @@ def test_radar_keeps_hazards_within_reach_most_serious_then_nearest():
     view = radar(manager, radius_km=500, since_hours=72)
     titles = [item["id"] for item in view["hazards"]]
     assert titles[0] == "quake-north" and "far-away" not in titles and "camera" not in titles and "road-far" not in titles
-    assert "road-close" in titles and view["home"]["name"] == "Southfield, MI"
+    assert "road-close" in titles and view["home"]["name"] == "Fixtureton, EX"
     quake = view["hazards"][0]
     assert quake["bearing"] == "N" and 100 < quake["distance_km"] < 130 and quake["bearing_deg"] in (0.0, 360.0)
     storm = next(item for item in view["hazards"] if item["id"] == "storm-east")

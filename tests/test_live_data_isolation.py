@@ -58,3 +58,28 @@ def test_gallery_projects_workspace_and_voice_log_go_to_the_sandbox():
                  voice.PROJECT_ROOT, TaskLogger("task-isolation-check").path):
         assert str(path).startswith(str(SANDBOX)), path
     assert diffusion.ImageGenerator().output_root == diffusion.IMAGE_ROOT
+
+
+def test_the_window_look_and_placement_go_to_the_sandbox():
+    """A GUI test that closes a visible window saves where it was; that is the owner's file in a real run."""
+    from app.gui import HayatGUI
+
+    assert str(HayatGUI._appearance_file.fget(None)).startswith(str(SANDBOX))
+
+
+def test_the_intelligence_store_and_what_is_kept_beside_it_go_to_the_sandbox():
+    """The monitor's brief, camera previews and the explore cache are files beside the store, not in its database."""
+    from app.intelligence.store import IntelligenceStore
+
+    store = IntelligenceStore(LIVE_DATA / "memory" / "intelligence.db")
+    assert str(store.path).startswith(str(SANDBOX))
+    assert str(store.path.parent / "intelligence" / "latest-brief.md").startswith(str(SANDBOX))
+
+
+def test_tors_state_goes_to_the_sandbox_and_a_mask_given_its_own_keeps_it(tmp_path):
+    """A test runtime's Tor wrote its log and state into the owner's data/tor (certification, 6 December)."""
+    from app.privacy_masks import TorMask
+
+    assert str(TorMask().state).startswith(str(SANDBOX))
+    assert str(TorMask().log).startswith(str(SANDBOX))
+    assert TorMask(state=tmp_path / "tor").state == tmp_path / "tor"

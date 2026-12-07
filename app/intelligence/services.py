@@ -24,6 +24,15 @@ CLIP_TYPES = {'video/mp4', 'application/octet-stream', 'binary/octet-stream'}
 LIVESTREAM_PAIRS = {'makkah': 'madinah', 'madinah': 'makkah'}
 
 
+def connection_failure(failure):
+    """A failure to connect at all (no route, no name), from the exception or from the recorded text of one."""
+    from app.intelligence.manager import network_failure
+    if isinstance(failure, BaseException):
+        return network_failure(failure)
+    text = str(failure or '')
+    return text.startswith(('ConnectError', 'ConnectTimeout')) or network_failure(RuntimeError(text))
+
+
 def livestream_alternatives(event_id, query=''):
     """The other official livestreams for Next camera: the one asked for second ("then madinah"), its pair, the rest."""
     from app.intelligence.live import LIVESTREAMS
@@ -69,6 +78,20 @@ def token_expired(url, margin_seconds=45):
 
 
 class ExplorationServices:
+    def _offline_now(self, failure):
+        """Whether a failed camera check was this computer's outage, not the camera's: a connection failure while no
+        name resolves at all. Such a check is not recorded. Recorded, every camera checked during an outage counted as
+        not working, and HAYAT then passed over working cameras for six hours. Reachability is kept for 30 s."""
+        import time as _time
+
+        reachable = getattr(self, 'reachable', None)
+        if not callable(reachable) or not connection_failure(failure):
+            return False
+        known = self.__dict__.get('_reachable_known')
+        if known is None or _time.monotonic() - known[0] > 30:
+            known = self.__dict__['_reachable_known'] = (_time.monotonic(), bool(reachable()))
+        return not known[1]
+
     def camera_play(self, event_id='', query='', live_only=True, refresh=True, still_only=False):
         """Choose registered public media for the chat card, without claiming playback.
 
@@ -97,20 +120,29 @@ class ExplorationServices:
                             *(feed.key for feed in ALL_FEEDS if feed.key.startswith('cameras_')
                               and words and all(word in (feed.key + ' ' + feed.title).lower() for word in words))]
                 update = self.refresh(list(dict.fromkeys(relevant or ['cameras_delaware', 'cameras_iowa']))[:3]) or {}
+                rows = update.get('sources', [])
                 catalog_issue = next((
                     f" {row['feed']}: {str(row['error']).splitlines()[0][:280]} "
                     f"Publisher: {BY_KEY[row['feed']].documentation}"
-                    for row in update.get('sources', []) if row.get('error') and row.get('feed') in BY_KEY
+                    for row in rows if row.get('error') and row.get('feed') in BY_KEY
                 ), '')
+                # This computer's outage, or a download still under way, is said as such: under a network cut this
+                # read "No public camera is available", the cameras' fault, with at most a connection error after it.
                 if update.get('refresh_in_progress'):
                     catalog_issue = ' A catalog refresh is already running.'
+                elif update.get('offline') or any(row.get('status') in ('skipped_offline', 'waiting_after_outage')
+                                                  for row in rows):
+                    catalog_issue = ' The camera catalogs could not be downloaded: this computer is offline.'
+                elif any(row.get('status') in ('not_reached', 'still_fetching') for row in rows):
+                    catalog_issue = ' The camera catalogs are still downloading; ask again in a minute.'
                 groups = self._playable_groups(query)
             if groups['player_only']:
                 provider = groups['player_only'][0]['details'].get('provider') or 'This publisher'
                 raise ValueError(f'{provider} shows these cameras only in its own web player, which cannot be embedded in chat. '
                                  f'Ask "Find cameras in {query or "<place>"}" for each camera\'s publisher page.')
             if not any(groups.values()):
-                raise ValueError((f'No public camera matches "{query}". ' if query else 'No public camera is available. ')
+                raise ValueError((f'No stored public camera matches "{query}". ' if query else
+                                  'No public camera is stored on this computer yet. ')
                                  + 'Try "Find cameras in <place>" to see what each publisher covers, or "Refresh intelligence feeds".'
                                  + catalog_issue)
             streams = groups['stream']
@@ -119,7 +151,7 @@ class ExplorationServices:
             if any(token_expired(row['details'].get('video_url')) for row in streams[:6]):
                 if self._renew_stream_tokens({row['feed'] for row in streams[:6]}):
                     streams = self._playable_groups(query)['stream'] or streams
-            chosen = next((row for row in streams[:6] if row['details'].get('live_page') or self.stream_health(row)), None)
+            chosen = self._first_that_works(streams[:6], lambda row: row['details'].get('live_page') or self.stream_health(row))
             if chosen is not None:
                 pool = streams
             else:
@@ -132,7 +164,7 @@ class ExplorationServices:
                 if pool is groups['still']:
                     # A still is fetched before it is offered: a camera showing the publisher's "unavailable" card or
                     # answering 404 is passed over for the next one (four tries), and remembered as failing.
-                    chosen = next((row for row in pool[:4] if self._still_works(row['id'])), chosen)
+                    chosen = self._first_that_works(pool[:4], lambda row: self._still_works(row['id'])) or chosen
                 provider = chosen['details'].get('provider') or 'This publisher'
                 notice = ('The matching live streams did not respond, so this is the next best publisher media. ' if streams else '') + (
                     f'{provider} publishes short recorded clips here, not continuous live video; this plays its latest clip.'
@@ -193,6 +225,28 @@ class ExplorationServices:
                 'provider': details.get('provider', ''), 'media_label': profile['label'], 'source_url': row['url'],
                 'alternatives': alternatives, 'notice': notice,
                 'basis': 'Prepared for the desktop chat player. Its status confirms decoding; publisher video can be delayed. No recording is created.'}
+
+    @staticmethod
+    def _first_that_works(rows, works):
+        """The best-ranked of `rows` for which `works(row)` is true, checked side by side.
+
+        One after another, a run of dead or slow cameras cost each check in turn: 4 s per stream playlist, 15 s per
+        recorded clip, about 25 s per still that does not answer (the certification's live camera_play took 33 s). A
+        camera is chosen once every better-ranked one has been checked, so the choice is the one checks in turn would
+        have made; the checks after it still finish and record what they found."""
+        from concurrent.futures import ThreadPoolExecutor
+        from contextvars import copy_context
+
+        rows = list(rows)
+        if not rows:
+            return None
+        pool = ThreadPoolExecutor(max_workers=len(rows), thread_name_prefix='hayat-camera-check')
+        try:
+            # In copies of the caller's context, as when checked on the caller's thread (Stop, the owner's choices).
+            futures = [pool.submit(copy_context().run, works, row) for row in rows]
+            return next((row for row, future in zip(rows, futures) if future.result()), None)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _playable_groups(self, query):
         """Available cameras in the best-matching place, split by what the chat card can show."""
@@ -256,6 +310,8 @@ class ExplorationServices:
             state = hls_state(lambda address: cameras.fetch(address, 2 * 1024 * 1024, HLS_TYPES, timeout=timeout).content, url)
         if state[0] == 'stream_dead':
             log_swallowed(_log, 'checking public camera stream ' + feed)
+            if connection_failure(state[1]):  # says nothing about the stream: not remembered past this outage
+                return state
         checks[url] = (time.monotonic(), state[0] == 'live', state)
         while len(checks) > 500:
             checks.pop(next(iter(checks)))
@@ -297,6 +353,8 @@ class ExplorationServices:
                 verdict, detail = 'stream_dead', str(exc)[:200]
             finally:
                 target.unlink(missing_ok=True)
+        if verdict != 'working' and self._offline_now(detail):
+            return None  # this computer is offline: nothing is known about the camera, and nothing is recorded
         # Kept apart from the still's record: one camera can have a working still and a dead stream.
         self.store.record_camera(row['id'] + STREAM, row['feed'], verdict == 'working', verdict, detail)
         return verdict == 'working'
@@ -477,7 +535,8 @@ class ExplorationServices:
         except Exception as exc:
             text = str(exc)
             verdict = 'web_page' if 'text/html' in text else 'error'
-            if row['kind'] == 'public_camera' and camera_url(row['details'].get('image_url'), row['feed']):
+            if (row['kind'] == 'public_camera' and camera_url(row['details'].get('image_url'), row['feed'])
+                    and not self._offline_now(exc)):  # an outage here says nothing about the camera
                 self.store.record_camera(event_id, row['feed'], False, verdict, f'{type(exc).__name__}: {text}'[:300])
             if verdict == 'web_page':
                 raise ValueError(f"{row['details'].get('provider') or 'The publisher'} answered with a web page instead of this "

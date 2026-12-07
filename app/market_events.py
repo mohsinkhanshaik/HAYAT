@@ -169,12 +169,15 @@ def events_and_markets(manager: Any, markets: Any, hours: float = 48, limit: int
     """Today's significant events grouped by the industries they bear on, with each industry's move today."""
     # One read per kind of event the rules know: an all-kinds read is filled by road events first (thousands of them),
     # and the conflicts and quakes the rules are about never arrived. Severity is not a filter: the rules ask for wording.
-    rows = []
+    rows: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
     for category in sorted({category for rule in RULES for category in rule["categories"]}):
         try:
-            rows += manager.dashboard(category=category, since_hours=hours, limit=1000, located_only=False)["events"]
+            read = manager.dashboard(category=category, since_hours=hours, limit=1000, located_only=False)
         except ValueError:
             continue  # a category this HAYAT has no feed for
+        rows += read["events"]
+        sources = sources or list(read.get("sources") or [])
     rank = {"high": 0, "medium": 1, "low": 2}
     rows.sort(key=lambda row: str(row.get("observed_at") or ""), reverse=True)  # newest first,
     rows.sort(key=lambda row: rank.get(row.get("severity"), 3))  # then the most severe first (a stable sort keeps both)
@@ -187,23 +190,56 @@ def events_and_markets(manager: Any, markets: Any, hours: float = 48, limit: int
                     entry["events"].append({"id": row["id"], "title": row.get("headline") or row.get("title"),
                                             "severity": row.get("severity"), "observed_at": row.get("observed_at")})
     tickers: dict[str, dict[str, Any]] = {}
+    # A price read that fails is said, with its reason: an answer without the moves must not read as "nothing moved"
+    # or "no fund trades this", which is what an empty list looked like when the network was down.
+    errors: list[str] = []
+    unread: set[str] = set()
     try:
         tickers.update({row["symbol"]: row for row in markets.stocks(limit=1000)["rows"]})
-    except Exception:
+    except Exception as error:
         log_swallowed(_log, "reading tokenized share prices")
+        errors.append(f"tokenized share and fund prices could not be read ({_reason(error)})")
+        unread.add("stock")
     try:
         tickers.update({row["symbol"]: row for row in markets.overview("USD", limit=1000)["rows"] if row["symbol"] in CRYPTO})
-    except Exception:
+    except Exception as error:
         log_swallowed(_log, "reading crypto prices")
+        errors.append(f"crypto prices could not be read ({_reason(error)})")
+        unread.add("crypto")
     sectors = []
     for entry in by_sector.values():
         entry["markets"] = [{"symbol": symbol, "price": tickers[symbol]["price"], "change_today_pct": tickers[symbol]["change_today_pct"],
                              "thin": tickers[symbol].get("thin", False)} for symbol in SECTORS[entry["sector"]] if symbol in tickers]
+        missing = [symbol for symbol in SECTORS[entry["sector"]]
+                   if symbol not in tickers and ("crypto" if symbol in CRYPTO else "stock") in unread]
+        if missing:
+            entry["prices_unread"] = missing
         sectors.append(entry)
     sectors.sort(key=lambda entry: (-sum(item["severity"] == "high" for item in entry["events"]), -len(entry["events"])))
     spy = tickers.get("SPY")
-    return {"markets": True, "events_markets": True, "hours": hours, "sectors": sectors[:limit],
-            "benchmark": {"symbol": "SPY", "change_today_pct": spy["change_today_pct"]} if spy else None,
-            "events_considered": len(rows), "source": "HAYAT's public event feeds + Kraken prices",
-            "basis": "Events are matched to industries by written rules with reasons. Today's moves are since 00:00 UTC and are not "
-                     "caused by the events shown unless something else shows it."}
+    result = {"markets": True, "events_markets": True, "hours": hours, "sectors": sectors[:limit],
+              "benchmark": {"symbol": "SPY", "change_today_pct": spy["change_today_pct"]} if spy else None,
+              "events_considered": len(rows), "source": "HAYAT's public event feeds + Kraken prices",
+              "basis": "Events are matched to industries by written rules with reasons. Today's moves are since 00:00 UTC and are not "
+                       "caused by the events shown unless something else shows it."}
+    if errors:
+        result["errors"] = errors
+    if not rows:
+        result["events_note"] = _no_events_note(sources, hours)
+    return result
+
+
+def _reason(error: Exception) -> str:
+    return f"{type(error).__name__}: {str(error)[:100]}" if str(error) else type(error).__name__
+
+
+def _no_events_note(sources: list[dict[str, Any]], hours: float) -> str:
+    """Why no event was found, so an empty store is not read as a quiet world: when the feeds were last read."""
+    reads = sorted(str(source["last_success_at"]) for source in sources if source.get("last_success_at"))
+    if not reads:
+        return ("No events are stored for this period: HAYAT's public event feeds have not been read successfully on this "
+                "computer, so this says nothing about what is happening in the world.")
+    stale = sum(1 for source in sources if source.get("stale"))
+    return (f"No stored event from the last {hours:g} h is of a kind the market rules cover. The newest successful feed "
+            f"read was at {reads[-1][:16].replace('T', ' ')} UTC"
+            + (f"; {stale} of {len(sources)} feeds are stale or unavailable" if stale else "") + ".")

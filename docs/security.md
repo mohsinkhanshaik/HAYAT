@@ -8,10 +8,11 @@ Two layers decide every tool call: `config/permissions.yaml` (can deny outright)
 
 Live owner policy in `config/permissions.yaml` is intentionally broad: ordinary local tools default to `ALLOW`, including deletion, computer input, browser typing, unknown PowerShell, and administrator category lookup. That is not the whole story:
 
-- High-consequence categories (`login_account`, `submit_form`, `external_post`, `send_message`, `connector_write`, `mcp_write`, `automation_manage`, `powershell_admin`) still require a human answer. Trusted Owner Mode cannot pre-authorise them.
+- High-consequence categories (`login_account`, `submit_form`, `external_post`, `send_message`, `connector_write`, `mcp_write`, `automation_manage`, `powershell_admin`, `shell_outward`, `shell_destructive`, `restart_computer`, `shutdown_computer`) still require a human answer. Trusted Owner Mode cannot pre-authorise them.
 - The owner's own words are that answer for sending, submitting and posting. When the message HAYAT received from the owner says to send, text, email, reply, submit, post or tweet — as a command, not a mention — the turn's authority envelope carries `send_message`, `submit_form` or `external_post` (plus `connector_write`/`mcp_write`) and it runs without a second prompt. That authority is bound to that exact turn and expires after five minutes. It is read from what the owner typed or said, never from a rewritten goal or anything a task reads, and it never reaches web content, background learning, scheduled jobs, internal maintenance or a remote device. Logging in, `automation_manage` and Administrator work still ask every time.
 - Purchase, credentials, system modification, access-control bypass, and self-permission changes stay `DENY`.
-- Restart and shutdown stay `ASK`.
+- Restart and shutdown stay `ASK`, and are high-consequence, so no grant can cover them in advance.
+- A terminal or PowerShell command that acts on another machine or person, or destroys what nothing can bring back, asks every time ("What a command does", below).
 - HAYAT never elevates itself; an already-elevated process is still classified before it runs.
 
 ## Filesystem confinement
@@ -36,13 +37,86 @@ A command is `ALLOW` only when *every* segment matches a named safe profile in `
 
 Signals that do not deny but do escalate `ALLOW` to `ASK`: multiple segments, pipelines, redirects, command substitution, nested interpreters, and paths outside the project root.
 
-Configuration can only *tighten* the classifier's decision, never loosen it: setting `powershell_safe: DENY` blocks even a profiled command. Unrecognised shell text is classed `powershell_unknown`; the live YAML currently `ALLOW`s that class, and Trusted Owner Mode may pre-authorise it because it is an EXTENDED-tier local action. High-consequence admin work still stops.
+Configuration can only *tighten* the classifier's decision, never loosen it: setting `powershell_safe: DENY` blocks even a profiled command. Unrecognised shell text is classed `powershell_unknown`; the live YAML currently `ALLOW`s that class, and Trusted Owner Mode may pre-authorise it because it is an EXTENDED-tier local action. High-consequence admin work still stops, and so do outward and destructive commands, which are classed apart first ("What a command does", below).
 
 Normal project workflows are preserved by profile: `git status`, `git log`, `git diff`, `pytest`, `python -m pytest`, `python -m pip check`, `python -m compileall`, `Get-ChildItem`, `dir`, `Get-Content` on unprotected paths. `python <script>.py` through the shell is **not** in a profile; arbitrary script execution belongs to the permissioned `python_execute_file` tool.
 
 Execution no longer uses `shell=True`. Text needing builtins is wrapped in an explicit argument vector (`cmd.exe /d /s /c` on Windows, `/bin/sh -c` elsewhere) so the exact invocation is auditable, and the timeout path terminates the whole process tree on both platforms.
 
 This classifier is defence in depth. It cannot prove arbitrary shell text safe — it refuses to guess instead. High-impact use should remain supervised.
+
+### What a command does
+
+How far a command can be trusted is one question; what it would do is another. Before 6 December 2026 only the first
+was asked. Anything outside the safe profiles became `powershell_unknown`, an EXTENDED-tier class that Trusted Owner
+Mode runs without asking. So `git push --force`, `curl -d @notes.txt https://…` and `Remove-Item -Recurse data` all
+ran unasked in owner mode.
+
+`app/safety/permissions.py` now reads each terminal and PowerShell command in this order. The first match decides the
+class the authority sees:
+
+| Order | What the command does | Class | Tier | Trusted Owner Mode |
+|---|---|---|---|---|
+| 1 | anything in the hard-deny set above | none: refused before a class is chosen | — | refused |
+| 2 | restarts or shuts down the computer | `restart_computer`, `shutdown_computer` | HIGH_CONSEQUENCE | asks every time |
+| 3 | needs administrator rights | `powershell_admin` | HIGH_CONSEQUENCE | asks every time |
+| 4 | destroys what nothing can bring back | `shell_destructive` | HIGH_CONSEQUENCE | asks every time |
+| 5 | acts on another machine, service or person | `shell_outward` | HIGH_CONSEQUENCE | asks every time |
+| 6 | every segment matches a safe profile | `powershell_safe` | ORDINARY | runs |
+| 7 | anything else | `powershell_unknown` | EXTENDED | runs; outside owner mode, asks |
+
+Rows 4 and 5 come from `shell_risk` in `app/safety/command_policy.py`.
+
+**Destructive** covers:
+
+- `git clean -f`, `git reset --hard`, throwing away every uncommitted change (`git checkout -- .`, `git restore .`),
+  forced or deleting pushes, `git branch -D`, dropping stashes, and rewriting or expiring history;
+- emptying the recycle bin, formatting or clearing a disk, deleting backups, and `robocopy /MIR` or `/PURGE`;
+- any recursive, wildcard or piped delete that can reach beyond the places made to be thrown away. Those places are:
+  - inside the project, except the project itself, HAYAT's `data`, `download`, `output`, `runtime` and `models`
+    folders, `.git` and the Python environments. A whole top-level folder of work such as `app` or `tests` asks too;
+    `build`, `dist`, `tmp`, the caches and `node_modules` may go whole;
+  - HAYAT's scratch folder `data/work`;
+  - the system's temporary folder.
+
+Deleting one named file or folder keeps its old class, as the `delete_file` tool does.
+
+**Outward** covers:
+
+- `git push`;
+- `curl` or `wget` sending data (`-d`, `-F`, `-T`, `--json`, or a POST, PUT, PATCH or DELETE);
+- `Invoke-WebRequest` and `Invoke-RestMethod` with `-Body`, `-InFile` or a writing method;
+- `scp`, `sftp`, `ftp`, `rsync` and `ssh` to a host;
+- `Send-MailMessage`;
+- publishing a package or image (`npm publish`, `twine upload`, `docker push`, `hf upload` and the like);
+- changes on GitHub through `gh`, and PowerShell remoting;
+- copying to a `\\host\share`, serving files with `http.server`, and uploads to cloud storage.
+
+The command is read the way the shell would run it:
+
+- It follows `cd`, and expands `%VAR%`, `$env:VAR` and `~`.
+- It looks inside `cmd /c`, `powershell -Command`, `Start-Process … -ArgumentList`, script blocks (`{ … }`) and inline
+  interpreter code (`python -c`).
+- A quoted phrase is an argument, not a command, so a commit message that mentions `git push --force` does not count.
+
+When the text cannot say what a delete reaches, the command asks. That covers a variable, a subexpression, and a pipe
+fed by anything but a listing of a disposable folder. A script file's contents are not read: `python tidy.py` stays
+`powershell_unknown`.
+
+The change only tightens, and `tests/test_terminal_authority.py` checks this. It reads every command in the corpora
+both ways, with the new reading and without it. It then checks that no command's tier went down and that nothing
+refused before is allowed now.
+
+The terminal tool's own class, `terminal` (and `powershell`), is listed at EXTENDED but kept out of owner mode, grants
+and envelopes. It reaches the authority only if a command was never read, and then it asks.
+
+Measured on 6 December 2026, none of these would now ask:
+
+- the 16 commands the policy must allow (`tests/test_command_policy.py`);
+- the 8 shell commands in HAYAT's own records.
+
+A shell step counts as done only when its process exited with code 0 (`app/agent/verifier.py`). Where the plan says
+what should appear, such as a line of output or a file, that is checked too (`stdout_contains`, `file_exists`).
 
 ## Approval binding
 
@@ -175,7 +249,7 @@ Authority now separates risk from authorization across four tiers:
 | 0 PASSIVE | read state, search, observe windows | always allowed |
 | 1 ORDINARY | launch apps, type, camera observation, workspace files | pre-authorised |
 | 2 EXTENDED | delete files, downloads, unknown shell | pre-authorised only in Trusted Owner Mode; still bounded and recoverable |
-| 3 HIGH_CONSEQUENCE | account login, form submit, external post, send message | **asks**, except send/submit/post the owner's current message told HAYAT to do |
+| 3 HIGH_CONSEQUENCE | account login, form submit, external post, send message, outward or destructive shell commands, administrator shell, restart and shutdown | **asks**, except send/submit/post the owner's current message told HAYAT to do |
 | 4 PROHIBITED | credentials, financial transaction, protected-system mutation, permission bypass | **always denied** |
 
 Turning on Trusted Owner Mode (`/authority owner on`) removes repeated prompts

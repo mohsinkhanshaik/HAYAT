@@ -27,6 +27,9 @@ unless a check needs the real handler, and those run with the network cut:
 
 While either sweep runs, a tool asked about no place gets a fixed public place for "here" (``PLACE_FOR_HERE``),
 never where this computer is: the results are published, and the live sweep sends each place to public services.
+No check starts Tor (``tor_kept``): the route Tor sets is the whole process's. The network-loss sweep reads directly
+(the cut covers this process, not Tor's), and the live sweep reads the way HAYAT does here: through Tor when the owner
+keeps Tor on for HAYAT's web reading, started once before it (``check_live_on_route``).
 The files the sweeps create or change in the owner's folders are counted per folder (``local_effects``), and a file
 they are known to rewrite is put back afterwards (``RESTORED``).
 
@@ -47,7 +50,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 VERSION = 1
 #: Permission classes whose tools reach the internet to read; they are the ones run for real under network loss.
@@ -75,8 +78,13 @@ LIVE_NOT_RUN = {
 #: The owner's folders, from the project root: what the sweeps create or change there is counted (``local_effects``).
 EFFECT_ROOTS = ("data", "download", "output")
 #: Files the sweeps are known to rewrite, put back afterwards (``restored``): intelligence_refresh rewrites the saved
-#: brief after every refresh, and on 6 December the network-loss sweep left one saying every feed was offline.
-RESTORED = ("data/memory/intelligence/latest-brief.md",)
+#: brief after every refresh (on 6 December the network-loss sweep left one saying every feed was offline), and
+#: starting Tor remembers "Tor on" in the privacy-mask settings. Named as the owner's runtime keeps them;
+#: ``rewritten`` finds them where the runtime being checked keeps them.
+RESTORED = ("data/memory/intelligence/latest-brief.md", "data/privacy-masks.json")
+#: When HAYAT reads the web through Tor here, the live checks do too, and Tor is started once before them: a fresh
+#: start fetches Tor's directory first, which the first check would otherwise have waited for.
+TOR_START_SECONDS = 150.0
 
 
 def digest(value: Any) -> str:
@@ -674,16 +682,39 @@ def local_effects(before: dict[str, tuple[int, int]], after: dict[str, tuple[int
     return dict(sorted(effects.items()))
 
 
+def _tor_of(runtime: Any) -> Any:
+    """The runtime's Tor mask (app/privacy_masks.TorMask), or None."""
+    return getattr(getattr(getattr(runtime, "registry", None), "privacy_masks", None), "tor", None)
+
+
+def rewritten(runtime: Any) -> dict[str, Path]:
+    """Where the runtime being checked keeps the files in ``RESTORED``, by name: the brief beside its intelligence
+    store and its privacy-mask settings, each only when the runtime has it. Under the tests both are the sandbox's, so
+    the owner's are neither read nor written. Until 6 December the owner's brief was put back by its path in the
+    project, even under the tests, where the sweeps never touch it, and the tests' guard (tests/owner_isolation.py)
+    refused that write: no certificate could be written."""
+    found: dict[str, Path] = {}
+    intelligence = getattr(runtime, "intelligence", None)
+    if intelligence is not None:
+        found[RESTORED[0]] = Path(intelligence.brief_file)
+    tor = _tor_of(runtime)
+    if tor is not None:
+        found[RESTORED[1]] = Path(tor.settings)
+    return found
+
+
 @contextlib.contextmanager
-def restored(root: Path, paths: tuple[str, ...] = RESTORED) -> Iterator[None]:
-    """Files the sweeps are known to rewrite, put back as they were (or removed again when they did not exist). Nothing
-    else should write them while the checks run: a change made meanwhile is undone too."""
-    kept = {relative: (root / relative).read_bytes() if (root / relative).is_file() else None for relative in paths}
+def restored(paths: Iterable[Path]) -> Iterator[None]:
+    """Files the sweeps are known to rewrite (``rewritten``), put back as they were, or removed again when they did not
+    exist. A file found as it was is left alone. Nothing else should write them while the checks run: a change made
+    meanwhile is undone too."""
+    kept = {Path(path): Path(path).read_bytes() if Path(path).is_file() else None for path in paths}
     try:
         yield
     finally:
-        for relative, content in kept.items():
-            target = root / relative
+        for target, content in kept.items():
+            if (target.read_bytes() if target.is_file() else None) == content:
+                continue
             if content is None:
                 target.unlink(missing_ok=True)
             else:
@@ -711,6 +742,72 @@ def public_here(registry: Any) -> Iterator[None]:
     finally:
         if spec is not None:
             spec.handler = real
+
+
+@contextlib.contextmanager
+def tor_kept(runtime: Any) -> Iterator[Any]:
+    """HAYAT's web route as it was before the checks, during and after them: no check starts Tor.
+
+    The route is the whole process's, and TorMask.start turns it on for every reader (and remembers that). On 6 December
+    onion_research started Tor during the network-loss sweep, so every check after it, the live ones included, read
+    through Tor; in the next run, where Tor could not start, every one of them failed closed (76 of 131 live checks).
+    A check that asks for Tor now gets "not started during the checks" unless Tor is already up. Yields the runtime's
+    Tor mask, or None."""
+    from app.privacy_masks import ROUTE
+
+    tor = _tor_of(runtime)
+    research = getattr(runtime, "research", None)
+    route = ROUTE.proxy
+    own = vars(tor).get("start") if tor is not None else None
+    ensure = getattr(research, "ensure_tor", None)
+
+    def not_started(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        if tor.ready():
+            return {"masked": True, "proxy": ROUTE.proxy}
+        return {"masked": False, "reason": "Tor is not started during the certification's checks: the route it sets "
+                                           "is the whole process's, so every check after this one would use it."}
+
+    if tor is not None:
+        tor.start = not_started
+        if ensure is not None:
+            research.ensure_tor = not_started
+    try:
+        yield tor
+    finally:
+        if tor is not None:
+            if own is None:
+                vars(tor).pop("start", None)
+            else:
+                tor.start = own
+            if ensure is not None:
+                research.ensure_tor = ensure
+        ROUTE.set(route)
+
+
+def check_live_on_route(registry: Any, names: list[str], tor: Any) -> tuple[dict[str, dict[str, Any]], str]:
+    """The live sweep on the route HAYAT reads the web by here, and that route ("tor" or "direct").
+
+    Through Tor when the owner keeps Tor on for HAYAT's web reading (``tor.wanted()``): Tor is started once first and
+    stopped afterwards when it was started here. If it does not start, nothing is run: reading directly would show
+    this computer's address to every service checked. The live sweeps of 6 December read directly until a check
+    switched to Tor (``tor_kept``), from this computer's address, though the owner reads the web through Tor."""
+    from app.privacy_masks import ROUTE
+
+    if tor is None or not tor.wanted():
+        ROUTE.set(None)
+        return check_live(registry, names), "direct"
+    ROUTE.set(f"socks5://127.0.0.1:{tor.port}")
+    up = tor.ready()
+    status = {"masked": True} if up else type(tor).start(tor, timeout=TOR_START_SECONDS)
+    try:
+        if not status.get("masked"):
+            reason = ("not run live: HAYAT reads the web through Tor here, and Tor did not start ("
+                      + str(status.get("reason") or "no reason given")[:120] + ")")
+            return {name: asdict(FaultOutcome("not_run", 0.0, reason)) for name in names}, "tor"
+        return check_live(registry, names), "tor"
+    finally:
+        if not up:
+            tor.stop(remember=False)
 
 
 @contextlib.contextmanager
@@ -778,10 +875,16 @@ def _certify(runtime: Any, *, network: bool, live: bool, previous: dict[str, Any
     losses: dict[str, dict[str, Any]] = {}
     lives: dict[str, dict[str, Any]] = {}
     recovery = 0.0
+    route = ""
     if network or live:
-        with public_here(registry), restored(PROJECT_ROOT):
+        from app.privacy_masks import ROUTE
+
+        files = rewritten(runtime)
+        with public_here(registry), restored(files.values()), tor_kept(runtime) as tor:
             before = owner_files(PROJECT_ROOT)
             if network:
+                # Direct: the cut covers this process's sockets, not Tor's own process.
+                ROUTE.set(None)
                 losses = check_network_loss(registry, networked)
                 after = owner_files(PROJECT_ROOT)
                 effects["network_loss"], before = local_effects(before, after), after
@@ -794,9 +897,9 @@ def _certify(runtime: Any, *, network: bool, live: bool, previous: dict[str, Any
 
                     recovery = ROBOTS_RETRY_SECONDS + 10.0
                     time.sleep(recovery)
-                lives = check_live(registry, networked)
+                lives, route = check_live_on_route(registry, networked, tor)
                 effects["live"] = local_effects(before, owner_files(PROJECT_ROOT))
-        effects["restored_afterwards"] = list(RESTORED)
+        effects["restored_afterwards"] = sorted(files)
     for name, record in tools.items():
         failing = record["admission"] + record["authority"]["problems"]
         review = network_problems(losses[name]) if name in losses else []
@@ -818,15 +921,16 @@ def _certify(runtime: Any, *, network: bool, live: bool, previous: dict[str, Any
     counts: dict[str, int] = {}
     for record in tools.values():
         counts[record["status"]] = counts.get(record["status"], 0) + 1
+    live_ran = any(item["status"] != "not_run" for item in lives.values())
     return {
         "version": VERSION, "made_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "commit": _commit(),
         "tools": tools, "summary": {
             "tools": len(tools), **counts, "network_bound": len(networked), "network_checked": bool(losses),
-            "live_checked": bool(lives), "unknown_tool_ran": unknown_ran,
+            "live_checked": live_ran, "live_route": route, "unknown_tool_ran": unknown_ran,
             "seconds": round(time.perf_counter() - started, 1), "recovery_wait_seconds": recovery},
         "place_for_here": dict(PLACE_FOR_HERE), "local_effects": effects,
         "changes": compare((previous or {}).get("tools") or {}, entries),
         "not_certified_here": ["real integrations that write (accounts, devices, messages: never run unattended)",
                                "conflicting data", "long-running work", "effects a tool's result does not show"]
-                              + ([] if lives else ["real integrations (the live mode, HAYAT_CERTIFY_LIVE=1)"]),
+                              + ([] if live_ran else ["real integrations (the live mode, HAYAT_CERTIFY_LIVE=1)"]),
     }

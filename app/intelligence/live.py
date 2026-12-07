@@ -726,10 +726,18 @@ def static_records(key: str) -> list[dict[str, Any]] | None:
 
 def safe(call: Callable[[], Any], label: str) -> tuple[Any, str]:
     """(value, '') or (None, a plain reason): one provider failing never sinks a combined answer."""
+    from app.research.fetcher import RobotsDisallowed
+
     try:
         return call(), ""
     except RateLimited as exc:
         return None, str(exc)
+    except RobotsDisallowed as exc:
+        if exc.unreachable:  # robots.txt did not answer, so it counts as closed for now (RFC 9309): a passing failure
+            return None, f"{label} unavailable (its robots.txt could not be read)"
+        # Not a passing failure: the address stays closed to automated reads until the publisher's robots.txt changes.
+        # It read "gauges unavailable (RobotsDisallowed)" and was listed as unavailable "right now".
+        return None, f"{label}: the publisher's robots.txt does not allow automated reads"
     except Exception as exc:
         log_swallowed(_log, f"live provider {label}")
         return None, f"{label} unavailable ({type(exc).__name__})"

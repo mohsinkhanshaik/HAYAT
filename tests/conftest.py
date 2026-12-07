@@ -36,6 +36,29 @@ SANDBOX = Path(os.environ.setdefault("HAYAT_TEST_SANDBOX", tempfile.mkdtemp(pref
 os.environ.setdefault("HAYAT_PROMPT_PRIMING", "1" if os.environ.get("HAYAT_LIVE") == "1" else "0")
 
 
+# ------------------------------------------------ the owner's folders and location
+#
+# Everything below moves one store at a time to the sandbox, which covers only the stores someone thought of. The
+# guard in tests/owner_isolation.py covers the rest, for every test: nothing in the test process can write the owner's
+# folders, read Windows Location or ask an IP-location service, and the run fails if anything tries or if the
+# owner's folders changed (2026-12-06, after the first certification sweeps used this computer's real position).
+def _owner_isolation():
+    module = sys.modules.get("hayat_owner_isolation")
+    if module is None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("hayat_owner_isolation",
+                                                      Path(__file__).with_name("owner_isolation.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["hayat_owner_isolation"] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+owner_isolation = _owner_isolation()
+OWNER_GUARD = owner_isolation.install()
+
+
 # ------------------------------------------------------------- the owner's keys
 #
 # The owner's developer keys (traffic cameras, market data) live in the project's .env (app/keys.py), and
@@ -143,6 +166,68 @@ def _sandbox_the_transfer_log() -> None:
 
 
 _sandbox_the_transfer_log()
+
+
+def _sandbox_the_intelligence_store() -> None:
+    """The intelligence database moved with the guard above, but not what is kept beside it: the brief the monitor
+    rewrites after each refresh (intelligence/latest-brief.md), camera previews and checks, the explore cache and the
+    airports table. tests/test_intelligence_runtime.py refreshes the feeds from a stand-in fetcher, and every full run
+    replaced the owner's brief with its fixtures ("Provider test flood", found 2026-12-06). The store moves to the
+    sandbox like a database, and everything beside it goes with it."""
+    try:
+        from app.intelligence import store
+    except Exception:  # an environment without the intelligence module's dependencies
+        return
+    real_init = store.IntelligenceStore.__init__
+    if getattr(real_init, "sandboxed", False):
+        return
+
+    def __init__(self, path):
+        real_init(self, sandboxed(Path(path)))
+
+    __init__.sandboxed = True
+    store.IntelligenceStore.__init__ = __init__
+
+
+_sandbox_the_intelligence_store()
+
+
+def _sandbox_the_tor_state() -> None:
+    """Tor's state folder (its log, torrc and directory cache, data/tor) moves to the sandbox too. A Tor started by a
+    test runtime used the owner's: the first certification sweeps of 6 December replaced the owner's Tor log and state,
+    and in the next run the guard refused, twelve times, the removal of the owner's tor.log. A Tor mask given its own
+    state folder keeps it."""
+    try:
+        from app import privacy_masks
+    except Exception:  # an environment without the privacy masks' dependencies
+        return
+    real_init = privacy_masks.TorMask.__init__
+    if getattr(real_init, "sandboxed", False):
+        return
+
+    def __init__(self, folder=None, state=None, **kwargs):
+        default = privacy_masks._ROOT / "data" / "tor"
+        real_init(self, folder, sandboxed(Path(state if state is not None else default)), **kwargs)
+
+    __init__.sandboxed = True
+    privacy_masks.TorMask.__init__ = __init__
+
+
+_sandbox_the_tor_state()
+owner_isolation.synthetic_device_location(OWNER_GUARD)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def owner_folders_and_location_stay_untouched():
+    """Defined before the other session fixtures, so it is torn down last: the comparison sees everything."""
+    yield
+    outcome = owner_isolation.report(OWNER_GUARD, SANDBOX)
+    if outcome:
+        summary, fail = outcome
+        assert not fail, "The test run reached the owner's files or this computer's location:\n" + summary
+        import warnings
+
+        warnings.warn("Owner isolation, reported without failing:\n" + summary, stacklevel=1)
 
 
 @pytest.fixture(autouse=True)
@@ -274,6 +359,9 @@ def owner_files_stay_untouched():
 
         patch.setattr(gui.HayatGUI, "_workspace_file", property(lambda self: SANDBOX / "workspace.json"))
         patch.setattr(gui.HayatGUI, "_panels_file", property(lambda self: SANDBOX / "gui-panels.json"))
+        # The owner's theme and window placement: tests/test_gui_security.py closes a window it placed at
+        # 1100x800+20+20, and every full run saved that as where HAYAT opens (found 2026-12-06).
+        patch.setattr(gui.HayatGUI, "_appearance_file", property(lambda self: SANDBOX / "appearance.json"))
     except Exception:
         pass
     try:

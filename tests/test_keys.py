@@ -59,6 +59,32 @@ def test_keys_are_tested_for_real():
     assert keys.test("HAYAT_KEY_WSDOT", runtime).startswith("Did not work yet: HTTP 401")
 
 
+def test_a_key_test_that_asked_nobody_never_reads_as_a_failure():
+    """Key tests respect publisher cooldowns. A network waiting out one was reported "Did not work yet: no answer",
+    though nothing was asked (and with a working key)."""
+    rows = {"read": {"cached": True, "last_success_at": "2026-12-06T21:10:05+00:00",
+                     "next_attempt_at": "2026-12-06T22:10:05+00:00"},
+            "failed": {"cached": True, "status": "waiting_after_failure", "error": "HTTPStatusError: 401 Unauthorized",
+                       "next_attempt_at": "2026-12-06T21:12:00+00:00"},
+            "offline": {"cached": True, "status": "waiting_after_outage", "next_attempt_at": "2026-12-06T21:15:00+00:00"},
+            "busy": {"cached": True, "status": "still_fetching"}}
+    runtime = SimpleNamespace(intelligence=SimpleNamespace())
+    said = {}
+    for name, row in rows.items():
+        runtime.intelligence.refresh = lambda feeds, row=row: {"sources": [{"feed": feeds[0], **row}]}
+        said[name] = keys.test("HAYAT_KEY_511_ONTARIO", runtime)
+    assert said == {
+        "read": "Not tested yet: this network was read successfully at 21:10 UTC and is asked again after 22:10 UTC. "
+                "Test again then.",
+        "failed": "Not tested yet: the last try failed (HTTPStatusError: 401 Unauthorized), and the next try is after "
+                  "21:12 UTC.",
+        "offline": "Not tested yet: this computer was offline at the last try; the next try is after 21:15 UTC.",
+        "busy": "Not tested yet: it is still downloading for an earlier refresh; test again in a minute."}
+    runtime.intelligence.refresh = lambda feeds: {"intelligence": True, "refresh_in_progress": True, "sources": []}
+    assert keys.test("HAYAT_KEY_511_ONTARIO", runtime) == ("Not tested yet: the feeds are being refreshed right now. "
+                                                           "Test again in a minute.")
+
+
 def test_the_keys_window_saves_tests_and_clears_the_field(shared_tk, env, monkeypatch):
     from app.gui_keys import KeysWindow
     from app.gui_theme import Palette

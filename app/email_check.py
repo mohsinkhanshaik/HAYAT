@@ -1,8 +1,8 @@
 """Checking an email address honestly: its domain's public mail setup, whether the address is published,
 and -- for the owner's own address only -- where the owner is now.
 
-Why this exists: on 2026-10-05 a reply claimed an "IP trace" put the owner's address
-mohsinkhanshaik@hamuzair.com in Charlotte, NC. Nothing had run; the real Windows fix was in another
+Why this exists: on 2026-10-05 a reply claimed an "IP trace" put the owner's business address
+in Charlotte, NC. Nothing had run; the real Windows fix was in another
 state. Background learning then saved "find current location of <address>" as a research skill. That
 question has no honest research answer: an email address carries no location. Mail goes to the
 domain's mail provider, wherever its servers are, and HAYAT does not trace who holds an address.

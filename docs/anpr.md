@@ -38,7 +38,11 @@ inside HAYAT's own folder.
 
 **GPU (CUDA).** Detection and fast-plate-ocr use ONNX Runtime. With
 `onnxruntime-gpu` installed (matching your CUDA version), they run on the
-NVIDIA GPU; EasyOCR uses the GPU when PyTorch is a CUDA build. Settings →
+NVIDIA GPU; EasyOCR uses the GPU when PyTorch is a CUDA build. Install it in
+place of the CPU package, because both install the same `onnxruntime` folder:
+`pip uninstall onnxruntime`, then `pip install onnxruntime-gpu`. Setup keeps
+the GPU build afterwards, and `pip check` then lists four packages that ask for
+the CPU name ([troubleshooting](troubleshooting.md)). Settings →
 GPU is `auto` (use it when present), `on` or `off`. The window's header shows
 what is actually in use. Without these packages everything runs on the CPU:
 the tiny models read a plate in tens of milliseconds there too.

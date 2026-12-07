@@ -13,7 +13,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextvars import copy_context
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +24,11 @@ from app.intelligence.explore import bearing_deg, compass, distance_km
 from app.logging import log_swallowed
 
 _log = logging.getLogger(__name__)
+#: How long a deep look gathers, in all. Its own sources (fires, sky, launches, GPS interference, airspace, fire
+#: perimeters) used to start only after the look around the place had finished: 37 s in the certification's live run.
+#: They now run beside it; the look around has its own limit (fusion.AROUND_SECONDS), and traffic counts start as soon
+#: as it names the cameras. A source still answering at this limit is listed as a blind spot.
+DEEP_SECONDS = 25.0
 PRIORITY = {"alert": 0, "watch": 1, "info": 2, "gap": 3}
 #: US EPA 24-hour PM2.5 breakpoints (µg/m³); citizen sensors are uncalibrated, so these are indications.
 PM25_LEVELS = ((55.5, "unhealthy"), (35.5, "unhealthy for sensitive groups"), (12.1, "moderate"))
@@ -55,12 +63,12 @@ class DeepLook:
         fusion = getattr(self.manager, "fusion", None)
         if fusion is None:
             raise ValueError("Place fusion is not available in this session.")
+        deadline = time.monotonic() + DEEP_SECONDS
         if latitude is not None and longitude is not None:
             # A point on the map: fusion names it by reverse geocoding ("near Denver, Colorado").
-            around = fusion.around(place, latitude=latitude, longitude=longitude, radius_km=radius_km)
+            where = fusion.resolve(place, latitude, longitude)
         else:
-            around = fusion.around(place or "here", radius_km=radius_km)
-        where = around["place"]
+            where = fusion.resolve(place or "here")
         name = f"{where['latitude']:.4f}, {where['longitude']:.4f}"  # resolved once: no second geocoding
         jobs = {
             "fires": lambda: self.explore.fire_clusters(name, radius_km=max(150.0, radius_km), limit=10),
@@ -77,21 +85,32 @@ class DeepLook:
                 jobs["airspace"] = lambda: self.manager.airspace.check(name, min(radius_km, 50))
             if getattr(self.manager, "ground", None) is not None:
                 jobs["perimeters"] = lambda: self.manager.ground.fire_perimeters(name, max(150.0, radius_km))
-        cameras = [camera for camera in around.get("cameras") or [] if camera.get("image")][:max(0, min(traffic_cameras, 5))]
-        for index, camera in enumerate(cameras):
-            jobs[f"traffic:{index}"] = lambda camera=camera: self.explore.traffic_count(camera["id"])
+        count = max(0, min(traffic_cameras, 5))
         found: dict[str, Any] = {}
-        gaps: dict[str, str] = dict(around.get("unavailable") or {})
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futures = {key: pool.submit(job) for key, job in jobs.items()}
+        pool = ThreadPoolExecutor(max_workers=1 + len(jobs) + count, thread_name_prefix="hayat-deep-look")
+        try:
+            # Each source in a copy of the caller's context, as if read in turn on the caller's thread: the owner's
+            # robots.txt choice and Stop both come from it.
+            looking = pool.submit(copy_context().run, fusion.around, place, latitude=latitude, longitude=longitude,
+                                  radius_km=radius_km, resolved=where)
+            futures = {key: pool.submit(copy_context().run, job) for key, job in jobs.items()}
+            around = looking.result()  # bounded by its own limit
+            gaps: dict[str, str] = dict(around.get("unavailable") or {})
+            cameras = [camera for camera in around.get("cameras") or [] if camera.get("image")][:count]
+            for index, camera in enumerate(cameras):
+                futures[f"traffic:{index}"] = pool.submit(copy_context().run, self.explore.traffic_count, camera["id"])
             for key, future in futures.items():
+                label = (f"traffic on camera {int(key.split(':')[1]) + 1}" if key.startswith("traffic:")
+                         else {"gnss": "GPS interference", "perimeters": "fire perimeters"}.get(key, key))
                 try:
-                    found[key] = future.result(timeout=120)
+                    found[key] = future.result(timeout=max(0.0, deadline - time.monotonic()))
+                except FutureTimeout:
+                    gaps[label] = f"no answer within {DEEP_SECONDS:g} s"
                 except Exception as exc:  # each source may fail alone; the gap is reported, not hidden
-                    label = (f"traffic on camera {int(key.split(':')[1]) + 1}" if key.startswith("traffic:")
-                             else {"gnss": "GPS interference", "perimeters": "fire perimeters"}.get(key, key))
                     gaps[label] = str(exc)[:160] or type(exc).__name__
                     log_swallowed(_log, f"deep look: {key}")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)  # a late source finishes on its own; nothing waits for it
         found["traffic"] = [found.pop(key) for key in list(found) if key.startswith("traffic:")]
         return {"around": around, **found, "gaps": gaps}
 

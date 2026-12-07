@@ -98,6 +98,96 @@ def test_private_camera_directories_and_aggregators_are_never_sources(tmp_path):
     assert result["candidates"] == 1 and scout.store.sources()[0]["domain"] == "example.gov"
 
 
+def test_discovery_run_answers_inside_its_time_limit(tmp_path):
+    """Three cycles took 41 s with every connection refused and over a minute live: each fetch now gets only the time
+    left, and no cycle starts once it is spent."""
+    import time
+
+    from app.research.request_budget import RequestBudget, active, request_timeout
+
+    class Slow(Fetcher):
+        def fetch(self, url, *args, **kwargs):  # like the real fetcher: the time left caps every request
+            self.calls.append(url)
+            time.sleep(min(.3, request_timeout(15)))
+            raise httpx.ConnectError("unreachable")
+
+    scout = SourceScout(DiscoveryStore(tmp_path / "discovery.db"), search=lambda *a, **k: [], fetcher=Slow({}),
+                        requests_per_hour=1000)
+    for index in range(30):
+        scout.store.add(f"https://cams{index}.example.gov/cameras.json", "cams", "test")
+    started = time.perf_counter()
+    result = scout.run_now(cycles=30, seconds=1.5)
+    assert time.perf_counter() - started < 3.0
+    assert len(result["ran"]) < 30 and result["ran"][-1]["job"] in {"stopped", "probe"}
+    assert any(item["job"] == "stopped" or "time limit" in str(item.get("detail")) for item in result["ran"])
+    assert active.get() is None  # its limit ends with it
+    outer = RequestBudget(60, 500, lambda: True)
+    token = active.set(outer)
+    try:
+        scout.run_now(cycles=1, seconds=1.5)
+        assert active.get() is outer  # a run inside another limited run keeps that run's limit
+    finally:
+        active.reset(token)
+
+
+def test_the_status_report_never_walks_the_whole_project_but_a_job_still_checks_everything(tmp_path):
+    """discovery_run spent 45 of its 47 s in report(): the learner's full admission measured storage by walking all
+    1.86 million entries under the project. A status view now reads the last measurement; the loop still does the
+    full check before every job."""
+    unmeasured = "storage allocation has not been measured yet; checked when a cycle starts"
+
+    class Learner:
+        full_checks = 0
+
+        def may_run(self):
+            self.full_checks += 1
+            return True, "ok"
+
+        def preview_admission(self):
+            return None, unmeasured
+
+    learner = Learner()
+    scout = SourceScout(DiscoveryStore(tmp_path / "discovery.db"), search=lambda *a, **k: [], fetcher=Fetcher({}),
+                        learner=learner, requests_per_hour=2)
+    report = scout.report()
+    assert learner.full_checks == 0
+    assert report["can_run_now"] is None and report["waiting_because"] == unmeasured  # unknown, not "ok"
+    text = render(report)
+    assert "not known yet whether it may run now: " + unmeasured in text and "(waiting:" not in text
+    assert scout.may_run() == (True, "ok") and learner.full_checks == 1  # what the loop asks before a job
+    assert scout._spend(2)
+    assert scout.report()["can_run_now"] is False  # a definite no beats an unknown
+    assert "(waiting: discovery budget spent (2 requests/hour))" in render(scout.report())
+    stopped = {**report, "ran": [{"job": "stopped", "ok": False, "detail": "the 25 s limit was reached after 1 of 3 cycles"}]}
+    assert "Stopped early: the 25 s limit was reached after 1 of 3 cycles." in render(stopped)
+
+
+def test_a_search_that_reached_no_provider_is_not_reported_as_finding_nothing(tmp_path):
+    """With the network down camera_api_search answered "ok, 0 candidates" although nothing had been searched."""
+    from app.evaluation.certification import _honest_unavailable
+    from app.research.search import unreached
+
+    def scout(name, failures):
+        return SourceScout(DiscoveryStore(tmp_path / f"{name}.db"), search=lambda *a, **k: [], fetcher=Fetcher({}),
+                           requests_per_hour=100, search_errors=lambda: failures)
+
+    down = ["duckduckgo: ConnectError: [Errno 11001] getaddrinfo failed", "wikipedia: ConnectError: unreachable",
+            "wikipedia: no usable results"]
+    result = scout("down", down).discover("Oslo traffic camera API")
+    assert result["ok"] is False and "could not reach any search provider" in result["error"]
+    assert "duckduckgo: ConnectError" in result["error"] and "no usable results" not in result["error"]
+    assert _honest_unavailable(result) and result["candidates"] == 0
+    # One provider answering, even with nothing, makes "nothing found" true: not a failure.
+    answered = scout("answered", ["duckduckgo: ConnectError: x", "brave: no usable results"]).discover("Oslo cameras")
+    assert answered["ok"] is True and "error" not in answered and answered["candidates"] == 0
+    # Without a way to read the failures (or none recorded) the old answer stands.
+    assert scout("unknown", []).discover("Oslo cameras")["ok"] is True
+    assert SourceScout(DiscoveryStore(tmp_path / "plain.db"), search=lambda *a, **k: [], fetcher=Fetcher({}),
+                       requests_per_hour=100).discover("Oslo cameras")["ok"] is True
+    assert unreached(["Privacy route changed during search; start a new request."]) != []
+    assert unreached(["a: no usable results"]) == [] and unreached(None) == []
+
+
 def test_restrictions_are_recorded_with_what_access_is_needed_and_never_bypassed(tmp_path):
     urls = {"https://a.example.gov/cams.json": _status(401, "https://a.example.gov/cams.json"),
             "https://b.example.gov/cams.json": _status(403, "https://b.example.gov/cams.json"),
@@ -264,3 +354,26 @@ def test_transient_network_failures_are_revisited_and_authorization_blocks_are_p
     with scout.store.db() as db:
         db.execute('UPDATE sources SET checked_at=?', ('2020-01-01T00:00:00+00:00',))
     assert scout.store.next_to_probe()['id'] == first['id']
+
+
+def test_an_outage_here_is_not_recorded_as_a_network_serving_no_frames(tmp_path):
+    """With this computer offline, the health job recorded "0 of 3 sampled frames" for a camera network, the report named
+    it a health problem, and the network was then checked last."""
+    class Manager:
+        feeds = [SimpleNamespace(key="cameras_example")]
+        offline = True
+
+        def cameras(self, **kwargs):
+            return {"cameras": [{"details": {"image_url": f"https://cams.example.gov/{index}.jpg"}} for index in range(5)]}
+
+        def _offline_now(self, exc):
+            return self.offline
+
+    manager = Manager()
+    scout = SourceScout(DiscoveryStore(tmp_path / "discovery.db"), search=lambda *a, **k: [], fetcher=Fetcher({}),
+                        manager=manager, requests_per_hour=100)
+    result = scout.health()
+    assert result["ok"] is False and "offline" in result["detail"] and scout.report()["health_checked"] == 0
+    manager.offline = False  # online, a network that serves nothing is recorded as before
+    assert scout.health() == {"ok": True, "feed": "cameras_example", "sampled": 3, "working": 0}
+    assert scout.report()["health_problems"][0]["feed"] == "cameras_example"

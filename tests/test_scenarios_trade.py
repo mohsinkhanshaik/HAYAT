@@ -133,6 +133,54 @@ def test_chokepoints_count_the_reports_near_each_and_link_funds():
     assert reply.startswith("World trade chokepoints")
 
 
+class Fed(Manager):
+    """A manager that keeps fetch history: each source as source_health() reports it."""
+
+    def __init__(self, events, sources):
+        super().__init__(events)
+        self.sources = sources
+
+    def source_health(self):
+        return {"sources": self.sources}
+
+
+def test_no_report_nearby_is_unknown_not_calm_when_no_event_feed_was_read_lately():
+    """Offline, or before any refresh, no report nearby says nothing: the trade view had called every quiet lane
+    calm, and its moves were blank without a word when no quote came back."""
+    stale = [{"key": "earthquakes", "stale": True, "last_success_at": "2026-12-01T10:00:00+00:00"},
+             {"key": "gdacs", "stale": True, "last_success_at": None},
+             {"key": "cameras_london", "stale": False, "last_success_at": "2026-12-06T10:00:00+00:00"}]
+    hormuz = {"id": "1", "title": "Tanker struck near Hormuz", "severity": "high", "category": "conflict",
+              "latitude": 26.3, "longitude": 56.4}
+
+    class Quoteless:
+        def stocks(self, limit=1000):
+            raise ConnectionError("network cut")
+
+    value = chokepoints(Fed([hormuz], stale), Quoteless())
+    rows = {row["key"]: row for row in value["chokepoints"]}
+    assert rows["hormuz"]["status"] == "alert"                          # a stored report still counts
+    assert {row["status"] for key, row in rows.items() if key != "hormuz"} == {"unknown"}
+    assert value["event_feeds"] == {"current": 0, "total": 2, "last_success_at": "2026-12-01T10:00:00+00:00"}
+    assert "2026-12-01T10:00:00+00:00" in value["unknown_because"]     # the cameras' fresh read does not count
+    assert value["moves_unavailable"] == "Today's market moves could not be read (ConnectionError: network cut)."
+    text = "\n".join(report_lines(value))
+    assert "Panama Canal: ? unknown" in text and "calm" not in text.replace("unknown, not calm", "")
+    assert value["unknown_because"] in text and value["moves_unavailable"] in text
+
+    current = [{**stale[0], "stale": False}, stale[1]]
+    value = chokepoints(Fed([], current), Markets({}))
+    assert {row["status"] for row in value["chokepoints"]} == {"calm"} and "unknown_because" not in value
+    assert "moves_unavailable" not in value                              # XLE and SMH have today's change
+    assert "1 of 2 event feeds were read recently" in "\n".join(report_lines(value))
+
+    class Unchanged:
+        def stocks(self, limit=1000):
+            return {"rows": [{"symbol": "XLE", "change_today_pct": None}]}
+
+    assert chokepoints(Fed([], current), Unchanged())["moves_unavailable"].endswith("(no quote came back).")
+
+
 def test_the_browser_atlas_serves_the_trade_layer():
     from app.intelligence.map_server import IntelligenceMapServer
     manager = Manager([{"id": "1", "title": "Ship attacked", "severity": "high", "category": "conflict", "latitude": 12.7, "longitude": 43.4}])

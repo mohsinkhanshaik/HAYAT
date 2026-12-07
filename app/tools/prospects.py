@@ -148,8 +148,22 @@ class ProspectFinder:
     """Searches, filters, reads homepages and records. `search`/`fetch_text` are injectable for tests."""
 
     def __init__(self, search: Callable[[str, int], list[Any]], fetch_text: Callable[[str], str] | None,
-                 ledger: Any, output: Path) -> None:
+                 ledger: Any, output: Path, search_errors: Callable[[], list[str]] | None = None) -> None:
         self.search, self.fetch_text, self.ledger, self.output = search, fetch_text, ledger, Path(output)
+        #: The provider failures of the last search in this thread (the search chain's ``last_errors``), so that a
+        #: search that reached no provider is not reported as one that found nothing.
+        self.search_errors = search_errors
+
+    def _unreached(self) -> list[str]:
+        """The last search's failures when no provider answered (app/research/search.py ``unreached``), else []."""
+        if self.search_errors is None:
+            return []
+        from app.research.search import unreached
+        try:
+            return unreached(self.search_errors())
+        except Exception:  # the failure list is a diagnosis; reading it must not break the search
+            log_swallowed(_log, "reading the search failures")
+            return []
 
     def find(self, niche: str, place: str = "", limit: int = 15, check_websites: bool = True,
              save_to_leads: bool = True) -> dict[str, Any]:
@@ -161,15 +175,25 @@ class ProspectFinder:
         candidates: dict[str, dict[str, Any]] = {}
         skipped = 0
         queries_run: list[str] = []
+        # A search that could not run is counted with its reason: with the network down every search failed and the
+        # answer said the search "found only directories", a claim about the web built on no search at all.
+        failures: list[str] = []
+        answered = 0
         for query in search_queries(niche, place):
             if len(candidates) >= limit:
                 break
             queries_run.append(query)
             try:
                 results = self.search(query, 20)
-            except Exception:
+            except Exception as error:
                 log_swallowed(_log, f"prospect search {query!r}", level=logging.WARNING)
+                failures.append(f"{query}: {type(error).__name__}: {str(error)[:160]}")
                 continue
+            down = [] if results else self._unreached()
+            if down:
+                failures.append(f"{query}: " + "; ".join(down[:2])[:240])
+                continue
+            answered += 1
             for item in results:
                 url = str(_field(item, "url") or "")
                 title = str(_field(item, "title") or "")
@@ -221,9 +245,20 @@ class ProspectFinder:
             "next_step": ("Pick the ones worth approaching; I can draft an honest first email to one of them, and "
                           "it is sent only after you confirm it."),
         }
-        if not prospects:
-            result["note"] = ("The search found no company websites for that, only directories and review sites. "
-                              "Try a city instead of a whole state, or a more specific kind of business.")
+        if failures:
+            result["search_failures"] = failures[:4]
+        if not prospects and failures and not answered:
+            result.update(ok=False, error="The web search could not be reached, so no businesses were searched for ("
+                                          + failures[0][:240] + ").",
+                          note=("Nothing was searched: every search failed before it reached a search provider, so this "
+                                "says nothing about whether such businesses exist. Nothing was saved."))
+        else:
+            if not prospects:
+                result["note"] = (("The search found no company websites for that, only directories and review sites. "
+                                   if skipped else "The search found no company websites for that. ")
+                                  + "Try a city instead of a whole state, or a more specific kind of business.")
+            if failures:
+                result["note"] += f" {len(failures)} of {len(queries_run)} searches could not run, so some businesses may be missing."
         return result
 
     def _homepage(self, prospect: dict[str, Any]) -> str | None:
@@ -350,7 +385,8 @@ def register_prospect_tools(registry: Any, research: Any, ledger: Any, output: P
         resource = research.fetcher.fetch(url, 1_500_000, {"text/html", "application/xhtml+xml"}, timeout=8)
         return resource.content.decode("utf-8", errors="replace")
 
-    finder = ProspectFinder(lambda query, limit: research.search.search(query, limit), fetch_text, ledger, output)
+    finder = ProspectFinder(lambda query, limit: research.search.search(query, limit), fetch_text, ledger, output,
+                            search_errors=lambda: list(getattr(research.search, "last_errors", []) or []))
     registry.register(
         "find_prospects",
         "Find real businesses of a kind in a place to approach as clients: searches the public web, skips "

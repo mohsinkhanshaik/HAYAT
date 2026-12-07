@@ -141,6 +141,48 @@ def test_one_provider_failing_never_sinks_the_answer(network):
     assert "Unavailable right now (provider error or rate limit): air, aircraft." in value["interpretation"]
 
 
+def test_a_slow_provider_never_holds_the_whole_answer(network, monkeypatch):
+    """Eleven parts shared six workers with no overall limit: USGS elevation alone took 12 to 20 s live and held every
+    look around a place (30 s in the certification). A part not done in time is named; the rest is answered."""
+    import threading
+    import time
+
+    from app.execution import current_context, execution_scope
+    from app.intelligence import fusion as module
+    from app.research.fetcher import RobotsDisallowed
+
+    manager, providers, _registry = network
+    monkeypatch.setattr(module, "AROUND_SECONDS", .5)
+    release, turns = threading.Event(), []
+
+    def get_json(url):
+        turns.append(current_context().turn_id)
+        if "epqs.nationalmap.gov" in url:
+            release.wait(10)  # elevation: no answer in time
+        if "waterservices.usgs.gov" in url:
+            raise RobotsDisallowed(url, "Disallow: /nwis/")
+        if "celestrak.org" in url:
+            raise RobotsDisallowed(url, unreachable=True)  # robots.txt did not answer: a passing failure
+        return providers(url)
+    manager.live.get_json = get_json
+    try:
+        started = time.monotonic()
+        with execution_scope(turn_id="turn-3"):
+            value = manager.fusion.around(latitude=44.98, longitude=-93.26, radius_km=20,
+                                          include=["weather", "gauges", "elevation", "iss"])
+        assert time.monotonic() - started < 3
+    finally:
+        release.set()
+    assert set(turns) == {"turn-3"}  # every provider read with the caller's context (the owner's robots.txt choice)
+    assert value["weather"]["temperature_c"] == 9.5 and value["elevation"] is None
+    assert value["unavailable"]["elevation"] == "elevation: no answer within 0.5 s"
+    notes = value["not_covered"]
+    assert "No answer within 0.5 s: elevation. Ask again shortly." in notes
+    assert "Not read: the publisher's robots.txt does not allow automated reads: gauges." in notes
+    assert "Unavailable right now (provider error or rate limit): iss." in notes
+    assert value["unavailable"]["iss"] == "iss unavailable (its robots.txt could not be read)"
+
+
 def test_what_changed_compares_an_hour_ago_yesterday_and_usual(network):
     manager, _providers, _registry = network
     moment = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
@@ -393,3 +435,41 @@ def test_look_requests_route_to_the_camera_eyes():
     assert look_request("what do you see on camera cameras_nyc:abc")["arguments"] == {"event_id": "cameras_nyc:abc"}
     assert look_request("look at makkah live")["arguments"] == {"event_id": "livestreams:makkah"}
     assert look_request("what is happening in Paris") is None and look_request("check the weather in Paris") is None
+
+
+def test_a_spot_in_a_city_that_is_its_own_region_is_named_once(network):
+    """Washington, D.C. is both the city and the region in GeoNames: "near Washington, D.C., Washington, D.C." said
+    it twice."""
+    manager, _providers, _registry = network
+    manager.fusion.my_location = lambda: {"latitude": 38.8895, "longitude": -77.0353}
+    manager.fusion.reverse = lambda latitude, longitude: {"country_code": "US", "region": "Washington, D.C.",
+                                                          "city": "Washington, D.C."}
+    found = manager.fusion.resolve("")
+    assert found["name"] == "near Washington, D.C." and found["region"] == "Washington, D.C."
+    manager.fusion.reverse = lambda latitude, longitude: {"country_code": "US", "region": "Minnesota",
+                                                          "city": "Minneapolis"}
+    assert manager.fusion.resolve("")["name"] == "near Minneapolis, Minnesota"   # a city in a region: both said
+
+
+def test_the_owners_own_position_is_never_sent_out_to_be_named(monkeypatch):
+    """Rounded to about 11 km it still told BigDataCloud roughly where the owner is, and from which internet address;
+    every fresh install without place names did that on "around me" (caught by the test guard, 2026-12-06)."""
+    from app import location_privacy
+    from app.location_privacy import SHIELD
+    from app.tools.devices import REVERSE_GEOCODER
+
+    monkeypatch.setattr(location_privacy.PlaceIndex, "available", lambda self: False)
+    asked = []
+
+    def get_json(url):
+        asked.append(url)
+        return {"countryCode": "US", "principalSubdivision": "Exampleshire", "locality": "Fixtureton"}
+
+    SHIELD.remember_fix(40.0, -100.0)
+    try:
+        assert reverse_place(get_json, 40.01, -100.02) is None and asked == []  # the owner's own position
+        assert reverse_place(get_json, 47.6, -122.3) == {"country_code": "US", "region": "Exampleshire",
+                                                         "city": "Fixtureton"}
+        assert asked == [REVERSE_GEOCODER.format(lat=47.6, lon=-122.3)]  # another place: named as before
+    finally:
+        SHIELD.forget_fix()

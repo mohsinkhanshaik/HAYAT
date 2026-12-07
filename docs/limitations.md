@@ -13,10 +13,13 @@
 - Large local models may exceed 8 GB VRAM and spill into RAM, sharply increasing latency.
 - Automatic model eviction is limited to explicit image-generation tasks and never removes model files or stops Ollama.
 - Scheduled work is opt-in; a sleeping/offline PC cannot execute it.
-- HAYAT is its own local Ollama identity package, but its current neural weights inherit a Gemma foundation; this is not a foundation model trained from scratch.
+- HAYAT is its own local Ollama identity package, but its neural weights come from an open foundation model (Qwen3.6-35B-A3B in the published package); this is not a foundation model trained from scratch, and it is not at frontier level (see the [championship report](championship-2026-12-05.md)).
 - Private training-data preparation and an offline LoRA/QLoRA candidate script are available, but the live corpus/checkpoint gates currently block training. Model promotion is never autonomous.
 - Background learning operates only while the HAYAT runtime and computer are running; it is bounded public research, not permission to evade robots rules, authentication, paywalls, or site terms.
 - Operational self-monitoring and reflection are not evidence of subjective consciousness.
+- Certification is not a claim that a tool works: it checks contracts (admission and approvals for every tool; network loss for the 131 network tools) and one smallest real read for 125 of those 131 (six save what they fetch and are not run live). Integrations that write or sign in, conflicting data and long-running work are not certified (see [certification](certification.md)).
+- A quick camera check tests a sample of each camera network within 25 seconds, not every camera; the test of every camera runs in the background and reports when it is done.
+- Through Tor, several research tools take 30 to 50 seconds, and onion research takes minutes by design. In chat they continue in the background and report back.
 - Telling the system to remember something does not retrain model weights.
 - Image-source discovery covers the configured index and selected public pages,
   not every website. Commons currently returns HTTP 403 here. Exact bytes/pixels

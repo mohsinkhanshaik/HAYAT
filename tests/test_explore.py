@@ -16,8 +16,8 @@ ISS = {"OBJECT_NAME": "ISS (ZARYA)", "OBJECT_ID": "1998-067A", "EPOCH": "2026-10
        "ECCENTRICITY": 0.00067205, "INCLINATION": 51.6307, "RA_OF_ASC_NODE": 88.0087, "ARG_OF_PERICENTER": 246.7167,
        "MEAN_ANOMALY": 113.3114, "EPHEMERIS_TYPE": 0, "CLASSIFICATION_TYPE": "U", "NORAD_CAT_ID": 25544, "ELEMENT_SET_NO": 999,
        "REV_AT_EPOCH": 58967, "BSTAR": 0.000205821, "MEAN_MOTION_DOT": 0.00010839, "MEAN_MOTION_DDOT": 0}
-PLACES = {"here": ("Detroit, United States", 42.33, -83.05, "US"), "london": ("London, United Kingdom", 51.51, -0.13, "GB"),
-          "ann arbor": ("Ann Arbor, United States", 42.28, -83.74, "US"), "chicago": ("Chicago, United States", 41.88, -87.63, "US"),
+PLACES = {"here": ("Testville, United States", 41.0, -85.0, "US"), "london": ("London, United Kingdom", 51.51, -0.13, "GB"),
+          "sample city": ("Sample City, United States", 41.2, -85.6, "US"), "chicago": ("Chicago, United States", 41.88, -87.63, "US"),
           "los angeles": ("Los Angeles, United States", 34.05, -118.24, "US")}
 
 
@@ -57,11 +57,11 @@ class Fetcher:
                 "origin": {"name": "Dubai International", "iata_code": "DXB", "municipality": "Dubai"},
                 "destination": {"name": "London Heathrow", "iata_code": "LHR", "municipality": "London"}}}},
             "https://routing.openstreetmap.de/routed-car/": {"code": "Ok", "routes": [{"distance": 70100, "duration": 3180, "geometry": {
-                "coordinates": [[-83.05, 42.33], [-83.74, 42.28]]}, "legs": [{"steps": [
-                    {"maneuver": {"type": "depart"}, "name": "Cadillac Square", "distance": 100},
+                "coordinates": [[-85.0, 41.0], [-85.6, 41.2]]}, "legs": [{"steps": [
+                    {"maneuver": {"type": "depart"}, "name": "Main Street", "distance": 100},
                     {"maneuver": {"type": "turn", "modifier": "left"}, "name": "", "distance": 20},
-                    {"maneuver": {"type": "merge", "modifier": "slight left"}, "name": "Jeffries Freeway", "distance": 7740},
-                    {"maneuver": {"type": "arrive"}, "name": "Depot Street", "distance": 0}]}]}]},
+                    {"maneuver": {"type": "merge", "modifier": "slight left"}, "name": "Example Freeway", "distance": 7740},
+                    {"maneuver": {"type": "arrive"}, "name": "Station Street", "distance": 0}]}]}]},
             module.GBFS_SYSTEMS: ("Country Code,Name,Location,System ID,URL,Auto-Discovery URL,Supported Versions,Authentication Info URL,"
                                   "Authentication Type,Authentication Parameter Name\n"
                                   "US,Scooters Chicago,\"Chicago, IL\",scoot,https://s.example,https://scoot.example/gbfs.json,2.3,,,\n"
@@ -133,7 +133,8 @@ def explore(tmp_path):
     ("show me a satellite view of Karachi on 2026-10-01", "satellite_image", {"place": "Karachi", "date": "2026-10-01"}),
     ("any fire hotspots near Los Angeles?", "fire_hotspots", {"place": "Los Angeles"}),
     ("show fire hotspots", "fire_hotspots", {}),
-    ("directions from Detroit to Ann Arbor", "route_directions", {"origin": "Detroit", "destination": "Ann Arbor", "mode": "car"}),
+    ("directions from Testville to Sample City", "route_directions", {"origin": "Testville",
+                                                                    "destination": "Sample City", "mode": "car"}),
     ("walking directions from Westminster to Camden Town", "route_directions",
      {"origin": "Westminster", "destination": "Camden Town", "mode": "foot"}),
     ("how far is it from Paris to Lyon by bike", "route_directions", {"origin": "Paris", "destination": "Lyon", "mode": "bike"}),
@@ -158,7 +159,7 @@ def test_direct_plan_routes_explore_sentences_and_keeps_world_routes():
     assert direct_plan("planes over Dubai", ROUTED_NAMES)["tool"] == "intelligence_aircraft"
 
 
-@pytest.mark.parametrize("text", ["When can I see the ISS?", "next rocket launch", "directions from Detroit to Ann Arbor",
+@pytest.mark.parametrize("text", ["When can I see the ISS?", "next rocket launch", "directions from Testville to Sample City",
                                   "satellite image of Dubai"])
 def test_the_router_treats_explore_sentences_as_actions(text):
     from app.intent.models import IntentKind
@@ -331,14 +332,14 @@ def test_fire_hotspots_near_a_place_and_worldwide(explore):
 
 
 def test_route_directions(explore):
-    value = explore.route("here", "ann arbor")
+    value = explore.route("here", "sample city")
     assert value["distance_km"] == 70.1 and value["duration_minutes"] == 53
     assert [step["instruction"] for step in value["steps"]] == [
-        "Depart onto Cadillac Square", "Merge slight left onto Jeffries Freeway", "Arrive"]
-    assert "-83.050000,42.330000;-83.740000,42.280000" in explore.fetcher.urls[-1]
-    assert "Driving from Detroit" in explore_report(value) and "about 53 min" in explore_report(value)
+        "Depart onto Main Street", "Merge slight left onto Example Freeway", "Arrive"]
+    assert "-85.000000,41.000000;-85.600000,41.200000" in explore.fetcher.urls[-1]
+    assert "Driving from Testville" in explore_report(value) and "about 53 min" in explore_report(value)
     with pytest.raises(ValueError, match="car, bike or foot"):
-        explore.route("here", "ann arbor", "plane")
+        explore.route("here", "sample city", "plane")
     explore.fetcher.payloads["https://routing.openstreetmap.de/routed-car/"] = {"code": "NoRoute", "message": "Impossible route"}
     explore._cache.clear()
     with pytest.raises(ValueError, match="Impossible route"):
@@ -394,16 +395,16 @@ def test_tools_register_and_report_through_the_intelligence_report(explore, tmp_
     registry = ToolRegistry(PermissionManager({"default": "ALLOW"}, tmp_path))
     register_explore_tools(registry, explore)
     assert set(OWN_TOOLS) <= set(registry.names()) and set(EXPLORE_TOOLS) == set(OWN_TOOLS) | set(NEIGHBOUR_TOOLS) | set(WAVE3_TOOLS)
-    result = registry.execute("route_directions", {"origin": "here", "destination": "ann arbor"})
+    result = registry.execute("route_directions", {"origin": "here", "destination": "sample city"})
     assert result.success, result.error
     text = report([{"tool": "route_directions", "result": {"success": True, "output": result.output}, "verification": {"passed": True}}])
-    assert text.startswith("Driving from Detroit")
+    assert text.startswith("Driving from Testville")
     assert not registry.execute("aircraft_info", {"query": "x"}).success
 
 
 def test_every_reply_names_its_source(explore):
     values = [explore.launches(), explore.satellites_overhead("london", "stations", -90), explore.aircraft_info("896450"),
-              explore.fire_hotspots("los angeles"), explore.route("here", "ann arbor"), explore.bikeshare("chicago"),
+              explore.fire_hotspots("los angeles"), explore.route("here", "sample city"), explore.bikeshare("chicago"),
               explore.weather_map("london"), explore.satellite_image("london")]
     for value in values:
         assert "Source: " in explore_report(value)

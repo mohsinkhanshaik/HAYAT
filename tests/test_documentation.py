@@ -70,16 +70,56 @@ def test_security_doc_does_not_describe_a_stricter_live_policy_than_config():
     assert "High-consequence categories" in document
 
 
+#: The published README's status words, each defined in its legend above the "Feature status" table.
+PUBLIC_STATUSES = ("Established", "Partially validated", "Experimental", "Planned")
+
+
+def readmes_with_status_tables() -> list[Path]:
+    """This tree's README and, in the source repository, the README a public build publishes.
+
+    In a public build the published README is the root README and release/ does not exist. Before the published one
+    was checked here too, a change of its status words passed the source suite and failed only in the build (build
+    38, 2026-12-06)."""
+    readmes = [PROJECT_ROOT / "README.md"]
+    published = PROJECT_ROOT / "release" / "public" / "README.md"
+    if published.is_file():
+        readmes.append(published)
+    return readmes
+
+
+def feature_status_rows(readme: str) -> dict[str, tuple[str, str]]:
+    """{capability: (status, notes)} from the table under the published README's "### Feature status"."""
+    section = readme.split("### Feature status", 1)[1].split("\n## ", 1)[0]
+    rows = {}
+    for line in section.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 3 and cells[0] not in ("Capability", "---"):
+            rows[cells[0]] = (cells[1], cells[2])
+    return rows
+
+
 def test_readme_status_is_grounded_in_implementation():
-    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
     for module in (
         "app/policy/cost.py", "app/perception/camera/manager.py",
         "app/perception/displays.py", "app/perception/clipboard.py",
         "app/observability/manager.py", "app/events.py",
     ):
         assert (PROJECT_ROOT / module).is_file(), module
-    assert "Camera OCR | Working" in readme
-    assert "Fine-tuning | Gated" in readme
+    for path in readmes_with_status_tables():
+        readme, where = path.read_text(encoding="utf-8"), path.relative_to(PROJECT_ROOT).as_posix()
+        if "### Feature status" not in readme:  # the source repository's own README and its words
+            assert "Camera OCR | Working" in readme, where
+            assert "Fine-tuning | Gated" in readme, where
+            continue
+        for status in PUBLIC_STATUSES:
+            assert f"**{status}**:" in readme, f"{where}: the legend does not define {status!r}"
+        rows = feature_status_rows(readme)
+        assert len(rows) >= 10, where
+        undefined = {name: status for name, (status, _notes) in rows.items() if status not in PUBLIC_STATUSES}
+        assert not undefined, f"{where}: statuses the legend does not define: {undefined}"
+        assert rows["Camera OCR"][0] == "Established", where
+        status, notes = rows["Fine-tuning"]
+        assert status == "Experimental" and "promotion requires passing held-out evaluation" in notes, where
 
 
 def test_generated_reference_is_current():

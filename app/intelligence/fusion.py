@@ -18,7 +18,10 @@ from __future__ import annotations
 import logging
 import re
 import statistics
+import time
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
@@ -40,11 +43,21 @@ US_STATES = {
 }
 ALL_PARTS = ("cameras", "events", "weather", "stations", "air", "gauges", "aircraft", "vessels", "transit",
              "elevation", "iss")
+#: How long a look around a place waits for its parts, together. Each provider has its own 10 s request timeout, but
+#: eleven parts shared six workers with no limit overall, and the slowest held the whole answer: USGS elevation took
+#: 12 to 20 s (2026-12-06), and the certification's live look took 30 s. A part still answering then is named as not
+#: answering in time; a LiveData provider's late answer still lands in its cache, for the next look.
+AROUND_SECONDS = 15.0
 
 
 def reverse_place(get_json: Callable[[str], Any], latitude: float, longitude: float) -> dict[str, Any] | None:
     """Country code and region for coordinates: from GeoNames on this computer when it is set up, otherwise from
-    BigDataCloud's keyless endpoint, with a position near the owner rounded to about 11 km first."""
+    BigDataCloud's keyless endpoint -- but never for the owner's own position (within the location shield's distance
+    of the latest fix), which stays unnamed until place names are set up, as device_location already does.
+
+    Rounded to about 11 km, the owner's position still told the service roughly where they are, from their internet
+    address ("HAYAT can look my location but no one can detect it", 2026-10-17). Every fresh install without place
+    names did this on "around me"; the test guard caught it in a public build (2026-12-06)."""
     from app.location_privacy import SHIELD, PlaceIndex
     from app.tools.devices import REVERSE_GEOCODER
 
@@ -54,7 +67,7 @@ def reverse_place(get_json: Callable[[str], Any], latitude: float, longitude: fl
         if found:
             return {"country_code": found["country_code"], "region": found["region"], "city": found["city"]}
     if SHIELD._near(latitude, longitude):
-        latitude, longitude = round(latitude, 1), round(longitude, 1)
+        return None
     data = get_json(REVERSE_GEOCODER.format(lat=latitude, lon=longitude))
     if not isinstance(data, dict) or not data.get("countryCode"):
         return None
@@ -145,7 +158,8 @@ class Fusion:
             details = safe(lambda: self.reverse(found["latitude"], found["longitude"]), "reverse geocoding")[0] or {}
             found.update({"country_code": details.get("country_code"), "region": details.get("region")})
             # A clicked spot is named by where it is, not by its coordinates, when that is known.
-            named = ", ".join(part for part in (details.get("city"), details.get("region")) if part)
+            city, region = details.get("city"), details.get("region")
+            named = ", ".join(part for part in (city, None if region == city else region) if part)
             if named and not place:
                 found["name"] = f"near {named}"
         region = str(found.get("region") or "").lower()
@@ -154,9 +168,11 @@ class Fusion:
 
     # ------------------------------------------------------------- gather
     def around(self, place: str = "", latitude: Any = None, longitude: Any = None, radius_km: float = 16.0,
-               include: list[str] | None = None, record: bool = True) -> dict[str, Any]:
+               include: list[str] | None = None, record: bool = True, *,
+               resolved: dict[str, Any] | None = None) -> dict[str, Any]:
+        """`resolved` is a place resolve() already returned (a deep look resolves once); no tool can pass it."""
         radius = max(0.5, min(float(radius_km or 16.0), 500.0))
-        where = self.resolve(place, latitude, longitude)
+        where = dict(resolved) if resolved else self.resolve(place, latitude, longitude)
         lat, lon = where["latitude"], where["longitude"]
         parts = [part for part in (include or ALL_PARTS) if part in ALL_PARTS]
         us = (where.get("country_code") or "").upper() == "US"
@@ -175,13 +191,24 @@ class Fusion:
         }
         results: dict[str, Any] = {}
         gaps: dict[str, str] = {}
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futures = {part: pool.submit(safe, jobs[part], part) for part in parts}
+        late: list[str] = []
+        pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="hayat-around")
+        try:
+            # Each part in a copy of the caller's context, as if read in turn on the caller's thread: the owner's
+            # robots.txt choice and Stop both come from it.
+            futures = {part: pool.submit(copy_context().run, safe, jobs[part], part) for part in parts}
+            deadline = time.monotonic() + AROUND_SECONDS
             for part, future in futures.items():
-                value, problem = future.result()
+                try:
+                    value, problem = future.result(timeout=max(0.0, deadline - time.monotonic()))
+                except FutureTimeout:
+                    value, problem = None, f"{part}: no answer within {AROUND_SECONDS:g} s"
+                    late.append(part)
                 results[part] = value
                 if problem:
                     gaps[part] = problem
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)  # a late part finishes on its own; nothing waits for it
         self.last_place = {key: where[key] for key in ("name", "latitude", "longitude", "country_code", "region")
                            if key in where}
         metrics = self._metrics(results)
@@ -193,7 +220,7 @@ class Fusion:
                 self.manager.store.save_observation(observation_key, moment.isoformat(timespec="seconds"), metrics)
             except Exception:
                 log_swallowed(_log, "saving a place observation")
-        coverage_notes = self._coverage_notes(results, parts, where, gaps)
+        coverage_notes = self._coverage_notes(results, parts, where, gaps, late)
         return {"fusion": True, "place": where, "radius_km": radius, "observed_at": moment.isoformat(timespec="seconds"),
                 **{part: results.get(part) for part in parts}, "metrics": metrics, "changes": changes,
                 "not_covered": coverage_notes, "unavailable": gaps,
@@ -313,7 +340,8 @@ class Fusion:
 
     # ------------------------------------------------------------- words
     @staticmethod
-    def _coverage_notes(results: dict[str, Any], parts: list[str], where: dict[str, Any], gaps: dict[str, str]) -> list[str]:
+    def _coverage_notes(results: dict[str, Any], parts: list[str], where: dict[str, Any], gaps: dict[str, str],
+                        late: list[str] | tuple[str, ...] = ()) -> list[str]:
         notes = []
         us = (where.get("country_code") or "").upper() == "US"
         if "vessels" in parts and results.get("vessels") == [] and "vessels" not in gaps:
@@ -325,8 +353,14 @@ class Fusion:
             notes.append("Weather stations and river gauges: US networks only so far.")
         if "cameras" in parts and results.get("cameras") == []:
             notes.append("Cameras: no connected public camera within this radius.")
-        if gaps:
-            notes.append("Unavailable right now (provider error or rate limit): " + ", ".join(sorted(gaps)) + ".")
+        closed = sorted(part for part, why in gaps.items() if "robots.txt does not allow" in why)
+        failed = sorted(part for part in gaps if part not in late and part not in closed)
+        if failed:
+            notes.append("Unavailable right now (provider error or rate limit): " + ", ".join(failed) + ".")
+        if closed:
+            notes.append("Not read: the publisher's robots.txt does not allow automated reads: " + ", ".join(closed) + ".")
+        if late:
+            notes.append(f"No answer within {AROUND_SECONDS:g} s: " + ", ".join(sorted(late)) + ". Ask again shortly.")
         return notes
 
     @staticmethod

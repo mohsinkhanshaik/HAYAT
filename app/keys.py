@@ -113,4 +113,27 @@ def test(name: str, runtime: Any) -> str:
     source = next((entry for entry in result.get("sources", []) if entry.get("feed") == feed), {})
     if source.get("status") == "ok":
         return f"Works: {source.get('count', 0):,} cameras connected."
-    return f"Did not work yet: {str(source.get('error') or source.get('status') or 'no answer')[:160]}"
+    if result.get("refresh_in_progress"):
+        return "Not tested yet: the feeds are being refreshed right now. Test again in a minute."
+    # Key tests respect publisher cooldowns like any refresh. A network that was not asked used to read
+    # "Did not work yet: no answer", a failure that never happened (and with a working key, a false one).
+    def clock(value: Any) -> str:
+        text = str(value or "")[11:16]
+        return f"{text} UTC" if text else ""
+
+    next_try = f"after {clock(source.get('next_attempt_at'))}" if clock(source.get("next_attempt_at")) else "later"
+    status = source.get("status")
+    if source.get("cached") and not status:
+        read = clock(source.get("last_success_at"))
+        return (f"Not tested yet: this network was read successfully{' at ' + read if read else ''} and is asked "
+                f"again {next_try}. Test again then.")
+    waiting = {"waiting_after_failure": f"the last try failed ({str(source.get('error') or 'no reason given')[:120]}), "
+                                        f"and the next try is {next_try}",
+               "waiting_after_outage": f"this computer was offline at the last try; the next try is {next_try}",
+               "not_due": f"it is next asked {next_try}",
+               "still_fetching": "it is still downloading for an earlier refresh; test again in a minute",
+               "not_reached": "the refresh ran out of time before reaching it; test again",
+               "skipped_offline": "this computer is offline"}
+    if status in waiting:
+        return f"Not tested yet: {waiting[status]}."
+    return f"Did not work yet: {str(source.get('error') or status or 'no answer')[:160]}"

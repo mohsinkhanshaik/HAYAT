@@ -15,8 +15,8 @@
 #   ..\..\runtime\ollama\ollama.exe create qwen3.6-35b-a3b-uncensored:q4_k_m -f qwen3.6-35b-a3b-uncensored.Modelfile
 # The chat format, tool calls and thinking switch are Ollama's qwen3.5 renderer
 # and parser, the same family's format.
-FROM C:\Users\mohsin khan\.ollama\models\manifests\registry.ollama.ai\library\Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf
-FROM C:\Users\mohsin khan\.ollama\models\manifests\registry.ollama.ai\library\mmproj-Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf
+FROM ./Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf
+FROM ./mmproj-Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf
 RENDERER qwen3.5
 PARSER qwen3.5
 PARAMETER temperature 1

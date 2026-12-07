@@ -45,9 +45,16 @@ python -m pytest tests -q --ignore-glob="tests/test_live_*.py" --timeout=300 --b
 python -m ruff check app tests scripts
 ```
 
-The offline suite has about 7,700 tests and takes 20–25 minutes on a laptop. While you work, run the files
+The offline suite has about 11,600 tests and takes about 32 minutes on a laptop. While you work, run the files
 related to your change, then the whole suite before you open a pull request. Use a `--basetemp` path **without
 spaces**; a few tests parse paths out of text.
+
+Tests never touch the data of the person running them. `tests/conftest.py` moves HAYAT's stores, settings files and
+state folders under `data/` to a sandbox. `tests/owner_isolation.py` then refuses, for the whole run, any write,
+rename, removal, copy or SQLite open in `data/`, `download/`, `output/` and the account's personal folders (`data/work`
+and `data/benchmarks` stay open), any read of this computer's location, and lookups of IP-location services. It also
+compares those folders before and after the run. A test that trips it fails the run, with the test and the code that
+asked. Give a new store or state file a sandbox redirect in `tests/conftest.py`; never work around the guard.
 
 Live checks are opt-in and use real models or the network:
 

@@ -350,11 +350,17 @@ the Taiwan Strait, the Bosporus, Gibraltar, the Danish Straits, the Cape of Good
 For each one:
 - what usually passes;
 - the events HAYAT's feeds reported within 350 km in the last 72 hours (red: a high-severity
-  report, gold: others, green: none);
+  report, gold: others, green: none, grey: unknown);
 - the industries and funds it links to, with today's moves.
 
 These are event reports, not ship traffic: there is no keyless live shipping-volume source, and
 an event nearby does not mean trade was disrupted.
+
+"No report nearby" only means calm when the feeds were read recently. When none of HAYAT's event
+feeds has been read lately (no internet, or before the first refresh), a chokepoint without
+reports is **unknown**, and the reply says when the feeds were last read. When some feeds are
+behind, the reply says how many were read recently. When no quote comes back, the reply says
+today's moves could not be read instead of leaving them blank.
 
 ## Ask in chat
 

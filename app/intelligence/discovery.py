@@ -402,14 +402,23 @@ def discovered_camera(feed: Any, record: dict) -> dict[str, Any] | None:
 
 
 # ------------------------------------------------------------------ scout
+#: discovery_run's limit when asked in a conversation (SourceScout.run_now): an answer inside the certification's
+#: 30 s, with the cycles that did not fit left to the idle scout.
+RUN_SECONDS = 25.0
+
+
 class SourceScout:
     """One small job per cycle, only while the learner's gates say the machine is free."""
 
     def __init__(self, store: DiscoveryStore, *, search: Callable[[str, int], list[Any]], fetcher: Any,
                  manager: Any = None, learner: Any = None, authority: Any = None,
                  requests_per_hour: int = 30, interval_seconds: float = 600.0,
-                 priority_regions: tuple[str, ...] | list[str] = ()) -> None:
+                 priority_regions: tuple[str, ...] | list[str] = (),
+                 search_errors: Callable[[], list[str]] | None = None) -> None:
         self.store, self.search, self.fetcher = store, search, fetcher
+        #: The provider failures of the last search in this thread (the search chain's ``last_errors``), so that a
+        #: search that reached no provider is not reported as one that found nothing.
+        self.search_errors = search_errors
         self.manager, self.learner, self.authority = manager, learner, authority
         self.requests_per_hour = requests_per_hour
         self.interval_seconds = interval_seconds
@@ -431,17 +440,28 @@ class SourceScout:
             self._requests.extend([time.time()] * n)
             return True
 
-    def may_run(self) -> tuple[bool, str]:
+    def may_run(self, preview: bool = False) -> tuple[bool | None, str]:
+        """Every reason not to start a discovery job now. The loop asks this before each job.
+
+        A status view passes preview=True. The learner then answers from its last
+        storage measurement instead of walking the whole project: that walk took
+        45 s on a cold cache, inside discovery_run's and discovery_status's answer.
+        A storage allocation not measured yet stays unknown (None), not "ok".
+        """
         if bool(getattr(self.authority, "privacy_mode", False)):
             return False, "privacy mode is on"
+        unknown = ""
         if self.learner is not None:
-            allowed, reason = self.learner.may_run()
-            if not allowed:
+            check = getattr(self.learner, "preview_admission", None) if preview else None
+            allowed, reason = check() if callable(check) else self.learner.may_run()
+            if allowed is None and preview:
+                unknown = reason
+            elif not allowed:
                 return False, reason
         cutoff = time.time() - 3600
         if len([stamp for stamp in self._requests if stamp > cutoff]) >= self.requests_per_hour:
             return False, f"discovery budget spent ({self.requests_per_hour} requests/hour)"
-        return True, "ok"
+        return (None, unknown) if unknown else (True, "ok")
 
     # ---- jobs
     def cycle(self, job: str = "") -> dict[str, Any]:
@@ -461,6 +481,29 @@ class SourceScout:
                                            default=str)[:500])
         self.last = {"at": now(), **result}
         return result
+
+    def run_now(self, cycles: int = 3, seconds: float = RUN_SECONDS) -> dict[str, Any]:
+        """Cycles asked for in a conversation, inside a time limit: every fetch and search in them has its timeout cut
+        to the time left (app/research/request_budget.py), and no cycle starts once it is spent. Uncapped, three cycles
+        took 41 s with every connection refused (each refused page is retried) and over a minute on the real network."""
+        from app.research.request_budget import RequestBudget, active
+
+        budget, token = active.get(), None
+        if budget is None:  # inside a run that has its own limit, that limit stands
+            budget = RequestBudget(seconds, 500, lambda: True)
+            token = active.set(budget)
+        ran: list[dict[str, Any]] = []
+        try:
+            for index in range(int(cycles)):
+                if budget.deadline - time.monotonic() < min(2.0, seconds / 10):  # too little left to start a job
+                    ran.append({"job": "stopped", "ok": False,
+                                "detail": f"the {seconds:g} s limit was reached after {index} of {int(cycles)} cycles"})
+                    break
+                ran.append(self.cycle())
+        finally:
+            if token is not None:
+                active.reset(token)
+        return {**self.report(), "ran": ran}
 
     def query(self) -> tuple[str, list[str] | None]:
         """Search where HAYAT has no cameras yet, first; every other search only on that country's government domain."""
@@ -490,9 +533,26 @@ class SourceScout:
         if not query:
             from app.intelligence.discovery_strategies import SmartDiscovery
             return SmartDiscovery(self).run()
-        added = [url for url, title in self.web_search(query, domains) if self.consider(url, title, f"search: {query}")]
-        return {"ok": True, "query": query + (f" (on {', '.join(domains)})" if domains else ""),
-                "candidates": len(added), "detail": ", ".join(added[:5])}
+        found = self.web_search(query, domains)
+        added = [url for url, title in found if self.consider(url, title, f"search: {query}")]
+        result = {"ok": True, "query": query + (f" (on {', '.join(domains)})" if domains else ""),
+                  "candidates": len(added), "detail": ", ".join(added[:5])}
+        failures = self.search_unreached() if not found else []
+        if failures:
+            result.update(ok=False, error="The web search could not reach any search provider, so nothing was searched: "
+                                          + "; ".join(failures[:3])[:300])
+        return result
+
+    def search_unreached(self) -> list[str]:
+        """The last search's failures when no provider answered (app/research/search.py ``unreached``), else []."""
+        if self.search_errors is None:
+            return []
+        from app.research.search import unreached
+        try:
+            return unreached(self.search_errors())
+        except Exception:  # the failure list is a diagnosis; reading it must not break the search result
+            log_swallowed(_log, "reading the search failures")
+            return []
 
     def web_search(self, query: str, domains: list[str] | None = None) -> list[tuple[str, str]]:
         """(url, title) from a web search, kept on the given government domains when there are some."""
@@ -692,13 +752,16 @@ class SourceScout:
         if not self._spend(len(sample)):
             return {"ok": False, "feed": feed, "detail": "budget spent"}
         working = 0
+        offline = getattr(self.manager, "_offline_now", None)
         for row in sample:
             details = row["details"]
             url = details.get("image_url") or details.get("video_url")
             try:
                 self.fetcher.fetch(url, 3 * 1024 * 1024, None, timeout=10)
                 working += 1
-            except Exception:
+            except Exception as exc:
+                if callable(offline) and offline(exc):  # recorded, "0 of 3 working" named the network as a problem
+                    return {"ok": False, "feed": feed, "detail": "this computer is offline: nothing was sampled or recorded"}
                 log_swallowed(_log, f"health sample from {feed}")
         with self.store.db() as db:
             db.execute("INSERT OR REPLACE INTO health (feed, checked_at, sampled, working, detail) VALUES (?,?,?,?,?)",
@@ -759,7 +822,7 @@ class SourceScout:
         with self.store.db() as db:
             health = [dict(row) for row in db.execute("SELECT * FROM health ORDER BY working * 1.0 / sampled, checked_at DESC")]
             mcp = [dict(row) for row in db.execute("SELECT * FROM mcp ORDER BY found_at DESC LIMIT 8")]
-        allowed, reason = self.may_run()
+        allowed, reason = self.may_run(preview=True)
         coverage = self.coverage()
         from app.intelligence.discovery_strategies import StrategyLog, category_counts
         return {"discovery": True, "running": self.running, "strategies": StrategyLog(self.store).summary(),
@@ -859,7 +922,7 @@ def register_discovery_tools(registry: Any, scout: SourceScout) -> None:
         "sources only; robots.txt honoured; no logins.",
         {"type": "object", "properties": {"cycles": {"type": "integer", "minimum": 1, "maximum": 5}},
          "additionalProperties": False}, "low", "web_search",
-        lambda cycles=3: {**scout.report(), "ran": [scout.cycle() for _ in range(int(cycles))]})
+        lambda cycles=3: scout.run_now(cycles))
     registry.register(
         "discovery_approve",
         "Approve a proposed discovered camera catalog so it becomes a live camera network (owner decision).",

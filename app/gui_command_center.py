@@ -40,7 +40,8 @@ MARKETS = (('BTC', 'crypto', 'Bitcoin'), ('ETH', 'crypto', 'Ether'), ('SOL', 'cr
            ('SPY', 'stock', 'S&P 500 fund (SPY)'), ('NVDA', 'stock', 'Nvidia'), ('GLD', 'stock', 'Gold fund (GLD)'))
 ODDS = (('BTC', 'crypto'), ('ETH', 'crypto'), ('SPY', 'stock'))
 REFRESH = {'spark': 300, 'world': 120, 'trade': 300, 'odds': 600, 'web3': 60, 'mine': 20, 'calendar': 1800, 'news': 300}
-STATUS_COLOURS = {'alert': DOWN, 'watch': AMBER, 'calm': UP}
+# unknown: no event feed was read recently, so no report nearby says nothing (app/trade_routes.py).
+STATUS_COLOURS = {'alert': DOWN, 'watch': AMBER, 'unknown': '#9AA3AD', 'calm': UP}
 LAND = Path(__file__).resolve().parent / 'assets' / 'world-land.json'
 
 
@@ -452,7 +453,7 @@ class CommandCenter(tk.Toplevel):
         if not value:
             canvas.create_text(width / 2, map_height / 2, text='Reading the reports near each chokepoint…', fill=p.MUTED, font=('Segoe UI', 9))
             return
-        counts = {'alert': 0, 'watch': 0, 'calm': 0}
+        counts = {'alert': 0, 'watch': 0, 'unknown': 0, 'calm': 0}
         for row in value['chokepoints']:
             x, y = project(row['longitude'], row['latitude'])
             colour = STATUS_COLOURS[row['status']]
@@ -461,7 +462,8 @@ class CommandCenter(tk.Toplevel):
             if row['status'] == 'alert':
                 canvas.create_oval(x - 8, y - 8, x + 8, y + 8, outline=colour, width=2, tags=('ring', f"ring:{x}:{y}"))
             self._trade_points.append((x, y, row))
-        canvas.create_text(4, height - 22, text=f"▲ {counts['alert']} alert   ● {counts['watch']} reports nearby   ○ {counts['calm']} calm",
+        unknown = f"   ? {counts['unknown']} unknown (feeds not read lately)" if counts['unknown'] else ''
+        canvas.create_text(4, height - 22, text=f"▲ {counts['alert']} alert   ● {counts['watch']} reports nearby   ○ {counts['calm']} calm{unknown}",
                            anchor='w', fill=p.WHITE, font=('Segoe UI', 8))
         canvas.create_text(4, height - 8, text='Hover a dot · click to open the atlas', anchor='w', fill=p.MUTED, font=('Segoe UI', 8))
 

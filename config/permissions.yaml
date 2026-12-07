@@ -50,12 +50,22 @@ permissions:
   install_system_software: ALLOW
   powershell_safe: ALLOW
   powershell_unknown: ALLOW
+  # Read from the command itself (shell_risk in app/safety/command_policy.py, 6
+  # December 2026): a command that acts on another machine or person, or that
+  # destroys what nothing can bring back. Both are high-consequence in
+  # app/safety/authority.py, so they ask in every mode whatever is written
+  # here; ASK keeps this file saying what happens.
+  shell_outward: ASK
+  shell_destructive: ASK
   # Granted 2026-08-21. Mohsin has asked for admin access from the first day
   # and asked again today. Note what it means rather than pretending it is
   # ordinary: an elevated shell can switch off the controls that supervise the
   # agent, so this is the one grant that can undo the others. The command
   # policy still classifies what is actually run, and destructive or
   # fetch-and-execute commands are refused on their own terms below.
+  # ALLOW here only keeps this file from refusing it: powershell_admin is
+  # high-consequence in app/safety/authority.py, so each elevated command still
+  # waits for one approval ("one approval away forever").
   powershell_admin: ALLOW
   # Carved out of powershell_admin at Mohsin's instruction on 2026-08-21.
   # Admin work runs without asking; ending the session everyone else is in the

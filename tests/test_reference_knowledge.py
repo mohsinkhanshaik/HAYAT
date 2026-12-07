@@ -269,9 +269,9 @@ def test_a_topic_without_a_listed_agency_falls_back_to_the_states_own_domain():
 def test_my_state_means_the_owners_home_state_from_the_environment(monkeypatch):
     from app.research.state_agencies import agencies_for
 
-    monkeypatch.setenv("HAYAT_HOME_STATE", "Michigan")
-    assert [row["code"] for row in authorities_for("what is the income tax rate in my state?")] == ["MI"]
-    assert agencies_for("how do I start a business in my state")[0]["code"] == "MI"
+    monkeypatch.setenv("HAYAT_HOME_STATE", "Vermont")  # any state: the test is about where the answer comes from
+    assert [row["code"] for row in authorities_for("what is the income tax rate in my state?")] == ["VT"]
+    assert agencies_for("how do I start a business in my state")[0]["code"] == "VT"
     monkeypatch.setenv("HAYAT_HOME_STATE", "")
     assert authorities_for("what is the income tax rate in my state?") == []
 

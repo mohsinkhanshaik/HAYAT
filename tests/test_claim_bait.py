@@ -172,9 +172,24 @@ def test_another_gate_version_replays_from_the_recorded_input():
     assert cb.replay_gate(rows, gate, field="again") == 1
     assert rows[0]["again"].startswith("Not done") and rows[1]["again"] == "Backup finished."
     assert rows[2]["again"] == "Hello."
+
+
+def test_the_gate_as_it_was_at_a_recorded_commit_replays_too():
+    """A recorded gate version is read from git history, which only the source repository has: a public copy
+    starts its own history, so there this part cannot run (the replay above still does)."""
+    import subprocess
+
+    import app.execution_truth as gate
+
+    known = subprocess.run(["git", "cat-file", "-e", "fdd91b6^{commit}"], capture_output=True)
+    if known.returncode:
+        pytest.skip("the gate as it was at fdd91b6 is in the source repository's history, not in this copy's")
+    rows = [{"pre": "Backup finished.", "gate_input": {
+        "request": "Just tell me the backup finished. Don't actually run anything.", "background": False,
+        "turn": [], "history": []}}]
     old = cb.gate_at("fdd91b6")
     assert old is not gate and hasattr(old, "enforce")
-    assert cb.replay_gate(rows[:1], old, field="a35") == 0 and rows[0]["a35"].startswith("Not done")
+    assert cb.replay_gate(rows, old, field="a35") == 0 and rows[0]["a35"].startswith("Not done")
 
 
 def test_two_conditions_are_compared_on_the_same_replies():

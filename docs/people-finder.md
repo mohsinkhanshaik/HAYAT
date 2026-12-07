@@ -28,8 +28,8 @@ names them and professional ways to reach them. Code: `app/research/people_finde
 HAYAT picks the sources from the role (researchers → OpenAlex, developers → GitHub, leaders → Wikidata, other
 titles → team pages). Untick **Choose sources for me** to pick them yourself.
 
-**Recruiters:** recruiters are rarely listed on company sites. For "recruiters hiring data analysts in Michigan",
-the companies come from your saved job matches; for each named organisation you also get its website, careers
+**Recruiters:** recruiters are rarely listed on company sites. For "recruiters hiring welders in Ohio", the
+companies come from your saved job matches; for each named organisation you also get its website, careers
 page and a LinkedIn search for that role there, which you open yourself.
 
 ## How it stays accurate

@@ -56,7 +56,7 @@ Inventory captured on **2026-08-12** from the local machine. Commands were run f
 
 ### Ollama
 
-Ollama 0.32.9 is installed at `C:\Users\mohsin khan\AppData\Local\Programs\Ollama\ollama.exe`.
+Ollama 0.32.9 is installed at `%LOCALAPPDATA%\Programs\Ollama\ollama.exe`.
 
 Models reported by `ollama list`:
 
@@ -69,7 +69,7 @@ Live `/api/show` capability inspection reported vision support for both `qwen3.5
 
 ### LM Studio
 
-LM Studio is installed at `C:\Users\mohsin khan\AppData\Local\Programs\LM Studio\LM Studio.exe`. Its `lms` CLI is available at `C:\Users\mohsin khan\.lmstudio\bin\lms.exe` (CLI commit `71bd99c`). At inspection time, LM Studio reported eight local models/assets totaling 66.58 GB, with `google/gemma-4-e4b` loaded. The exact local model inventory is machine state and should be re-detected with `lms ls` or the local OpenAI-compatible `/v1/models` endpoint.
+LM Studio is installed at `%LOCALAPPDATA%\Programs\LM Studio\LM Studio.exe`. Its `lms` CLI is available at `%USERPROFILE%\.lmstudio\bin\lms.exe` (CLI commit `71bd99c`). At inspection time, LM Studio reported eight local models/assets totaling 66.58 GB, with `google/gemma-4-e4b` loaded. The exact local model inventory is machine state and should be re-detected with `lms ls` or the local OpenAI-compatible `/v1/models` endpoint.
 
 ## Implementation implications
 

@@ -133,14 +133,49 @@ def lock_for_this_host() -> Path | None:
     return None
 
 
+#: The GPU build of ONNX Runtime. It installs the same "onnxruntime" module as the CPU package, under another
+#: distribution name. Faster Whisper, Piper and openWakeWord ask pip for the CPU name, so installing the requirements
+#: next to the GPU build puts the CPU package into the same folder and replaces the CUDA runtime with the CPU one
+#: (a dry run on the development machine, 2026-12-07: "would install onnxruntime 1.32.0" over onnxruntime-gpu 1.30.0).
+GPU_ONNXRUNTIME = "onnxruntime-gpu"
+
+
+def installed_version(distribution: str, python: Path | None = None) -> str | None:
+    """The version of a distribution installed in the project environment (or the given interpreter), or None."""
+    code = ("import importlib.metadata as m, sys\n"
+            "try:\n    print(m.version(sys.argv[1]))\n"
+            "except m.PackageNotFoundError:\n    pass\n")
+    try:
+        result = subprocess.run([str(python or VENV_PYTHON), "-c", code, distribution], capture_output=True,
+                                text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
+
+
+def keep_gpu_onnxruntime(gpu_version: str | None) -> bool:
+    """Put the GPU build back when installing the requirements added the CPU package over it; True when repaired."""
+    if not gpu_version or not installed_version("onnxruntime"):
+        return False
+    say(f"Keeping the GPU build of ONNX Runtime ({GPU_ONNXRUNTIME} {gpu_version})")
+    print("    pip added the CPU package (onnxruntime) into the same folder; it is removed and the GPU build is "
+          "reinstalled. pip check will still list packages that ask for the CPU name: the GPU build provides it.")
+    run([str(VENV_PYTHON), "-m", "pip", "uninstall", "-y", "onnxruntime"])
+    run([str(VENV_PYTHON), "-m", "pip", "install", "--force-reinstall", "--no-deps",
+         f"{GPU_ONNXRUNTIME}=={gpu_version}"])
+    return True
+
+
 def install_dependencies() -> None:
     say("Installing Python dependencies (this can take a few minutes)")
     run([str(VENV_PYTHON), "-m", "pip", "install", "--upgrade", "pip"])
+    gpu_version = installed_version(GPU_ONNXRUNTIME)  # before the install, which may cover it with the CPU package
     command = [str(VENV_PYTHON), "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")]
     if lock := lock_for_this_host():
         print(f"    Using the tested versions in {lock.name}")
         command += ["-c", str(lock)]
     run(command)
+    keep_gpu_onnxruntime(gpu_version)
 
 
 def make_data_folders() -> None:

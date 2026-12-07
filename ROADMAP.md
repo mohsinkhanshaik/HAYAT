@@ -13,7 +13,8 @@ owner does not own, or hands over credentials. Help wanted:
 - **Measure false refusals.** An open benchmark of lawful but sensitive questions, scored for refusals, hedging
   and unrequested disclaimers, so every model and prompt change can be compared.
 - **Better uncensored models.** Evaluate new abliterated and uncensored local models against HAYAT's hard
-  question set and publish the results.
+  question set and publish the results. The [intelligence championship](docs/championship-2026-12-05.md) is the
+  method: generated, never-seen tasks checked by code, and a sealed holdout used once.
 - **Answer quality on hard topics.** Correct legal status, real mechanisms, cited sources — not a summary of
   the easy part.
 
@@ -21,8 +22,11 @@ owner does not own, or hands over credentials. Help wanted:
 
 - **Deep reasoning mode:** check multi-step answers (self-consistency, verification of arithmetic and plans)
   before replying.
-- **Full test suite in CI:** today the automatic checks run the core tests; run all ~7,700 offline tests in
+- **Full test suite in CI:** today the automatic checks run the core tests; run all ~11,600 offline tests in
   parallel shards.
+- **Certify more than contracts:** the [certification](docs/certification.md) checks every tool's admission and
+  approvals, and the network tools' behaviour under network loss and one real read; conflicting data, long-running
+  work and integrations that write are not certified yet.
 - **Faster start:** Tor's cold start takes about a minute and the 35B model about 20 seconds to load; warm
   them sooner and show progress.
 - **More free research sources:** more providers in the search chain, all free and robots.txt-respecting.

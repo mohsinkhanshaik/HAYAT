@@ -116,12 +116,12 @@ def test_manual_tools_keep_actual_location_screening_without_network_io(tmp_path
                       {'type': 'object', 'properties': {'lat': {'type': 'number'}, 'lon': {'type': 'number'}}},
                       'low', 'public_web_read', lambda **args: looked_up.append(args) or args)
     runtime = SimpleNamespace(registry=registry)
-    result = run_declared_tool(runtime, 'fake_send', {'body': 'Meet at 42.47341, -83.22190'})
+    result = run_declared_tool(runtime, 'fake_send', {'body': 'Meet at 40.00121, -99.99870'})
     assert not result.success and 'precise coordinates' in result.error and not sent
-    position = {'lat': 42.47341, 'lon': -83.22190}
+    position = {'lat': 40.00121, 'lon': -99.99870}
     lookup = run_declared_tool(runtime, 'intelligence_weather', position)
-    assert lookup.success and looked_up == [{'lat': 42.5, 'lon': -83.2}]
-    assert position == {'lat': 42.47341, 'lon': -83.22190}
+    assert lookup.success and looked_up == [{'lat': 40.0, 'lon': -100.0}]
+    assert position == {'lat': 40.00121, 'lon': -99.99870}
 
 
 def test_declared_graph_does_not_claim_measured_health_without_saved_checks(shared_tk, tmp_path):

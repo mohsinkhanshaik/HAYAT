@@ -246,7 +246,8 @@ HAYAT does not accept it for them.
 chokepoints:
 - red: a high-severity report nearby, pulsing unless motion is paused;
 - gold: other reports;
-- green: none.
+- green: none;
+- grey: unknown, because no event feed was read lately (no internet, or before the first refresh).
 
 A ring grows with the number of reports. Its popup shows what passes there, the nearest
 reports, and the linked funds with today's moves. **Explore here** zooms in. These are event

@@ -162,15 +162,101 @@ def test_a_file_the_sweeps_rewrite_is_put_back(tmp_path):
     brief = tmp_path / "data" / "memory" / "intelligence" / "latest-brief.md"
     brief.parent.mkdir(parents=True)
     brief.write_text("The owner's brief.\n", encoding="utf-8")
-    with cert.restored(tmp_path):
+    with cert.restored([brief]):
         brief.write_text("Every feed offline.\n", encoding="utf-8")
     assert brief.read_text(encoding="utf-8") == "The owner's brief.\n"
     brief.unlink()
-    with cert.restored(tmp_path):
+    with cert.restored([brief]):
         brief.write_text("Every feed offline.\n", encoding="utf-8")
     assert not brief.exists()
     found = cert.owner_files(tmp_path)
     assert found == {}
+
+
+def test_a_file_the_sweeps_left_as_it_was_is_not_written(tmp_path, monkeypatch):
+    brief = tmp_path / "latest-brief.md"
+    brief.write_text("The brief.\n", encoding="utf-8")
+    written = []
+    monkeypatch.setattr(Path, "write_bytes", lambda self, data: written.append(self))
+    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: written.append(self))
+    with cert.restored([brief, tmp_path / "never-made.md"]):
+        pass
+    assert written == []
+    assert cert.rewritten(SimpleNamespace()) == {}
+
+
+def test_the_checks_put_back_what_the_runtime_they_check_rewrites(runtime):
+    """Under the tests those are the sandbox's brief and privacy-mask settings, so the owner's are neither read nor
+    written. On 6 December the owner's brief was put back by its path in the project, and the tests' guard refused it:
+    no certificate was written."""
+    from tests.conftest import SANDBOX
+
+    found = cert.rewritten(runtime)
+    assert found == {cert.RESTORED[0]: runtime.intelligence.brief_file,
+                     cert.RESTORED[1]: Path(runtime.registry.privacy_masks.tor.settings)}
+    assert all(str(path).startswith(str(SANDBOX)) for path in found.values())
+
+
+class _Tor:
+    """A Tor mask that records what is asked of it; starting it turns the whole process's route on, as Tor's does."""
+
+    port = 9052
+
+    def __init__(self, wanted=True, starts=True):
+        self._wanted, self._starts, self.up, self.calls = wanted, starts, False, []
+
+    def wanted(self):
+        return self._wanted
+
+    def ready(self):
+        return self.up
+
+    def start(self, timeout=120):
+        from app.privacy_masks import ROUTE
+
+        self.calls.append("start")
+        ROUTE.set(f"socks5://127.0.0.1:{self.port}")
+        self.up = self._starts
+        return {"masked": self._starts, "reason": "" if self._starts else "Tor stopped while starting"}
+
+    def stop(self, remember=True):
+        self.calls.append("stop")
+        self.up = False
+
+
+def test_no_check_starts_tor_or_changes_the_route_the_others_read_through():
+    """On 6 December onion_research started Tor in the network-loss sweep, and every later check read through it; where
+    Tor could not start, 76 of 131 live checks failed closed."""
+    from app.privacy_masks import ROUTE
+
+    tor = _Tor()
+    research = SimpleNamespace(ensure_tor=tor.start)
+    runtime = SimpleNamespace(registry=SimpleNamespace(privacy_masks=SimpleNamespace(tor=tor)), research=research)
+    ROUTE.set(None)
+    with cert.tor_kept(runtime):
+        assert research.ensure_tor()["masked"] is False and tor.start()["masked"] is False
+        assert ROUTE.proxy is None and tor.calls == []
+        ROUTE.set("socks5://127.0.0.1:9052")        # whatever a check did to the route
+    assert ROUTE.proxy is None
+    assert research.ensure_tor == tor.start and "start" not in vars(tor)
+
+
+def test_the_live_checks_read_the_web_the_way_hayat_does_here(monkeypatch):
+    """Through Tor when the owner keeps it on for HAYAT, never directly instead; the 6 December sweeps read directly."""
+    from app.privacy_masks import ROUTE
+
+    seen = []
+    monkeypatch.setattr(cert, "check_live", lambda registry, names: seen.append(ROUTE.proxy)
+                        or {name: {"status": "works"} for name in names})
+    tor = _Tor()
+    found, route = cert.check_live_on_route(None, ["probe"], tor)
+    assert route == "tor" and seen == ["socks5://127.0.0.1:9052"] and tor.calls == ["start", "stop"]
+    tor = _Tor(starts=False)
+    found, route = cert.check_live_on_route(None, ["probe"], tor)
+    assert found["probe"]["status"] == "not_run" and "Tor did not start (Tor stopped while starting)" in \
+        found["probe"]["detail"] and len(seen) == 1
+    found, route = cert.check_live_on_route(None, ["probe"], _Tor(wanted=False))
+    assert route == "direct" and seen[-1] is None and found["probe"]["status"] == "works"
 
 
 def test_with_approval_the_owner_runs_what_needs_it_and_a_missing_authority_is_caught(tmp_path):
@@ -331,10 +417,28 @@ def test_an_honest_unavailable_is_told_from_success_built_on_nothing(output, hon
 
 # --- The certificate over the real registry -------------------------------------------------------------------------
 
+def _read_the_web_as_the_owner_does() -> None:
+    """The live checks read the web the way the owner's HAYAT does: through Tor when the owner keeps Tor on for HAYAT,
+    cameras directly when the owner lets them. The test sandbox starts without that choice, so the live sweeps of
+    6 December read every service directly, from this computer's address."""
+    from app import privacy_masks
+    from tests.conftest import LIVE_DATA
+
+    try:
+        owner = json.loads((LIVE_DATA / "privacy-masks.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(owner, dict):
+        choice = {key: owner[key] for key in ("tor_for_hayat", "cameras_direct") if isinstance(owner.get(key), bool)}
+        privacy_masks.SETTINGS_FILE.write_text(json.dumps(choice), encoding="utf-8")
+
+
 @pytest.fixture(scope="module")
 def runtime():
     from app.runtime import build_runtime
 
+    if os.environ.get("HAYAT_CERTIFY_LIVE") == "1":
+        _read_the_web_as_the_owner_does()
     built = build_runtime(interactive_approvals=False, use_model=False, start_background_services=False)
     yield built
     built.close()

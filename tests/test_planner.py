@@ -145,11 +145,12 @@ def test_bare_domain_visit_routes_to_scrolled_full_page_capture(tmp_path):
         "knowledge_research", lambda **kwargs: kwargs,
     )
     plan = Planner(tools).create_plan(
-        "Visit hamuzair.com, scroll through the whole website, analyze it and remember it"
+        "Visit business.example, scroll through the whole website, analyze it and remember it"
     )
     assert [step.tool for step in plan] == ["capture_web_page"]
     assert plan[0].arguments == {
-        "url": "https://hamuzair.com", "topic": "Visit hamuzair.com, scroll through the whole website, analyze it and remember it",
+        "url": "https://business.example",
+        "topic": "Visit business.example, scroll through the whole website, analyze it and remember it",
         "remember": True, "screenshot": True, "full_page": True,
         "scroll_page": True, "max_scrolls": 20,
     }

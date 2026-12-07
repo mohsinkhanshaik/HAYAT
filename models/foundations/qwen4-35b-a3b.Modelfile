@@ -13,8 +13,8 @@
 # The chat format, tool calls and reasoning levels are Ollama's own qwen4 renderer and parser, and the sampling is
 # Qwen's thinking-mode recommendation, as in Ollama's own qwen4 package (draft_num_predict 4 = multi-token
 # prediction drafting, also as Ollama ships it).
-FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-ud-q4kxl\Qwen4-35B-A3B-UD-Q4_K_XL-merged.gguf
-FROM D:\AI\runtime\model-candidates\qwen4-35b-a3b-ud-q4kxl\mmproj-F16.gguf
+FROM ./Qwen4-35B-A3B-UD-Q4_K_XL-merged.gguf
+FROM ./mmproj-F16.gguf
 RENDERER qwen4
 PARSER qwen4
 PARAMETER temperature 1

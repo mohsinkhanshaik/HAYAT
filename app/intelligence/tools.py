@@ -206,6 +206,14 @@ def direct_plan(text, names, session=None):
 
 
 _CATALOG = re.compile(r'cameras_|livestreams$')
+#: Feeds a refresh did not read this time, in plain words. Their rows are marked cached (the stored copy stands), and
+#: were reported as "recently fetched" or "cached", even when this computer was offline or the last read had failed.
+#: Only a feed waiting after a good read (cached, no status) is recently fetched.
+UNREAD = {'not_reached': 'not reached in time, stays due', 'still_fetching': 'still downloading',
+          'skipped_offline': 'not tried, this computer is offline',
+          'waiting_after_failure': 'not tried, waiting after a failed read',
+          'waiting_after_outage': 'not tried, waiting after this computer was offline',
+          'not_due': 'not due yet'}
 
 
 def refresh_line(value):
@@ -213,16 +221,23 @@ def refresh_line(value):
     if value.get('refresh_in_progress'):
         return 'Feeds are already being refreshed in the background; the answer uses the latest stored reports.'
     parts = []
-    for source in value.get('sources', []):
-        if source.get('cached'):
+    sources = value.get('sources', [])
+    for source in sources:
+        if source.get('status') in UNREAD:
+            parts.append(f"{source['feed']} {UNREAD[source['status']]}")
+        elif source.get('cached'):
             parts.append(f"{source['feed']} recently fetched")
         elif source.get('status') == 'ok':
             parts.append(f"{source['feed']} updated ({source.get('count', 0)} items)")
         else:
             parts.append(f"{source['feed']} could not be read ({str(source.get('error') or source.get('status'))[:80]})")
     line = 'Checked public feeds first: ' + '; '.join(parts) + '.'
-    if value.get('failed') and value.get('failed') == len(value.get('sources', [])):
+    if value.get('offline'):
+        line += ' This computer is offline, so the answer below is from older stored reports and may miss recent events.'
+    elif value.get('failed') and value.get('failed') == len(sources):
         line += ' None could be read, so the answer below is from older stored reports and may miss recent events.'
+    elif any(source.get('status') in UNREAD for source in sources):
+        line += ' For the feeds not read this time, the answer below uses their stored reports.'
     return line
 
 
@@ -374,8 +389,10 @@ def report(history):
                 lines.append(f"{len(cameras)} camera catalogs not listed here.")
         for source in sources:
             key = source.get('key', source.get('feed', 'source'))
-            state = 'cached' if source.get('cached') else source.get('status', 'unknown')
+            state = UNREAD.get(source.get('status')) or ('cached' if source.get('cached') else source.get('status', 'unknown'))
             lines.append(f"{key}: {state}" + (' · stale' if source.get('stale') else '') + (f" · {source['error']}" if source.get('error') else ''))
+        if value.get('note') and ('not_reached' in value or 'still_fetching' in value):  # a refresh that ran out of time
+            lines.append(value['note'])
         for row in value.get('events', [])[:8]:
             lines.append(f"• {row['title']} — {row.get('observed_at') or 'event time unknown'}\n  {row['url']}" + (' (stale source)' if row.get('stale') else ''))
         if 'alerts' in value:

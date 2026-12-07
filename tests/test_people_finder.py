@@ -33,7 +33,7 @@ def test_each_role_is_looked_for_where_it_is_recorded():
     assert choose_sources("developer", "python") == ["github"]
     assert choose_sources("founder", "fintech") == ["wikidata"]
     assert choose_sources("CTO", "fintech") == ["wikidata", "teams"]  # CTOs are rarely on Wikidata; team pages list them
-    assert parse_goal("recruiters hiring data analysts in Michigan")["purpose"] == "job"
+    assert parse_goal("recruiters hiring welders in Ohio")["purpose"] == "job"
 
 
 class Net:

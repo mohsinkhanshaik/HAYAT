@@ -313,7 +313,7 @@ def _error_kind(error: str) -> str:
 _SCRUB = (
     (re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S+"), "<url>"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
-    # Windows paths may contain spaces ("C:\Users\mohsin khan\..."), so a
+    # Windows paths may contain spaces ("C:\Users\Jane Doe\..."), so a
     # path runs until a quote, comma, semicolon or line end. Over-scrubbing a
     # trailing word is the safe direction.
     (re.compile(r"""(?i)\b[a-z]:[\\/][^"'<>|,;\r\n]*"""), "<path>"),

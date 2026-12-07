@@ -3423,8 +3423,8 @@ def test_the_location_privacy_window_lists_findings_and_protections(gui, monkeyp
 
     _stand_in_masks(gui, monkeypatch)
     monkeypatch.setattr(lp.LocationPrivacy, "public_ip_view", lambda self: {
-        "checked": True, "city": "Detroit", "region": "Michigan", "country": "United States", "network": "T-Mobile",
-        "latitude": 42.33, "longitude": -83.05})
+        "checked": True, "city": "Sampleburg", "region": "Exampleshire", "country": "United States",
+        "network": "Example Telecom", "latitude": 40.1912, "longitude": -99.9987})
     monkeypatch.setattr(lp, "photos_with_gps", lambda folders, limit=600: {"scanned": 0, "limit": limit,
                                                                           "with_location": [], "count": 0, "folders": []})
     gui.root.deiconify()  # a window attached to a hidden main window stays hidden on Windows
@@ -3437,7 +3437,7 @@ def test_the_location_privacy_window_lists_findings_and_protections(gui, monkeyp
             time.sleep(0.02)
         assert window.report is not None
         findings = window.findings.get("1.0", "end")
-        assert "Any website sees your internet address and can place you near Detroit" in findings
+        assert "Any website sees your internet address and can place you near Sampleburg" in findings
         assert "masked browser" in findings and "VPN app" not in findings
         assert "never written to disk" in window.protections.get("1.0", "end")
         assert window.chips["guard"].cget("text") == "Guard on"
@@ -3461,7 +3461,7 @@ def test_location_privacy_findings_carry_a_button_that_opens_their_setting(gui, 
               "guard": {"guard_on": True, "fix_known": False, "recent": []}, "findings": [
                   {"level": "watch", "what": "In the last 30 days these apps read your location: msedge.exe (today 10:00).",
                    "fix": "Settings → Privacy & security → Location.", "action": "windows"},
-                  {"level": "watch", "what": "Chrome lets https://chatgpt.com see your location.", "fix": "Remove it.",
+                  {"level": "watch", "what": "Chrome lets https://maps.example see your location.", "fix": "Remove it.",
                    "action": "chrome"},
                   {"level": "info", "what": "The Windows location service is on.", "fix": "Settings.", "action": "windows"},
                   {"level": "watch", "what": "Any website sees your internet address.", "fix": "A VPN."}]}
@@ -3506,7 +3506,8 @@ def _masks_report(masked=False, installed=True):
             "leaks": [{"level": "watch", "what": "Your browsers reach websites with your own address.",
                        "fix": "Browse in HAYAT's masked browser."}],
             "tor": {"installed": installed, "masked": masked},
-            "computer_seen_as": {"checked": True, "place": "Detroit, Michigan, United States", "network": "T-Mobile"},
+            "computer_seen_as": {"checked": True, "place": "Sampleburg, Exampleshire, United States",
+                                 "network": "Example Telecom"},
             "hayat_seen_as": {"checked": masked, "place": "Stockholm, Sweden"},
             "free_vpns": {}, "limits": "Masks hide where a connection comes from, not who you are."}
 
@@ -3574,7 +3575,7 @@ def test_the_masks_cards_show_each_layer_and_mask_and_unmask_hayat(gui, monkeypa
         assert card_buttons("browser") == []  # nothing to open without Tor, and no third-party VPN app is ever offered
         assert window.masks_test_button.cget("text") == "Test again"
         assert card_buttons("tor") == ["Mask HAYAT with Tor"]
-        assert "Websites see your computer near Detroit" in window.seen.get()
+        assert "Websites see your computer near Sampleburg" in window.seen.get()
         window.mask_cards["tor"]["buttons"].winfo_children()[0].invoke()
         _wait_until(gui, lambda: card_buttons("tor") == ["Unmask HAYAT"], "the Tor card to offer Unmask")
         assert calls == [True] and window.masks_count.cget("text") == "2 of 3 on"

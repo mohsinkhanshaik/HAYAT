@@ -1,11 +1,15 @@
 """Automatic public-feed collection with honest outages and bounded local state."""
 from datetime import UTC, datetime, timedelta
 from collections import Counter
+from contextvars import copy_context
 import hashlib
 import json
 import logging
+import queue
 import threading
+import time
 import uuid
+from urllib.parse import urlsplit
 
 from app.intelligence.classify import CATEGORIES, PRIMARY_ISSUERS, SEVERITY_LABEL, SEVERITY_RANK, assess, recommended_actions
 from app.intelligence.feeds import FEEDS, ALL_FEEDS, BY_KEY, configured, finite, normalize, redact, resolved_url, timestamp
@@ -42,6 +46,15 @@ def rate_limited(exc, feed_key):
     return '429' in text or 'Too Many Requests' in text or (feed_key.startswith('gdelt') and 'no article list' in text)
 
 _log = logging.getLogger(__name__)
+
+#: A refresh answers within this many seconds. One feed after another, refreshing every feed took 109 to 411 s in
+#: HAYAT's own records (15 to 16 minutes in an outage), inside the chat turn for "refresh the global intelligence".
+#: What is not done in time is not lost, and counts against no feed: a feed still downloading is finished in the
+#: background and saved by the next refresh, and a feed not started stays due, so the next refresh starts with it.
+REFRESH_SECONDS = 25.0
+#: Feeds downloaded at once, never two from one publisher at a time. Until the network has answered at all, one at a
+#: time: an outage on this side is still recognised after three tries, with nothing else tried.
+REFRESH_WORKERS = 6
 
 
 def now():
@@ -251,6 +264,11 @@ class IntelligenceManager(ExplorationServices):
         self.enabled = bool(enabled)
         self.interval = max(30, min(int(interval), 3600))
         self._lock = threading.Lock()
+        #: Feeds being downloaded now (a refresh whose time was up may have left some running): never fetched twice at
+        #: once. Their results, finished after that refresh returned, wait in _parked for the next refresh to save.
+        self._fetching = set()
+        self._parked = []
+        self._fetch_lock = threading.Lock()
         self._lifecycle = threading.RLock()
         self._stop = threading.Event()
         self._thread = None
@@ -274,115 +292,305 @@ class IntelligenceManager(ExplorationServices):
         })
 
     def refresh(self, feeds=None, due_only=False):
+        """Fetch the due feeds, up to REFRESH_WORKERS publishers at a time, and answer within REFRESH_SECONDS.
+
+        Workers only download and parse; everything is saved here, on the refreshing thread, as each download ends.
+        """
         selected = [feed.key for feed in self.feeds] if feeds is None else feeds
         if not isinstance(selected, list) or not selected or len(selected) > len(BY_KEY) or any(not isinstance(key, str) or key not in BY_KEY for key in selected) or len(set(selected)) != len(selected):
             raise ValueError('Choose unique registered feed keys.')
         if not self._lock.acquire(blocking=False):
             return {'intelligence': True, 'refresh_in_progress': True, 'sources': [], 'updated': 0}
-        results = []
-        offline, network_failed = False, []
         try:
+            deadline = time.monotonic() + REFRESH_SECONDS
+            done = {}
+            with self._fetch_lock:
+                parked, self._parked = self._parked, []
+                busy = set(self._fetching)
+            for key, started, outcome in parked:  # finished after an earlier refresh had answered: saved first
+                row = self._settle_late(key, started, outcome)
+                if row is not None and key in selected:
+                    done[key] = row
             states = self.store.states()
+            todo = []
             for key in selected:
                 if due_only and self._stop.is_set():
                     break
-                if offline:
-                    # This computer is offline: the feed is not tried, and not counted against it.
-                    results.append({'feed': key, 'status': 'skipped_offline', 'cached': True})
+                if key in done:
+                    continue
+                if key in busy:  # still downloading for an earlier refresh: never fetched twice at once
+                    done[key] = {'feed': key, 'status': 'still_fetching', 'cached': True}
                     continue
                 feed, previous = BY_KEY[key], states.get(key, {})
-                moment = now()
                 due_at = timestamp(previous.get('next_attempt_at'))
                 if feed.format == 'static' and self._static_catalog_changed(feed):
                     due_at = None
                 # Manual refreshes also respect source cooldowns.
-                if due_at and moment < datetime.fromisoformat(due_at):
-                    results.append({'feed': key, 'cached': True, 'next_attempt_at': due_at})
+                if due_at and now() < datetime.fromisoformat(due_at):
+                    done[key] = self._waiting_row(key, previous, due_at)
                     continue
-                started = moment.isoformat()
-                try:
-                    content_types = {'application/json', 'application/*+json', 'text/json'}
-                    # EONET's registered endpoint serves JSON with an RSS MIME
-                    # header. Permit that header only here; JSON/schema checks
-                    # below still reject an actual XML response.
-                    if key == 'natural_events':
-                        content_types.add('application/rss+xml')
-                    if feed.format in ('xml', 'datex', 'faa', 'tarktee'):
-                        content_types = {'application/xml', 'text/xml'}
-                    if feed.format == 'rss':
-                        content_types = {'application/rss+xml', 'application/xml', 'text/xml'}
-                    if feed.format == 'atom':
-                        content_types = {'application/atom+xml', 'application/xml', 'text/xml'}
-                    if feed.format == 'kml':
-                        content_types = {'application/vnd.google-earth.kml+xml', 'application/xml', 'text/xml'}
-                    if feed.format == 'camera_html':
-                        content_types = {'text/html'}
-                    # TripCheck publishes its camera inventory as a .js file holding plain JSON.
-                    if key in ('cameras_oregon', 'cameras_houston'):  # Houston TranStar does the same
-                        content_types.add('application/javascript')
-                    # USGS AshCam labels its JSON as text/html; the JSON parse still rejects a real page.
-                    if key == 'cameras_volcanoes':
-                        content_types.add('text/html')
-                    # Toronto's open-data portal serves its GeoJSON download as octet-stream;
-                    # the JSON parse and schema checks below still reject anything else.
-                    if key == 'cameras_toronto':
-                        content_types.add('application/octet-stream')
-                    if not configured(feed):
-                        results.append({'feed': key, 'status': 'needs_key', 'error': f'Add the free key for this network in Studios → Keys ({feed.key_env}) to connect it.'})
-                        continue
-                    resource, payload = self._fetch_feed(feed, content_types)
-                    rows, rejected = normalize(feed, payload)
-                    before = self.store.latest(key)
-                    old = before['events'] if before else {}
-                    added = sorted(set(rows) - set(old))
-                    changed = sorted(identifier for identifier in set(rows) & set(old) if rows[identifier] != old[identifier])
-                    missing = sorted(set(old) - set(rows))
-                    # Same feed content need not consume another retained snapshot.
-                    if not before or fingerprint(rows) != fingerprint(old):
-                        self.store.save(key, resource.retrieved_at, rows)
-                    alerts = self._alerts([rows[identifier] for identifier in added + changed]) if before else 0
-                    state = {'feed': key, 'status': 'ok', 'last_attempt_at': started,
-                             'last_success_at': resource.retrieved_at, 'source_url': redact(resource.final_url, feed),
-                             'sha256': resource.sha256, 'count': len(rows), 'rejected': rejected,
-                             'failures': 0, 'error': None,
-                             'next_attempt_at': (now() + timedelta(seconds=feed.interval)).isoformat(),
-                             'change': {'added': added[:100], 'changed': changed[:100], 'no_longer_in_feed': missing[:100],
-                                        'added_count': len(added), 'changed_count': len(changed), 'missing_count': len(missing),
-                                        'baseline': before is None, 'alerts_created': alerts}}
-                    self.store.state(key, state)
-                    self.store.record_health(key, True, len(rows))
-                    self._cache_knowledge(feed, rows, resource)
-                    results.append(state)
-                except Exception as exc:
-                    failures = previous.get('failures', 0) + 1
-                    wait = min(3600, 60 * 2 ** min(failures, 6))
-                    if rate_limited(exc, key):
-                        # Asked to slow down: hours, not minutes, doubling to a day.
-                        wait = min(86400, max(3 * 3600, 2 * int(previous.get('cooldown_seconds') or 0)))
-                    state = {**previous, 'feed': key, 'status': 'failed', 'last_attempt_at': started,
-                             'failures': failures, 'error': redact(f'{type(exc).__name__}: {exc}', feed)[:1000],
-                             'cooldown_seconds': wait if rate_limited(exc, key) else 0,
-                             'next_attempt_at': (now() + timedelta(seconds=wait)).isoformat()}
-                    self.store.state(key, state)
-                    self.store.record_health(key, False, 0, state['error'])
-                    results.append(state)
-                    network_failed = network_failed + [(key, previous)] if network_failure(exc) else []
-                    if len(network_failed) >= 3 and not self.reachable():
-                        # Three connection failures in a row and no name resolves: the outage is ours. Those feeds are
-                        # not penalised, and the rest wait for the next round instead of each timing out in turn.
-                        offline = True
-                        retry = (now() + timedelta(seconds=300)).isoformat()
-                        for failed_key, before in network_failed:
-                            self.store.state(failed_key, {**before, 'feed': failed_key, 'status': 'skipped_offline', 'next_attempt_at': retry})
-                        for row in results:
-                            if row.get('feed') in {failed for failed, _before in network_failed}:
-                                row.update(status='skipped_offline')
+                if not configured(feed):
+                    done[key] = {'feed': key, 'status': 'needs_key', 'error': f'Add the free key for this network in Studios → Keys ({feed.key_env}) to connect it.'}
+                    continue
+                todo.append(key)
+            offline = self._fetch_due(todo, states, done, due_only, deadline)
+            results = [done[key] for key in selected if key in done]
             brief_path = self._write_brief()
-            return {'intelligence': True, 'sources': results, 'brief_path': str(brief_path), 'updated': sum(row.get('status') == 'ok' for row in results),
-                    'failed': sum(row.get('status') == 'failed' for row in results), 'offline': offline,
-                    'basis': 'Direct public-source observations. Missing events may have aged out of a feed; this does not establish resolution.'}
+            result = {'intelligence': True, 'sources': results, 'brief_path': str(brief_path), 'updated': sum(row.get('status') == 'ok' for row in results),
+                      'failed': sum(row.get('status') == 'failed' for row in results), 'offline': offline,
+                      'basis': 'Direct public-source observations. Missing events may have aged out of a feed; this does not establish resolution.'}
+            unfinished = {status: sum(row.get('status') == status for row in results) for status in ('not_reached', 'still_fetching')}
+            parts = []
+            if unfinished['not_reached']:
+                parts.append(f"{unfinished['not_reached']} feeds were not reached within {REFRESH_SECONDS:g} s and stay due: "
+                             "the next refresh starts with them")
+            if unfinished['still_fetching']:
+                parts.append(f"{unfinished['still_fetching']} were still downloading; the next refresh saves what they bring")
+            if parts:
+                result.update(unfinished, note='; '.join(parts) + '. Neither counts against a feed.')
+            return result
         finally:
             self._lock.release()
+
+    def _fetch_due(self, todo, states, done, due_only, deadline):
+        """Download the due feeds until `deadline`, saving each as it ends. Returns whether this computer is offline.
+
+        One worker takes one publisher's feeds in turn, so no publisher gets two requests at once. Until the network
+        has answered at all, one publisher at a time. A feed still downloading at the deadline is left to finish and
+        parked for the next refresh; a feed not started stays due.
+        """
+        from app.models.streaming import GenerationCancelled, check_cancelled
+
+        groups = {}
+        for key in todo:
+            groups.setdefault(urlsplit(resolved_url(BY_KEY[key])).hostname or key, []).append(key)
+        waiting, events, halt, run = list(groups.values()), queue.Queue(), threading.Event(), {'open': True}
+        running, online, offline, network_failed = 0, False, False, []
+        try:
+            while waiting or running:
+                try:
+                    check_cancelled()
+                except GenerationCancelled:  # Stop pressed: nothing more is started, and nothing is held against a feed
+                    break
+                if (due_only and self._stop.is_set()) or time.monotonic() >= deadline:
+                    break
+                if offline:
+                    waiting = []
+                while waiting and running < (REFRESH_WORKERS if online else 1):
+                    running += 1
+                    # In a copy of the caller's context, as when feeds were read on the caller's thread: a refresh
+                    # the owner asked for keeps the owner's robots.txt choice, and a download sees Stop.
+                    threading.Thread(target=copy_context().run, args=(self._fetch_group, waiting.pop(0), events, halt, run),
+                                     name='hayat-feed-fetch', daemon=True).start()
+                try:
+                    event = events.get(timeout=max(.01, min(.5, deadline - time.monotonic())))
+                except queue.Empty:
+                    continue
+                if event is None:  # a worker has finished its publisher's feeds
+                    running -= 1
+                    continue
+                answered, offline, network_failed = self._settle(event, states, done, offline, network_failed)
+                online = online or answered
+        finally:
+            with self._fetch_lock:  # from here on a worker parks what it finishes, for the next refresh
+                halt.set()
+                run['open'] = False
+                handed = []
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if event is not None:
+                        handed.append(event)
+                busy = set(self._fetching)
+        for event in handed:
+            answered, offline, network_failed = self._settle(event, states, done, offline, network_failed)
+            online = online or answered
+        if network_failed and not offline and not online and not self.reachable():
+            # Fewer than three feeds were tried (a camera network's catalogs, a key test), each failed to connect, and
+            # no name resolves: this computer's outage too. These were held against the publishers.
+            self._forgive(network_failed, done)
+            offline = True
+        for key in todo:
+            if key not in done:
+                done[key] = {'feed': key, 'cached': True,
+                             'status': 'skipped_offline' if offline else 'still_fetching' if key in busy else 'not_reached'}
+        return offline
+
+    def _fetch_group(self, keys, events, halt, run):
+        """One publisher's feeds in turn, downloaded and parsed on a worker thread. Nothing is saved here."""
+        from app.models.streaming import GenerationCancelled
+
+        try:
+            for key in keys:
+                with self._fetch_lock:
+                    if halt.is_set():
+                        return
+                    self._fetching.add(key)
+                feed, started = BY_KEY[key], now().isoformat()
+                outcome = ('error', RuntimeError('the download did not finish'))
+                try:
+                    resource, payload = self._fetch_feed(feed, self._content_types(feed))
+                    outcome = ('ok', resource, *normalize(feed, payload))
+                except GenerationCancelled:  # Stop pressed: as if never started, so nothing is held against the feed
+                    outcome = ('cancelled',)
+                except Exception as exc:  # recorded by the refreshing thread as this feed's failure
+                    outcome = ('error', exc)
+                finally:
+                    with self._fetch_lock:
+                        self._fetching.discard(key)
+                        if run['open']:
+                            events.put((key, started, outcome))
+                        else:  # that refresh has answered: the next one saves this
+                            self._parked.append((key, started, outcome))
+        finally:
+            events.put(None)
+
+    def _settle(self, event, states, done, offline, network_failed):
+        """Save one finished download, on the refreshing thread.
+
+        Returns (whether the network answered, offline, the connection failures in a row so far).
+        """
+        key, started, outcome = event
+        feed, previous = BY_KEY[key], states.get(key, {})
+        if outcome[0] == 'cancelled':  # left out of `done`: reported as not reached, and stays due
+            return False, offline, network_failed
+        if outcome[0] == 'ok':
+            try:
+                done[key] = self._save_feed(feed, started, *outcome[1:])
+                return True, offline, network_failed
+            except Exception as exc:  # a reply that cannot be saved is this feed's failure, as before
+                outcome = ('error', exc)
+        exc = outcome[1]
+        if offline and network_failure(exc):  # was downloading when this computer's outage was recognised
+            done[key] = {'feed': key, 'status': 'skipped_offline', 'cached': True}
+            return False, offline, network_failed
+        done[key] = self._record_failure(feed, previous, started, exc)
+        if not network_failure(exc):
+            return True, offline, []
+        network_failed = network_failed + [(key, previous)]
+        if len(network_failed) >= 3 and not self.reachable():
+            # Three connection failures in a row and no name resolves: the outage is ours. Those feeds are
+            # not penalised, and the rest wait for the next round instead of each timing out in turn.
+            self._forgive(network_failed, done)
+            return False, True, network_failed
+        return False, offline, network_failed
+
+    def _forgive(self, network_failed, done):
+        """Connection failures during this computer's outage: put back as they were, and retried in five minutes."""
+        retry = (now() + timedelta(seconds=300)).isoformat()
+        for failed_key, before in network_failed:
+            self.store.state(failed_key, {**before, 'feed': failed_key, 'status': 'skipped_offline', 'next_attempt_at': retry})
+            done[failed_key].update(status='skipped_offline')
+
+    @staticmethod
+    def _waiting_row(key, previous, due_at):
+        """A feed not asked this time because it is waiting, and what it is waiting after.
+
+        Only a wait after a good read is "recently fetched". Every waiting feed used to be reported that way, so a feed
+        backing off after a failed read, or one tried while this computer was offline, read as freshly fetched.
+        """
+        row = {'feed': key, 'cached': True, 'next_attempt_at': due_at}
+        status = previous.get('status')
+        if status == 'ok':
+            return {**row, 'last_success_at': previous.get('last_success_at'), 'count': previous.get('count')}
+        if status == 'skipped_offline':
+            return {**row, 'status': 'waiting_after_outage'}
+        if status == 'failed':
+            return {**row, 'status': 'waiting_after_failure', 'error': previous.get('error')}
+        return {**row, 'status': 'not_due'}
+
+    def _settle_late(self, key, started, outcome):
+        """Save a download that finished after its refresh had answered, as it would have been saved then.
+
+        A connection failure is left out: whether this computer was offline then is no longer known, so the feed
+        simply stays due.
+        """
+        feed, previous = BY_KEY[key], self.store.states().get(key, {})
+        if outcome[0] == 'cancelled':
+            return None
+        if outcome[0] == 'ok':
+            try:
+                return self._save_feed(feed, started, *outcome[1:])
+            except Exception as exc:
+                outcome = ('error', exc)
+        if network_failure(outcome[1]):
+            return None
+        return self._record_failure(feed, previous, started, outcome[1])
+
+    def _save_feed(self, feed, started, resource, rows, rejected):
+        """A feed's new snapshot, alerts, state and health, from one successful download."""
+        key = feed.key
+        before = self.store.latest(key)
+        old = before['events'] if before else {}
+        added = sorted(set(rows) - set(old))
+        changed = sorted(identifier for identifier in set(rows) & set(old) if rows[identifier] != old[identifier])
+        missing = sorted(set(old) - set(rows))
+        # Same feed content need not consume another retained snapshot.
+        if not before or fingerprint(rows) != fingerprint(old):
+            self.store.save(key, resource.retrieved_at, rows)
+        alerts = self._alerts([rows[identifier] for identifier in added + changed]) if before else 0
+        state = {'feed': key, 'status': 'ok', 'last_attempt_at': started,
+                 'last_success_at': resource.retrieved_at, 'source_url': redact(resource.final_url, feed),
+                 'sha256': resource.sha256, 'count': len(rows), 'rejected': rejected,
+                 'failures': 0, 'error': None,
+                 'next_attempt_at': (now() + timedelta(seconds=feed.interval)).isoformat(),
+                 'change': {'added': added[:100], 'changed': changed[:100], 'no_longer_in_feed': missing[:100],
+                            'added_count': len(added), 'changed_count': len(changed), 'missing_count': len(missing),
+                            'baseline': before is None, 'alerts_created': alerts}}
+        self.store.state(key, state)
+        self.store.record_health(key, True, len(rows))
+        self._cache_knowledge(feed, rows, resource)
+        return state
+
+    def _record_failure(self, feed, previous, started, exc):
+        """A failed download: counted against the feed, which then waits longer before the next try."""
+        key = feed.key
+        failures = previous.get('failures', 0) + 1
+        wait = min(3600, 60 * 2 ** min(failures, 6))
+        if rate_limited(exc, key):
+            # Asked to slow down: hours, not minutes, doubling to a day.
+            wait = min(86400, max(3 * 3600, 2 * int(previous.get('cooldown_seconds') or 0)))
+        state = {**previous, 'feed': key, 'status': 'failed', 'last_attempt_at': started,
+                 'failures': failures, 'error': redact(f'{type(exc).__name__}: {exc}', feed)[:1000],
+                 'cooldown_seconds': wait if rate_limited(exc, key) else 0,
+                 'next_attempt_at': (now() + timedelta(seconds=wait)).isoformat()}
+        self.store.state(key, state)
+        self.store.record_health(key, False, 0, state['error'])
+        return state
+
+    @staticmethod
+    def _content_types(feed):
+        """The reply types a feed's publisher is known to send."""
+        key = feed.key
+        content_types = {'application/json', 'application/*+json', 'text/json'}
+        # EONET's registered endpoint serves JSON with an RSS MIME
+        # header. Permit that header only here; JSON/schema checks
+        # below still reject an actual XML response.
+        if key == 'natural_events':
+            content_types.add('application/rss+xml')
+        if feed.format in ('xml', 'datex', 'faa', 'tarktee'):
+            content_types = {'application/xml', 'text/xml'}
+        if feed.format == 'rss':
+            content_types = {'application/rss+xml', 'application/xml', 'text/xml'}
+        if feed.format == 'atom':
+            content_types = {'application/atom+xml', 'application/xml', 'text/xml'}
+        if feed.format == 'kml':
+            content_types = {'application/vnd.google-earth.kml+xml', 'application/xml', 'text/xml'}
+        if feed.format == 'camera_html':
+            content_types = {'text/html'}
+        # TripCheck publishes its camera inventory as a .js file holding plain JSON.
+        if key in ('cameras_oregon', 'cameras_houston'):  # Houston TranStar does the same
+            content_types.add('application/javascript')
+        # USGS AshCam labels its JSON as text/html; the JSON parse still rejects a real page.
+        if key == 'cameras_volcanoes':
+            content_types.add('text/html')
+        # Toronto's open-data portal serves its GeoJSON download as octet-stream;
+        # the JSON parse and schema checks below still reject anything else.
+        if key == 'cameras_toronto':
+            content_types.add('application/octet-stream')
+        return content_types
 
     def _static_catalog_changed(self, feed):
         """A local catalog update needs no network cooldown or process interruption."""
@@ -480,6 +688,12 @@ class IntelligenceManager(ExplorationServices):
                 break
         return resource, {'features': features}
 
+    @property
+    def brief_file(self):
+        """The saved brief that every refresh rewrites, kept beside the store: for the owner's runtime
+        data/memory/intelligence/latest-brief.md."""
+        return self.store.path.parent / 'intelligence' / 'latest-brief.md'
+
     def _write_brief(self):
         """One current local report, atomically replaced; no growing artifact archive."""
         value = self.brief()
@@ -497,7 +711,7 @@ class IntelligenceManager(ExplorationServices):
         lines.extend(['## Recent local watch alerts', ''])
         for alert in value['alerts']:
             lines.extend([alert['watch_title'] + ': ' + alert['event']['title'], alert['event']['url'], ''])
-        destination = self.store.path.parent / 'intelligence' / 'latest-brief.md'
+        destination = self.brief_file
         destination.parent.mkdir(parents=True, exist_ok=True)
         partial = destination.with_suffix('.md.partial')
         partial.write_text('\n'.join(lines) + '\n', encoding='utf-8')

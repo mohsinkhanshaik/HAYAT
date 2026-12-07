@@ -209,7 +209,7 @@ Everything stops with **Pause motion**, or when the system asks for reduced moti
 
 The live layers are fetched only while the atlas is visible, and never faster than the providers allow.
 
-**Right-click anywhere** on the map, or press **Everything around here** on any record, to get the same combined answer as `intelligence_around` for that spot. The spot is named from GeoNames on this computer when the place names are set up; otherwise by BigDataCloud's reverse geocoder, with a spot near you rounded to about 11 km first ([location privacy](location-privacy.md)).
+**Right-click anywhere** on the map, or press **Everything around here** on any record, to get the same combined answer as `intelligence_around` for that spot. The spot is named from GeoNames on this computer when the place names are set up; otherwise by BigDataCloud's reverse geocoder, except a spot near you, which is never sent and stays unnamed until the place names are set up ([location privacy](location-privacy.md)).
 
 ## Looking through a camera
 

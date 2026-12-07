@@ -4,6 +4,7 @@ import abc
 import os
 import ipaddress
 import re
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar, copy_context
 from dataclasses import replace
@@ -119,6 +120,11 @@ class DuckDuckGoHtmlSearch(WebSearchProvider):
             results.append(SearchResult(title, url, snippet, domain, None, len(results) + 1, self.name, quality))
             if len(results) >= max(1, min(limit, 50)):
                 break
+        if not results and not soup.select_one("#links, .serp__results, .no-results"):
+            # A real results page carries these even when nothing is found (checked against the live page, 6 December
+            # 2026). Anything else -- a bot check, a changed page, a reply that is not HTML -- is not a search that
+            # found nothing, and must not be reported as one.
+            raise ValueError("DuckDuckGo's reply was not a results page (a bot check, a changed page or not HTML)")
         return results
 
 
@@ -149,6 +155,8 @@ class BingRssSearch(WebSearchProvider):
         )
         response.raise_for_status()
         root = ET.fromstring(response.content)
+        if root.find(".//channel") is None:  # an RSS feed with no items is "nothing found"; other XML is not a feed
+            raise ValueError("Bing's reply was not an RSS results feed")
         results: list[SearchResult] = []
         for item in root.findall(".//item"):
             title = (item.findtext("title") or "").strip()
@@ -193,8 +201,11 @@ class SearxngSearch(WebSearchProvider):
         response = httpx.get(self.base_url + "/search", params=params, timeout=self.timeout, trust_env=False,
                              headers={"User-Agent": self.user_agent, "Accept": "application/json"})
         response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            raise ValueError("SearXNG's reply has no results list (is its JSON format enabled?)")
         results: list[SearchResult] = []
-        for item in response.json().get("results", []):
+        for item in payload["results"]:
             url = str(item.get("url") or "")
             if urlsplit(url).scheme not in {"http", "https"}:
                 continue
@@ -205,6 +216,25 @@ class SearxngSearch(WebSearchProvider):
             if len(results) >= max(1, min(limit, 50)):
                 break
         return results
+
+
+def unreached(errors: Iterable[object] | None) -> list[str]:
+    """A search's provider failures when no provider answered at all, else [] (the search really happened).
+
+    The chain records ``<provider>: no usable results`` for a provider that answered with nothing usable, and the
+    failure for one that could not be asked. One provider answering, even with nothing, makes "nothing found" true;
+    every provider failing means nothing was searched, and saying "found nothing" would be a claim built on nothing.
+    A provider that reported its own failures and then nothing usable failed (its failures are why it had nothing).
+    """
+    errors = [str(error) for error in errors or ()]
+    answered, failed = set(), set()
+    for error in errors:
+        name, separator, problem = error.partition(': ')
+        if separator and problem == 'no usable results':
+            answered.add(name)
+        else:
+            failed.add(name if separator else error)
+    return [] if answered - failed or not errors else [error for error in errors if not error.endswith(': no usable results')]
 
 
 class SearchProviderChain(WebSearchProvider):

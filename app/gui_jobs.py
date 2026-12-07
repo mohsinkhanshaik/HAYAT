@@ -332,8 +332,8 @@ class JobsWindow(tk.Toplevel):
         tk.Label(options, text="Depth", bg=p.BLACK, fg=p.MUTED).pack(side="left")
         self.search_depth = StringVar(self, "deep")
         ttk.Combobox(options, textvariable=self.search_depth, values=("normal", "deep", "maximum"), state="readonly", width=10).pack(side="left", padx=6)
-        # Most free boards list remote jobs: "data analyst, Michigan" found 114 and showed 0 until remote jobs open to
-        # US residents counted. Untick to see only jobs located at the place.
+        # Most free boards list remote jobs: one job title in one US state found 114 and showed 0 until remote jobs
+        # open to US residents counted. Untick to see only jobs located at the place.
         self.include_remote = BooleanVar(self, True)
         ttk.Checkbutton(options, text="Include remote jobs I can do from this location", variable=self.include_remote,
                         command=self.refresh_tab).pack(side="left", padx=(8, 0))

@@ -884,7 +884,7 @@ def test_follow_up_templates_are_not_wrapped_around_lookups_requests_or_life_goa
 
     for request in ("what is the latest stable version of python", "find me tutorials on rust async",
                     "HOW CAN I MAKE MONEY AND REACH TO BILLIONS OF DOLLAR STARTING FROM 0",
-                    "show me the weather in fremont", "what is the price of an rtx 5090"):
+                    "show me the weather in springfield", "what is the price of an rtx 5090"):
         assert anticipated_questions(request) == [], request
     # Concepts still get their deeper follow-ups.
     assert anticipated_questions("how does rust borrowing prevent data races")

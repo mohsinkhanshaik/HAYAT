@@ -43,6 +43,88 @@ def test_a_fire_is_new_growing_steady_or_shrinking_against_the_earlier_download(
     assert compare_fire(fire, [{**fire, "detections": 12, "power_mw": 120.0}]) == "shrinking"
 
 
+def _random_fires(generator, count, places):
+    fires = []
+    for _ in range(count):
+        latitude, longitude = places[generator.randrange(len(places))]
+        # Kept off the poles themselves: fires there would share one point, an exact tie either fire answers.
+        fires.append({"latitude": max(-89.95, min(89.95, latitude + generator.uniform(-3, 3))),
+                      "longitude": (longitude + generator.uniform(-3, 3) + 180) % 360 - 180,
+                      "detections": generator.randint(1, 30), "power_mw": round(generator.uniform(0, 300), 1),
+                      "extent_km": round(generator.choice([0.0, 0.5, 2.0, 8.0, 25.0, 140.0]), 1)})
+    return fires
+
+
+def test_the_fast_comparison_gives_exactly_the_every_pair_answer():
+    """The k-d tree only skips pairs that cannot qualify: the same changes and the same gone fires, also across the
+    date line and near the poles, where degrees of longitude shrink."""
+    import random
+
+    from app.intelligence.explore import distance_km, fire_change, fires_gone, nearest_fires
+
+    generator = random.Random(20261206)
+    places = [(34.0, -118.0), (-8.0, 25.0), (0.0, 179.5), (0.0, -179.5), (88.5, 40.0), (-89.0, -100.0), (62.0, 150.0)]
+    for _ in range(3):
+        current, previous = _random_fires(generator, 300, places), _random_fires(generator, 250, places)
+        fast = [fire_change(fire, match) for fire, match in zip(current, nearest_fires(current, previous))]
+        assert fast == [compare_fire(fire, previous) for fire in current]
+        every_pair = [fire for fire in previous if not any(
+            distance_km(fire["latitude"], fire["longitude"], other["latitude"], other["longitude"])
+            <= max(10.0, fire["extent_km"] + other["extent_km"]) for other in current)]
+        assert fires_gone(previous, current) == every_pair
+        assert {"new", "steady"} <= set(fast) or {"new", "growing"} <= set(fast)  # the cases are really mixed
+    assert nearest_fires([], previous) == [] and nearest_fires(current[:2], []) == [None, None]
+    assert fires_gone(previous[:3], []) == previous[:3] and fires_gone([], current) == []
+
+
+def test_two_fire_requests_at_once_download_once_and_never_compare_a_download_with_itself(explore):  # noqa: F811
+    """Side by side, both calls downloaded and the second moved the first (seconds old) to "previous"."""
+    import threading
+
+    import app.intelligence.explore as module
+    explore.fetcher.payloads[module.FIRMS] = firms((34.10, -118.20, 20, "high", "1000"))
+    plain_fetch, gate = explore.fetcher.fetch, threading.Barrier(2)
+
+    def slow_fetch(url, *args, **kwargs):
+        if url == module.FIRMS:
+            time.sleep(.3)  # long enough for the other call to reach the download too
+        return plain_fetch(url, *args, **kwargs)
+
+    explore.fetcher.fetch = slow_fetch
+    results = {}
+
+    def call(name, method):
+        gate.wait()
+        results[name] = method()
+
+    threads = [threading.Thread(target=call, args=("clusters", lambda: explore.fire_clusters())),
+               threading.Thread(target=call, args=("hotspots", lambda: explore.fire_hotspots()))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert explore.fetcher.urls.count(module.FIRMS) == 1
+    assert not (explore.folder / "cache" / "firms_viirs_24h_previous.csv").exists()
+    assert results["clusters"]["compared_with"] is None and results["clusters"]["fires"][0]["change"] == "unknown"
+
+
+def test_a_world_wide_download_is_compared_in_seconds_not_minutes():
+    """The certification's live fire_clusters (no place: the whole world) never finished: every pair was compared."""
+    import random
+
+    from app.intelligence.explore import fires_gone, nearest_fires
+
+    generator = random.Random(7)
+    places = [(generator.uniform(-60, 70), generator.uniform(-180, 180)) for _ in range(400)]
+    current, previous = _random_fires(generator, 20_000, places), _random_fires(generator, 20_000, places)
+    started = time.perf_counter()
+    matches = nearest_fires(current, previous)
+    gone = fires_gone(previous, current)
+    seconds = time.perf_counter() - started
+    assert len(matches) == 20_000 and all(match is not None for match in matches) and len(gone) < 20_000
+    assert seconds < 30, f"20,000 x 20,000 fires took {seconds:.1f} s"  # every pair: 400 million distances, minutes
+
+
 def test_fire_clusters_compare_with_the_previous_download(explore):  # noqa: F811
     import app.intelligence.explore as module
     explore.fetcher.payloads[module.FIRMS] = firms((34.10, -118.20, 20, "high", "1000"), (34.12, -118.22, 10, "nominal", "1100"))
@@ -207,6 +289,42 @@ def test_events_roads_weather_air_history_sky_and_blind_spots():
     assert next(item for item in findings if item["title"] == "Air quality: unhealthy")["confidence"] == "low"
 
 
+def test_a_deep_looks_own_sources_run_beside_the_look_around_and_answer_in_time(monkeypatch):
+    """Fires, sky and launches started only after the look around the place had finished: 37 s live in the
+    certification. They now run beside it, each in the caller's context, and one not done in time is a blind spot."""
+    import threading
+
+    import app.intelligence.deep as module
+    from app.execution import current_context, execution_scope
+
+    monkeypatch.setattr(module, "DEEP_SECONDS", .8)
+    fires_started, hold, turns = threading.Event(), threading.Event(), []
+
+    def look_around(place, radius_km=25, resolved=None, **_):
+        turns.append(current_context().turn_id)
+        assert fires_started.wait(5), "the fires were asked only after the look around had finished"
+        return around(place=resolved)
+
+    def fire_clusters(*_args, **_kwargs):
+        turns.append(current_context().turn_id)
+        fires_started.set()
+        return {"fires": []}
+
+    sky = SimpleNamespace(fire_clusters=fire_clusters, satellite_pass=lambda *a, **k: hold.wait(10) or {},
+                          launches=lambda *a, **k: {"launches": []})
+    fusion = SimpleNamespace(resolve=lambda place, *_: {"name": "Testville", "latitude": 34.05, "longitude": -118.24},
+                             around=look_around)
+    started = time.monotonic()
+    try:
+        with execution_scope(turn_id="turn-9"):
+            gathered = DeepLook(SimpleNamespace(fusion=fusion), sky).gather("testville", 25, 0)
+        assert time.monotonic() - started < 3
+    finally:
+        hold.set()
+    assert gathered["gaps"] == {"sky": "no answer within 0.8 s"} and gathered["fires"] == {"fires": []}
+    assert gathered["around"]["place"]["name"] == "Testville" and turns == ["turn-9", "turn-9"]
+
+
 def test_the_deep_look_tool_gathers_reasons_and_reports(explore, tmp_path):  # noqa: F811
     from app.safety.permissions import PermissionManager
     from app.tools.registry import ToolRegistry
@@ -218,9 +336,13 @@ def test_the_deep_look_tool_gathers_reasons_and_reports(explore, tmp_path):  # n
     explore._vehicle_model = SimpleNamespace(predict=lambda image: [SimpleNamespace(label="car")] * 3)
 
     class Fusion:
-        def around(self, place, radius_km, latitude=None, longitude=None):
-            assert place == "los angeles" and radius_km == 25
-            return around(place={"name": "Los Angeles", "latitude": 34.05, "longitude": -118.24},
+        def resolve(self, place, latitude=None, longitude=None):
+            assert place == "los angeles"
+            return {"name": "Los Angeles", "latitude": 34.05, "longitude": -118.24}
+
+        def around(self, place, radius_km, latitude=None, longitude=None, resolved=None):
+            assert place == "los angeles" and radius_km == 25 and resolved["name"] == "Los Angeles"  # resolved once
+            return around(place=resolved,
                           cameras=[{"id": "cameras_a:1", "image": True}, {"id": "cameras_a:2", "image": False},
                                    {"id": "cameras_a:3", "image": True}])
     manager = SimpleNamespace(fusion=Fusion(), model=None)
@@ -245,8 +367,11 @@ def test_a_failing_source_becomes_a_blind_spot_not_an_error(explore):  # noqa: F
     explore.fetcher.payloads[module.FIRMS] = ConnectionError("FIRMS is down")
 
     class Fusion:
-        def around(self, place, radius_km, latitude=None, longitude=None):
-            return around(place={"name": "Los Angeles", "latitude": 34.05, "longitude": -118.24})
+        def resolve(self, place, latitude=None, longitude=None):
+            return {"name": "Los Angeles", "latitude": 34.05, "longitude": -118.24}
+
+        def around(self, place, radius_km, latitude=None, longitude=None, resolved=None):
+            return around(place=resolved)
     PLACES["34.0500, -118.2400"] = ("Los Angeles, United States", 34.05, -118.24, "US")
     value = DeepLook(SimpleNamespace(fusion=Fusion(), model=None), explore).look("los angeles")
     gaps = [item for item in value["findings"] if item["level"] == "gap"]

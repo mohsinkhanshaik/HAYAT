@@ -187,8 +187,8 @@ def masks(tmp_path, *, masked=False, network=None, **options):
         tor.route.set("socks5://127.0.0.1:9052")
         tor.state.mkdir(parents=True, exist_ok=True)
         tor.process = FakeTor(tor.log)
-    seen = {"success": True, "city": "Detroit", "region": "Michigan", "country": "United States",
-            "connection": {"isp": "T-Mobile USA, Inc."}}
+    seen = {"success": True, "city": "Sampleburg", "region": "Exampleshire", "country": "United States",
+            "connection": {"isp": "Example Telecom USA, Inc."}}
     exit_node = {"success": True, "city": "Frankfurt", "country": "Germany", "connection": {"org": "Tor exit"}}
     options.setdefault("find", lambda exe: rf"C:\Browsers\{exe}")
     options.setdefault("profiles", tmp_path / "profiles")
@@ -209,8 +209,8 @@ class Window:
 def test_the_status_counts_the_masks_and_says_what_each_side_sees(tmp_path):
     bare = masks(tmp_path).status()
     assert bare["masks_on"] == 1 and [layer["on"] for layer in bare["layers"]] == [False, False, True]
-    assert bare["computer_seen_as"]["place"] == "Detroit, Michigan, United States"
-    assert bare["computer_seen_as"]["network"] == "T-Mobile USA, Inc" and bare["hayat_seen_as"]["checked"] is False
+    assert bare["computer_seen_as"]["place"] == "Sampleburg, Exampleshire, United States"
+    assert bare["computer_seen_as"]["network"] == "Example Telecom USA, Inc" and bare["hayat_seen_as"]["checked"] is False
     covered = masks(tmp_path, masked=True, launch=Window)
     covered.open_masked_browser("edge")
     status = covered.status()
@@ -280,7 +280,7 @@ def test_the_assistant_answers_how_untrackable_am_i(monkeypatch):
         assert "vpn_open_page" not in names
         layers = runtime.registry.privacy_masks
         monkeypatch.setattr(layers, "network", lambda: view([WIFI], "Wi-Fi", {"Wi-Fi": ["192.168.12.1"]}))
-        monkeypatch.setattr(layers, "direct_json", lambda url: {"success": True, "city": "Detroit", "country": "United States"})
+        monkeypatch.setattr(layers, "direct_json", lambda url: {"success": True, "city": "Sampleburg", "country": "United States"})
         reply = runtime.assistant.handle("how untrackable am I?").display_response
         assert "Masks on: 1 of 3" in reply and "your own internet address" in reply and 'Say "mask HAYAT"' in reply
         assert "Proton" not in reply and "Riseup" not in reply

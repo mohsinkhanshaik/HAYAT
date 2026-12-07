@@ -959,15 +959,17 @@ async function refreshGnss() {
 $('gnss').addEventListener('change', refreshGnss);
 /* ---------------------------------------------------------------- world trade
    Shipping chokepoints, ringed by the events HAYAT's feeds report near each (red: a high-severity
-   report, gold: others, green: none), with what passes there and the funds it links to. */
+   report, gold: others, green: none, grey: unknown because no event feed was read lately), with what passes there
+   and the funds it links to. */
 const tradeLayer = L.layerGroup();
 let tradeTimer = null, tradeRequest = null;
-const TRADE_COLOURS = {alert: '#f05d5e', watch: '#e8c46a', calm: '#4ade80'};
+const TRADE_COLOURS = {alert: '#f05d5e', watch: '#e8c46a', unknown: '#9aa3ad', calm: '#4ade80'};
 function signedPct(value) { return value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`; }
 function tradePanel(row) {
   const panel = node('div', '', 'trade-popup');
   panel.append(node('strong', row.name), node('p', row.passes, 'note'));
-  panel.append(node('p', `${({alert: 'High-severity report nearby', watch: 'Reports nearby', calm: 'No reports nearby'})[row.status]}`
+  panel.append(node('p', `${({alert: 'High-severity report nearby', watch: 'Reports nearby',
+    unknown: 'Unknown: no event feed was read lately', calm: 'No reports nearby'})[row.status]}`
     + ` · ${row.event_count} in the last days`));
   if (row.events.length) {
     const list = node('ul', '');
@@ -995,8 +997,9 @@ async function refreshTrade() {
         .bindTooltip(node('span', `${row.name} · ${row.event_count} report${row.event_count === 1 ? '' : 's'} nearby`))
         .bindPopup(() => tradePanel(row), {maxWidth: 320}).addTo(tradeLayer);
     }
-    const busyLanes = value.chokepoints.filter(row => row.status !== 'calm').length;
-    message(`${value.chokepoints.length} shipping chokepoints · ${busyLanes} with reports nearby. ${value.basis}`);
+    const busyLanes = value.chokepoints.filter(row => row.status === 'alert' || row.status === 'watch').length;
+    message(`${value.chokepoints.length} shipping chokepoints · ${busyLanes} with reports nearby. `
+      + `${value.unknown_because ? value.unknown_because + ' ' : ''}${value.basis}`);
     setLayerStatus('trade', 'ready', `${value.chokepoints.length} mapped chokepoints · retained event context`);
   } catch (error) { if (tradeRequest === request && error.name !== 'AbortError') { setLayerStatus('trade', 'error', 'Unavailable: ' + error.message); message(`World trade layer unavailable: ${error.message}`); } }
   finally { busy(-1); if (tradeRequest === request) tradeRequest = null; }

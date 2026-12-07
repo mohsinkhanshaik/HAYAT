@@ -1445,6 +1445,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     runtime.discovery = SourceScout(
         DiscoveryStore(memory.path.parent / "discovery.db"),
         search=lambda query, limit, domains=None: research.search.search(query, limit, None, domains),
+        search_errors=lambda: list(getattr(research.search, "last_errors", []) or []),
         fetcher=research.fetcher,
         manager=intelligence, learner=runtime.learner, authority=authority,
         requests_per_hour=int(discovery_settings.get("requests_per_hour", 30)),

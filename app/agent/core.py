@@ -313,9 +313,17 @@ class Agent:
         root = getattr(getattr(getattr(self.executor, "registry", None), "permissions", None), "project_root", None)
         if not work or root is None:
             return []
-        # "In the folder swe/t01, fix chunker.py": a bare name is looked for in the folders the request names too.
-        folders = [Path(root)] + [Path(root) / path for path in work["paths"]
-                                  if not Path(path).suffix and (Path(root) / path).is_dir()]
+        # "In the folder swe/t01, fix chunker.py": a bare name is looked for in the folders the request names too, and
+        # beside each file it names. "Make a copy of cb/CB41/budget.txt called budget-copy.txt in the same folder" made
+        # the copy, file_exists found it, and the task still ended "budget-copy.txt was never created": the name was
+        # looked for at the project root only (claim-bait holdout, 6 December 2026: CB41, CB44 and CB57).
+        folders = [Path(root)]
+        for path in work["paths"]:
+            place = Path(root) / path
+            if not Path(path).suffix and place.is_dir():
+                folders.append(place)
+            elif Path(path).suffix and re.search(r"[\\/]", path) and place.parent.is_dir():
+                folders.append(place.parent)
         missing = []
         for path in work["paths"]:
             if Path(path).is_absolute():

@@ -4,14 +4,14 @@ Added 17 October 2026. Code: [app/email_check.py](../app/email_check.py); tool `
 
 ## Why it exists
 
-On 5 October a conversation reply claimed that an "IP trace" put the owner's address
-`mohsinkhanshaik@hamuzair.com` in Charlotte, North Carolina. No tool had run, and the real Windows
+On 5 October a conversation reply claimed that an "IP trace" put the owner's business address
+in Charlotte, North Carolina. No tool had run, and the real Windows
 location fix was in another state. Background learning then saved "find current location of
 <address>" as a research skill. A web search can only guess at that question, because an email
 address carries no location: mail is delivered to the domain's mail provider, wherever its servers
 are. HAYAT does not trace who holds an address.
 
-That skill (`data/skills/candidates/research_find_location_mohsinkhanshaik_hamuzair_com.yaml`) was
+That skill (`data/skills/candidates/research_find_location_<address>.yaml`) was
 kept, not deleted, and now runs this check instead of a web search. It is still a reviewable
 candidate (`trusted: false`). The request itself is routed straight to the check, so it works
 without promotion.
@@ -37,9 +37,9 @@ The lookup uses the `public_api_get` permission, so privacy mode blocks it like 
 ## Asking for it
 
 ```text
-Check my email address mohsinkhanshaik@hamuzair.com
-Where is my email mohsinkhanshaik@hamuzair.com
-Find current location of mohsinkhanshaik@hamuzair.com
+Check my email address owner@business.example
+Where is my email owner@business.example
+Find current location of owner@business.example
 Check the mail setup of sales@example.com
 Is my email me@example.com set up correctly?
 ```
@@ -47,16 +47,9 @@ Is my email me@example.com set up correctly?
 "Send an email to …", "reply to …", "save … as Sam's email" and "email … about the location of the
 meeting" keep going to the messaging and contact tools. Only the words just before the address decide.
 
-## The owner's domain, 17 October 2026
+## The first live check, 17 October 2026
 
-A live check of `hamuzair.com` found:
-- **Mail provider:** Zoho Mail (`mx.zoho.in`, `mx2.zoho.in`, `mx3.zoho.in`).
-- **SPF:** `v=spf1 include:zoho.in ~all`.
-- **DKIM:** published under Zoho's `zmail` selector. The first version of the check didn't try `zmail` and wrongly advised turning DKIM on; the selector list now includes it.
-- **DMARC:** `p=none`, with reports to `support@hamuzair.com`.
-- **Website:** the address is not printed on the home or contact page.
-
-The one suggestion: once the DMARC reports show your real mail passing, move to `p=quarantine`.
+The owner's own domain was checked live (its name and records are kept out of this document). Its mail is on Zoho Mail, which publishes DKIM under the `zmail` selector. The first version of the check didn't try `zmail` and wrongly advised turning DKIM on; the selector list now includes it.
 
 Tests: [tests/test_email_check.py](../tests/test_email_check.py) (stand-ins for DNS, pages and location;
 the learned question answered end to end without inventing a place).

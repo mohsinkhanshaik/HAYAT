@@ -29,6 +29,8 @@ data/memory/intelligence/
 data/memory/authorized-research/
 # The Connected AI key store (app/connected_ai.py SecretBroker); private, never committed.
 data/memory/security/
+# The owner's list of words a public release must never contain (scripts/make_public_release.py); private.
+data/private/
 # The owner's research access choices: the research contact (often an e-mail address), allowed sign-ins, site rules
 # and the robots.txt choice (app/research/access_routes.py). Each installation keeps its own.
 data/research-access.json

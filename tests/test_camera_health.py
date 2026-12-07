@@ -306,6 +306,24 @@ def test_the_full_check_runs_in_the_background_with_progress_and_a_stop(expanded
     assert value["stopped"] and value["checked"] == 0
 
 
+def test_a_full_check_with_no_camera_network_says_so_instead_of_starting(expanded, tmp_path):  # noqa: F811
+    """On a fresh install the full check answered "Testing every public camera now: listing the cameras to check."
+    and could only end, in the background, in "No camera network is loaded yet."."""
+    from types import SimpleNamespace
+
+    from app.intelligence.camera_health import CameraSweep
+    from app.intelligence.store import IntelligenceStore
+
+    sweep = CameraSweep(SimpleNamespace(store=IntelligenceStore(tmp_path / "empty.db")))   # a connection per call
+    with pytest.raises(ValueError, match="No camera network is loaded yet"):
+        sweep.start()
+    assert not sweep.running and sweep.started_at is None
+    sweep = CameraSweep(expanded)
+    with pytest.raises(ValueError, match="No connected camera network matches 'cameras_nowhere'"):
+        sweep.start(feed="cameras_nowhere")
+    assert not sweep.running
+
+
 @pytest.mark.parametrize("text,tool,arguments", [
     ("test every camera", "intelligence_camera_check_all", {}),
     ("test all cameras", "intelligence_camera_check_all", {}),
@@ -318,3 +336,107 @@ def test_the_full_check_runs_in_the_background_with_progress_and_a_stop(expanded
 ])
 def test_asking_for_every_camera_starts_the_full_check(text, tool, arguments):
     assert explore_request(text) == {"tool": tool, "arguments": arguments}
+
+
+def test_an_outage_on_this_side_marks_no_camera_as_not_working(expanded, monkeypatch):  # noqa: F811
+    """Every failed check was recorded as the camera's. Checked while this computer was offline, working cameras were
+    passed over for six hours, and a full check would not ask them again for six hours either. A connection failure
+    while no name resolves is now nobody's verdict, and a full check stops at the first one."""
+    import httpx
+
+    from app.intelligence.camera_health import STREAM, check_every_camera
+
+    london, calls = "cameras_london:JamCams_test", []
+
+    def down(url, *args, **kwargs):
+        calls.append(url)
+        raise httpx.ConnectError("[Errno 11001] getaddrinfo failed")
+    monkeypatch.setattr(expanded.camera_fetcher, "fetch", down)
+    expanded.reachable = lambda: False
+    with pytest.raises(Exception):
+        expanded.camera_frame(london, fresh=True)
+    rows = list(expanded.store.latest("cameras_london")["events"].values())
+    stream = next(row for row in rows if row["details"].get("video_url"))
+    assert expanded.stream_health(stream) is None
+    assert expanded.store.camera_health() == {}
+    calls.clear()
+    swept = check_every_camera(expanded, feed="cameras_london", recheck_hours=0, streams=True, workers=1)
+    assert swept["offline"] and swept["stopped"] and swept["checked"] == 0 and len(calls) == 1
+    assert "none is marked as not working" in "\n".join(report_lines(swept))
+    sampled = check_cameras(expanded, feed="cameras_london", sample=2, streams=1, decode=False)
+    assert sampled["error"].startswith("This computer is offline") and sampled["checked"] == 0
+    assert report_lines(sampled) == [sampled["error"]]
+    assert expanded.store.camera_health() == {}
+    # Online, the same failure is the publisher's, recorded as before.
+    expanded.reachable = lambda: True
+    expanded.__dict__.pop("_reachable_known", None)
+    with pytest.raises(Exception):
+        expanded.camera_frame(london, fresh=True)
+    assert expanded.store.camera_health([london])[london]["verdict"] == "error"
+    assert expanded.stream_health(stream) is False
+    assert expanded.store.camera_health([stream["id"] + STREAM])[stream["id"] + STREAM]["verdict"] == "stream_dead"
+
+
+def test_camera_checks_run_side_by_side_and_choose_as_checks_in_turn_would():
+    """camera_play checked up to six streams (and four stills) one after another: a run of dead or slow cameras cost
+    each check in turn, 33 s in the certification's live run. Side by side, the best-ranked camera that works still
+    wins, even when a lower-ranked one answers first."""
+    import time
+
+    from app.intelligence.services import ExplorationServices
+
+    def works(row):
+        time.sleep(row["delay"])
+        return row["works"]
+
+    first = ExplorationServices._first_that_works
+    dead = [{"id": f"dead-{index}", "delay": .3, "works": False} for index in range(5)]
+    started = time.monotonic()
+    assert first([*dead, {"id": "last", "delay": .3, "works": True}], works)["id"] == "last"
+    assert time.monotonic() - started < 1.2  # in turn: 1.8 s
+    assert first([{"id": "slow", "delay": .3, "works": True}, {"id": "fast", "delay": 0, "works": True}], works)["id"] == "slow"
+    assert first(dead[:2], works) is None and first([], works) is None
+
+
+def test_a_sampled_check_answers_in_time_names_what_it_did_not_finish_and_starts_with_the_stalest(expanded,  # noqa: F811
+                                                                                                    monkeypatch):
+    """Sampling every network took about 55 s live. The check now answers within its time limit, names the networks it
+    did not finish, and starts with the networks checked longest ago, so asking again reaches the rest."""
+    import threading
+    import time
+
+    from app.intelligence.feeds import BY_KEY
+
+    keys = list(camera_health._networks(expanded, "", ""))
+    assert "cameras_london" in keys and len(keys) >= 3
+    release, order = threading.Event(), []
+
+    def frame(event_id, fresh=False):  # an instant stand-in for fetching and judging one still
+        order.append(event_id.split(":")[0])
+        if event_id.startswith("cameras_london:"):
+            release.wait(10)  # a publisher that does not answer in time
+        return {"publisher_card": False}
+    monkeypatch.setattr(expanded, "camera_frame", frame)
+    monkeypatch.setattr(camera_health, "CHECK_SECONDS", 1.0)
+    try:
+        started = time.monotonic()
+        value = check_cameras(expanded, sample=1, streams=0, decode=False)
+        assert time.monotonic() - started < 4
+    finally:
+        release.set()
+    assert value["not_checked_in_time"] == [BY_KEY["cameras_london"].title]
+    assert len(value["networks"]) == len(keys) - 1 and "cameras_london" not in [item["feed"] for item in value["networks"]]
+    assert f"1 more network was not finished within 1 s: {BY_KEY['cameras_london'].title}." in "\n".join(
+        report_lines(value))
+    # One network at a time: every camera checked later than the first run except one network's, checked first now.
+    monkeypatch.setattr(camera_health, "CHECK_WORKERS", 1)
+    monkeypatch.setattr(camera_health, "CHECK_SECONDS", 30)
+    networks = camera_health._networks(expanded, "", "")
+    stalest = next(key for key in reversed(keys) if any(row["details"].get("image_url") for row in networks[key]))
+    later = (camera_health.now() + timedelta(minutes=1)).isoformat(timespec="seconds")
+    for key, rows in networks.items():
+        for row in rows if key != stalest else []:
+            expanded.store.record_camera(row["id"], key, True, "working", at=later)
+    order.clear()
+    check_cameras(expanded, sample=1, streams=0, decode=False)
+    assert order[0] == stalest

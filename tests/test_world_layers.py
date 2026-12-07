@@ -439,8 +439,9 @@ def test_deep_look_reads_the_new_layers_and_turns_them_into_findings():
     from app.intelligence.deep import DeepLook, deep_report
     asked = []
     where = {"fresno": {"name": "Fresno", "latitude": 36.74, "longitude": -119.78}, "london": {"name": "London", "latitude": 51.5, "longitude": -0.12}}
-    fusion = SimpleNamespace(around=lambda place, radius_km=25, **_: {"place": where[place], "observed_at": "2026-11-06T12:00:00+00:00",
-                                                                      "events": [], "weather": {}})
+    fusion = SimpleNamespace(resolve=lambda place, *_: where[place],
+                             around=lambda place, radius_km=25, resolved=None, **_: {
+                                 "place": resolved, "observed_at": "2026-11-06T12:00:00+00:00", "events": [], "weather": {}})
     sky = SimpleNamespace(fire_clusters=lambda *a, **k: {"fires": []}, satellite_pass=lambda *a, **k: {},
                           launches=lambda *a, **k: {"launches": []})
     manager = SimpleNamespace(

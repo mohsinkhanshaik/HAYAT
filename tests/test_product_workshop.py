@@ -19,7 +19,7 @@ def workshop(tmp_path):
     filesystem = register_filesystem_tools(registry)
     store = ProductStore(tmp_path / 'products.db', tmp_path / 'artifacts/products', permission)
     business = BusinessLedger(tmp_path / 'business.db', tmp_path / 'artifacts/business', permission)
-    business.set_profile(business_name='Hamuzair', owner_name='Mohsin Khan Shaik')
+    business.set_profile(business_name='Example Traders', owner_name='Example Owner')
     register_product_tools(registry, store)
     register_product_workspace_tools(registry, store, filesystem, business)
     product = store.create('Useful weekly kit', 'Independent creators', 'Plan useful work with actual evidence.', '9.99', 'Personal use only.')
@@ -38,8 +38,8 @@ def test_starters_make_real_branded_native_files_and_verified_delivery(workshop,
     assert result.success, result.error
     paths = {Path(asset['path']).suffix: Path(asset['path']) for asset in result.output['assets']}
     assert set(paths) == {'.md', '.pdf', '.docx', '.xlsx', '.pptx'}
-    assert 'Hamuzair' in paths['.md'].read_text(encoding='utf-8')
-    assert any('Mohsin Khan Shaik' in paragraph.text for paragraph in Document(paths['.docx']).paragraphs)
+    assert 'Example Traders' in paths['.md'].read_text(encoding='utf-8')
+    assert any('Example Owner' in paragraph.text for paragraph in Document(paths['.docx']).paragraphs)
     assert len(PdfReader(paths['.pdf']).pages) > 0
     assert len(Presentation(paths['.pptx']).slides) == 4
     workbook = openpyxl.load_workbook(paths['.xlsx'])

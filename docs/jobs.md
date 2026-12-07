@@ -29,8 +29,8 @@ Type a place the way you would say it; HAYAT matches it the way job boards write
   *Michigan*; "Remote - EU" for *Berlin*). A remote job limited to another country stays out. Untick it to see
   only jobs located in the place. Chat searches include them the same way.
 
-Why: most of the free job boards list remote work only. A live "data analyst, Michigan" search on 2026-10-25
-collected 114 real jobs and showed 0, because none was located in Michigan; with remote jobs included it showed
+Why: most of the free job boards list remote work only. A live search for one job title in one US state on
+2026-10-25 collected 114 real jobs and showed 0, because none was located in that state; with remote jobs included it showed
 59, each with a **Where** column such as "Remote · US".
 
 The window was also tidied: the status line reads "Found N new jobs from X of Y sources · M match your search",
@@ -424,16 +424,10 @@ then exercises matching, pay sorting, sponsorship research, CV review and the
 learning plan. Results go to `.test-runs/job-hunting-live/verification.json`.
 The owner's CV, profile, accounts and applications are not used.
 
-Verification on October 18, 2026: the full suite passed **5,863 tests** with
-**33 opt-in skips** (screenshots, external live checks and local-model checks),
-with no failures. A final **155-check regression** passed against the last
-parser and layout changes, including the Jobs captures, real tool-registry
-calls, browser support, tool contracts and documentation. The runs overlap;
-these are not additive counts of unique tests. Ruff and whitespace checks
-passed. Reports are `.test-runs/job-hunting-full-suite.xml` and
-`.test-runs/job-hunting-final.xml`.
+The job tools are covered by the offline test suite that runs before every release (the current count is in
+the README): the Jobs captures, real tool-registry calls, browser support, tool contracts and this documentation.
 
-The separate real workflow verification passed: all six public feeds responded,
+When it was first run (October 2026), the real workflow verification passed: all six public feeds responded,
 the isolated store held **116 distinct relevant jobs**, and the public Stripe
 Greenhouse board returned **731 roles** at the time checked. Chromium filled
 and read back a generated applicant's form, preserved existing/noneditable

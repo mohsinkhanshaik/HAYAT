@@ -259,6 +259,14 @@ class SmartDiscovery:
     def run(self) -> dict[str, Any]:
         strategy, kind, description, search = self.plan()
         found = search()
+        unreached = getattr(self.scout, "search_unreached", None)
+        failures = unreached() if not found and kind in {"web", "category"} and callable(unreached) else []
+        if failures:
+            # Not searched is not "found nothing". Recorded, an outage rested this strategy for REST_DAYS and lowered
+            # its kind's score; a portal that cannot be reached raises instead and is not recorded either.
+            return {"ok": False, "strategy": strategy, "kind": kind, "query": description,
+                    "error": "The web search could not reach any search provider, so nothing was searched: "
+                             + "; ".join(failures[:3])[:300]}
         added = []
         for url, title in found:
             if self.scout.consider(url, title, f"{kind}: {description}"):

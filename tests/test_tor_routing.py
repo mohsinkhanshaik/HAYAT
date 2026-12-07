@@ -258,7 +258,9 @@ def test_search_queries_use_the_same_required_tor_transport(monkeypatch):
 
     def fetch(self, url, **kwargs):
         calls.append((url, kwargs))
-        return SimpleNamespace(status_code=200, headers={"content-type": "text/html"}, content=b"<html></html>", final_url=url)
+        # DuckDuckGo's real no-results page: a bare page would be "not a results page", which is a failure now.
+        return SimpleNamespace(status_code=200, headers={"content-type": "text/html"}, final_url=url,
+                               content=b'<div id="links" class="results"><div class="no-results">No results found</div></div>')
 
     monkeypatch.setattr(PublicFetcher, "fetch", fetch)
     monkeypatch.setattr(httpx, "get", lambda *a, **k: pytest.fail("query leaked via direct HTTP"))

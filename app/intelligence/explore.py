@@ -168,6 +168,7 @@ def read_firms(path: Path) -> list[tuple[float, float, float, str, str, str]]:
 
 
 FIRE_CELL = 0.05  # degrees, about 5.5 km: detections in touching cells belong to one fire
+_FIRMS_DOWNLOAD = threading.Lock()  # the hourly FIRMS file is downloaded by one call at a time (see _hotspots)
 
 
 def cluster_hotspots(rows: list[tuple[float, float, float, str, str, str]]) -> list[dict[str, Any]]:
@@ -207,8 +208,70 @@ def cluster_hotspots(rows: list[tuple[float, float, float, str, str, str]]) -> l
 
 
 def compare_fire(fire: dict[str, Any], previous: list[dict[str, Any]]) -> str:
+    """A fire's change since the previous download, by its nearest previous fire (the plain reference: every pair)."""
     match = min(previous, key=lambda other: distance_km(fire["latitude"], fire["longitude"], other["latitude"], other["longitude"]),
                 default=None)
+    return fire_change(fire, match)
+
+
+def _sphere(fires: list[dict[str, Any]]) -> Any:
+    """Fire centres as points on the unit sphere (x, y, z)."""
+    import numpy as np
+
+    latitude = np.radians(np.fromiter((fire["latitude"] for fire in fires), float, len(fires)))
+    longitude = np.radians(np.fromiter((fire["longitude"] for fire in fires), float, len(fires)))
+    return np.column_stack((np.cos(latitude) * np.cos(longitude), np.cos(latitude) * np.sin(longitude), np.sin(latitude)))
+
+
+def _chord(km: float) -> float:
+    """The straight-line distance on the unit sphere between points ``km`` apart on the Earth's surface."""
+    return 2 * math.sin(min(math.pi, km / EARTH_RADIUS) / 2)
+
+
+def nearest_fires(fires: list[dict[str, Any]], others: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+    """Each fire's nearest fire among ``others`` (None when there are none), as ``compare_fire`` finds it (when two are
+    exactly as near, as fires sharing one point are, either may be the one chosen).
+
+    A k-d tree over the unit sphere: the straight-line distance grows with the distance along the surface, so the
+    nearest by one is the nearest by the other. Comparing every pair took minutes for a world-wide download
+    (tens of thousands of fires each way), and the certification's live call of fire_clusters never finished.
+    """
+    if not fires or not others:
+        return [None] * len(fires)
+    from scipy.spatial import cKDTree
+
+    _, indexes = cKDTree(_sphere(others)).query(_sphere(fires), k=1)
+    return [others[int(index)] for index in indexes]
+
+
+def fires_gone(previous: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The previous fires with no current fire within max(10 km, both extents): no longer detected.
+
+    Exactly the every-pair rule, with the pairs that cannot qualify skipped: a qualifying current fire is never
+    farther than 10 km or this fire's extent plus the widest current fire's, so only those inside that distance are
+    checked, each with the rule itself."""
+    if not previous or not current:
+        return list(previous)
+    from scipy.spatial import cKDTree
+
+    tree, points = cKDTree(_sphere(current)), _sphere(previous)
+    _, nearest = tree.query(points, k=1)
+    widest = max(fire["extent_km"] for fire in current)
+    gone = []
+    for fire, point, index in zip(previous, points, nearest):
+        def close(other: dict[str, Any]) -> bool:
+            return distance_km(fire["latitude"], fire["longitude"], other["latitude"], other["longitude"]) <= max(
+                10.0, fire["extent_km"] + other["extent_km"])
+        if close(current[int(index)]):
+            continue  # most fires are still there: their nearest fire settles it
+        reach = _chord(max(10.0, fire["extent_km"] + widest)) * (1 + 1e-9) + 1e-12  # never miss one on the edge
+        if not any(close(current[other]) for other in tree.query_ball_point(point, reach)):
+            gone.append(fire)
+    return gone
+
+
+def fire_change(fire: dict[str, Any], match: dict[str, Any] | None) -> str:
+    """new | growing | shrinking | steady, from a fire and its nearest previous fire (None: there was none)."""
     if match is None or distance_km(fire["latitude"], fire["longitude"], match["latitude"], match["longitude"]) > max(
             10.0, fire["extent_km"] + match["extent_km"]):
         return "new"
@@ -571,13 +634,17 @@ class Explore:
             if cached and time.time() - cached[0] < 3600:
                 return cached[1]
         path = self.folder / "cache" / "firms_viirs_24h.csv"
-        if not path.exists() or time.time() - path.stat().st_mtime > 3600:
-            content = bytes(self.fetcher.fetch(FIRMS, 32 * 1024 * 1024, {"text/csv", "text/plain", "application/octet-stream"}).content)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists():
-                # The earlier download is kept: fires are compared with it (new, growing, shrinking).
-                path.replace(path.with_name("firms_viirs_24h_previous.csv"))
-            path.write_bytes(content)
+        # One download at a time, the freshness checked again once it is this call's turn: two calls at once (the
+        # live certification runs fire_clusters beside fire_hotspots) both downloaded, and the second moved the first,
+        # seconds old, to "previous" -- so the "at least an hour older" comparison compared a download with itself.
+        with _FIRMS_DOWNLOAD:
+            if not path.exists() or time.time() - path.stat().st_mtime > 3600:
+                content = bytes(self.fetcher.fetch(FIRMS, 32 * 1024 * 1024, {"text/csv", "text/plain", "application/octet-stream"}).content)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.exists():
+                    # The earlier download is kept: fires are compared with it (new, growing, shrinking).
+                    path.replace(path.with_name("firms_viirs_24h_previous.csv"))
+                path.write_bytes(content)
         rows = read_firms(path)
         with self._lock:
             self._cache["firms-rows"] = (time.time(), rows)
@@ -611,14 +678,13 @@ class Explore:
         current = cluster_hotspots(near(self._hotspots()))
         previous_rows, previous_at = self._previous_hotspots()
         previous = cluster_hotspots(near(previous_rows)) if previous_rows else []
-        for fire in current:
-            fire["change"] = compare_fire(fire, previous) if previous_rows else "unknown"
+        for fire, match in zip(current, nearest_fires(current, previous)):
+            fire["change"] = fire_change(fire, match) if previous_rows else "unknown"
             if where is not None:
                 fire["distance_km"] = round(distance_km(where["latitude"], where["longitude"], fire["latitude"], fire["longitude"]), 1)
                 fire["direction"] = compass(bearing_deg(where["latitude"], where["longitude"], fire["latitude"], fire["longitude"]))
         current.sort(key=lambda fire: -fire["power_mw"])
-        gone = [fire for fire in previous if not any(distance_km(fire["latitude"], fire["longitude"], other["latitude"], other["longitude"])
-                                                     <= max(10.0, fire["extent_km"] + other["extent_km"]) for other in current)]
+        gone = fires_gone(previous, current)
         return {"intelligence": True, "explore": "fire_clusters", "place": where["name"] if where else "world",
                 "radius_km": radius if where else None, "count": len(current), "fires": current[:max(1, min(int(limit), 100))],
                 "new": sum(fire["change"] == "new" for fire in current), "growing": sum(fire["change"] == "growing" for fire in current),

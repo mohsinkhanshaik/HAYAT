@@ -77,3 +77,99 @@ def test_the_published_championship_report_and_its_evidence_survive_the_build(tm
     assert "HAYAT_CONTINUATION.md" in removed
     for report in PUBLISHED_REPORTS:
         assert (ROOT / report).exists(), report
+
+
+def test_the_privacy_check_names_the_file_and_list_line_but_never_the_term(tmp_path, capsys):
+    from scripts.make_public_release import privacy_findings, privacy_gate, private_terms
+
+    terms_file = tmp_path / "release-terms.txt"
+    terms_file.write_text("# notes are skipped\nSecretville\n\nowner@private.example\n", encoding="utf-8")
+    build = tmp_path / "build"
+    (build / "docs").mkdir(parents=True)
+    (build / "docs" / "guide.md").write_text("Made in SECRETVILLE.\n", encoding="utf-8")  # case does not matter
+    (build / "tests").mkdir()
+    (build / "tests" / "test_x.py").write_bytes(b"\x00\xffmail owner@private.example\x00")  # binary files too
+    (build / "clean.md").write_text("Nothing private here.\n", encoding="utf-8")
+    (build / ".git").mkdir()
+    (build / ".git" / "COMMIT_EDITMSG").write_text("Secretville\n", encoding="utf-8")  # git's own folder is skipped
+    terms = private_terms(terms_file)
+    assert terms[:2] == [("release-terms.txt line 2", "Secretville"),
+                         ("release-terms.txt line 4", "owner@private.example")]
+    assert ("this computer's user folder", str(Path.home())) in terms
+    assert privacy_findings(build, terms) == ["docs/guide.md: release-terms.txt line 2",
+                                              "tests/test_x.py: release-terms.txt line 4"]
+    assert privacy_gate(build, terms_file) == 3
+    printed = capsys.readouterr()
+    assert "docs/guide.md: release-terms.txt line 2" in printed.err
+    assert "Secretville" not in printed.err + printed.out and "owner@private.example" not in printed.err + printed.out
+    (build / "docs" / "guide.md").write_text("Made somewhere.\n", encoding="utf-8")
+    (build / "tests" / "test_x.py").write_text("x = 1\n", encoding="utf-8")
+    assert privacy_gate(build, terms_file) == 0
+
+
+def test_model_weights_and_oversized_files_stop_the_release(tmp_path, monkeypatch):
+    from scripts import make_public_release as release
+
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "brain.GGUF").write_bytes(b"GGUF")
+    (build / "big.bin").write_bytes(b"0" * 2048)
+    (build / "small.txt").write_bytes(b"0" * 100)
+    monkeypatch.setattr(release, "LARGEST_FILE", 1024)
+    assert release.privacy_findings(build, []) == ["big.bin: 2,048 bytes, over the 1,024-byte limit",
+                                                   "brain.GGUF: model weights"]
+
+
+def test_a_public_modelfile_reads_its_weights_from_beside_it(tmp_path):
+    from scripts.make_public_release import relative_model_files
+
+    folder = tmp_path / "models" / "foundations"
+    folder.mkdir(parents=True)
+    path = folder / "x.Modelfile"
+    path.write_text("# notes\nFROM C:\\Users\\Jane Doe\\.ollama\\models\\x-Q4_K_M.gguf\n"
+                    "FROM D:/weights/mmproj-x-f16.gguf\nFROM hf.co/someone/model:Q4_K_M\nPARAMETER top_k 20\n",
+                    encoding="utf-8")
+    assert relative_model_files(tmp_path) == 1
+    assert path.read_text(encoding="utf-8") == ("# notes\nFROM ./x-Q4_K_M.gguf\nFROM ./mmproj-x-f16.gguf\n"
+                                                "FROM hf.co/someone/model:Q4_K_M\nPARAMETER top_k 20\n")
+
+
+def test_what_the_build_keeps_private_matches_the_build_itself():
+    from scripts.make_public_release import is_private
+
+    assert is_private("docs/round-2026-11-28.md") and is_private("docs/audit-2026-10-10/19-pending-completion.md")
+    assert is_private("HAYAT_CONTINUATION.md") and is_private("release/public/README.md")
+    assert is_private("data/knowledge/x.json") and not is_private("data/knowledge-base.json")
+    assert not is_private("docs/championship-2026-12-05.md") and not is_private("docs/architecture.md")
+    assert not is_private("tests/test_x.py") and not is_private("app/identity.py")
+
+
+def test_no_published_source_holds_this_computers_user_folder_or_a_private_term():
+    """The release check, run early: every tracked file the public build keeps, as the build will publish it.
+
+    On the owner's computer this includes their own list (data/private/release-terms.txt); elsewhere it checks the
+    user folder of whoever runs the tests."""
+    from scripts.make_public_release import MODEL_FILE_PATH, ROOT as SOURCE, is_private, private_terms
+
+    try:
+        tracked = subprocess.run(["git", "-C", str(SOURCE), "ls-files", "-z"], check=True, capture_output=True,
+                                 timeout=60).stdout.decode("utf-8").split("\0")
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("not a git checkout")
+    public = SOURCE / "release" / "public"  # copied over the export: its README replaces the private one
+    replacements = [path for path in public.rglob("*") if path.is_file()]
+    replaced = {path.relative_to(public).as_posix() for path in replacements}
+    published = [name for name in tracked if name and not is_private(name) and name not in replaced]
+    published += [path.relative_to(SOURCE).as_posix() for path in replacements]
+    terms = [(label, term.casefold()) for label, term in private_terms()]
+    found = []
+    for name in published:
+        path = SOURCE / name
+        if not path.is_file():
+            continue  # deleted in the working tree
+        text = path.read_bytes().decode("utf-8", errors="ignore")
+        if name.endswith(".Modelfile"):
+            text = MODEL_FILE_PATH.sub(r"FROM ./\1", text)
+        text = text.casefold()
+        found += [f"{name}: {label}" for label, term in terms if term in text]
+    assert not found, found

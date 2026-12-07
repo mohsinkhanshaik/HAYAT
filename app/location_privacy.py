@@ -22,6 +22,7 @@ HAYAT cannot hide a computer from the whole internet; what it can do, and does h
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
 import json
@@ -102,12 +103,14 @@ class PlaceIndex:
         from scipy.spatial import cKDTree
 
         coordinates, rows = [], []
-        with self.path.open(encoding="utf-8") as handle:
-            header = handle.readline().strip().split(",")
+        # A CSV reader, not a split on commas: 51 names are quoted because they hold a comma ("Washington, D.C."),
+        # and a split made those places' city, region and country code fragments of the name.
+        with self.path.open(encoding="utf-8", newline="") as handle:
+            lines = csv.reader(handle)
+            header = [field.strip() for field in next(lines, [])]
             if header[:6] != ["lat", "lon", "name", "admin1", "admin2", "cc"]:
                 raise ValueError("The places file is not the expected GeoNames list.")
-            for line in handle:
-                parts = line.rstrip("\n").split(",")
+            for parts in lines:
                 if len(parts) < 6:
                     continue
                 try:
@@ -131,7 +134,8 @@ class PlaceIndex:
         place_lat, place_lon = math.degrees(math.asin(z)), math.degrees(math.atan2(y, x))
         distance = km_between(lat, lon, place_lat, place_lon)
         country = country_name(code)
-        label = ", ".join(part for part in (name, region, country) if part)
+        # A region named like its city (Washington, D.C.; Singapore) is said once.
+        label = ", ".join(part for part in (name, "" if region == name else region, country) if part)
         if distance > 10:
             label = f"near {label} ({distance:.0f} km)"
         return {"label": label, "city": name, "region": region or None, "county": county or None,

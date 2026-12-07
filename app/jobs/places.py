@@ -122,8 +122,8 @@ def country_of(want: str) -> str | None:
 def remote_open_to(place: str, want: str, *, regions: list[str] | tuple[str, ...] = ()) -> bool:
     """Whether a *remote* posting may be done from the filter place.
 
-    "data analyst in Michigan" found 114 jobs and showed none: the free boards are mostly remote, and 96 of those
-    jobs were remote, 54 of them open to US residents. Someone in Michigan can do them. A remote job with no stated
+    One job title in one US state found 114 jobs and showed none: the free boards are mostly remote, and 96 of
+    those jobs were remote, 54 of them open to US residents. Someone in that state can do them. A remote job with no stated
     restriction, or one open worldwide, counts everywhere; one restricted to a region counts for its countries.
     """
     allowed = set(regions or ()) | _countries_in(place)

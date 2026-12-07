@@ -147,10 +147,18 @@ def reliability_answer(runtime: Any) -> str:
 def _plain_permission(registry: Any, name: str) -> str:
     from app.safety.authority import CATEGORY_TIERS, OWNER_REQUESTABLE_CATEGORIES, RiskTier
 
+    from app.safety.permissions import PermissionManager
+
     try:
         category = registry.get(name).permission
     except Exception:
         return ""
+    if category in PermissionManager.SHELL_CATEGORIES:
+        # The class is decided per command (docs/security.md, "What a command does"), not by the tool.
+        return ("What it may do depends on the command: known-safe commands (listing, reading, git status, tests) run "
+                "when you ask; commands that send something out, destroy what cannot be brought back, need "
+                "administrator rights, or restart or shut down the computer ask for your approval every time; "
+                "anything else needs your OK unless Trusted Owner Mode is on.")
     tier = CATEGORY_TIERS.get(category)
     if tier is None:
         return ""

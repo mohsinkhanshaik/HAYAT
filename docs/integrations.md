@@ -56,11 +56,18 @@ two opt-in GUI screenshot checks were skipped. The static audit validated all
 556 registered tool schemas/signatures with zero errors or warnings. Ruff and
 the changed-file whitespace check passed.
 
-Environment note: `pip check` still reports missing `onnxruntime` distribution
-metadata for Faster Whisper, openWakeWord and Piper. This environment instead
-has `onnxruntime-gpu` 1.30.0; its `onnxruntime` module imports and advertises
-TensorRT, CUDA and CPU providers. This inspection did not run fresh model
-inference and does not make the package metadata warnings disappear.
+Environment note (checked 2026-12-07): on a computer with the GPU build of ONNX
+Runtime, `pip check` lists four lines, "faster-whisper / kokoro-onnx /
+openwakeword / piper-tts requires onnxruntime, which is not installed", and
+exits with 1. These are package-metadata warnings, not missing code: those
+packages ask pip for the CPU package's name, while `onnxruntime-gpu` (1.30.0 on
+the development machine) installs the same `onnxruntime` module, which imports
+and lists the TensorRT, CUDA and CPU providers. The warnings stay; installing
+the CPU package to silence them would replace the GPU build, because both
+install into the same folder. For that reason setup keeps the GPU build when it
+finds one (`bootstrap.keep_gpu_onnxruntime`): if installing the requirements
+adds the CPU package, setup removes it and reinstalls the same GPU version
+without dependencies. A CPU-only install has the CPU package and no warnings.
 
 Read operations use the passive `connector_read` or `mcp_read` permission.
 Anything that changes an external account uses `connector_write` or

@@ -70,7 +70,8 @@ and town ended up in their results. Those results were replaced before anything 
 caches, the download log, Tor's state. For each sweep the certificate counts the files created, changed or removed in
 the owner's folders (`data/`, `download/`, `output/`) under `local_effects`. The counts are per folder and never
 name a file, and anything else writing there at the same time is counted too. The saved intelligence brief, which
-every refresh rewrites, is put back afterwards (`RESTORED`).
+every refresh rewrites, is put back afterwards (`RESTORED`) when a sweep changed it. It is the brief of the runtime
+being checked (`rewritten`), which under the tests is in the sandbox.
 
 The first sweeps on 6 December had none of these protections. Each live sweep downloaded the same 1 GB video, a
 search result for "audit". They also left a street photo, a satellite image, a leads file of "audit" companies, a
@@ -80,11 +81,30 @@ file counts above are what found the satellite image and the reading position.
 **Caches make the sweeps depend on the day.** Some tools keep a provider's answer on disk, and they serve it while
 it's fresh. `space_launches` keeps Launch Library's answer for 30 minutes, because the free service allows few
 requests an hour. In one network-loss sweep it failed honestly and was certified. In the next, run 12 minutes after a
-live sweep had refreshed the cache, it returned launches with the network cut and went to review. The committed
-certificate records it for review for the same reason: its run started 25 minutes after that refresh. Which of the
+live sweep had refreshed the cache, it returned launches with the network cut and went to review. The certificate of
+6 December recorded it for review for the same reason: its run started 25 minutes after that refresh. Which of the
 two a run records depends on how fresh such caches are. So the regression check in the test suite (a tool certified before
 must still be certified) counts only what the code decides: admission, authority, tiers, approval, and crashes in
 either sweep.
+
+Since 6 December, a test run keeps the intelligence store in the test
+sandbox together with everything kept beside it: the brief, camera previews and checks, the explore caches and the
+airports table. A sweep no longer writes the owner's brief or explore caches, and it starts with those caches empty,
+so a cached answer like `space_launches` above can only come from the same run. `RESTORED` stays as a second guard.
+At first it still put back the owner's brief by its path in the project, which the sweeps no longer touch. The tests'
+guard refused that write, so no certificate could be written. It now puts back the sandbox's brief.
+
+**Tor and the route.** HAYAT's web route is one for the whole process, and starting Tor turns it on for every reader.
+In the runs of 6 December, onion research started Tor during the network-loss sweep, so every check after it read
+through Tor, the live sweep included. In a run where Tor could not start, 76 of the 131 live checks failed closed. Now
+no check starts Tor (`tor_kept`): a check that asks for it is told it is not started during the checks, unless Tor is
+already up. The network-loss sweep reads directly, because the cut covers HAYAT's own sockets, not Tor's separate
+process. The live sweep reads the web the way HAYAT does on the computer that makes the certificate
+(`check_live_on_route`): through Tor when Tor is on for HAYAT there, started once before the sweep and stopped after it,
+and cameras directly when that computer lets them go direct. If Tor does not start, the live sweep is not run, rather
+than read directly. Until 6 December the live sweeps read every service directly from the computer's own address,
+though HAYAT on that computer reads through Tor. The certificate's summary names the route the live sweep used
+(`live_route`). Tor's state folder is in the test sandbox during the tests, like the intelligence store.
 
 ## Statuses
 
@@ -96,15 +116,16 @@ either sweep.
 
 ## Results
 
-The committed certificate was written on 6 December 2026 with both sweeps, from the code of the commit that adds it.
-Its `commit` field (fdd91b6) is the commit that code was built on, and each tool's digests identify what ran. The run
-took 471.5 seconds, including the 130-second wait between the sweeps.
+The committed certificate was written on 7 December 2026 (UTC) with both sweeps. Its `commit` field (8a9c091) is the
+commit the checked code was built on, and each tool's digests identify what ran. The run took 366.2 seconds,
+including the 130-second wait between the sweeps. The live sweep read through Tor (`live_route`), as HAYAT does on
+the computer that made the certificate, with cameras direct.
 
 | | Tools |
 | --- | --- |
 | Discovered | 677, of them 131 network-bound |
-| Certified | 652 |
-| Review | 25 |
+| Certified | 665 |
+| Review | 12 |
 | Failing | 0 |
 
 **Authority.** Calls that ran, by caller, out of the tools in each tier:
@@ -120,45 +141,62 @@ With every approval given, all 14 high-consequence tools ran for the owner at th
 connector and MCP writes, and changes to automations. Calls that external content asked for still ran none of the
 677.
 
-**Network loss.** There were 655 calls: 131 tools, four faults each, and "refused" once more. In each fault 77 to 79
-tools failed and 40 or 41 said the data was unavailable. 11 to 13 returned data. None crashed. One call was slow:
-`discovery_run`, at 40.7 s with the connection refused. The median call took 0.0 s and the 95th percentile 3.9 s.
-Three tools answered differently the second time: `discovery_run` was slow, then said unavailable;
-`intelligence_refresh` and `market_calendar` said unavailable, then returned data.
+**Network loss.** There were 655 calls: 131 tools, four faults each, and "refused" once more. In every fault 84 tools
+failed and 42 said the data was unavailable. Five returned data; they are the five below that answer from this
+computer. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.7 s and the slowest
+6.0 s (`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it
+answered the first.
 
-**Live.** 125 of the 131 tools ran once on the real network, and 6 were not run (`LIVE_NOT_RUN`). The results:
+**Live.** 125 of the 131 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
+results:
 
-- 42 returned data and 15 gave an honest empty answer.
-- 56 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
-  knows: "Kraken lists no market for AUDIT" 10 times, "Supply 1–5 explicit public source URLs" 9 times.
-- 7 were slow and 5 hung.
+- 41 returned data and 18 gave an honest empty answer.
+- 59 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
+  knows: "Kraken lists no market for AUDIT" 10 times, "Supply 1–5 explicit public source URLs" 9 times, an address
+  that is not a public web address 9 times. Tools that need stored cameras or events said none is stored, because the
+  test sandbox starts with an empty intelligence store. So camera playback and the camera checks were not exercised
+  live here; their timings in [performance](performance.md) are direct measurements.
+- 6 were slow and 1 hung.
 - None crashed on a real reply.
 
-Calls that answered took a median 0.05 s, a 95th percentile 32.7 s, and at most 55.0 s.
+Calls that answered took a median 0.01 s, a 95th percentile 32.8 s, and at most 42.3 s.
 
-**For review (25):**
+**For review (12):**
 
-- **13 returned data with the network cut.**
-  - Six answer from data kept or computed on this computer: `intelligence_best_camera`, `mapped_infrastructure`,
-    `market_calendar`, `market_trade_routes` and `intelligence_search`, plus `space_launches` from its 30-minute cache.
-  - Four report on background work: `intelligence_camera_check_all`, `intelligence_monitor`, `run_adaptive_review`,
-    and `intelligence_refresh`, which says its sources are cached.
-  - Three return an empty result as a success: `camera_api_search`, `find_prospects` and `market_events`. They say
-    "nothing found" when nothing could be searched, which is a fault still to fix.
-- **12 were slow or hung on the real network:** over 30 seconds, or no answer within 60.
-  - Hung: `discovery_run`, `fire_clusters`, `intelligence_refresh`, `public_person_research`, `tor_web_research`.
-  - Slow: `business_acquisition_research` (40.8 s), `intelligence_around` (30.1 s), `intelligence_camera_check`
-    (55.0 s), `intelligence_camera_play` (32.7 s), `intelligence_deep_look` (36.9 s), `public_contact_search` (38.9
-    s), `research_topic` (34.6 s).
-  - `intelligence_refresh` is also among the 13 above.
-- **`terminal`:** its permission class is not listed in `CATEGORY_TIERS`, so its tier defaulted to EXTENDED. This is
-  for the owner to decide, and is not changed here.
+- **Five answer from this computer and do not use the network:** `intelligence_best_camera` (the stored camera
+  catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts bundled with HAYAT,
+  named as its source), `intelligence_monitor` (the monitor's own state) and `run_adaptive_review` (the learning
+  queue, improvement proposals and model routes; its only requests go to HAYAT's own model engine on this
+  computer). Each was read: none presents fetched data it could not have. They stay in review, because the check
+  cannot tell a local answer from data invented with the network cut, and the check is not loosened to let them
+  pass.
+- **Three take longer by design:** `tor_web_research` (42.3 s, within its 150-second budget), `onion_research`
+  (35.6 s; onion research takes minutes) and `public_person_research` (no answer within 60 s; a deep search). In chat
+  such research answers within about 20 seconds with a notice and reports back when it is done.
+- **Two read NASA FIRMS, whose robots.txt could not be read through Tor in this run:** `fire_clusters` (40.0 s) and
+  `fire_hotspots` (35.3 s). Without a readable robots.txt, a read is treated as disallowed, which is the intended
+  outcome; the time went into waiting for it. In the certificate of 6 December `fire_hotspots` answered in 13.4 s.
+- **Two research tools are slow through Tor:** `public_contact_search` (40.6 s) and `research_topic` (37.4 s).
 
-**What the sweeps left on this computer.** The network-loss sweep created the brief, which was removed again
-afterwards because it had not existed before, and changed Tor's state. The live sweep created one file and changed
-three in the explore caches (public fire, airspace and terrain data), and changed Tor's state again. A call that hangs
-is abandoned, not stopped. When the test process exited, `tor_web_research` was still running, and its temporary
-folder could not be removed until it closed.
+**Since the certificate of 6 December** (commit fdd91b6; 652 certified, 25 for review):
+
+- Certified now after fixes: `camera_api_search`, `find_prospects` and `market_events` say a search could not run
+  instead of "nothing found"; `market_trade_routes` says when no event feed was read lately and when quotes could not
+  be read; `intelligence_camera_check_all` says at once when there is no camera network to test; `discovery_run`
+  (no answer within 60 s, now 6.8 s), `intelligence_refresh` (no answer within 60 s, now 25.3 s),
+  `intelligence_around` (30.1 s, now 15.2 s) and `intelligence_deep_look` (36.9 s, now 15.1 s, from empty caches);
+  `terminal`, whose class is now listed in `CATEGORY_TIERS` at the tier it had defaulted to (EXTENDED), with
+  outward and destructive commands always asking.
+- Certified now for other reasons: `space_launches` and `market_calendar` had answered from caches the sweeps shared
+  with the owner's runtime; with the sandbox's own, empty caches they fail honestly with the network cut.
+  `business_acquisition_research` answered in 19.1 s instead of 40.8 s; no change in this round was aimed at it.
+  `intelligence_camera_check` and `intelligence_camera_play` said at once that no camera is stored (see above).
+- New in review: `fire_hotspots` (above) and `onion_research`, which gave an empty answer in 9.4 s on 6 December.
+
+**What the sweeps left on this computer.** Nothing: neither sweep created, changed or removed a file in the owner's
+folders (`data/`, `download/`, `output/`). The brief and the privacy-mask settings of the checked runtime, both in
+the test sandbox, were put back afterwards. Tor ran for the live sweep with its state in the test sandbox, and was
+stopped after it.
 
 ## What certification does not cover
 

@@ -326,7 +326,7 @@ class ProductStore:
         """Net receipts in cents per currency for sales recorded in [start, end).
 
         Sales are stamped in UTC; report periods are the owner's local dates. Comparing the stamp as
-        text put a sale made after 8 pm (Michigan) on the last day of a month into the next month,
+        text put a sale made after 8 pm (US Eastern time) on the last day of a month into the next month,
         so each stamp is compared by its local calendar date.
         """
         db = self._db()

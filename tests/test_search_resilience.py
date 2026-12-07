@@ -61,3 +61,66 @@ def test_explicit_free_provider_does_not_contact_other_providers(monkeypatch):
     monkeypatch.setenv('BRAVE_SEARCH_API_KEY', 'fake-key')
     chain = build_search_provider({'search_provider': 'bing', 'paid_search_allowed': True})
     assert [provider.name for provider in chain.providers] == ['bing_rss']
+
+
+# --- A reply that is not a results page is a failure, not "nothing found" (certification, changed_schema) ---------
+
+DDG_NO_RESULTS = (b'<form class="header__form"></form><div id="links" class="results"><div class="result results_links '
+                  b'result--no-result"><div class="no-results">No results found for "x"</div></div></div>')
+
+
+def _reply(content, kind="text/html"):
+    import httpx
+
+    return httpx.Response(200, headers={"content-type": kind}, content=content,
+                          request=httpx.Request("GET", "https://search.example/"))
+
+
+@pytest.mark.parametrize("content, kind", [
+    (b'{"certification": "a changed response", "data": null}', "application/json"),
+    (b'<html><body><div class="anomaly-modal">Unfortunately, bots use DuckDuckGo too.</div></body></html>', "text/html"),
+    (b"<html></html>", "text/html"),
+])
+def test_duckduckgo_says_when_its_reply_was_not_a_results_page(monkeypatch, content, kind):
+    from app.research import search
+
+    monkeypatch.setattr(search, "_search_get", lambda url, **options: _reply(content, kind))
+    with pytest.raises(ValueError, match="not a results page"):
+        search.DuckDuckGoHtmlSearch().search("traffic cameras")
+
+
+def test_a_real_empty_results_page_is_still_nothing_found(monkeypatch):
+    from app.research import search
+
+    monkeypatch.setattr(search, "_search_get", lambda url, **options: _reply(DDG_NO_RESULTS))
+    assert search.DuckDuckGoHtmlSearch().search("traffic cameras") == []
+    monkeypatch.setattr(search, "_search_get", lambda url, **options: _reply(b"<rss><channel></channel></rss>", "application/rss+xml"))
+    assert search.BingRssSearch().search("traffic cameras") == []
+    monkeypatch.setattr(search, "_search_get", lambda url, **options: _reply(b"<error>changed</error>", "application/xml"))
+    with pytest.raises(ValueError, match="not an RSS results feed"):
+        search.BingRssSearch().search("traffic cameras")
+
+
+def test_searxng_needs_a_results_list(monkeypatch):
+    import httpx
+
+    from app.research import search
+
+    monkeypatch.setattr(httpx, "get", lambda url, **options: _reply(b'{"data": null}', "application/json"))
+    with pytest.raises(ValueError, match="no results list"):
+        search.SearxngSearch("http://127.0.0.1:8888").search("traffic cameras")
+    monkeypatch.setattr(httpx, "get", lambda url, **options: _reply(b'{"results": []}', "application/json"))
+    assert search.SearxngSearch("http://127.0.0.1:8888").search("traffic cameras") == []
+
+
+def test_a_chain_whose_providers_all_answered_wrongly_reached_no_search(monkeypatch):
+    """Every provider answered, none with a results page: unreached(), so tools say nothing was searched."""
+    from app.research import search
+
+    monkeypatch.setattr(search, "_search_get", lambda url, **options: _reply(b'{"data": null}', "application/json"))
+    chain = search.SearchProviderChain([search.DuckDuckGoHtmlSearch(), search.BingRssSearch()])
+    assert chain.search("traffic cameras") == []
+    assert len(search.unreached(chain.last_errors)) == 2
+    monkeypatch.setattr(search, "_search_get", lambda url, **options: _reply(DDG_NO_RESULTS))
+    chain = search.SearchProviderChain([search.DuckDuckGoHtmlSearch()])
+    assert chain.search("traffic cameras") == [] and search.unreached(chain.last_errors) == []

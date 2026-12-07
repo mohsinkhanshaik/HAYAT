@@ -8,10 +8,10 @@ import pytest
 from app.email_check import NO_LOCATION, EmailAddressCheck, advice, email_check_request
 
 GOOD = {
-    ("hamuzair.com", "MX"): ["1 aspmx.l.google.com", "5 alt1.aspmx.l.google.com"],
-    ("hamuzair.com", "TXT"): ["v=spf1 include:_spf.google.com ~all", "google-site-verification=abc"],
-    ("_dmarc.hamuzair.com", "TXT"): ["v=DMARC1; p=quarantine; rua=mailto:d@hamuzair.com"],
-    ("google._domainkey.hamuzair.com", "TXT"): ["v=DKIM1; k=rsa; p=MIIB"],
+    ("business.example", "MX"): ["1 aspmx.l.google.com", "5 alt1.aspmx.l.google.com"],
+    ("business.example", "TXT"): ["v=spf1 include:_spf.google.com ~all", "google-site-verification=abc"],
+    ("_dmarc.business.example", "TXT"): ["v=DMARC1; p=quarantine; rua=mailto:d@business.example"],
+    ("google._domainkey.business.example", "TXT"): ["v=DKIM1; k=rsa; p=MIIB"],
 }
 
 
@@ -36,13 +36,13 @@ def pages(by_url):
 
 
 def test_a_well_set_up_domain_is_read_and_needs_no_fixes():
-    checker = EmailAddressCheck(resolve=resolver(GOOD), fetch=pages({"https://hamuzair.com/": "<p>Welcome</p>"}))
-    result = checker.check("MohsinKhanShaik@hamuzair.com")
+    checker = EmailAddressCheck(resolve=resolver(GOOD), fetch=pages({"https://business.example/": "<p>Welcome</p>"}))
+    result = checker.check("Owner@business.example")
     mail = result["mail"]
-    assert result["address"] == "mohsinkhanshaik@hamuzair.com"
+    assert result["address"] == "owner@business.example"
     assert mail["provider"] == "Google Workspace (Gmail)" and mail["mx"][0] == "aspmx.l.google.com"
     assert mail["spf"].startswith("v=spf1") and mail["dmarc_policy"] == "quarantine" and mail["dkim_selectors_found"] == ["google"]
-    assert result["advice"] == [] and result["published"]["checked"] == ["https://hamuzair.com/"]
+    assert result["advice"] == [] and result["published"]["checked"] == ["https://business.example/"]
 
 
 def test_missing_spf_dmarc_and_dkim_are_each_explained():
@@ -68,10 +68,10 @@ def test_a_domain_that_does_not_exist_says_so():
 
 
 def test_an_address_printed_on_the_site_is_found_even_written_with_at():
-    fetch = pages({"https://hamuzair.com/": "<p>Hi</p>", "https://hamuzair.com/contact": "Mail mohsinkhanshaik [at] hamuzair.com",
-                   "https://hamuzair.com/contact-us": PermissionError})
-    result = EmailAddressCheck(resolve=resolver(GOOD), fetch=fetch).check("mohsinkhanshaik@hamuzair.com")
-    assert result["published"]["found_on"] == ["https://hamuzair.com/contact"]
+    fetch = pages({"https://business.example/": "<p>Hi</p>", "https://business.example/contact": "Mail owner [at] business.example",
+                   "https://business.example/contact-us": PermissionError})
+    result = EmailAddressCheck(resolve=resolver(GOOD), fetch=fetch).check("owner@business.example")
+    assert result["published"]["found_on"] == ["https://business.example/contact"]
     assert "robots.txt" in result["published"]["notes"][0]
     assert "harvesters" in " ".join(result["advice"])
 
@@ -79,20 +79,20 @@ def test_an_address_printed_on_the_site_is_found_even_written_with_at():
 def test_an_address_is_never_given_a_location():
     located = []
     checker = EmailAddressCheck(resolve=resolver(GOOD), locate=lambda: located.append(1) or {"method": "x"})
-    result = checker.check("someone@hamuzair.com")
+    result = checker.check("someone@business.example")
     assert result["location"]["answer"] == NO_LOCATION and "you_now" not in result["location"]
     assert not located  # not the owner's address: this computer's location is not even read
     assert "check my email address" in result["location"]["note"]
 
 
 def test_the_owners_own_address_says_where_the_owner_is_now():
-    here = {"method": "windows_location_service", "windows_location": {"status": "Ready"}, "latitude": 42.47,
-            "longitude": -83.22, "place": {"label": "Southfield, Michigan, United States"}}
+    here = {"method": "windows_location_service", "windows_location": {"status": "Ready"}, "latitude": 40.0,
+            "longitude": -100.0, "place": {"label": "Fixtureton, Exampleshire, United States"}}
     checker = EmailAddressCheck(resolve=resolver(GOOD), locate=lambda: here,
-                                own_addresses=lambda: {"mohsinkhanshaik@hamuzair.com"})
-    result = checker.check("mohsinkhanshaik@hamuzair.com")
+                                own_addresses=lambda: {"owner@business.example"})
+    result = checker.check("owner@business.example")
     assert result["mine"] is True and result["location"]["you_now"] == here
-    assert EmailAddressCheck(resolve=resolver(GOOD), locate=lambda: here).check("a@hamuzair.com", mine=True)["location"]["you_now"]
+    assert EmailAddressCheck(resolve=resolver(GOOD), locate=lambda: here).check("a@business.example", mine=True)["location"]["you_now"]
 
 
 def test_a_bad_address_is_refused():
@@ -105,9 +105,9 @@ def test_advice_is_empty_when_dns_could_not_be_read():
 
 
 @pytest.mark.parametrize("text, mine", [
-    ("find current location of mohsinkhanshaik@hamuzair.com", False),
-    ("where is my email mohsinkhanshaik@hamuzair.com", True),
-    ("check my email address mohsinkhanshaik@hamuzair.com", True),
+    ("find current location of owner@business.example", False),
+    ("where is my email owner@business.example", True),
+    ("check my email address owner@business.example", True),
     ("check the mail setup of sales@shop.example", False),
     ("check dmarc for sales@shop.example", False),
     ("is my email a@b.com set up correctly?", True),
@@ -133,11 +133,11 @@ def test_the_assistant_answers_the_learned_question_without_inventing_a_place(mo
     monkeypatch.setattr(email_check.EmailAddressCheck, "mail_setup",
                         lambda self, domain: real_mail_setup(EmailAddressCheck(resolve=resolver(GOOD)), domain))
     monkeypatch.setattr(email_check.EmailAddressCheck, "published",
-                        lambda self, domain, address: {"checked": ["https://hamuzair.com/"], "found_on": []})
+                        lambda self, domain, address: {"checked": ["https://business.example/"], "found_on": []})
     runtime = build_runtime(use_model=False, start_background_services=False)
     try:
         assert "email_address_check" in runtime.registry.names()
-        reply = runtime.assistant.handle("find current location of mohsinkhanshaik@hamuzair.com").display_response
+        reply = runtime.assistant.handle("find current location of owner@business.example").display_response
         assert "carries no location" in reply and "Google Workspace" in reply and "DMARC: p=quarantine" in reply
         assert "Charlotte" not in reply and "IP trace" not in reply
         assert 'check my email address' in reply
@@ -146,8 +146,8 @@ def test_the_assistant_answers_the_learned_question_without_inventing_a_place(mo
 
 
 def test_zohos_default_dkim_selector_is_found():
-    """hamuzair.com publishes DKIM under Zoho's 'zmail' selector; missing it once produced a false 'turn DKIM on'."""
-    records = {("z.example", "MX"): ["10 mx.zoho.in"], ("z.example", "TXT"): ["v=spf1 include:zoho.in ~all"],
+    """A domain on Zoho Mail publishes DKIM under Zoho's 'zmail' selector; missing it once produced a false 'turn DKIM on'."""
+    records = {("z.example", "MX"): ["10 mx.zoho.com"], ("z.example", "TXT"): ["v=spf1 include:zoho.com ~all"],
                ("_dmarc.z.example", "TXT"): ["v=DMARC1; p=reject"], ("zmail._domainkey.z.example", "TXT"): ["v=DKIM1; k=rsa; p=MIGf"]}
     result = EmailAddressCheck(resolve=resolver(records)).check("me@z.example")
     assert result["mail"]["provider"] == "Zoho Mail" and result["mail"]["dkim_selectors_found"] == ["zmail"]

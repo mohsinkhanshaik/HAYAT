@@ -4,7 +4,7 @@ The system is intentionally one permission and evidence core with bounded specia
 
 ## Brain mesh and Operator Center
 
-`app/brain_mesh.py` describes 14 operational nodes and 16 explicit contracts.
+`app/brain_mesh.py` describes 21 operational nodes and 37 explicit contracts between them.
 It keeps language generation, authority, execution, truth, and memory separate.
 `brain_mesh_self_check` probes every node independently and then verifies that
 the agent, state service, GUI, authority manager, document learner, and tool
@@ -117,3 +117,39 @@ Key boundaries:
 The visible “thinking” stream is an operational trace, not hidden model chain-of-thought. It is generated from real lifecycle events: routing, plan creation, selected tools, observed completion/failure, and verifier outcomes. `/thinking on` shows those facts live; `/thinking plan` and natural questions such as “what did you just do?” read the same recorded evidence.
 
 Important actions are never considered complete merely because the model or tool says so. Every action has a step verifier, and the agent separately evaluates the user's final success criteria against accumulated observed evidence. Complex plans pass a structural critic before execution.
+
+## Evidence layer
+
+Four parts hold HAYAT to what actually happened, in code rather than in prompts:
+
+- **Execution truth** (`app/execution_truth.py`, [execution truth](execution-truth.md)). Every tool dispatch and
+  sandbox calculation goes into a ledger. Before a reply is sent, claims of finished work that the ledger does not
+  back are replaced with what the record says.
+- **Tool certification** (`app/evaluation/certification.py`, [certification](certification.md)). Every registered
+  tool is checked against who may run it and which approvals it needs. Tools that read the network are also run
+  with the network failing four ways (refused, timed out, a server error, a changed response) and failing again,
+  and once for real through the route HAYAT uses on that computer, except six that save what they fetch. The
+  certificate records each tool's schema, handler and description digests, so a later change shows which results
+  are out of date. Certified means the checked contracts held, not that a tool was shown to work.
+- **Owner isolation in tests** (`tests/conftest.py`, `tests/owner_isolation.py`). The test suite moves every store,
+  settings file and state folder to a sandbox, then refuses any write, removal, rename, copy or database open in the
+  real data folders, any read of the computer's location, and lookups of IP-location services. It also compares
+  those folders before and after the run.
+- **Measured model choice** (`app/evaluation/championship/`, [championship report](championship-2026-12-05.md)).
+  Brains are compared on generated, never-seen tasks checked by code, with paired statistics and a sealed holdout
+  that is used once.
+
+```mermaid
+flowchart LR
+    REQ[Request] --> PLAN[Planner]
+    PLAN --> AUTH{Authority}
+    AUTH --> TOOL[Tool run]
+    TOOL --> LEDGER[(Execution ledger)]
+    TOOL --> VERIFY[Verifier]
+    VERIFY --> REPLY[Draft reply]
+    LEDGER --> TRUTH{Claims backed by the ledger?}
+    REPLY --> TRUTH
+    TRUTH -->|yes| OUT[Reply]
+    TRUTH -->|no| FIX["Replace the claim with what the record says"] --> OUT
+    CERT[Certification] -. checks every tool's contracts .-> TOOL
+```

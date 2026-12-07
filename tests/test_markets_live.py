@@ -263,6 +263,63 @@ def test_events_are_grouped_by_industry_with_todays_moves(markets):
     assert "Energy (oil and gas)" in text and "why:" in text
 
 
+def _unreachable(*args, **kwargs):
+    raise ConnectionError("network is unreachable")
+
+
+def test_prices_that_could_not_be_read_are_said_and_never_shown_as_no_fund():
+    """With the network down the answer once came back as an empty, successful list: it now says what it could not read."""
+    from app.evaluation.certification import _honest_unavailable
+
+    rows = [event("conflict", 15.4, 44.2, "Houthi missile strikes on tankers")]
+    manager = SimpleNamespace(dashboard=lambda category="", **options: {"events": [row for row in rows if row["category"] == category]})
+    value = events_and_markets(manager, SimpleNamespace(stocks=_unreachable, overview=_unreachable))
+    energy = {entry["sector"]: entry for entry in value["sectors"]}["Energy (oil and gas)"]
+    assert energy["markets"] == [] and energy["prices_unread"] == SECTORS["Energy (oil and gas)"]
+    assert len(value["errors"]) == 2 and all("could not be read (ConnectionError" in error for error in value["errors"])
+    assert value["benchmark"] is None and _honest_unavailable(value)  # the network-loss check reads it as unavailable
+    text = report([{"tool": "market_events", "result": {"success": True, "output": value}, "verification": {"passed": True}}])
+    assert "prices not read: XLE, XOP, XOM, CVX" in text and "no tradeable fund" not in text
+    assert "Not shown: tokenized share and fund prices could not be read" in text
+
+
+def test_only_the_prices_that_failed_are_marked_unread():
+    rows = [event("cyber", 0, 0, "Crypto exchange hack drains bitcoin wallets")]
+    manager = SimpleNamespace(dashboard=lambda category="", **options: {"events": [row for row in rows if row["category"] == category]})
+    listed = {"rows": [{"symbol": "COIN", "price": 200.0, "change_today_pct": -4.0, "thin": False},
+                       {"symbol": "SPY", "price": 600.0, "change_today_pct": -.5, "thin": False}]}
+    value = events_and_markets(manager, SimpleNamespace(stocks=lambda **options: listed, overview=_unreachable))
+    sectors = {entry["sector"]: entry for entry in value["sectors"]}
+    assert sectors["Crypto"]["prices_unread"] == ["BTC", "ETH"] and sectors["Crypto"]["markets"] == []
+    # MSTR and HOOD are not listed, which the share read that worked does show: not marked unread.
+    assert [item["symbol"] for item in sectors["Crypto companies"]["markets"]] == ["COIN"]
+    assert "prices_unread" not in sectors["Crypto companies"] and value["errors"] == [
+        "crypto prices could not be read (ConnectionError: network is unreachable)"]
+    text = report([{"tool": "market_events", "result": {"success": True, "output": value}, "verification": {"passed": True}}])
+    assert "COIN -4.00%" in text and "prices not read: BTC, ETH" in text
+
+
+def test_an_empty_event_store_says_when_the_feeds_were_last_read():
+    """No events can mean a quiet world or feeds that were never read; the answer says which."""
+    listed = {"rows": [{"symbol": "SPY", "price": 600.0, "change_today_pct": .2, "thin": False}]}
+    prices = SimpleNamespace(stocks=lambda **options: listed, overview=lambda *args, **options: {"rows": []})
+
+    def store(sources):
+        return SimpleNamespace(dashboard=lambda category="", **options: {"events": [], "sources": sources})
+
+    never = events_and_markets(store([{"key": "earthquakes", "stale": True, "last_success_at": None}]), prices)
+    assert "have not been read successfully" in never["events_note"] and "errors" not in never
+    text = report([{"tool": "market_events", "result": {"success": True, "output": never}, "verification": {"passed": True}}])
+    assert "says nothing about what is happening" in text and "matches a market rule" not in text
+    read = events_and_markets(store([{"key": "earthquakes", "stale": False, "last_success_at": "2026-12-06T09:30:00+00:00"},
+                                     {"key": "eonet", "stale": True, "last_success_at": "2026-12-05T22:00:00+00:00"}]), prices)
+    assert "newest successful feed read was at 2026-12-06 09:30 UTC; 1 of 2 feeds are stale" in read["events_note"]
+    # Events that were read but match no rule keep the plain answer.
+    quiet = events_and_markets(SimpleNamespace(dashboard=lambda category="", **options: {
+        "events": [event("cyber", 0, 0, "Routine flaw")] if category == "cyber" else []}), prices)
+    assert "events_note" not in quiet and quiet["events_considered"] == 1
+
+
 # ------------------------------------------------------------------ outlook
 def test_the_outlook_ranges_hold_about_as_often_as_they_say_on_a_random_walk(markets):
     value = outlook(markets, "SPY", "stock")

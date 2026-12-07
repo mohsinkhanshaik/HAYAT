@@ -108,7 +108,7 @@ def test_product_advice_is_not_a_command():
 
 def test_a_sale_counts_in_the_month_of_its_local_date_not_its_utc_date(tools):
     # Sales are stamped in UTC; a sale at 01:00 UTC on 1 November happened on 31 October evening in
-    # Michigan, and the October report must include it (text comparison had moved it to November).
+    # US Eastern time, and the October report must include it (text comparison had moved it to November).
     from datetime import datetime
 
     store, *_ = tools if isinstance(tools, tuple) else (tools,)

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import PROJECT_ROOT, load_yaml
+from app.safety import command_policy
 from app.safety.command_policy import CommandPolicy, Decision
 from app.safety.elevation import requires_elevation
 
@@ -82,16 +83,24 @@ class PermissionManager:
     def check(self, category: str, arguments: dict[str, Any] | None = None) -> PermissionResult:
         arguments = arguments or {}
         if category in self.SHELL_CATEGORIES or category.startswith("powershell"):
-            return self._check_command(category, str(arguments.get("command", "")))
+            working = arguments.get("working_directory")
+            return self._check_command(category, str(arguments.get("command", "")),
+                                       str(working) if working else None)
         value = self.policies.get(category, self.default.value)
         return PermissionResult(PermissionDecision(value), f"Policy for {category} is {value}.", category)
 
-    def _check_command(self, category: str, command: str) -> PermissionResult:
+    def _check_command(self, category: str, command: str, working_directory: str | None = None) -> PermissionResult:
         """Classify shell text, then apply the configured policy for the resulting class.
 
         The classifier chooses which policy key applies; the policy can only make
         the result stricter. `powershell_admin` is denied before classification so
         an elevated category can never be downgraded by a benign-looking command.
+
+        In order: refused by the classifier; restart or shutdown; elevation; what
+        the command would do (shell_destructive, shell_outward); and only then how
+        far it can be trusted (powershell_safe, powershell_unknown). The first
+        match decides the class the authority sees (docs/security.md, "What a
+        command does").
         """
         classification = self.command_policy.classify(command)
         if classification.decision is Decision.DENY:
@@ -116,6 +125,21 @@ class PermissionManager:
             return PermissionResult(
                 PermissionDecision(value), f"Policy for {category} is {value}.",
                 category, classification.to_dict(),
+            )
+
+        # What the command would do. Acting on other machines or people, or
+        # destroying what nothing can bring back, is its own class: both are
+        # high-consequence in app/safety/authority.py, so they ask in every mode,
+        # where powershell_unknown would have run unasked in Trusted Owner Mode.
+        # Read through the module, so a test can compare with and without it.
+        consequence = command_policy.shell_risk(command, self.project_root, working_directory)
+        if consequence is not None:
+            resolved, why = consequence
+            configured = PermissionDecision(self.policies.get(resolved, PermissionDecision.ASK.value))
+            return PermissionResult(
+                strictest(PermissionDecision.ASK, configured),
+                f"{classification.reason} It is {resolved.replace('_', ' ')}: {why}.", resolved,
+                {**classification.to_dict(), "consequence": resolved, "consequence_reason": why},
             )
 
         resolved_category = "powershell_safe" if classification.decision is Decision.ALLOW else "powershell_unknown"
