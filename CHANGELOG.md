@@ -4,6 +4,33 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.3.0 — 8 December 2026
+
+- **The championship's brain is published, and setup installs it.** Qwen4-35B-A3B (abliterated), HAYAT's brain since
+  5 December, is on Hugging Face as
+  [HAYAT-Qwen4-35B-A3B-Abliterated-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF):
+  SC117's abliteration of Unsloth's UD-Q4_K_XL quantisation joined into one file (all 912 tensors identical to the
+  source shards), Unsloth's vision projector, and a Modelfile with HAYAT's instructions and the settings measured for
+  it (one drafted token, prompts read 1,024 tokens at a time, memory-mapped weights). Apache-2.0. With about 30 GB of
+  memory or more, setup now downloads it (37 GB) and builds the same foundation as on the development machine
+  ([public foundation](models/foundations/qwen4-35b-a3b-abliterated.public.Modelfile)). It needs Ollama 0.40.21 or
+  newer; with an older Ollama setup downloads the previous Qwen3.6 brain, and an install that already has the Qwen3.6
+  brain keeps it until `HAYAT_BRAIN=35b`.
+- **HAYAT knows its version.** `python run.py --version`, and "what version are you?" in a chat, answer from
+  [app/version.py](app/version.py); `python scripts/release_sync.py status` compares a copy with GitHub and Hugging
+  Face ([versions](docs/versions.md)).
+- **Work started on another thread keeps its context.** Every thread, timer and thread pool says whether it works
+  for its caller (identity, your robots.txt choice, Stop, budgets and the record of what ran go with it) or is a
+  service that starts empty, and a test refuses any other way of starting one
+  ([execution context](docs/execution-context.md)). People and prospect searches, account checks, e-mail lookups and
+  goal research now carry it.
+- **Satellites without CelesTrak.** CelesTrak's robots.txt disallows automated element downloads. Satellite answers
+  now use elements already held (with their age), SatNOGS DB for the space stations and NASA's public-domain ISS
+  trajectory for ISS passes, and say which source they used. CelesTrak is still read when you ask yourself with
+  robots.txt off for your requests.
+- The brain view counts the neurons of the language model again: models stored in Ollama 0.40's newer layout were
+  not found.
+
 ## v1.2.0 — 7 December 2026
 
 Everything since v1.1.0. The first half of this list was published on 6 December without a version tag; the rest is

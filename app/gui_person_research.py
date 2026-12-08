@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import queue
-import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 import webbrowser
@@ -16,6 +15,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.research.investigations import build_report, export_report, profile_seed, report_text
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 class PersonResearchStudio(tk.Toplevel):
@@ -220,7 +220,7 @@ class PersonResearchStudio(tk.Toplevel):
                 self.results.put((generation, complete, value, None, ticket, route if network else None))
             except Exception as error:
                 self.results.put((generation, complete, None, str(error)[:350], ticket, route if network else None))
-        self._worker = threading.Thread(target=run, name='hayat-professional-research', daemon=True)
+        self._worker = concurrency.thread(target=run, name='hayat-professional-research', daemon=True, context=concurrency.FRESH)
         self._worker.start()
         self._buttons()
         return True

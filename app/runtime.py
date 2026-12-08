@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from dataclasses import dataclass, field
 import json
 import os
@@ -110,6 +109,7 @@ from app.integrations.browser_bridge import BrowserExtensionBridge, register_bro
 from app.brain_mesh import BrainMesh
 from app.tools.brain_mesh import register_brain_mesh_tools
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -793,7 +793,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     if masks.tor.wanted():
         masks.tor.route.set(f"socks5://127.0.0.1:{masks.tor.port}")
         if not background_disabled:
-            threading.Thread(target=masks.tor.start, name="hayat-tor-start", daemon=True).start()
+            concurrency.thread(target=masks.tor.start, name="hayat-tor-start", daemon=True, context=concurrency.FRESH).start()
     # Background autostart is off by default, which left the remembered Tor
     # route pointing at a port nothing listened on: every search was refused.
     # The first masked read now starts Tor itself (app/privacy_masks.py).
@@ -1113,7 +1113,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
 
             with BODY.round("memory consolidation"):
                 runtime.memory_network.consolidate()
-        threading.Thread(target=warm_tools, name="hayat-tool-vectors", daemon=True).start()
+        concurrency.thread(target=warm_tools, name="hayat-tool-vectors", daemon=True, context=concurrency.FRESH).start()
     from app.executive import ExecutiveCortex
     from app.dual_brain import DualBrain
     from app.inquiry import SelfInquiry
@@ -1285,7 +1285,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
             except Exception:
                 log_swallowed(_log, "learning from history on first start", level=logging.WARNING)
 
-        threading.Thread(target=_learn_from_history, name="hayat-history-learning", daemon=True).start()
+        concurrency.thread(target=_learn_from_history, name="hayat-history-learning", daemon=True, context=concurrency.FRESH).start()
     runtime.packages = packages
     # What HAYAT knows about its own tools from having used them, which is
     # what lets a failure *rate* exist at all -- and so what makes the

@@ -10,7 +10,6 @@ letters and lays the line out right to left; nothing here reorders text.
 from __future__ import annotations
 
 import queue
-import threading
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 
@@ -22,6 +21,7 @@ from app.gui_a11y import activatable
 from app.gui_icons import apply_icons
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 ARABIC_FONT = ("Segoe UI", 54)
 CARD_FONT = ("Segoe UI", 26)
@@ -173,7 +173,7 @@ class LearnStudio(tk.Toplevel):
                 self.gui._record_failure(title, exc)
                 self.results.put(("done", None, exc))
 
-        threading.Thread(target=job, name="hayat-learn", daemon=True).start()
+        concurrency.thread(target=job, name="hayat-learn", daemon=True, context=concurrency.FRESH).start()
 
     def _poll(self) -> None:
         if not self.winfo_exists():
@@ -225,7 +225,7 @@ class LearnStudio(tk.Toplevel):
         if not self.tutor.channels()["listen"]:
             self.feedback_var.set("The Arabic voice isn't installed yet. Press \"Install voice & speech\".")
             return
-        threading.Thread(target=lambda: self.tutor.replay(self.course), daemon=True, name="hayat-learn-say").start()
+        concurrency.thread(target=lambda: self.tutor.replay(self.course), daemon=True, name="hayat-learn-say", context=concurrency.FRESH).start()
 
     def install_speech(self) -> None:
         def work():

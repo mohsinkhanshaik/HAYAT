@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import queue
 import logging
-import threading
 import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
@@ -11,6 +10,7 @@ from tkinter import ttk
 from app.gui_output import DisplayVar, SafeTreeview
 from app.gui_theme import DarkScrolledText
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -161,7 +161,7 @@ class ReasoningDesk(tk.Toplevel):
             except Exception:
                 log_swallowed(_log, 'reading reasoning desk checks')
                 self._results.put((None, True))
-        threading.Thread(target=read, daemon=True, name='hayat-reasoning-checks').start()
+        concurrency.thread(target=read, daemon=True, name='hayat-reasoning-checks', context=concurrency.FRESH).start()
 
     def _poll(self):
         if self._closed:

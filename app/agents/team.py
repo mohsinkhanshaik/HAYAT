@@ -48,6 +48,7 @@ from typing import Any, Callable
 
 from app.agents.team_groups import LEAD_SCHEMA, TeamGroup, condense, distinct_coverage, lead_prompt, norm_url, parse_lead
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -666,8 +667,8 @@ class WorkerTeam:
             # Carry causal identity, not the foreground reply's stream/cancel state.
             with execution_scope(context=context):
                 self._run_and_deliver(report)
-        threading.Thread(target=run_scoped, name=f"hayat-{report.team_id}",
-                         daemon=True).start()
+        concurrency.thread(target=run_scoped, name=f"hayat-{report.team_id}",
+                         daemon=True, context=concurrency.FRESH).start()
         return report
 
     def run(self, goal: str) -> TeamReport:

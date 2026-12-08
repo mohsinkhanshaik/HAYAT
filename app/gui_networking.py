@@ -9,7 +9,6 @@ import json
 import os
 import queue
 import tempfile
-import threading
 import tkinter as tk
 from datetime import date
 from pathlib import Path
@@ -24,6 +23,7 @@ from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 CHANNEL_STATUS = {
@@ -323,7 +323,7 @@ class NetworkingWindow(tk.Toplevel):
                 self._results.put((complete, value, None))
             except Exception as exc:
                 self._results.put((complete, None, str(exc)))
-        threading.Thread(target=work, name='hayat-networking', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-networking', daemon=True, context=concurrency.FRESH).start()
         return True
 
     def _poll(self) -> None:

@@ -40,16 +40,16 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
   them; predictions are checked against what actually happened.
 - **Zero cost, enforced.** Paid APIs and cloud fallbacks are blocked in code, not just turned off.
 - **Plain answers.** Results are explained in words — never raw JSON or dictionaries.
-- **Huge but tested.** About 243,000 lines of Python across 794 modules, with 11,766 automated tests.
+- **Huge but tested.** About 244,000 lines of Python across 797 modules, with 11,836 automated tests.
 
 ## Working status and tests
 
-For release v1.2.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
+For release v1.3.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 
 | Check | Result |
 | --- | --- |
-| Automated tests in this repository | **11,766** (11,593 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
-| Full offline suite on a fresh public build, with no private data or runtime folder | **11,593 passed, 0 failed**, 173 skipped, in about 32 minutes |
+| Automated tests in this repository | **11,836** (11,655 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
+| Full offline suite on a fresh public build, with no private data or runtime folder | **11,655 passed, 0 failed**, 181 skipped, in about 26 minutes |
 | Tool certification: all 677 tools against admission and approvals; the 131 network-bound tools also with the network cut (655 calls), and 125 of them once on the real network through Tor | **665 certified** for what was checked, 12 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
 | Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
 | Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
@@ -300,7 +300,8 @@ checker for how ready a website is for AI agents ("Web 4.0"). No wallet, no sign
 ## Honest limitations
 
 - It can be wrong, like any AI. Sources are cited so you can check; unverified items are labelled.
-- A local 35B model needs about 22 GB of RAM; smaller machines should use a smaller model.
+- The full 35B brain needs about 30 GB of memory (its 37 GB of weights are memory-mapped); smaller machines should
+  use a smaller model.
 - Windows is the main platform today.
 - Some areas need setup: models, Tor, REA, image/video models, Wi-Fi CSI hardware, voice matching.
 - The background learner and self-upgrade never change its behaviour without your approval, so improvement is
@@ -313,7 +314,8 @@ See [limitations](limitations.md) for more.
 ## Find HAYAT and reach its creator
 
 - **Code:** [github.com/mohsinkhanshaik/HAYAT](https://github.com/mohsinkhanshaik/HAYAT)
-- **Models:** [HAYAT-35B-A3B-Uncensored-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF) ·
+- **Models:** [HAYAT-Qwen4-35B-A3B-Abliterated-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF) ·
+  [HAYAT-35B-A3B-Uncensored-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF) ·
   [HAYAT-Open-4B](https://huggingface.co/Mohsinkhanshaik/HAYAT-Open-4B)
 - **Talk to the creator, ask questions, share ideas:** [Discussions](https://github.com/mohsinkhanshaik/HAYAT/discussions)
 - **Help build it:** [roadmap](https://github.com/mohsinkhanshaik/HAYAT/blob/main/ROADMAP.md) · [contributing](https://github.com/mohsinkhanshaik/HAYAT/blob/main/CONTRIBUTING.md)

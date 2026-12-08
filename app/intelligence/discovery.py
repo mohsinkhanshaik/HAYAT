@@ -40,6 +40,7 @@ from typing import Any, Callable
 from urllib.parse import quote, urljoin, urlsplit
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -845,7 +846,7 @@ class SourceScout:
         if self._thread is not None and self._thread.is_alive():
             return False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="hayat-source-discovery", daemon=True)
+        self._thread = concurrency.thread(target=self._loop, name="hayat-source-discovery", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         return True
 

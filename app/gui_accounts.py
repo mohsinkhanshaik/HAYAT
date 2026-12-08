@@ -16,7 +16,6 @@ Passwords are typed only on the providers' own pages. Tokens go straight to the 
 from __future__ import annotations
 
 import queue
-import threading
 import time
 import tkinter as tk
 from datetime import datetime
@@ -29,6 +28,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 COLOURS = {'google': '#4285F4', 'microsoft': '#00A4EF', 'github': '#8B949E', 'linkedin': '#0A66C2', 'notion': '#A0A0A0',
@@ -305,7 +305,7 @@ class AccountsCenter(tk.Toplevel):
                 self._results.put((kind, call(), None))
             except Exception as exc:  # shown in the window, never raised into Tk
                 self._results.put((kind, None, f'{type(exc).__name__}: {exc}'))
-        threading.Thread(target=work, name='hayat-accounts', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-accounts', daemon=True, context=concurrency.FRESH).start()
 
     def _tick(self) -> None:
         if self._closed:

@@ -1,12 +1,11 @@
 """Paged image gallery. Workers decode previews; Tk only paints completed results."""
 import queue
-import threading
-from contextvars import copy_context
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 
 import tkinter as tk
 from tkinter import ttk
+from app import concurrency
 
 
 class ImageGallery(tk.Frame):
@@ -81,7 +80,7 @@ class ImageGallery(tk.Frame):
             except Exception as exc:
                 payload = {"error": str(exc)}
             self._results.put((generation, payload))
-        threading.Thread(target=copy_context().run, args=(load,), name="hayat-gallery", daemon=True).start()
+        concurrency.thread(target=load, name="hayat-gallery", daemon=True, context=concurrency.CALLER).start()
 
     def clear(self):
         for child in self.cards.winfo_children():

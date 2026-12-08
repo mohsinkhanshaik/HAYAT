@@ -14,6 +14,7 @@ from app.gui_windows import place_over
 from app.safety.sensitive import redact
 from app.gui_fonts import DISPLAY
 from app.gui_presentation import safe_text
+from app import concurrency
 
 
 VISIBLE_EVENTS = {name for name in EVENT_TYPES if name.startswith((
@@ -193,7 +194,7 @@ class ActivityWindow(tk.Toplevel):
                 result = run_declared_tool(self.gui.runtime, 'intelligence_monitor', {'action': action})
                 if not result.success:
                     self.gui._post(self.gui._report, 'Feed monitor issue', str(result.error))
-            threading.Thread(target=run, daemon=True, name='hayat-activity-control').start()
+            concurrency.thread(target=run, daemon=True, name='hayat-activity-control', context=concurrency.FRESH).start()
 
     def refresh(self):
         rows, active = self.monitor.snapshot()
@@ -296,7 +297,7 @@ class ActivityWindow(tk.Toplevel):
             except Exception as exc:
                 text = f'The incident bundle could not be saved: {type(exc).__name__}: {exc}'
             self.gui._post(self._export_done, text)
-        threading.Thread(target=run, daemon=True, name='hayat-incident-export').start()
+        concurrency.thread(target=run, daemon=True, name='hayat-incident-export', context=concurrency.FRESH).start()
 
     def _export_done(self, text):
         self._export_cancel = None

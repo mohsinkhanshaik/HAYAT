@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 from typing import Any
@@ -31,6 +30,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.logging import log_swallowed
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -278,7 +278,7 @@ class SensingStudio(tk.Toplevel):
                 log_swallowed(_log, f"running {tool} from the Wi-Fi sensing window", level=logging.WARNING)
                 self.results.put((tool, exc))
 
-        threading.Thread(target=job, name=f"hayat-sensing-{tool}", daemon=True).start()
+        concurrency.thread(target=job, name=f"hayat-sensing-{tool}", daemon=True, context=concurrency.FRESH).start()
 
     def scan(self) -> None:
         self._run("Looking for CSI sources", "csi_scan", {})

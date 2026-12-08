@@ -32,6 +32,7 @@ from typing import Any, Iterator
 
 from app.config import PROJECT_ROOT
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ class CameraSessions:
 
         budget = max(1.0, min(float(seconds), MAX_SESSION_SECONDS))
         started = datetime.now(UTC)
-        watchdog = threading.Timer(budget, self._force_off, args=(activation,))
+        watchdog = concurrency.timer(budget, self._force_off, args=(activation,), context=concurrency.FRESH)
         watchdog.daemon = True
 
         try:

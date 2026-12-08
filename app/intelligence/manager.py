@@ -1,7 +1,6 @@
 """Automatic public-feed collection with honest outages and bounded local state."""
 from datetime import UTC, datetime, timedelta
 from collections import Counter
-from contextvars import copy_context
 import hashlib
 import json
 import logging
@@ -17,6 +16,7 @@ from app.intelligence.providers import CAMERA_COVERAGE
 from app.intelligence.store import IntelligenceStore
 from app.intelligence.services import ExplorationServices
 from app.logging import log_swallowed
+from app import concurrency
 
 
 def network_failure(exc):
@@ -380,8 +380,8 @@ class IntelligenceManager(ExplorationServices):
                     running += 1
                     # In a copy of the caller's context, as when feeds were read on the caller's thread: a refresh
                     # the owner asked for keeps the owner's robots.txt choice, and a download sees Stop.
-                    threading.Thread(target=copy_context().run, args=(self._fetch_group, waiting.pop(0), events, halt, run),
-                                     name='hayat-feed-fetch', daemon=True).start()
+                    concurrency.thread(target=self._fetch_group, args=(waiting.pop(0), events, halt, run),
+                                     name='hayat-feed-fetch', daemon=True, context=concurrency.CALLER).start()
                 try:
                     event = events.get(timeout=max(.01, min(.5, deadline - time.monotonic())))
                 except queue.Empty:
@@ -1149,7 +1149,7 @@ class IntelligenceManager(ExplorationServices):
             if not self.enabled or self._thread and self._thread.is_alive():
                 return self.status()
             self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, name='hayat-intelligence', daemon=True)
+            self._thread = concurrency.thread(target=self._loop, name='hayat-intelligence', daemon=True, context=concurrency.FRESH)
             self._thread.start()
             return self.status()
 

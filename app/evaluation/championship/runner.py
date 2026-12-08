@@ -7,12 +7,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from app.evaluation.championship.core import Task, grade
+from app import concurrency
 
 
 @dataclass
@@ -177,7 +178,7 @@ def run(candidate: Candidate, tasks: list[Task], out: Path, *, workers: int = 1,
                 "candidate": candidate.name}
 
     rows = []
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    with concurrency.Pool(max_workers=max(1, workers), context=concurrency.FRESH) as pool:
         futures = {pool.submit(one, t): t for t in todo}
         for k, future in enumerate(as_completed(futures), 1):
             row = future.result()

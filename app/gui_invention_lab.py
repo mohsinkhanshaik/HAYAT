@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import json
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 
 from app.gui_output import DisplayVar
 from app.gui_resources import StringVar
 from app.gui_theme import DarkScrolledText
+from app import concurrency
 
 
 DIMENSION_EXAMPLES = {
@@ -178,7 +178,7 @@ class InventionLab(tk.Toplevel):
                 self.results.put((output, result.output if result.success else None, result.error))
             except Exception as exc:
                 self.results.put((output, None, str(exc)))
-        threading.Thread(target=worker, daemon=True, name='hayat-experiment-lab').start()
+        concurrency.thread(target=worker, daemon=True, name='hayat-experiment-lab', context=concurrency.FRESH).start()
 
     def _poll(self):
         if self._closed:

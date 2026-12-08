@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from app.logging import log_swallowed
 from app.markets import money
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class AlertWatcher:
         if self._thread and self._thread.is_alive():
             return False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="hayat-price-alerts", daemon=True)
+        self._thread = concurrency.thread(target=self._run, name="hayat-price-alerts", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         return True
 

@@ -18,6 +18,7 @@ from typing import Any, Callable
 from app.gui_space3d import OrbitScene
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
+from app import concurrency
 
 
 def normalise_graph(procedures: list[Any], edges: list[Any], limit: int = 120) -> dict[str, Any]:
@@ -397,7 +398,6 @@ class ReaGraph3DWindow(tk.Toplevel):
             return
         self._loading = True
         import queue
-        import threading
         results: queue.Queue = queue.Queue()
 
         def work() -> None:
@@ -406,7 +406,7 @@ class ReaGraph3DWindow(tk.Toplevel):
                 results.put(("ok", graph))
             except Exception as exc:  # noqa: BLE001 -- shown in the status line, never a traceback
                 results.put(("error", f"{type(exc).__name__}: {str(exc)[:200]}"))
-        threading.Thread(target=work, name="hayat-rea-graph3d", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-rea-graph3d", daemon=True, context=concurrency.FRESH).start()
         self._poll(results)
 
     def _poll(self, results: Any) -> None:

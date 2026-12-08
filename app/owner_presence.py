@@ -20,6 +20,7 @@ import sys
 from typing import Any
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -57,9 +58,8 @@ def _await(coroutine: Any) -> Any:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(coroutine)
-    import concurrent.futures
 
-    with concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="hello-await") as pool:
+    with concurrency.Pool(1, thread_name_prefix="hello-await", context=concurrency.FRESH) as pool:
         return pool.submit(asyncio.run, coroutine).result()
 
 

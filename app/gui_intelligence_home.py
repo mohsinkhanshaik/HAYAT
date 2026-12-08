@@ -1,12 +1,12 @@
 """Compact, locally cached intelligence on the workspace front page."""
 import queue
-import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 
 from app.gui_output import DisplayVar
 from app.intelligence.view import MapViewport, REGIONS
+from app import concurrency
 
 
 class IntelligenceHomeCard(tk.Frame):
@@ -252,7 +252,7 @@ class IntelligenceHomeCard(tk.Frame):
                     self.updates.put(self.read())
                 except Exception as exc:
                     self.updates.put(exc)
-            threading.Thread(target=run, daemon=True, name='hayat-intelligence-home').start()
+            concurrency.thread(target=run, daemon=True, name='hayat-intelligence-home', context=concurrency.FRESH).start()
         self._timer = self.after(500, self.poll)
 
     def close(self):

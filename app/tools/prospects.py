@@ -26,13 +26,13 @@ import csv
 import html
 import logging
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -215,7 +215,7 @@ class ProspectFinder:
                     break
         prospects = list(candidates.values())[:limit]
         if check_websites and self.fetch_text is not None and prospects:
-            with ThreadPoolExecutor(max_workers=6) as pool:
+            with concurrency.Pool(max_workers=6, context=concurrency.CALLER) as pool:
                 pages = list(pool.map(self._homepage, prospects))
         else:
             pages = [None] * len(prospects)

@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 URL = "wss://ws.kraken.com/v2"
@@ -95,7 +96,7 @@ class LiveStream:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
-            self._thread = threading.Thread(target=self._run, name="hayat-market-stream", daemon=True)
+            self._thread = concurrency.thread(target=self._run, name="hayat-market-stream", daemon=True, context=concurrency.FRESH)
             self._thread.start()
 
     def _run(self) -> None:

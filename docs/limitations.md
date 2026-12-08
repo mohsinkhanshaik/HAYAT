@@ -13,7 +13,7 @@
 - Large local models may exceed 8 GB VRAM and spill into RAM, sharply increasing latency.
 - Automatic model eviction is limited to explicit image-generation tasks and never removes model files or stops Ollama.
 - Scheduled work is opt-in; a sleeping/offline PC cannot execute it.
-- HAYAT is its own local Ollama identity package, but its neural weights come from an open foundation model (Qwen3.6-35B-A3B in the published package); this is not a foundation model trained from scratch, and it is not at frontier level (see the [championship report](championship-2026-12-05.md)).
+- HAYAT is its own local Ollama identity package, but its neural weights come from an open foundation model (Qwen4-35B-A3B, abliterated, in the published package since v1.3.0); this is not a foundation model trained from scratch, and it is not at frontier level (see the [championship report](championship-2026-12-05.md)).
 - Private training-data preparation and an offline LoRA/QLoRA candidate script are available, but the live corpus/checkpoint gates currently block training. Model promotion is never autonomous.
 - Background learning operates only while the HAYAT runtime and computer are running; it is bounded public research, not permission to evade robots rules, authentication, paywalls, or site terms.
 - Operational self-monitoring and reflection are not evidence of subjective consciousness.

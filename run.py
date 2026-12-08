@@ -56,6 +56,11 @@ def ensure_environment() -> Path:
 
 
 def main() -> int:
+    if "--version" in sys.argv[1:]:  # before anything starts: app.version needs only the standard library
+        from app.version import version_line
+
+        print(version_line())
+        return 0
     from app import launcher, portable
 
     # The folder may have moved: the venv must find the Python beside it.

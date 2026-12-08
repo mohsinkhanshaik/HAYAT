@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Any
+from app import concurrency
 
 
 _VIRTUAL_KEYS = {
@@ -71,7 +72,7 @@ class KeyboardClaim:
         if self._thread and self._thread.is_alive():
             return True
         self._ready.clear()
-        self._thread = threading.Thread(target=self._run, name="hayat-push-to-talk-hook", daemon=True)
+        self._thread = concurrency.thread(target=self._run, name="hayat-push-to-talk-hook", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         self._ready.wait(2.0)
         return not self.error

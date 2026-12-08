@@ -13,6 +13,7 @@ from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 SCOPE = ('For your own vehicles, authorized cameras, parking sites and test footage. HAYAT reads plate text only: '
          'no owner lookup, no addresses, no police or government databases, no fines or notices.')
@@ -42,7 +43,7 @@ class AnprDashboard(tk.Toplevel):
         place_over(self, gui.root, (1500, 920))
         self.deiconify()
         if self.store is None or self.pipeline is None:
-            threading.Thread(target=self._open_system, name='hayat-anpr-open', daemon=True).start()
+            concurrency.thread(target=self._open_system, name='hayat-anpr-open', daemon=True, context=concurrency.FRESH).start()
         else:
             self._show_status()
             self.load_settings()
@@ -307,7 +308,7 @@ class AnprDashboard(tk.Toplevel):
                 self._updates.put(('error', f'{label}: {type(exc).__name__}: {exc}'))
                 return
             self._updates.put(('done', message))
-        self._worker = threading.Thread(target=run, name='hayat-anpr-work', daemon=True)
+        self._worker = concurrency.thread(target=run, name='hayat-anpr-work', daemon=True, context=concurrency.FRESH)
         self._worker.start()
 
     def _on_frame(self, result):

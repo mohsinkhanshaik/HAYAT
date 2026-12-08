@@ -12,6 +12,7 @@ from app.models.cloud import AnthropicProvider, GeminiProvider, OpenAIProvider
 from app.models.local import OllamaProvider, OpenAICompatibleProvider
 from app.models.colibri import ColibriProvider
 from app.policy.cost import CostPolicy
+from app import concurrency
 
 
 class ModelRouter:
@@ -83,7 +84,6 @@ class ModelRouter:
         ]
         result: dict[str, list[str]] = {}
         if candidates:
-            from concurrent.futures import ThreadPoolExecutor
 
             def probe(item: tuple[str, ModelProvider]) -> tuple[str, list[str]]:
                 name, provider = item
@@ -94,7 +94,7 @@ class ModelRouter:
                     # -- not an error worth failing discovery over.
                     return name, []
 
-            with ThreadPoolExecutor(max_workers=len(candidates), thread_name_prefix="provider-probe") as pool:
+            with concurrency.Pool(max_workers=len(candidates), thread_name_prefix="provider-probe", context=concurrency.FRESH) as pool:
                 result = dict(pool.map(probe, candidates))
 
         self._availability = {name: list(models) for name, models in result.items()}

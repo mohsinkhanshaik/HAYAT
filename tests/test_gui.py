@@ -22,6 +22,18 @@ import pytest
 tkinter = pytest.importorskip("tkinter")
 
 
+def only_this_modules_threads(thread_factory):
+    """A stand-in for one module's binding of app.concurrency whose threads come from ``thread_factory``.
+
+    Patch it onto that module (``"app.gui.concurrency"``) rather than replacing threading.Thread, which would also
+    catch other modules' threads, such as subprocess pipe readers in unrelated GUI workers."""
+    from app import concurrency
+
+    return SimpleNamespace(CALLER=concurrency.CALLER, FRESH=concurrency.FRESH, Pool=concurrency.Pool,
+                           timer=concurrency.timer, bind=concurrency.bind, start_thread=concurrency.start_thread,
+                           thread=thread_factory)
+
+
 def _build_window():
     """A hidden window over a real runtime."""
     try:
@@ -723,7 +735,7 @@ def test_operator_probes_run_off_the_ui_thread(gui):
     import inspect
 
     source = inspect.getsource(gui._run_mesh_task)
-    assert "threading.Thread(" in source and "daemon=True" in source
+    assert "concurrency.thread(" in source and "daemon=True" in source
     # _post is the single marshalling helper: it hands the result to the Tk
     # thread and drops it if the window has closed. It replaced thirteen bare
     # root.after(0, ...) calls whose callbacks could outlive the interpreter.
@@ -802,7 +814,7 @@ def test_a_slow_action_runs_off_the_ui_thread(gui):
     import inspect
 
     source = inspect.getsource(gui._background)
-    assert "threading.Thread(" in source and "daemon=True" in source
+    assert "concurrency.thread(" in source and "daemon=True" in source
     assert "self._post(" in source  # and the result comes back onto the loop
 
 
@@ -1824,7 +1836,7 @@ def test_image_button_result_appears_inline_in_chat(gui, tmp_path, monkeypatch):
     Image.new("RGB", (48, 32), (90, 130, 210)).save(png)
     monkeypatch.setattr(gui.runtime.registry, "execute", lambda name, args: ToolResult(
         name, True, {"ok": True, "path": str(png)}))
-    monkeypatch.setattr("app.gui.threading", SimpleNamespace(Thread=lambda target, **_kwargs:
+    monkeypatch.setattr("app.gui.concurrency", only_this_modules_threads(lambda target, **_kwargs:
                         SimpleNamespace(start=target)))
     monkeypatch.setattr(gui, "_post", lambda callback, *args: callback(*args))
 
@@ -2038,7 +2050,7 @@ def test_operator_check_completion_is_logged_not_recorded_as_a_failure(gui, monk
 
     # Replace only the operator module's binding: mutating the shared threading
     # module also intercepts subprocess pipe readers in unrelated GUI workers.
-    monkeypatch.setattr("app.gui_operator.threading", SimpleNamespace(Thread=Immediate))
+    monkeypatch.setattr("app.gui_operator.concurrency", only_this_modules_threads(Immediate))
     gui._run_mesh_task("Probe", lambda: ran.append(1) or gui.runtime.brain_mesh.self_check())
     gui.root.update()
     assert ran and recorded == []

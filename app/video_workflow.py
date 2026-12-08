@@ -21,6 +21,7 @@ from app.models.base import Message
 from app.models.streaming import check_cancelled
 from app.research.safety import validate_public_url
 from app.video import VideoAnalyzer, VIDEO_KINDS, timestamp
+from app import concurrency
 
 MAX_BYTES = 1024**3
 MAX_SECONDS = 7200
@@ -442,7 +443,7 @@ class VideoWorkflow:
                     log.progress(ticket, sum(item.stat().st_size for item in directory.rglob('*') if item.is_file()))
                 except OSError:
                     continue
-        threading.Thread(target=watch, name='hayat-video-progress', daemon=True).start()
+        concurrency.thread(target=watch, name='hayat-video-progress', daemon=True, context=concurrency.FRESH).start()
         try:
             result = self._download_worker('download', url, directory=str(directory), format=selected, max_bytes=max_bytes)
         except Exception as exc:

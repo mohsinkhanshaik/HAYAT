@@ -16,9 +16,12 @@ answer is None -- an unknown task is recorded as unknown, never as a stale one.
 
 contextvars rather than a thread-local because the value must nest and unwind
 with the call, and because a scope entered in one place cannot leak into
-unrelated later work on the same thread. New threads start with an empty
-context, which is the safe direction: a voice task worker inherits no task id
-and immediately binds its own inside `Agent._run`.
+unrelated later work on the same thread. Which context a new thread or pool job
+gets is never left to chance: every one in app/ starts through app.concurrency,
+which names it. CALLER work (a fan-out for this request) runs in a copy of this
+context; FRESH services start empty, which is the safe direction for work that
+outlives a turn: a voice task worker inherits no task id and immediately binds
+its own inside `Agent._run`.
 """
 from __future__ import annotations
 

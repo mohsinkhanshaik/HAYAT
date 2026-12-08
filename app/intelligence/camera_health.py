@@ -13,14 +13,13 @@ import logging
 import random
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 from urllib.parse import urljoin
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -274,11 +273,11 @@ def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4
 
     started, deadline = now(), time.monotonic() + CHECK_SECONDS
     networks, unfinished = [], []
-    pool = ThreadPoolExecutor(max_workers=CHECK_WORKERS, thread_name_prefix="hayat-camera-check")
+    pool = concurrency.Pool(max_workers=CHECK_WORKERS, thread_name_prefix="hayat-camera-check", context=concurrency.CALLER)
     try:
         # Networks checked longest ago (or never) first; each in a copy of the caller's context (Stop, the owner's
         # robots.txt choice), as when checked on the caller's thread.
-        futures = {key: pool.submit(copy_context().run, one, key) for key in sorted(keys, key=last_checked)}
+        futures = {key: pool.submit(one, key) for key in sorted(keys, key=last_checked)}
         for key, future in futures.items():
             try:
                 networks.append(future.result(timeout=max(0.0, deadline - time.monotonic())))
@@ -417,7 +416,7 @@ def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6
             progress(done, len(jobs), working)
 
     started = now()
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    with concurrency.Pool(max_workers=max(1, workers), context=concurrency.FRESH) as pool:
         list(pool.map(run, jobs))
     with record_lock:
         flush()
@@ -473,7 +472,6 @@ class CameraSweep:
         return self._thread is not None and self._thread.is_alive()
 
     def start(self, feed: str = "", recheck_hours: float = 6, streams: bool = True) -> dict[str, Any]:
-        import threading
 
         with self._lock:
             if self.running:
@@ -488,8 +486,8 @@ class CameraSweep:
             self._stop.clear()
             self.progress, self.result, self.error = {"done": 0, "total": 0, "working": 0}, None, ""
             self.started_at = now()
-            self._thread = threading.Thread(target=self._run, args=(feed, recheck_hours, streams),
-                                            name="hayat-camera-sweep", daemon=True)
+            self._thread = concurrency.thread(target=self._run, args=(feed, recheck_hours, streams),
+                                            name="hayat-camera-sweep", daemon=True, context=concurrency.FRESH)
             self._thread.start()
         return {**self.status(), "just_started": True}
 

@@ -14,6 +14,7 @@ from typing import Any
 
 from app.safety.sensitive import redact
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class BrowserExtensionBridge:
             finally:
                 self._server = None
 
-        self._thread = threading.Thread(target=run, name="hayat-browser-extension", daemon=True)
+        self._thread = concurrency.thread(target=run, name="hayat-browser-extension", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         result = ready.get(timeout=5)
         if isinstance(result, Exception):

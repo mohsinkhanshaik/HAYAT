@@ -36,16 +36,22 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from app.intelligence import orbits
 from app.logging import log_swallowed
+from app.models.streaming import GenerationCancelled
 
 _log = logging.getLogger(__name__)
 JSON_TYPES = {"application/json", "text/json", "application/*+json", "text/plain"}
+#: NASA's bucket serves the ISS ephemeris as a generic binary type.
+OEM_TYPES = {"binary/octet-stream", "application/octet-stream", "text/plain"}
 IMAGE_TYPES = {"image/png", "image/jpeg"}
 LL2 = "https://ll.thespacedevs.com/2.3.0/launches/"
 CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=json"
 SATELLITE_GROUPS = {"visual": "brightest satellites", "stations": "space stations", "starlink": "Starlink",
                     "gps-ops": "GPS", "weather": "weather satellites", "science": "science satellites",
                     "amateur": "amateur radio satellites"}
+#: Space stations by catalogue number, for SatNOGS DB when CelesTrak's elements may not be read.
+STATIONS = {"ISS (ZARYA)": orbits.ISS_NORAD, "CSS (TIANHE)": 48274}
 ADSBDB = "https://api.adsbdb.com/v0/"
 NOWCOAST = "https://nowcoast.noaa.gov/geoserver/observations/{service}/ows"
 WEATHER_MAPS = {
@@ -313,6 +319,15 @@ def placeholder(image: Any) -> bool:
     return float(histogram[max(0, mode - 8):mode + 9].sum()) / grey.size >= .7 and flat_share(grey) >= .7
 
 
+def elements_source(record: dict[str, Any]) -> str:
+    """Where a satellite's elements came from, with the age of a held copy ("CelesTrak elements" when fresh)."""
+    source = str(record.get("ELEMENTS_SOURCE") or "CelesTrak")
+    text = "CelesTrak elements" if source == "CelesTrak" else source
+    if record.get("HELD_HOURS") is not None:
+        text += f" held for {record['HELD_HOURS']:g} hours (they could not be read now; positions drift a few km a day)"
+    return text
+
+
 def compass(azimuth: float) -> str:
     return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int((azimuth + 22.5) // 45) % 8]
 
@@ -384,18 +399,82 @@ class Explore:
 
     # ----------------------------------------------------------------- satellites
     def _elements(self, group: str) -> list[dict[str, Any]]:
+        """A group's orbital elements, each record naming where it came from (``ELEMENTS_SOURCE``).
+
+        CelesTrak first, at most every two hours as it asks. Its robots.txt disallows automated element downloads, so
+        unless the owner asked for this themselves with robots.txt off for their own requests, that read is refused.
+        Then the group's elements already held, with their age (``HELD_HOURS``), and for the space stations SatNOGS
+        DB's (app/intelligence/orbits.py says which sources may be read, and why)."""
         if group not in SATELLITE_GROUPS:
             raise ValueError("Satellite groups: " + ", ".join(SATELLITE_GROUPS))
-        # CelesTrak asks clients not to fetch one group more than once every two hours.
-        return self._json(f"celestrak-{group}", CELESTRAK.format(group=group), 7200, 32 * 1024 * 1024, disk=True)
+        key = f"celestrak-{group}"
+        try:
+            records = self._json(key, CELESTRAK.format(group=group), 7200, 32 * 1024 * 1024, disk=True)
+            return [{**record, "ELEMENTS_SOURCE": "CelesTrak"} for record in records]
+        except GenerationCancelled:
+            raise
+        except Exception as error:  # robots.txt, no network, the provider: what may be used instead follows
+            refusal = error
+        held = self._held(key)
+        if held is not None:
+            records, age = held
+            return [{**record, "ELEMENTS_SOURCE": "CelesTrak", "HELD_HOURS": round(age / 3600, 1)} for record in records]
+        if group == "stations":
+            found = [record for record in (self._satnogs(number) for number in STATIONS.values()) if record]
+            if found:
+                return found
+        robots = "robots.txt" in str(refusal)
+        reason = ("CelesTrak's robots.txt does not allow automated downloads of its elements" if robots
+                  else f"CelesTrak could not be read ({type(refusal).__name__})")
+        raise ValueError(f"No orbital elements for the {SATELLITE_GROUPS[group]}: {reason}, and none of this group are "
+                         "held yet. Ask for it yourself (your robots.txt choice applies to what you ask for), or ask "
+                         "about the ISS or another space station, whose elements other sources publish.") from refusal
+
+    def _held(self, key: str) -> tuple[Any, float] | None:
+        """A document kept on disk by ``_json``, whatever its age, with its age in seconds; None when none is kept."""
+        path = self.folder / "cache" / (re.sub(r"[^\w.-]", "_", key) + ".json")
+        try:
+            return json.loads(path.read_text(encoding="utf-8")), max(0.0, time.time() - path.stat().st_mtime)
+        except (OSError, ValueError):
+            return None
+
+    def _satnogs(self, number: int) -> dict[str, Any] | None:
+        """One satellite's elements from SatNOGS DB, as a record that names their source; None when unavailable."""
+        try:
+            rows = self._json(f"satnogs-{number}", orbits.SATNOGS_TLE.format(norad=number), 7200, 256 * 1024, disk=True)
+        except GenerationCancelled:
+            raise
+        except Exception:  # noqa: BLE001 -- any failure means "not available from SatNOGS now"
+            log_swallowed(_log, f"reading SatNOGS DB elements for {number}")
+            return None
+        row = next((item for item in rows if isinstance(item, dict) and item.get("tle1") and item.get("tle2")),
+                   None) if isinstance(rows, list) else None
+        if row is None:
+            return None
+        source = orbits.SATNOGS_SOURCE + (f", from {row['tle_source']}" if row.get("tle_source") else "")
+        return orbits.tle_record(str(row.get("tle0") or number), row["tle1"], row["tle2"], source)
+
+    def _iss_ephemeris(self) -> orbits.Ephemeris | None:
+        """NASA's ISS trajectory, kept six hours on disk (NASA republishes it every few days); None when unavailable."""
+        path = self.folder / "cache" / "nasa-iss-oem.txt"
+        try:
+            if not path.exists() or time.time() - path.stat().st_mtime > 6 * 3600:
+                content = bytes(self.fetcher.fetch(orbits.NASA_ISS_OEM, 4 * 1024 * 1024, OEM_TYPES).content)
+                orbits.parse_oem(content.decode("utf-8"))  # only a readable ephemeris replaces the kept one
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+        except GenerationCancelled:
+            raise
+        except Exception:  # noqa: BLE001 -- a kept copy still covers up to fifteen days
+            log_swallowed(_log, "reading NASA's ISS trajectory")
+        try:
+            return orbits.parse_oem(path.read_text(encoding="utf-8")) if path.exists() else None
+        except (OSError, ValueError):
+            return None
 
     @staticmethod
     def _satellite(record: dict[str, Any]) -> Any:
-        from sgp4 import omm
-        from sgp4.api import Satrec
-        satellite = Satrec()
-        omm.initialize(satellite, record)
-        return satellite
+        return orbits.satellite(record)
 
     def satellites_overhead(self, place: str = "here", group: str = "visual", min_elevation: float = 10.0,
                             limit: int = 20) -> dict[str, Any]:
@@ -406,7 +485,8 @@ class Explore:
         sun = sun_eci(jd + fraction)
         sun_elevation = look_angles(to_ecef(sun, jd + fraction), observer, where["latitude"], where["longitude"])[0]
         found = []
-        for record in self._elements(group):
+        records = self._elements(group)
+        for record in records:
             try:
                 satellite = self._satellite(record)
             except (ValueError, KeyError, TypeError):
@@ -424,7 +504,7 @@ class Explore:
         return {"intelligence": True, "explore": "satellites", "place": where["name"], "group": group, "min_elevation": min_elevation,
                 "group_title": SATELLITE_GROUPS[group], "count": len(found), "satellites": found[:max(1, min(int(limit), 100))],
                 "sun_elevation": round(sun_elevation, 1), "computed_at": moment.isoformat(timespec="seconds"),
-                "source": "CelesTrak elements, SGP4",
+                "source": f"{elements_source(records[0]) if records else 'CelesTrak elements'}, SGP4",
                 "basis": "Positions are computed from published orbital elements (a few km accurate). A satellite is only visible "
                          "to the eye when it is sunlit and the sky is dark."}
 
@@ -434,25 +514,45 @@ class Explore:
         aliases = {"ISS": "ISS (ZARYA)", "SPACE STATION": "ISS (ZARYA)", "TIANGONG": "CSS (TIANHE)", "CSS": "CSS (TIANHE)",
                    "HUBBLE": "HST"}
         target_name = aliases.get(wanted, wanted)
-        record = None
+        record, unavailable = None, None
         for group in ("stations", "visual", "science"):
-            record = next((item for item in self._elements(group) if str(item.get("OBJECT_NAME", "")).upper() == target_name), None) \
-                or next((item for item in self._elements(group) if target_name in str(item.get("OBJECT_NAME", "")).upper()), None)
+            try:
+                elements = self._elements(group)
+            except ValueError as error:  # no elements of this group could be read or are held
+                unavailable = unavailable or error
+                continue
+            record = next((item for item in elements if str(item.get("OBJECT_NAME", "")).upper() == target_name), None) \
+                or next((item for item in elements if target_name in str(item.get("OBJECT_NAME", "")).upper()), None)
             if record:
                 break
-        if record is None:
-            raise ValueError(f"No satellite named {name} among CelesTrak's stations, brightest and science satellites.")
-        satellite = self._satellite(record)
-        observer = observer_ecef(where["latitude"], where["longitude"])
+        ephemeris = self._iss_ephemeris() if target_name == "ISS (ZARYA)" else None
         start = datetime.now(UTC)
+        use = orbits.newer_source(ephemeris, record, start)
+        if not use:
+            if record is None and unavailable is not None:
+                raise unavailable
+            raise ValueError(f"No satellite named {name} among the space stations, brightest and science satellites "
+                             "whose elements could be read.")
+        satellite = self._satellite(record) if record else None
+
+        def position_at(moment: datetime, jd: float, fraction: float) -> Any:
+            """NASA's trajectory where it is the newer data and covers the moment, otherwise SGP4 on the elements."""
+            if use == "ephemeris" and ephemeris.covers(moment):
+                return ephemeris.position_of_date(moment, jd + fraction)
+            if satellite is None:
+                return None
+            error, position, _velocity = satellite.sgp4(jd, fraction)
+            return None if error else position
+
+        observer = observer_ecef(where["latitude"], where["longitude"])
         passes, current = [], None
         unresolved_short_passes = 0
         step = timedelta(seconds=30)
         for index in range(int(max(1, min(days, 7)) * 86400 / 30)):
             moment = start + step * index
             jd, fraction = _julian(moment)
-            error, position, _velocity = satellite.sgp4(jd, fraction)
-            if error:
+            position = position_at(moment, jd, fraction)
+            if position is None:
                 break
             elevation, azimuth, distance = look_angles(to_ecef(position, jd + fraction), observer, where["latitude"], where["longitude"])
             if elevation >= min_elevation:
@@ -481,10 +581,17 @@ class Explore:
                  "from": item["rise_direction"], "to": item["set_direction"],
                  "minutes": round((item["set"] - item["rise"]).total_seconds() / 60, 1),
                  "visible_minutes": round(min(item['visible_seconds'], (item['set'] - item['rise']).total_seconds()) / 60, 1)} for item in passes]
-        return {"intelligence": True, "explore": "passes", "place": where["name"], "satellite": record.get("OBJECT_NAME"),
+        if use == "ephemeris":
+            made = ephemeris.created or ephemeris.usable_from
+            source = f"{orbits.NASA_ISS_SOURCE}, made {made.date().isoformat()}, interpolated"
+        else:
+            source = f"{elements_source(record)}, SGP4"
+        return {"intelligence": True, "explore": "passes", "place": where["name"],
+                "satellite": record.get("OBJECT_NAME") if record else target_name,
                 "passes": rows, "unresolved_short_passes": unresolved_short_passes,
                 "next_visible": next((row for row in rows if row["visible_minutes"] >= 1), None),
-                "source": "CelesTrak elements, SGP4", "basis": "Visible means the sky is dark (Sun 6° below the horizon) "
+                "elements_epoch": record.get("EPOCH") if record and use == "elements" else None,
+                "source": source, "basis": "Visible means the sky is dark (Sun 6° below the horizon) "
                 "and the satellite is sunlit; clouds are not considered. Times are UTC. "
                 "Positions are sampled every 30 seconds. Single-sample threshold crossings are counted separately "
                 "as unresolved brief crossings because their rise/set duration is not resolved."}

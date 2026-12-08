@@ -8,6 +8,9 @@ for a tool that reaches the network another way than the cut covers. The committ
     $env:HAYAT_CERTIFY_LIVE = "1"      # also each public network tool once on the real network (read-only)
     $env:HAYAT_CERTIFY_WRITE = "1"     # write data/benchmarks/certification/certificate.json from this run
     .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_certification.py
+
+To check a computer without replacing the committed certificate (the published evidence), keep the run's
+certificate elsewhere instead: ``$env:HAYAT_CERTIFY_WRITE_TO = ".test-runs/certificate-check.json"``.
 """
 from __future__ import annotations
 
@@ -457,6 +460,12 @@ def certificate(runtime, previous):
     if os.environ.get("HAYAT_CERTIFY_WRITE") == "1":
         CERTIFICATE.parent.mkdir(parents=True, exist_ok=True)
         CERTIFICATE.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if elsewhere := os.environ.get("HAYAT_CERTIFY_WRITE_TO"):  # a check of this computer, not new evidence
+        target = Path(elsewhere) if Path(elsewhere).is_absolute() else ROOT / elsewhere
+        if target.resolve() == CERTIFICATE.resolve():
+            raise ValueError("HAYAT_CERTIFY_WRITE_TO names the committed certificate; use HAYAT_CERTIFY_WRITE for that")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return found
 
 

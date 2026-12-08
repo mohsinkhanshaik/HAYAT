@@ -5,7 +5,6 @@ import json
 import queue
 import threading
 import time
-from contextvars import copy_context
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -19,6 +18,7 @@ from app.gui_rea_inputs import GuidedInputs
 from app.rea_workbench import WorkbenchSession, parse_arguments
 from app.plain_output import describe
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 class ReverseEngineeringStudio(tk.Toplevel):
@@ -310,8 +310,7 @@ class ReverseEngineeringStudio(tk.Toplevel):
                 record = session.remember(arguments.get('tool', name), arguments.get('arguments', arguments), arguments.get('timeout', 180),
                                           success, value, time.monotonic() - request['started'])
             results.put((name, success, value, record))
-        context = copy_context()
-        threading.Thread(target=lambda: context.run(work), name='hayat-rea-workbench', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-rea-workbench', daemon=True, context=concurrency.CALLER).start()
 
     def cancel_link(self):
         if self._busy and self._request and self._request['name'] == 'reverse_engineer_link':
@@ -644,7 +643,7 @@ class ReverseEngineeringStudio(tk.Toplevel):
                 self._queue.put(('evidence_verify', True, value, None))
             except Exception as error:
                 self._queue.put(('evidence_verify', False, str(error), None))
-        threading.Thread(target=work, name='hayat-rea-evidence', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-rea-evidence', daemon=True, context=concurrency.FRESH).start()
 
     def restore_inputs(self):
         index = self.history.current()

@@ -19,14 +19,13 @@ import logging
 import re
 import statistics
 import time
-from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
 from app.intelligence.live import LiveData, bearing, distance_km, safe
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -192,11 +191,11 @@ class Fusion:
         results: dict[str, Any] = {}
         gaps: dict[str, str] = {}
         late: list[str] = []
-        pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="hayat-around")
+        pool = concurrency.Pool(max_workers=6, thread_name_prefix="hayat-around", context=concurrency.CALLER)
         try:
             # Each part in a copy of the caller's context, as if read in turn on the caller's thread: the owner's
             # robots.txt choice and Stop both come from it.
-            futures = {part: pool.submit(copy_context().run, safe, jobs[part], part) for part in parts}
+            futures = {part: pool.submit(safe, jobs[part], part) for part in parts}
             deadline = time.monotonic() + AROUND_SECONDS
             for part, future in futures.items():
                 try:

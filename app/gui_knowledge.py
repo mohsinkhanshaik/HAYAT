@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import queue
-import threading
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 
 import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor
 from tkinter import ttk
 from typing import Any
 
@@ -15,6 +13,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.logging import redact
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 QUALITY_FILTERS = {
@@ -97,7 +96,7 @@ class KnowledgeStudio(tk.Toplevel):
         self.rows: dict[str, dict[str, Any]] = {}
         self._debounce = self._poll_id = None
         self._learning_busy = False
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hayat-knowledge")
+        self._executor = concurrency.Pool(max_workers=1, thread_name_prefix="hayat-knowledge", context=concurrency.FRESH)
         self._search_future = None
         self.title("HAYAT · Knowledge Library")
         self.configure(bg=gui.BLACK)
@@ -326,7 +325,7 @@ class KnowledgeStudio(tk.Toplevel):
                 self.changes.put(("learn", 0, queue_public_topic(self.gui.runtime, topic), None))
             except Exception as exc:
                 self.changes.put(("learn", 0, None, redact(str(exc))))
-        threading.Thread(target=work, daemon=True, name="hayat-knowledge-queue").start()
+        concurrency.thread(target=work, daemon=True, name="hayat-knowledge-queue", context=concurrency.FRESH).start()
 
     def import_chat_history(self, folder: str | None = None) -> None:
         """Choose an unzipped ChatGPT or Claude export; each conversation becomes one memory."""
@@ -351,7 +350,7 @@ class KnowledgeStudio(tk.Toplevel):
                 self.changes.put(("import", 0, text, None))
             except Exception as exc:
                 self.changes.put(("import", 0, None, "Could not import: " + redact(str(exc))))
-        threading.Thread(target=work, daemon=True, name="hayat-chat-import").start()
+        concurrency.thread(target=work, daemon=True, name="hayat-chat-import", context=concurrency.FRESH).start()
 
     def close(self) -> None:
         self.destroy()

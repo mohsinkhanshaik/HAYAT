@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 from urllib.parse import urlsplit
@@ -12,6 +11,7 @@ from app.gui_presentation import safe_text
 from app.gui_resources import StringVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
+from app import concurrency
 
 
 def evidence_records(result):
@@ -325,7 +325,7 @@ class ResearchDraftDialog(tk.Toplevel):
                 results.put((result.output if result.success else None, result.error))
             except Exception as exc:
                 results.put((None, str(exc)))
-        threading.Thread(target=work, name='hayat-research-draft', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-research-draft', daemon=True, context=concurrency.FRESH).start()
         self._timer = self.after(50, self.poll)
 
     def poll(self):

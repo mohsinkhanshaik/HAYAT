@@ -280,7 +280,7 @@ def test_a_gui_turn_runs_off_the_tk_thread_and_reports_back_onto_it():
     assert "self.chat.insert" not in work        # and none is done directly
 
     send = inspect.getsource(HayatGUI.send)
-    assert "threading.Thread(" in send and "daemon=True" in send
+    assert "concurrency.thread(" in send and "daemon=True" in send
 
 
 def test_ocr_no_longer_refuses_when_the_caller_owns_a_loop():

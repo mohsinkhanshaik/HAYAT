@@ -19,6 +19,7 @@ from typing import Any, Callable
 from app.gui_resources import StringVar
 from app.gui_windows import place_over
 from app.scientific_workbench import AnalysisCancelled, demo_profile, profile_csv, report_markdown
+from app import concurrency
 
 
 def _number(value: Any) -> str:
@@ -345,7 +346,7 @@ class ScientificWorkbench(tk.Toplevel):
             except Exception as error:
                 outbox.put((generation, "error", f"{type(error).__name__}: {error}"))
 
-        threading.Thread(target=worker, name="hayat-scientific-workbench", daemon=True).start()
+        concurrency.thread(target=worker, name="hayat-scientific-workbench", daemon=True, context=concurrency.FRESH).start()
         return True
 
     def _set_busy(self, busy: bool):

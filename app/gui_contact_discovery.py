@@ -14,6 +14,7 @@ from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 _EMPTY_BEFORE = {
@@ -238,7 +239,7 @@ class ContactDiscoveryWindow(tk.Toplevel):
                 self._results.put((generation, operation, value, ''))
             except Exception as error:
                 self._results.put((generation, operation, None, str(error)[:500]))
-        self._worker = threading.Thread(target=run, name='hayat-public-contacts', daemon=True)
+        self._worker = concurrency.thread(target=run, name='hayat-public-contacts', daemon=True, context=concurrency.FRESH)
         self._worker.start()
         return True
 

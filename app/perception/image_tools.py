@@ -125,6 +125,10 @@ def _stop(process):
 
 
 def _run_worker(operation, paths, check):
+    # Imported here, not at the top: this file also runs as the isolated worker (python -I image_tools.py
+    # --worker), where the app package cannot be imported.
+    from app import concurrency
+
     _guard(check)
     checked = [str(_local_path(path)) for path in paths]
     payload = json.dumps({'operation': operation, 'paths': checked}, ensure_ascii=False).encode('utf-8')
@@ -158,7 +162,7 @@ def _run_worker(operation, paths, check):
                     return
                 buffers[key].extend(chunk)
         for stream, key, maximum in ((process.stdout, 'output', MAX_OUTPUT_BYTES), (process.stderr, 'error', MAX_ERROR_BYTES)):
-            reader = threading.Thread(target=drain, args=(stream, key, maximum), daemon=True, name='hayat-image-worker-output')
+            reader = concurrency.thread(target=drain, args=(stream, key, maximum), daemon=True, name='hayat-image-worker-output', context=concurrency.FRESH)
             readers.append(reader)
             reader.start()
         process.stdin.write(payload)

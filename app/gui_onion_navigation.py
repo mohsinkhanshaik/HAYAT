@@ -16,6 +16,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.research.onion_navigation import navigation_controls
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 class OnionNavigationWindow(tk.Toplevel):
@@ -205,7 +206,7 @@ class OnionNavigationWindow(tk.Toplevel):
                 results.put((self._generation, 'sites', result.output))
             except Exception as exc:
                 results.put((self._generation, 'sites_error', str(exc)))
-        threading.Thread(target=work, name='hayat-onion-sites', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-onion-sites', daemon=True, context=concurrency.FRESH).start()
 
     def show_sites(self, value):
         self.site_table.delete(*self.site_table.get_children())
@@ -297,7 +298,7 @@ class OnionNavigationWindow(tk.Toplevel):
             except Exception as exc:
                 value = {'verdict': 'unknown', 'text': f'Could not check this address: {exc}'}
             results.put((generation, 'check', {**value, 'for': url}))
-        threading.Thread(target=work, name='hayat-onion-check', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-onion-check', daemon=True, context=concurrency.FRESH).start()
 
     def show_check(self, value):
         if value.get('for') != self.url.get().strip():
@@ -407,7 +408,7 @@ class OnionNavigationWindow(tk.Toplevel):
                     results.put((generation, 'result', result.output))
             except Exception as exc:
                 results.put((generation, 'error', str(exc)))
-        threading.Thread(target=work, name='hayat-onion-navigation', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-onion-navigation', daemon=True, context=concurrency.FRESH).start()
 
     def _busy(self, busy):
         self.read_button.configure(state='disabled' if busy else 'normal')

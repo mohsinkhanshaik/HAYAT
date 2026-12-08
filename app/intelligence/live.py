@@ -132,7 +132,14 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     "iss": {"provider": "CelesTrak orbital elements + SGP4", "types": ["SATELLITE", "LOCATION"], "coverage": "World",
             "url": "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=json", "license": "public",
             "refresh_seconds": 21600, "per_minute": 2,
-            "restrictions": "Position computed from published elements; accurate to a few kilometres."},
+            "restrictions": "Position computed from published elements; accurate to a few kilometres. CelesTrak's "
+                            "robots.txt disallows automated element downloads: read only when the owner asks with "
+                            "robots.txt off for their requests, otherwise iss_satnogs."},
+    # SatNOGS DB (Libre Space Foundation): robots.txt disallows only /admin/; data CC BY-SA 4.0 (app/intelligence/orbits.py).
+    "iss_satnogs": {"provider": "SatNOGS DB orbital elements + SGP4", "types": ["SATELLITE", "LOCATION"],
+                    "coverage": "World", "url": "https://db.satnogs.org/api/tle/?format=json&norad_cat_id=25544",
+                    "license": "CC BY-SA 4.0", "refresh_seconds": 21600, "per_minute": 2,
+                    "restrictions": "Elements marked with their original source (usually Space-Track.org)."},
 }
 
 #: MBTA's vehicle states in the same words the GTFS-realtime feeds use (transit.STATUS).
@@ -438,22 +445,49 @@ class LiveData:
         """
         from datetime import timedelta
 
-        from sgp4 import omm
-        from sgp4.api import Satrec
+        from app.intelligence import orbits
+        from app.models.streaming import GenerationCancelled
 
-        records = self._fetch("iss", PROVIDERS["iss"]["url"])
-        satellite = Satrec()
-        omm.initialize(satellite, records[0])
+        try:  # CelesTrak: refused by its robots.txt unless the owner asked with robots.txt off for their requests
+            record = {**self._fetch("iss", PROVIDERS["iss"]["url"])[0], "ELEMENTS_SOURCE": "CelesTrak elements"}
+        except GenerationCancelled:
+            raise
+        except Exception as refused:  # then SatNOGS DB, which allows it (app/intelligence/orbits.py)
+            record = self._satnogs_iss()
+            if record is None:
+                raise refused  # why the first source failed; SatNOGS's own failure is in the log
+        satellite = orbits.satellite(record)
         moment = datetime.now(UTC)
         latitude, longitude, altitude = _ground_point(satellite, moment)
         value = {"latitude": latitude, "longitude": longitude, "altitude_km": altitude,
-                 "computed_at": moment.isoformat(timespec="seconds"), "elements_epoch": records[0].get("EPOCH"),
-                 "source": "CelesTrak elements, SGP4 (a few km accurate)"}
+                 "computed_at": moment.isoformat(timespec="seconds"), "elements_epoch": record.get("EPOCH"),
+                 "elements_age_days": round(orbits.element_age(record, moment) or 0.0, 2),
+                 "source": f"{record['ELEMENTS_SOURCE']}, SGP4 (a few km accurate)"}
         if track_minutes:
             minutes = max(1, min(int(track_minutes), 180))
             value["track"] = [list(_ground_point(satellite, moment + timedelta(minutes=step))[:2])
                               for step in range(0, minutes + 1)]
         return value
+
+
+    def _satnogs_iss(self) -> dict[str, Any] | None:
+        """The ISS's elements from SatNOGS DB as a record naming their source; None when they cannot be had."""
+        from app.intelligence import orbits
+        from app.models.streaming import GenerationCancelled
+
+        try:
+            rows = self._fetch("iss_satnogs", PROVIDERS["iss_satnogs"]["url"])
+        except GenerationCancelled:
+            raise
+        except Exception:  # noqa: BLE001 -- reported through the first source's reason
+            log_swallowed(_log, "reading the ISS's elements from SatNOGS DB")
+            return None
+        row = next((item for item in rows or [] if isinstance(item, dict) and item.get("tle1") and item.get("tle2")),
+                   None)
+        if row is None:
+            return None
+        source = orbits.SATNOGS_SOURCE + (f", from {row['tle_source']}" if row.get("tle_source") else "")
+        return orbits.tle_record(str(row.get("tle0") or "ISS (ZARYA)"), row["tle1"], row["tle2"], source)
 
 
 def _ground_point(satellite: Any, moment: datetime) -> tuple[float, float, float]:

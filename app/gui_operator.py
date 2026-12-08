@@ -6,7 +6,6 @@ Split out of app/gui.py. HayatGUI inherits these methods, so they still run as
 """
 from __future__ import annotations
 
-import threading
 import time
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
@@ -16,6 +15,7 @@ from tkinter import ttk
 
 from app.gui_theme import DarkScrolledText
 from typing import Any
+from app import concurrency
 
 
 class BrainOperatorMixin:
@@ -532,7 +532,7 @@ class BrainOperatorMixin:
                 history = None
             self._post(self._show_brain_history, history, generation, seconds)
 
-        threading.Thread(target=work, name="hayat-brain-history", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-brain-history", daemon=True, context=concurrency.FRESH).start()
 
     def _show_brain_history(self, history: Any, generation=None, window=None) -> None:
         if generation is not None and generation != self._brain_history_serial:
@@ -581,7 +581,7 @@ class BrainOperatorMixin:
                 result = None
             self._post(self._show_brain_components, result)
 
-        threading.Thread(target=work, name="hayat-brain-components", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-brain-components", daemon=True, context=concurrency.FRESH).start()
 
     def _show_brain_components(self, snap: Any) -> None:
         self._brain_components_loading = False
@@ -684,7 +684,7 @@ class BrainOperatorMixin:
                 result = f"Readiness check failed: {type(exc).__name__}: {exc}"
             self._post(self._show_brain_component_check, component_id, result)
 
-        threading.Thread(target=work, name="hayat-brain-component-check", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-brain-component-check", daemon=True, context=concurrency.FRESH).start()
 
     def _show_brain_component_check(self, component_id: str, result: str) -> None:
         if self._closed or getattr(self, "_brain_component_selected", None) != component_id:
@@ -1001,7 +1001,7 @@ class BrainOperatorMixin:
                                 f"{title} failed: {type(exc).__name__}: {exc}")
                 self._record_failure(title, exc)
 
-        threading.Thread(target=run, name="hayat-operator-check", daemon=True).start()
+        concurrency.thread(target=run, name="hayat-operator-check", daemon=True, context=concurrency.FRESH).start()
 
     def _refresh_operator(self) -> None:
         self._run_mesh_task("Operator refresh", lambda: self.runtime.brain_mesh.self_check(deep=False))

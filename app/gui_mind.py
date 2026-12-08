@@ -8,7 +8,6 @@ forecast, run a retention review, run the keep-only-gains gate. Slow reads run o
 from __future__ import annotations
 
 import logging
-import threading
 import tkinter as tk
 from tkinter import ttk
 from typing import Any, Callable
@@ -16,6 +15,7 @@ from typing import Any, Callable
 from app.gui_fonts import DISPLAY
 from app.gui_windows import place_over
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ class MindWindow(tk.Toplevel):
                 result = error
             self.gui._post(self._finish, done, result)
 
-        threading.Thread(target=run, name="mind-window", daemon=True).start()
+        concurrency.thread(target=run, name="mind-window", daemon=True, context=concurrency.FRESH).start()
 
     def _finish(self, done: Callable[[Any], None], result: Any) -> None:
         if self._closed:
@@ -510,7 +510,7 @@ class MindWindow(tk.Toplevel):
                 rows = error
             self.gui._post(self._show_system, rows)
 
-        threading.Thread(target=run, name="mind-system", daemon=True).start()
+        concurrency.thread(target=run, name="mind-system", daemon=True, context=concurrency.FRESH).start()
 
     def _show_system(self, rows: Any) -> None:
         self._system_busy = False

@@ -8,7 +8,6 @@ from __future__ import annotations
 from pathlib import Path
 import queue
 import re
-import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -16,6 +15,7 @@ from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 PERSON_LOOKUP = re.compile(
@@ -216,7 +216,7 @@ class ImageResearchStudio(tk.Toplevel):
             except Exception as error:
                 results.put((generation, None, None, f'Could not read image: {str(error)[:250]}'))
 
-        threading.Thread(target=work, name='hayat-image-research', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-image-research', daemon=True, context=concurrency.FRESH).start()
 
     def _poll(self):
         self._poll_job = None
@@ -307,7 +307,7 @@ class ImageResearchStudio(tk.Toplevel):
                 detail = 'Source lookup failed: ' + str(error)[:300]
                 message = 'Source lookup could not finish. See the error below.'
             self._source_results.put((generation, request_id, detail, message))
-        threading.Thread(target=run, name='hayat-image-sources', daemon=True).start()
+        concurrency.thread(target=run, name='hayat-image-sources', daemon=True, context=concurrency.FRESH).start()
 
     def check_source_page(self):
         if not self._image_path or self._source_busy:
@@ -356,7 +356,7 @@ class ImageResearchStudio(tk.Toplevel):
                 detail = 'Source-page check failed: ' + str(error)[:300]
                 message = 'Source-page verification could not finish. See the error below.'
             self._source_results.put((generation, request_id, detail, message))
-        threading.Thread(target=run, name='hayat-image-source-page', daemon=True).start()
+        concurrency.thread(target=run, name='hayat-image-source-page', daemon=True, context=concurrency.FRESH).start()
 
     def _source_guard(self, ticket, generation):
         runtime = self.gui.runtime

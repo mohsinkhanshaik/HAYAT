@@ -8,7 +8,6 @@ thread, so the window never waits on the network.
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
@@ -17,6 +16,7 @@ from app.gui_fonts import DISPLAY
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_theme import DarkScrolledText
 from app.research import access_routes
+from app import concurrency
 
 INTRO = ("What HAYAT's research may read and how it identifies itself. Pages that refuse are explained, and the "
          "publisher's own API or feed is read instead where one exists; HAYAT never gets around a refusal.")
@@ -187,7 +187,7 @@ class ResearchAccessWindow(tk.Toplevel):
             except Exception as exc:   # shown to the owner; the window stays usable
                 self._results.put(("", f"{type(exc).__name__}: {exc}"[:300]))
 
-        threading.Thread(target=work, name="hayat-research-access-check", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-research-access-check", daemon=True, context=concurrency.FRESH).start()
         self.after(100, self._collect)
 
     def _collect(self) -> None:

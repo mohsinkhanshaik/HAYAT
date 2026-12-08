@@ -15,6 +15,7 @@ from app.voice.devices import DeviceManager
 from app.voice.levels import PlaybackEnvelope
 from app.logging import log_swallowed
 from app.voice.rendering import bounded, collect_piper, spoken_text
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ class WindowsSapiTTS(TextToSpeechProvider):
             return
         self.stop()
         self._stop.clear()
-        self._thread = threading.Thread(target=self._worker, args=(text,), name="ai-tts", daemon=True)
+        self._thread = concurrency.thread(target=self._worker, args=(text,), name="ai-tts", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         if wait:
             self._thread.join()
@@ -265,7 +266,7 @@ class PiperTTS(TextToSpeechProvider):
             return
         self.stop()
         self._stop.clear()
-        self._thread = threading.Thread(target=self._worker, args=(text,), name="ai-tts-piper", daemon=True)
+        self._thread = concurrency.thread(target=self._worker, args=(text,), name="ai-tts-piper", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         if wait:
             self._thread.join()
@@ -398,7 +399,7 @@ class StreamingSpeech:
             finally:
                 ready.put(None)
 
-        threading.Thread(target=produce, name="ai-tts-render", daemon=True).start()
+        concurrency.thread(target=produce, name="ai-tts-render", daemon=True, context=concurrency.FRESH).start()
         stream, played, rate = None, [], None
         volume = bounded(getattr(self, "volume", 1.0), 0, 2, 1)
         try:
@@ -596,7 +597,7 @@ class KokoroTTS(StreamingSpeech, TextToSpeechProvider):
             return
         self.stop()
         self._stop.clear()
-        self._thread = threading.Thread(target=self._worker, args=(text,), name="ai-tts-kokoro", daemon=True)
+        self._thread = concurrency.thread(target=self._worker, args=(text,), name="ai-tts-kokoro", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         if wait:
             self._thread.join()
@@ -837,7 +838,7 @@ class BilingualTTS(TextToSpeechProvider):
                 except Exception:
                     log_swallowed(_log, "speaking one part of a mixed-language reply", level=logging.WARNING)
 
-        self._thread = threading.Thread(target=run, name="ai-tts-multilingual", daemon=True)
+        self._thread = concurrency.thread(target=run, name="ai-tts-multilingual", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         if wait:
             self._thread.join()

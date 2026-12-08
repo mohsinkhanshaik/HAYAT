@@ -251,6 +251,24 @@ EXPLAIN_TOOL_QUESTION = re.compile(
     r"(?:\s+tool)?(?:\s+do)?[\s?.!]*$")
 
 
+VERSION_QUESTION = re.compile(
+    r"(?i)^\s*(?:(?:what|which)(?:'s|\s+is)?\s+(?:your|ur|hayat'?s?|this)\s+version|"
+    r"(?:what|which)\s+version\s+(?:are\s+(?:you|u)|is\s+(?:this|hayat|running)|of\s+hayat\s+(?:is\s+this|are\s+you|"
+    r"am\s+i\s+(?:running|using))|am\s+i\s+(?:running|using))|"
+    r"are\s+(?:you|u)\s+(?:up\s+to\s+date|the\s+latest\s+(?:version|release))|hayat\s+version)[\s?.!]*$")
+
+
+def version_answer() -> str:
+    """The version from app/version.py, never from the model; checking for a newer one is the owner's choice."""
+    from app.version import describe
+
+    info = describe()
+    built = f", commit {info['commit']} of this copy" if info.get("commit") else ""
+    return (f"I am HAYAT {info['version']}{built}. What changed in it: {info['release']}. I don't check online for "
+            "newer releases by myself; run `python scripts/release_sync.py status` to compare this copy with what is "
+            "published on GitHub and Hugging Face.")
+
+
 FEEDBACK_QUESTION = re.compile(
     r"(?i)^\s*(?:(?:what|which)\s+(?:have\s+you\s+|did\s+you\s+)?(?:got|get|gotten|answered)\s+wrong|"
     r"what\s+(?:have\s+i|did\s+i)\s+(?:corrected|correct)(?:\s+you\s+on)?|"
@@ -271,6 +289,8 @@ def recognise(text: str) -> tuple[str, dict[str, str]] | None:
     value = " ".join((text or "").split())
     if FEEDBACK_QUESTION.match(value):
         return "SELF_FEEDBACK", {}
+    if VERSION_QUESTION.match(value):
+        return "SELF_VERSION", {}
     if re.fullmatch(r"(?i)(?:show (?:me )?your (?:self[- ]view|self[- ]awareness|operational awareness)|"
                     r"what do you know about yourself|how do you know what you (?:did|have done)|"
                     r"what have you actually verified)[?.!]*", value):
@@ -318,6 +338,8 @@ def answer(control: str, entities: dict[str, str], runtime: Any) -> str | None:
         return explain_tool_answer(runtime, entities.get("tool", ""))
     if control == "SELF_FEEDBACK":
         return feedback_answer(runtime)
+    if control == "SELF_VERSION":
+        return version_answer()
     return None
 
 
@@ -342,6 +364,8 @@ def register_self_knowledge_tools(registry: Any, runtime_supplier: Any) -> None:
             text = describe_self(runtime.state.snapshot())
         elif topic == 'feedback':
             text = feedback_answer(runtime)
+        elif topic == "version":
+            text = version_answer()
         else:
             text = limits_answer(runtime)
         return {"topic": topic, "text": text, "needs_attention": [], "source": "registry, catalog and authority rules"}
@@ -351,9 +375,11 @@ def register_self_knowledge_tools(registry: Any, runtime_supplier: Any) -> None:
         "Read facts about this assistant instead of guessing: topic 'limits' (what it refuses or always asks about, "
         "and why), 'how' (the steps a request goes through), 'tools' (every tool grouped by area), 'reliability' "
         "(recorded tool outcomes), 'tool_for' with task (which tool fits a task), or 'tool' with tool (one tool "
-        "explained, including whether it asks first), 'awareness' (observed state and task verification), or "
-        "'feedback' (which replies the owner marked right or wrong, with his corrections).",
+        "explained, including whether it asks first), 'awareness' (observed state and task verification), "
+        "'feedback' (which replies the owner marked right or wrong, with his corrections), or 'version' (which "
+        "HAYAT release this is).",
         {"type": "object", "properties": {
-            "topic": {"enum": ["limits", "how", "tools", "reliability", "tool_for", "tool", "awareness", "feedback"]},
+            "topic": {"enum": ["limits", "how", "tools", "reliability", "tool_for", "tool", "awareness", "feedback",
+                               "version"]},
             "task": {"type": "string"}, "tool": {"type": "string"}}, "required": [], "additionalProperties": False},
         "low", "system_read", about_hayat)

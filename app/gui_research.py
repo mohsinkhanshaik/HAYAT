@@ -9,7 +9,6 @@ changes and the window polls, so Tk is only touched on its own thread.
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 from tkinter import font as tkfont
@@ -22,6 +21,7 @@ from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app.gui_intelligence_parts import FlowRow
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 STATES = {"running": "Searching…", "done": "Finished", "failed": "Nothing reliable", "cancelled": "Cancelled"}
 DATA_KINDS = {'Public datasets': 'datasets', 'Public papers': 'publications', 'Data & papers': 'all', 'Life-science papers': 'literature'}
@@ -332,7 +332,7 @@ class ResearchStudio(tk.Toplevel):
             except Exception as error:
                 message = 'Browser handoff: ' + str(error)[:240]
             self._browser_results.put(' '.join(message.split()))
-        threading.Thread(target=work, name='hayat-search-browser', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-search-browser', daemon=True, context=concurrency.FRESH).start()
 
     def refresh(self) -> None:
         from app.research.verdict import evidence_status

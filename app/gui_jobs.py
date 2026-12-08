@@ -29,6 +29,7 @@ from app.gui_resources import BooleanVar, StringVar
 from app.gui_fonts import DISPLAY
 from app.gui_output import SafeTreeview
 from app.gui_presentation import diagnostic_text, safe_text
+from app import concurrency
 
 VERDICT_COLOURS = {"strong": "#4ADE80", "good": "#A3E635", "stretch": "#E8C46A", "weak": "#9AA4AE", "not eligible": "#F05D5E"}
 TABS = ("Matches", "Applications", "Profile", "CV review", "Learn", "Sources", "Career radar")
@@ -121,7 +122,7 @@ class JobsWindow(tk.Toplevel):
         self.tabs.add(self._build_sources(), text="Sources")
         self.tabs.add(self._build_radar(), text="Career radar")
         self.tabs.bind("<<NotebookTabChanged>>", lambda _event: self.refresh_tab())
-        threading.Thread(target=self._work, name="hayat-jobs-window", daemon=True).start()
+        concurrency.thread(target=self._work, name="hayat-jobs-window", daemon=True, context=concurrency.FRESH).start()
         from app.gui_icons import apply_icons
         from app.gui_windows import place_over
         apply_icons(self, p)

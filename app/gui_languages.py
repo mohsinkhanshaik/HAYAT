@@ -15,7 +15,6 @@ so Tk is only ever touched on its own thread.
 from __future__ import annotations
 
 import queue
-import threading
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 
@@ -27,6 +26,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_icons import apply_icons
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 class LanguagesStudio(tk.Toplevel):
@@ -151,7 +151,7 @@ class LanguagesStudio(tk.Toplevel):
                 self.gui._record_failure(title, exc)
                 self.results.put((done, None, exc))
 
-        threading.Thread(target=job, name="hayat-languages", daemon=True).start()
+        concurrency.thread(target=job, name="hayat-languages", daemon=True, context=concurrency.FRESH).start()
 
     def _poll(self) -> None:
         if not self.winfo_exists():

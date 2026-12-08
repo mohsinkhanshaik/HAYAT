@@ -25,7 +25,6 @@ the setting a lie.
 """
 from __future__ import annotations
 
-import threading
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -33,6 +32,7 @@ import queue
 from typing import Any
 
 from app.gui_theme import DarkScrolledText
+from app import concurrency
 
 
 #: Frames per second. Fifteen looks continuous to the eye and leaves the
@@ -74,8 +74,8 @@ class CameraStream:
         self._misses = 0
         self._dot_colour = ""
         self._consume_id = None
-        self._thread = threading.Thread(target=self._pump, name="hayat-camera-view",
-                                        daemon=True)
+        self._thread = concurrency.thread(target=self._pump, name="hayat-camera-view",
+                                        daemon=True, context=concurrency.FRESH)
         self._thread.start()
         self._consume()
 
@@ -514,7 +514,7 @@ class CameraView:
                 self._results.put((name, result.output if result.success else None, result.error if not result.success else None))
             except Exception as exc:
                 self._results.put((name, None, str(exc)))
-        threading.Thread(target=work, daemon=True, name="hayat-eye-action").start()
+        concurrency.thread(target=work, daemon=True, name="hayat-eye-action", context=concurrency.FRESH).start()
 
     def _poll(self):
         if self._closed:

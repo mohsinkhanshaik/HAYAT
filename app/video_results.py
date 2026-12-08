@@ -8,6 +8,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from app import concurrency
 
 
 class VideoResultServer:
@@ -33,7 +34,7 @@ class VideoResultServer:
 
                 self._server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
                 self._server.daemon_threads = True
-                threading.Thread(target=self._server.serve_forever, name='hayat-result-links', daemon=True).start()
+                concurrency.thread(target=self._server.serve_forever, name='hayat-result-links', daemon=True, context=concurrency.FRESH).start()
             # A link admits exactly one immutable file identity, not a directory.
             token = secrets.token_urlsafe(24)
             stat = path.stat()

@@ -24,6 +24,7 @@ import re
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger("hayat.email_check")
 
@@ -104,11 +105,10 @@ class EmailAddressCheck:
     def mail_setup(self, domain: str) -> dict[str, Any]:
         """The domain's public mail records. The lookups run side by side (one after another, about 20 of them took
         1.5-2 s, and up to 5 s each when a server is slow; hard-tested 2026-10-17)."""
-        from concurrent.futures import ThreadPoolExecutor
 
         result: dict[str, Any] = {"domain": domain}
         names = [domain, "_dmarc." + domain] + [f"{selector}._domainkey.{domain}" for selector in DKIM_SELECTORS]
-        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="hayat-dns") as pool:
+        with concurrency.Pool(max_workers=8, thread_name_prefix="hayat-dns", context=concurrency.CALLER) as pool:
             mx_job = pool.submit(self.resolve, domain, "MX")
             txt_jobs = [pool.submit(self._txt, name) for name in names]
             try:

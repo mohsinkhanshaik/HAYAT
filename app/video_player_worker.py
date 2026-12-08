@@ -14,6 +14,7 @@ from pathlib import Path
 from ctypes.util import find_library
 from urllib.parse import urlsplit
 from app.config import PROJECT_ROOT
+from app import concurrency
 
 def reconnect_delay(attempt):
     """Keep a selected live camera reconnecting without hammering its publisher."""
@@ -42,7 +43,7 @@ class BroadcastRefresh:
                         self.results.put((self.resolver(self.page), ''))
                     except Exception as exc:
                         self.results.put(('', type(exc).__name__))
-                threading.Thread(target=resolve, name='hayat-broadcast-resolve', daemon=True).start()
+                concurrency.thread(target=resolve, name='hayat-broadcast-resolve', daemon=True, context=concurrency.FRESH).start()
             return None
         self.pending = False
         return value
@@ -300,7 +301,7 @@ def main():
             except (ValueError, queue.Full):
                 continue
         commands.put({'action': 'close'})
-    threading.Thread(target=read, daemon=True).start()
+    concurrency.thread(target=read, daemon=True, context=concurrency.FRESH).start()
     duration = float(request.get('duration', 0))
     player.audio_set_volume(desired_volume)
     player.audio_set_mute(desired_muted)

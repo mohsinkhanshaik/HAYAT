@@ -5,7 +5,6 @@ from collections import deque
 import logging
 import math
 import textwrap
-import threading
 import time
 import tkinter as tk
 from typing import Any, Callable
@@ -15,6 +14,7 @@ import numpy as np
 from app import capability_constellation as constellation_model
 from app.gui_depth import DepthNavigator, blend, rounded
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ class NeuralWorkspace(DepthNavigator):
                     self._unsubscribe.append(events.subscribe(name, self._hear))
                 except Exception:
                     log_swallowed(_log, f"subscribing the Home sphere to {name}")
-        threading.Thread(target=self._load, args=(runtime,), name="hayat-home-sphere", daemon=True).start()
+        concurrency.thread(target=self._load, args=(runtime,), name="hayat-home-sphere", daemon=True, context=concurrency.FRESH).start()
 
     def _load(self, runtime: Any) -> None:
         try:

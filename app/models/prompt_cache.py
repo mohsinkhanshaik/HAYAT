@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -147,7 +148,7 @@ class PromptPrimer:
             state.in_flight = max(0, state.in_flight - 1)
             if state.primed or state.start is None or state.in_flight or not enabled():
                 return
-            state.timer = threading.Timer(IDLE_SECONDS, self._prime, args=(base_url, key))
+            state.timer = concurrency.timer(IDLE_SECONDS, self._prime, args=(base_url, key), context=concurrency.FRESH)
             state.timer.daemon = True
             state.timer.start()
 

@@ -6,7 +6,6 @@ Each row says what the key unlocks, opens the provider's free sign-up page, take
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
@@ -15,6 +14,7 @@ from app import keys
 from app.gui_resources import StringVar
 from app.gui_fonts import DISPLAY
 from app.gui_output import DisplayVar
+from app import concurrency
 
 INTRO = ("Each key is a free sign-up you do yourself with the provider (HAYAT cannot register for you). Press Get a free key, "
          "copy the key they give you, paste it here and press Save & test. Keys stay in this computer's .env file and are never "
@@ -101,7 +101,7 @@ class KeysWindow(tk.Toplevel):
             except Exception as error:  # the key is saved; the test result is what failed
                 outcome = f"Saved; the test could not run ({type(error).__name__}: {str(error)[:120]})"
             self._results.put((name, state + " · " + outcome))
-        threading.Thread(target=work, name="hayat-key-test", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-key-test", daemon=True, context=concurrency.FRESH).start()
         self.after(100, self._poll)
         return True
 

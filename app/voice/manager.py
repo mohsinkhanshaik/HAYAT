@@ -23,6 +23,7 @@ from app.voice.tts import TextToSpeechProvider, WindowsSapiTTS, create_tts_provi
 from app.voice.vad import EnergyVoiceActivityDetector
 from app.voice.wakeword import WakeWordDetector
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -462,7 +463,7 @@ class VoiceManager:
                 response = self._execute(transcript)
             self._emit(response)
 
-        self._task_thread = threading.Thread(target=worker, name="ai-voice-task", daemon=True)
+        self._task_thread = concurrency.thread(target=worker, name="ai-voice-task", daemon=True, context=concurrency.FRESH)
         self._task_thread.start()
         return None
 
@@ -540,7 +541,7 @@ class VoiceManager:
         that took two seconds anyway: the most machine-like line it said.
         """
         delay = float(self.config.get("progress_speech", {}).get("after_seconds", 1.6))
-        timer = threading.Timer(delay, lambda: None)
+        timer = concurrency.timer(delay, lambda: None, context=concurrency.FRESH)
         enabled = self.config.get("progress_speech", {}).get("enabled", True) and not self.muted
         if enabled:
             from app.reply_speed import REFLEX, pace
@@ -553,7 +554,7 @@ class VoiceManager:
                     timer.spoken = True
                     self.tts.speak(line)
 
-                timer = threading.Timer(delay, say)
+                timer = concurrency.timer(delay, say, context=concurrency.FRESH)
         timer.daemon = True
         timer.start()
         return timer
@@ -1273,18 +1274,18 @@ class VoiceManager:
             self._desired_running = True
             self.cancellation.shutdown.clear()
             if not (self._runner_thread and self._runner_thread.is_alive()):
-                self._runner_thread = threading.Thread(target=self.run_forever, name="ai-voice-listener", daemon=True)
+                self._runner_thread = concurrency.thread(target=self.run_forever, name="ai-voice-listener", daemon=True, context=concurrency.FRESH)
                 self._runner_thread.start()
                 started_listener = True
             if self.config.get("reliability", {}).get("supervised", True) and not (
                 self._watchdog_thread and self._watchdog_thread.is_alive()
             ):
-                self._watchdog_thread = threading.Thread(
-                    target=self._watchdog_loop, name="ai-voice-watchdog", daemon=True,
+                self._watchdog_thread = concurrency.thread(
+                    target=self._watchdog_loop, name="ai-voice-watchdog", daemon=True, context=concurrency.FRESH
                 )
                 self._watchdog_thread.start()
         if started_listener and self.config.get("warm_stt_on_start", True) and hasattr(self.stt, "warmup"):
-            threading.Thread(target=self._warm_stt, name="ai-stt-warmup", daemon=True).start()
+            concurrency.thread(target=self._warm_stt, name="ai-stt-warmup", daemon=True, context=concurrency.FRESH).start()
         if started_listener and hasattr(self.speaking_voice(), "warmup"):
             def warm_voice() -> None:
                 try:
@@ -1292,7 +1293,7 @@ class VoiceManager:
                 except Exception:
                     log_swallowed(_log, "loading the speaking voice ahead of the first reply")
 
-            threading.Thread(target=warm_voice, name="ai-tts-warmup", daemon=True).start()
+            concurrency.thread(target=warm_voice, name="ai-tts-warmup", daemon=True, context=concurrency.FRESH).start()
         return bool(self._runner_thread and self._runner_thread.is_alive())
 
     def _watchdog_loop(self) -> None:
@@ -1306,8 +1307,8 @@ class VoiceManager:
                     return
                 self._restart_count += 1
                 self._log("watchdog_restart", restart_count=self._restart_count)
-                self._runner_thread = threading.Thread(
-                    target=self.run_forever, name="ai-voice-listener", daemon=True,
+                self._runner_thread = concurrency.thread(
+                    target=self.run_forever, name="ai-voice-listener", daemon=True, context=concurrency.FRESH
                 )
                 self._runner_thread.start()
 
@@ -1444,7 +1445,7 @@ class VoiceManager:
             finally:
                 self._enrolling.clear()
 
-        threading.Thread(target=run, name="ai-voice-enroll", daemon=True).start()
+        concurrency.thread(target=run, name="ai-voice-enroll", daemon=True, context=concurrency.FRESH).start()
         return True
 
     def set_only_owner(self, value: bool) -> None:
@@ -1540,7 +1541,7 @@ class VoiceManager:
                 self._learn_own_voice()
                 if not self.cancellation.shutdown.is_set() and self.state is VoiceState.SPEAKING:
                     self.set_state(VoiceState.READY)
-            threading.Thread(target=monitor, name="ai-tts-timing", daemon=True).start()
+            concurrency.thread(target=monitor, name="ai-tts-timing", daemon=True, context=concurrency.FRESH).start()
 
     def _learn_own_voice(self) -> None:
         """Learn HAYAT's own voice from what it just played (at most once a minute), to know its echo."""
@@ -1566,7 +1567,7 @@ class VoiceManager:
             return
         self._announcements.append(text)
         if self._announcer is None or not self._announcer.is_alive():
-            self._announcer = threading.Thread(target=self._announce_when_quiet, name="ai-voice-announcer", daemon=True)
+            self._announcer = concurrency.thread(target=self._announce_when_quiet, name="ai-voice-announcer", daemon=True, context=concurrency.FRESH)
             self._announcer.start()
 
     #: Seconds of quiet before news is said, and how long it may wait.

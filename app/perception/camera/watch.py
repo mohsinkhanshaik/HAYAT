@@ -17,6 +17,7 @@ import uuid
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class WatchMode:
         self.ended_because = ""
         now = self.clock()
         self._last_motion, self._last_note = now, -1e9
-        self._thread = threading.Thread(target=self._run, name="hayat-watch", daemon=True)
+        self._thread = concurrency.thread(target=self._run, name="hayat-watch", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         return ("Watch mode is on. I'll keep an eye on the room and tell you when something happens. "
                 "Nothing is saved; say \"stop watching\" to turn it off.")

@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime as dt
 import queue
 import sys
-import threading
 from app.gui_output import DisplayVar
 
 import tkinter as tk
@@ -13,6 +12,7 @@ from tkinter import ttk
 from app.gui_windows import place_over
 from scripts import autostart
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 def status_text(info: dict) -> str:
@@ -104,7 +104,7 @@ class StartupDialog(tk.Toplevel):
                 error = str(exc)
             self._result.put(error)
 
-        threading.Thread(target=work, name="hayat-autostart", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-autostart", daemon=True, context=concurrency.FRESH).start()
         self._poll_handle = self.after(50, self._poll)
 
     def _poll(self) -> None:

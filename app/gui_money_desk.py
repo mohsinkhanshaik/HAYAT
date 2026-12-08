@@ -14,7 +14,6 @@ Approving here is the owner's own click. HAYAT never pays, buys or moves money o
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 import webbrowser
 from tkinter import ttk
@@ -24,6 +23,7 @@ from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app.money_desk import PURPOSES
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 URGENCY_COLOURS = {"high": "#F05D5E", "medium": "#E8C46A", "low": "#7DD3FC"}
 POT_COLOURS = ("#E8C46A", "#7DD3FC", "#A3E635", "#F0ABFC", "#FDBA74", "#5EEAD4")
@@ -79,7 +79,7 @@ class MoneyDeskWindow(tk.Toplevel):
         self.tabs.add(self._build_bills(), text="Bills")
         self.tabs.add(self._build_rules(), text="Rules & targets")
         self.tabs.add(self._build_history(), text="History")
-        threading.Thread(target=self._work, name="hayat-wallet-window", daemon=True).start()
+        concurrency.thread(target=self._work, name="hayat-wallet-window", daemon=True, context=concurrency.FRESH).start()
         from app.gui_icons import apply_icons
         from app.gui_windows import place_over
         apply_icons(self, p)

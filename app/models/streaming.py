@@ -10,8 +10,10 @@ from contextvars import ContextVar
 
 import httpx
 
+from app.concurrency import on_fork
 from app.models.base import ModelError, ModelResponse
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -59,6 +61,20 @@ _stream: ContextVar[tuple | None] = ContextVar("hayat_answer_stream", default=No
 #: More events that stop the model calls made inside them, innermost last: the turn's own (set when the owner takes
 #: the request back or replaces it, app/turns.py) and the agent task's (its cancel_current(), app/agent/core.py).
 _scopes: ContextVar[tuple[threading.Event, ...]] = ContextVar("hayat_cancel_scopes", default=())
+
+
+def _silent(*_args) -> None:
+    return None
+
+
+@on_fork
+def _worker_keeps_stop_but_not_the_visible_answer() -> None:
+    """In a worker started for the caller (app.concurrency CALLER): two workers streaming into the caller's answer
+    would interleave their text, so a worker's model calls go nowhere visible. The answer's cancel event stays, so
+    Stop still ends them."""
+    active = _stream.get()
+    if active is not None:
+        _stream.set((_silent, active[1]))
 
 
 @contextmanager
@@ -138,7 +154,7 @@ def post_cancellable(url: str, *, payload: dict, timeout, headers: dict | None =
                         log_swallowed(_log, "closing a cancelled model request")
                     return
 
-        monitor = threading.Thread(target=watch, name="hayat-model-cancel", daemon=True)
+        monitor = concurrency.thread(target=watch, name="hayat-model-cancel", daemon=True, context=concurrency.FRESH)
         monitor.start()
         try:
             response = client.post(url, json=payload, **extra)
@@ -247,7 +263,7 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
                             log_swallowed(_log, "closing a cancelled model stream")
                         return
 
-            monitor = threading.Thread(target=watch_cancel, name="hayat-stream-cancel", daemon=True)
+            monitor = concurrency.thread(target=watch_cancel, name="hayat-stream-cancel", daemon=True, context=concurrency.FRESH)
             monitor.start()
             try:
                 for line in response.iter_lines():

@@ -21,6 +21,7 @@ from app.gui_intelligence_parts import FlowRow
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
+from app import concurrency
 
 EXAMPLES = ("CTOs of fintech companies in UAE", "Founders of fintech startups in India", "CEOs of banks in Germany",
             "Top machine learning researchers in India", "Python developers in Hyderabad", "Executives at Infosys")
@@ -214,7 +215,7 @@ class PeopleFinderWindow(tk.Toplevel):
                 self._results.put(("found", value, None))
             except Exception as exc:  # shown in the window, never raised into Tk
                 self._results.put(("found", None, str(exc) or type(exc).__name__))
-        threading.Thread(target=work, name="hayat-people-finder", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-people-finder", daemon=True, context=concurrency.FRESH).start()
         return True
 
     def cancel(self) -> None:

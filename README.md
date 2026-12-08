@@ -10,11 +10,11 @@ video, track markets and jobs, and remember what matters — with a local langua
 [![Release](https://img.shields.io/github/v/release/mohsinkhanshaik/HAYAT)](https://github.com/mohsinkhanshaik/HAYAT/releases/latest)
 [![Checks](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml/badge.svg)](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-11%2C766-brightgreen)
+![Tests](https://img.shields.io/badge/tests-11%2C836-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Cost](https://img.shields.io/badge/API%20cost-%240-success)
-[![Model on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20model-HAYAT--35B-yellow)](https://huggingface.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF)
+[![Model on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20model-HAYAT--35B%20Qwen4-yellow)](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF)
 
 [Quick start](#quick-start) · [What it can do](#what-it-can-do) · [**HAYAT explained**](docs/hayat-explained.md) ·
 [How to use it](docs/how-to-use-hayat.md) ·
@@ -27,10 +27,10 @@ video, track markets and jobs, and remember what matters — with a local langua
 
 ---
 
-> **New in v1.2.0:** a brain chosen by a measured championship, replies held to the record of what actually ran,
-> every tool checked against its contracts (665 of 677 certified for what was checked, 12 for review), live
-> intelligence that answers in time and says plainly when the internet is down, and tests that can never touch the
-> data of the person running them.
+> **New in v1.3.0:** the brain the championship chose (Qwen4-35B-A3B, abliterated) is published on
+> [Hugging Face](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF) and setup installs it;
+> every thread says whose work it does, so people and prospect searches, account checks and goal research now keep
+> your context; satellite answers without CelesTrak; and HAYAT knows which release it is.
 > Read the [changelog](CHANGELOG.md) or the [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
 
 ## Why HAYAT
@@ -51,7 +51,8 @@ video, track markets and jobs, and remember what matters — with a local langua
   (46 and 47 of 54): the gain came from the system around the model.
 - **Evidence over promises.** What HAYAT says it did is checked against a ledger of what ran
   ([execution truth](docs/execution-truth.md)). Every registered tool is checked against the contracts that apply to
-  it ([certification](docs/certification.md)), and the certificate says what was checked and what was not. The
+  it ([certification](docs/certification.md)); the certificate of 7 December covers all of them (665 of 677 certified
+  for what was checked, 12 for review) and says what was checked and what was not. The
   evaluation evidence is in the repository, and the published tables can be recomputed from it.
 - **It learns from its own record.** Finished tasks become lessons, failures are kept with what fixed them, and
   predictions are checked against what happened.
@@ -126,17 +127,19 @@ python run.py        # opens the desktop app
 ```
 
 **Setup picks the brain for your machine.** With about 30 GB of memory or more it downloads the full brain,
-HAYAT 35B-A3B (22 GB, uncensored, with vision). Below that it downloads HAYAT Open 4B (2.5 GB, text only),
+HAYAT 35B-A3B on Qwen4 (37 GB, uncensored, with vision; it needs Ollama 0.40.21 or newer, and with an older Ollama
+setup downloads the previous Qwen3.6 brain, 22 GB). Below that it downloads HAYAT Open 4B (2.5 GB, text only),
 which runs well on an ordinary laptop. It prints which one it chose and why. To choose yourself, set
-`$env:HAYAT_BRAIN = "35b"` or `"4b"` before running setup; a brain already installed is kept. Run
-`python scripts/doctor.py` any time to see what is installed and what is missing. More detail:
-[getting started](docs/getting-started.md) and [troubleshooting](docs/troubleshooting.md).
+`$env:HAYAT_BRAIN = "35b"`, `"35b-qwen3.6"` or `"4b"` before running setup; without it, setup keeps a 35B brain that
+is already installed. Run `python scripts/doctor.py` any time to see what is installed and what is missing.
+More detail: [getting started](docs/getting-started.md) and [troubleshooting](docs/troubleshooting.md).
 
 ## Models
 
 | Model | Size | Use |
 | --- | --- | --- |
-| [HAYAT-35B-A3B-Uncensored-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF) | 22 GB | The default brain (Qwen3.6-35B-A3B, about 3B active per token), with vision |
+| [HAYAT-Qwen4-35B-A3B-Abliterated-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF) | 37 GB | The default brain since v1.3.0 (Qwen4-35B-A3B abliterated, about 3B active per token), with vision; Ollama 0.40.21 or newer |
+| [HAYAT-35B-A3B-Uncensored-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF) | 22 GB | The previous brain (Qwen3.6-35B-A3B), with vision; setup uses it with an older Ollama |
 | [HAYAT-Open-4B](https://huggingface.co/Mohsinkhanshaik/HAYAT-Open-4B) | 2.5–4.3 GB | Small experimental model for lighter machines |
 
 HAYAT works with any Ollama model; see [models](docs/models.md).
@@ -158,8 +161,8 @@ The December 2026 round, on one laptop (8 GB GPU, 48 GB memory):
 | The models alone, the same holdout (54 tasks) | 46 | 47 | no measurable difference |
 
 The gain came from the system around the model (room to answer, exact calculation, routing), not from a smarter
-model. The round chose Qwen4-35B-A3B (abliterated) for the development machine; the published HAYAT-35B-A3B package is
-still built on Qwen3.6, which scored the same on its own. HAYAT is not at frontier level, and the report says where
+model. The round chose Qwen4-35B-A3B (abliterated); since v1.3.0 it is also the published brain that setup installs.
+HAYAT is not at frontier level, and the report says where
 the gap lies. Report, statistics, latency and limits: [championship report](docs/championship-2026-12-05.md). Every
 row behind it is in `data/benchmarks/championship/evidence/`, and
 `python scripts/championship.py report --evidence data/benchmarks/championship/evidence/2026-12-05 --labels ...`
@@ -188,7 +191,7 @@ flowchart LR
 
 - **Python** desktop app (Tkinter), local **Ollama** for language and vision, **stable-diffusion.cpp** for media,
   **Playwright** for browsing and **Windows UI Automation** for apps.
-- 794 modules, about 243,000 lines, **11,766 automated tests**. 11,593 run offline in about 32 minutes. The other 173
+- 797 modules, about 244,000 lines, **11,836 automated tests**. 11,655 run offline in about 26 minutes. The other 181
   are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
   files a fresh copy does not have.
 - Every tool is registered with a permission class and [certified](docs/certification.md) against the contracts

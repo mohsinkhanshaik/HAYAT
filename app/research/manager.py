@@ -8,8 +8,7 @@ import time
 import uuid
 from collections.abc import Sequence
 import httpx
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
+from concurrent.futures import as_completed
 from dataclasses import fields
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -38,6 +37,7 @@ from app.research.subject import STATUS_QUESTION, relevant_to_question
 from app.research.text import jaccard, stable_id, token_set
 from app.research.verifier import EvidenceVerifier
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -927,9 +927,9 @@ class ResearchManager:
             per_page_bytes = max(1, min(4 * 1024 * 1024, remaining_bytes // len(batch)))
             # What is left of the run's time, shared by a refused page's alternatives so recovery never overruns.
             spare_seconds = max(1.0, min(20.0, budget.max_seconds - (time.perf_counter() - started)))
-            with ThreadPoolExecutor(max_workers=budget.max_workers, thread_name_prefix="research-fetch") as pool:
+            with concurrency.Pool(max_workers=budget.max_workers, thread_name_prefix="research-fetch", context=concurrency.CALLER) as pool:
                 fetch = self._fetch_extract_cached if cache_sources else self._fetch_extract_uncached
-                futures = {pool.submit(copy_context().run, self._read_or_recover, fetch, item, query, per_page_bytes, notes, spare_seconds): item
+                futures = {pool.submit(self._read_or_recover, fetch, item, query, per_page_bytes, notes, spare_seconds): item
                            for item in batch}
                 for future in as_completed(futures):
                     item = futures[future]

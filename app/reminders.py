@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -558,7 +559,7 @@ class Reminders:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stopping = False
-            self._thread = threading.Thread(target=self._loop, name="hayat-reminders", daemon=True)
+            self._thread = concurrency.thread(target=self._loop, name="hayat-reminders", daemon=True, context=concurrency.FRESH)
             self._thread.start()
 
     def _loop(self) -> None:

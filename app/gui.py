@@ -21,6 +21,7 @@ from app.gui_theme import DarkScrolledText
 from app.windows.com_apartment import configure_gui_sta
 from app.logging import log_swallowed
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -278,11 +279,10 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         self._ui_queue: queue.Queue = queue.Queue()
         self._ui_thread_id = threading.get_ident()
         self._media_serial = 0
-        from concurrent.futures import ThreadPoolExecutor
-        self._preview_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="hayat-preview")
+        self._preview_workers = concurrency.Pool(max_workers=2, thread_name_prefix="hayat-preview", context=concurrency.FRESH)
         # Reading and saving a file being edited never waits behind slow previews (PDF pages, media): its own worker.
         # A save queued behind two previews timed out under load (2026-11-09 full-suite runs).
-        self._edit_workers = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hayat-edit")
+        self._edit_workers = concurrency.Pool(max_workers=1, thread_name_prefix="hayat-edit", context=concurrency.FRESH)
         # Tk drops a PhotoImage the instant nothing references it, and an image
         # embedded in the transcript then renders as an empty box. Holding the
         # references here keeps generated pictures on screen for the life of the
@@ -2718,7 +2718,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             message = mode.start()
             self._post(self._append, "system", message)
             self._post(self._paint_watch_state)
-        threading.Thread(target=start, name="hayat-watch-start", daemon=True).start()
+        concurrency.thread(target=start, name="hayat-watch-start", daemon=True, context=concurrency.FRESH).start()
 
     def _on_watch_note(self, note: str) -> None:
         self._append("assistant", f"HAYAT\n{note}")
@@ -3018,8 +3018,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         self._working_view.begin()
         self._generation_cancel = threading.Event()
         self._paint_reply_controls()
-        threading.Thread(target=self._work, args=(text,),
-                         name="hayat-gui-turn", daemon=True).start()
+        concurrency.thread(target=self._work, args=(text,),
+                         name="hayat-gui-turn", daemon=True, context=concurrency.FRESH).start()
 
     def _enter(self, event) -> str | None:
         if event.state & 0x0001:  # Shift+Enter keeps a newline.
@@ -3145,8 +3145,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
     def _preload_brain(self) -> None:
         # Admission scans model inventory and hardware before starting the
         # load. Those checks must also run off the interface thread.
-        threading.Thread(target=self._resource_controller.preload_brain,
-                         name="hayat-gui-preload", daemon=True).start()
+        concurrency.thread(target=self._resource_controller.preload_brain,
+                         name="hayat-gui-preload", daemon=True, context=concurrency.FRESH).start()
 
     def _record_failure(self, text: str, exc: Exception, *, stage: str = "gui_turn") -> None:
         """Keep the technical detail where it belongs: in the failure log.
@@ -4026,7 +4026,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             capacity = measured() if callable(measured) else teams.capacity()
             if capacity is None and not getattr(self, "_measuring_team_capacity", False):
                 self._measuring_team_capacity = True
-                threading.Thread(target=teams.capacity, name="hayat-team-capacity", daemon=True).start()
+                concurrency.thread(target=teams.capacity, name="hayat-team-capacity", daemon=True, context=concurrency.FRESH).start()
         except Exception:
             log_swallowed(_log, "reading agent team status for the home card")
             return ""
@@ -4106,7 +4106,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 target = None
             self._post(self._working_view.show_screenshot, image, target)
 
-        threading.Thread(target=grab, name="hayat-action-screenshot", daemon=True).start()
+        concurrency.thread(target=grab, name="hayat-action-screenshot", daemon=True, context=concurrency.FRESH).start()
 
     def _voice_response(self, response) -> None:
         if response.display_response:
@@ -4195,15 +4195,15 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if time.monotonic() >= self._next_health_check and not self._health_check_running:
             self._health_check_running = True
             self._next_health_check = time.monotonic() + 5
-            threading.Thread(target=self._refresh_health, name="hayat-gui-health", daemon=True).start()
+            concurrency.thread(target=self._refresh_health, name="hayat-gui-health", daemon=True, context=concurrency.FRESH).start()
         if time.monotonic() >= self._next_sensor_poll and not self._sensor_poll_running:
             self._sensor_poll_running = True
             self._next_sensor_poll = time.monotonic() + 2
-            threading.Thread(target=self._refresh_sensors, name="hayat-gui-sensors", daemon=True).start()
+            concurrency.thread(target=self._refresh_sensors, name="hayat-gui-sensors", daemon=True, context=concurrency.FRESH).start()
         if time.monotonic() >= self._next_slow_poll and not self._slow_poll_running:
             self._slow_poll_running = True
             self._next_slow_poll = time.monotonic() + 20
-            threading.Thread(target=self._refresh_slow, name="hayat-gui-slow", daemon=True).start()
+            concurrency.thread(target=self._refresh_slow, name="hayat-gui-slow", daemon=True, context=concurrency.FRESH).start()
 
     def _refresh_health(self) -> None:
         """Take the measurements. Off-thread, because psutil and nvidia-smi
@@ -4744,7 +4744,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 result, error = str(exc), True
             self._voice_results.put((result, error, complete))
 
-        threading.Thread(target=work, name="hayat-voice-control", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-voice-control", daemon=True, context=concurrency.FRESH).start()
 
     def _drain_voice_results(self) -> None:
         while not self._voice_results.empty():
@@ -5158,7 +5158,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 self._post(self._append, "error", f"{title}\n{describe_turn_failure(exc)}")
                 self._record_failure(title, exc)
 
-        threading.Thread(target=run, name="hayat-gui-action", daemon=True).start()
+        concurrency.thread(target=run, name="hayat-gui-action", daemon=True, context=concurrency.FRESH).start()
 
     def _show_pending(self, title: str) -> str | None:
         """A muted "Gathering …" line, removed when the real report lands. Never saved."""
@@ -5500,7 +5500,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                     return
                 self._post(show, result)
 
-            threading.Thread(target=run, name="hayat-business-brief", daemon=True).start()
+            concurrency.thread(target=run, name="hayat-business-brief", daemon=True, context=concurrency.FRESH).start()
         hours = float(settings.get("brief_check_hours", 4) or 4)
         self._schedule(int(max(1.0, hours) * 3_600_000), self._business_brief_check)
 
@@ -6157,7 +6157,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 info = {"summarized": False}
             self._post(self._after_clear_chat, info)
 
-        threading.Thread(target=work, name="hayat-clear-chat", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-clear-chat", daemon=True, context=concurrency.FRESH).start()
 
     def _after_clear_chat(self, info: dict) -> None:
         if info.get("summarized"):

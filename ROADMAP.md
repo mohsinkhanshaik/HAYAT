@@ -22,7 +22,7 @@ owner does not own, or hands over credentials. Help wanted:
 
 - **Deep reasoning mode:** check multi-step answers (self-consistency, verification of arithmetic and plans)
   before replying.
-- **Full test suite in CI:** today the automatic checks run the core tests; run all ~11,600 offline tests in
+- **Full test suite in CI:** today the automatic checks run the core tests; run all ~11,700 offline tests in
   parallel shards.
 - **Certify more than contracts:** the [certification](docs/certification.md) checks every tool's admission and
   approvals, and the network tools' behaviour under network loss and one real read; conflicting data, long-running

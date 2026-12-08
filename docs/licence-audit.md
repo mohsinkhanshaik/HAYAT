@@ -51,6 +51,7 @@ winsdk); each has a non-Windows or CPU path.
 
 | Model | Licence | How it was checked |
 | --- | --- | --- |
+| HAYAT 35B-A3B on Qwen4 (from SC117/Qwen4-35B-A3B-abliterated-UD-GGUF, Unsloth's quantisation of Qwen/Qwen4-35B-A3B) | Apache-2.0 | `models/huggingface/hayat-qwen4-35b-a3b-abliterated/LICENSE` (Qwen's file, identical to Unsloth's) and the three upstream model cards (2026-12-08) |
 | HAYAT 35B-A3B (from HauhauCS/Qwen3.6-35B-A3B-Uncensored) | Apache-2.0 | `models/huggingface/hayat-35b-a3b-uncensored/LICENSE` and model card |
 | hayat:latest / qwen3.5 (Ollama) | Apache-2.0 | `ollama show <model> --license` |
 | HAYAT open 4B | Apache-2.0 | `models/huggingface/hayat-open-4b/LICENSE` |

@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 from app.execution import execution_scope
 from app.safety.authority import Principal
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -665,7 +666,7 @@ async def _run_turn(runtime: Any, message: str, lock: threading.Lock,
                         if (job._done.wait(600) and job.status in {"done", "failed"}
                                 and getattr(runtime, "gui", None) is gui):
                             gui.display_remote_research_result(job.job_id, jobs.result_text(job))
-                    threading.Thread(target=show_result, name=f"desktop-{job.job_id}", daemon=True).start()
+                    concurrency.thread(target=show_result, name=f"desktop-{job.job_id}", daemon=True, context=concurrency.FRESH).start()
                 if delivery == "displayed" and output == "desktop":
                     response = "Displayed the reply in desktop chat."
                 elif delivery != "displayed":
@@ -799,7 +800,7 @@ class WebServer:
             limit_concurrency=16, timeout_keep_alive=15, **tls_options,
         )
         self._server = uvicorn.Server(config)
-        self._thread = threading.Thread(target=self._server.run, name="hayat-web", daemon=True)
+        self._thread = concurrency.thread(target=self._server.run, name="hayat-web", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         # uvicorn binds inside the thread, so wait briefly to learn whether it
         # actually came up -- a port already in use should be reported, not

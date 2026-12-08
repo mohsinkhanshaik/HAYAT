@@ -8,7 +8,6 @@ protections HAYAT applies and the guard's latest holds, roundings and stripped p
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 from typing import Any
@@ -16,6 +15,7 @@ from typing import Any
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 WATCH, INFO = "#F2A541", "#7D8B99"
 
@@ -242,7 +242,7 @@ class LocationPrivacyWindow(tk.Toplevel):
                 self._results.put((mode, result.output if result.success else None, result.error))
             except Exception as exc:
                 self._results.put((mode, None, f"{type(exc).__name__}: {exc}"))
-        threading.Thread(target=work, name="hayat-location-privacy", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-location-privacy", daemon=True, context=concurrency.FRESH).start()
 
     def _mask_buttons(self) -> list[ttk.Button]:
         cards = [child for card in getattr(self, "mask_cards", {}).values() for child in card["buttons"].winfo_children()

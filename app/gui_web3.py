@@ -14,7 +14,6 @@ from a background thread, refreshed only for the tab on screen.
 from __future__ import annotations
 
 import queue
-import threading
 import time
 import tkinter as tk
 from datetime import UTC, datetime
@@ -26,6 +25,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 BTC_COLOUR, ETH_COLOUR = '#F7931A', '#8B9CFF'
@@ -106,7 +106,7 @@ class Web3Center(tk.Toplevel):
             self.show_history(self.web3.sites())  # local file: the sites checked before
         place_over(self, gui.root, (1480, 920))
         self.deiconify()
-        self._worker = threading.Thread(target=self._work, name='hayat-web3', daemon=True)
+        self._worker = concurrency.thread(target=self._work, name='hayat-web3', daemon=True, context=concurrency.FRESH)
         self._worker.start()
         self._tick_id = self.after(50, self._tick)
 

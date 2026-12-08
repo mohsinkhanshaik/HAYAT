@@ -30,7 +30,6 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -38,6 +37,7 @@ from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 from app.identity import PROJECT_URL
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -222,7 +222,7 @@ class PeopleFinder:
                 "github": lambda: self._github(role, field, place, limit),
                 "teams": lambda: self._teams(role, field, place, organizations, place_info, limit, started, seconds)}
         found: dict[str, list[dict[str, Any]]] = {}
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with concurrency.Pool(max_workers=4, context=concurrency.CALLER) as pool:
             futures = {name: pool.submit(jobs[name]) for name in chosen if name != "teams"}
             for name, future in futures.items():
                 try:
@@ -276,7 +276,7 @@ class PeopleFinder:
             except Exception as exc:
                 return person, None, _plain_error(exc)
         problems = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with concurrency.Pool(max_workers=3, context=concurrency.CALLER) as pool:
             for person, found, problem in pool.map(one, wanted):
                 checked += 1
                 if problem:

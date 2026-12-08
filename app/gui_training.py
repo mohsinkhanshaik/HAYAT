@@ -5,12 +5,12 @@ training without the owner deciding. The pipeline reads and writes happen on
 a worker thread; Tk only paints finished results, as in the gallery.
 """
 import queue
-import threading
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 
 import tkinter as tk
 from tkinter import ttk
+from app import concurrency
 
 
 def describe(sample):
@@ -137,7 +137,7 @@ class TrainingReview(tk.Frame):
             except Exception as exc:
                 payload = {"error": f"{type(exc).__name__}: {exc}"}
             self._results.put(payload)
-        threading.Thread(target=run, name="hayat-training-review", daemon=True).start()
+        concurrency.thread(target=run, name="hayat-training-review", daemon=True, context=concurrency.FRESH).start()
 
     def _load(self):
         training = self.runtime.training

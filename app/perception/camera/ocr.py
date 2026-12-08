@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from app import concurrency
 
 
 class WindowsMediaOcr:
@@ -75,9 +76,8 @@ class WindowsMediaOcr:
         except RuntimeError:
             return asyncio.run(coroutine)  # the ordinary case: no loop here
 
-        import concurrent.futures
 
-        with concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="ocr-await") as pool:
+        with concurrency.Pool(1, thread_name_prefix="ocr-await", context=concurrency.FRESH) as pool:
             return pool.submit(asyncio.run, coroutine).result()
 
     async def _read_async(self, path: Path) -> tuple[list[str], str]:

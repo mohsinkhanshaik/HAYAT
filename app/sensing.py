@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 from app.csi import CsiHub, judge_motion, movement_score
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ class SensingMonitor:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
-            self._thread = threading.Thread(target=self._run, name="hayat-sensing", daemon=True)
+            self._thread = concurrency.thread(target=self._run, name="hayat-sensing", daemon=True, context=concurrency.FRESH)
             self._thread.start()
 
     def stop(self) -> bool:
@@ -192,7 +193,7 @@ class SensingMonitor:
                                    "at": self.clock(), "trigger": "movement started"}
             finally:
                 self._camera_busy = False
-        threading.Thread(target=run, name="hayat-sensing-camera", daemon=True).start()
+        concurrency.thread(target=run, name="hayat-sensing-camera", daemon=True, context=concurrency.FRESH).start()
 
     def _camera_check(self, seconds: float) -> dict[str, Any]:
         if self.registry is None or "camera_watch_change" not in self.registry.names():
@@ -212,8 +213,8 @@ class SensingMonitor:
         camera_result: dict[str, Any] = {}
         worker = None
         if with_camera:
-            worker = threading.Thread(target=lambda: camera_result.update(self._camera_check(seconds)),
-                                      name="hayat-sensing-camera-check", daemon=True)
+            worker = concurrency.thread(target=lambda: camera_result.update(self._camera_check(seconds)),
+                                      name="hayat-sensing-camera-check", daemon=True, context=concurrency.CALLER)
             worker.start()
         try:
             wifi = self.hub.motion(seconds=seconds)

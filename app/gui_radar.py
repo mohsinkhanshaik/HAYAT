@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 import math
 import queue
-import threading
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -28,6 +27,7 @@ from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.logging import log_swallowed
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -180,7 +180,7 @@ class RadarReader:
                 log_swallowed(_log, "reading the hazard radar", level=logging.WARNING)
                 self.results.put({"error": f"{type(exc).__name__}: {exc}"})
 
-        threading.Thread(target=job, name="hayat-radar", daemon=True).start()
+        concurrency.thread(target=job, name="hayat-radar", daemon=True, context=concurrency.FRESH).start()
 
     def take(self) -> dict[str, Any] | None:
         latest = None

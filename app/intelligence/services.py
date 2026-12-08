@@ -12,6 +12,7 @@ from app.intelligence.feeds import finite
 from app.intelligence.providers import CAMERA_COVERAGE, camera_url, camera_media_profile
 from app.intelligence.resources import resource_catalog
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 # What publishers label HLS playlists; the body must still start with #EXTM3U.
@@ -234,16 +235,14 @@ class ExplorationServices:
         recorded clip, about 25 s per still that does not answer (the certification's live camera_play took 33 s). A
         camera is chosen once every better-ranked one has been checked, so the choice is the one checks in turn would
         have made; the checks after it still finish and record what they found."""
-        from concurrent.futures import ThreadPoolExecutor
-        from contextvars import copy_context
 
         rows = list(rows)
         if not rows:
             return None
-        pool = ThreadPoolExecutor(max_workers=len(rows), thread_name_prefix='hayat-camera-check')
+        pool = concurrency.Pool(max_workers=len(rows), thread_name_prefix='hayat-camera-check', context=concurrency.CALLER)
         try:
             # In copies of the caller's context, as when checked on the caller's thread (Stop, the owner's choices).
-            futures = [pool.submit(copy_context().run, works, row) for row in rows]
+            futures = [pool.submit(works, row) for row in rows]
             return next((row for row, future in zip(rows, futures) if future.result()), None)
         finally:
             pool.shutdown(wait=False, cancel_futures=True)

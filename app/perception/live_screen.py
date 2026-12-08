@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -190,7 +191,7 @@ class LiveScreenReader:
             self._stop.clear()
             self._latest, self._error, self._samples, self._changes = None, "", 0, 0
             self._settings = {"window": window, "method": method, "interval": interval, "duration": duration}
-            self._thread = threading.Thread(target=self._watch, name="hayat-screen-reader", daemon=True)
+            self._thread = concurrency.thread(target=self._watch, name="hayat-screen-reader", daemon=True, context=concurrency.FRESH)
             self._thread.start()
         return self.status()
 

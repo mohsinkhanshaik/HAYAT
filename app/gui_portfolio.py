@@ -13,7 +13,6 @@ HAYAT holds nothing, trades nothing and keeps no keys (app/portfolio.py).
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 from typing import Any, Callable
@@ -22,6 +21,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.portfolio import KINDS, usd
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 KIND_COLOURS = {"cash": "#7DD3FC", "stock": "#A3E635", "crypto": "#E8C46A"}
 GAIN, LOSS = "#4ADE80", "#F05D5E"
@@ -76,7 +76,7 @@ class PortfolioWindow(tk.Toplevel):
         self.message = DisplayVar(self, "")
         tk.Label(self, textvariable=self.message, bg=p.BLACK, fg=p.GOLD_SOFT, font=("Segoe UI", 9), anchor="w", justify="left",
                  wraplength=1100).pack(fill="x", padx=16, pady=(4, 10))
-        threading.Thread(target=self._work, name="hayat-portfolio-window", daemon=True).start()
+        concurrency.thread(target=self._work, name="hayat-portfolio-window", daemon=True, context=concurrency.FRESH).start()
         from app.gui_icons import apply_icons
         from app.gui_windows import place_over
         apply_icons(self, p)

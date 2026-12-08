@@ -13,6 +13,7 @@ from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 class EnrolledFacesWindow(tk.Toplevel):
@@ -237,7 +238,7 @@ class EnrolledFacesWindow(tk.Toplevel):
                 results.put((generation, operation, value, gallery, ''))
             except Exception as error:
                 results.put((generation, operation, None, None, str(error)[:500]))
-        self._worker = threading.Thread(target=work, name='hayat-enrolled-faces', daemon=True)
+        self._worker = concurrency.thread(target=work, name='hayat-enrolled-faces', daemon=True, context=concurrency.FRESH)
         self._worker.start()
         return True
 

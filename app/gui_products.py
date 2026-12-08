@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import queue
 import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from tkinter import filedialog, ttk
@@ -12,6 +11,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
+from app import concurrency
 
 PRESET_LABELS = {'Weekly planner': 'weekly_planner', 'Content calendar': 'content_calendar', 'Research report': 'research_report'}
 
@@ -22,7 +22,7 @@ class ProductsTab:
         self.registry = self.gui.runtime.registry
         self._closed, self._busy = False, False
         self._events = queue.SimpleQueue()
-        self._workers = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hayat-products')
+        self._workers = concurrency.Pool(max_workers=1, thread_name_prefix='hayat-products', context=concurrency.FRESH)
         self._catalog, self.current = [], None
         self.frame = tk.Frame(studio.body, bg=self.palette.PANEL, padx=12, pady=10)
         studio.tab_frames['Products'] = self.frame

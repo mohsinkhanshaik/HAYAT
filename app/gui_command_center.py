@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import math
 import queue
-import threading
 import time
 import tkinter as tk
 from datetime import UTC, datetime
@@ -32,6 +31,7 @@ from typing import Any
 from app.gui_intelligence_parts import blend
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 UP, DOWN, AMBER, CYAN = '#4ADE80', '#F05D5E', '#E8C46A', '#38BDF8'
 # SPY and GLD are funds: their prices are a share of the fund, not the index level or an ounce of gold,
@@ -112,7 +112,7 @@ class CommandCenter(tk.Toplevel):
             stream.watch(self.stream_names())
         place_over(self, gui.root, (1500, 920))
         self.deiconify()
-        self._worker = threading.Thread(target=self._work, name='hayat-command-center', daemon=True)
+        self._worker = concurrency.thread(target=self._work, name='hayat-command-center', daemon=True, context=concurrency.FRESH)
         self._worker.start()
         self._tick_id = self.after(60, self._tick)
 

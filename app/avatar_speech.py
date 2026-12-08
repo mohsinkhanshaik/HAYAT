@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.avatar.visemes import NAMES, MouthTrack, cues_from_audio, merge_tracks
+from app import concurrency
 
 ROOT = Path(__file__).resolve().parents[1]
 RHUBARB = ROOT / "data/tools/rhubarb/Rhubarb-Lip-Sync-1.14.0-Windows/rhubarb.exe"
@@ -114,7 +115,7 @@ class SpeechAnimation:
             prepared.error = "Rhubarb is not installed; the mouth follows the loudness of the voice only"
             prepared.aligned.set()
             return prepared
-        threading.Thread(target=self._align, args=(prepared, mono, rate), name="ai-face-align", daemon=True).start()
+        concurrency.thread(target=self._align, args=(prepared, mono, rate), name="ai-face-align", daemon=True, context=concurrency.FRESH).start()
         return prepared
 
     def _align(self, prepared: PreparedSpeech, mono, rate: int) -> None:

@@ -7,7 +7,6 @@ declared tool path, so each action is recorded in Activity; closing the dialog
 drops a result still on its way.
 """
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,6 +14,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
+from app import concurrency
 
 
 def describe_view(payload):
@@ -102,7 +102,7 @@ class SavedViewsWindow(tk.Toplevel):
                 payload = {'error': f'{type(exc).__name__}: {exc}'}
             if not self._closed:
                 self._results.put((done, payload))
-        threading.Thread(target=run, daemon=True, name='hayat-intelligence-views').start()
+        concurrency.thread(target=run, daemon=True, name='hayat-intelligence-views', context=concurrency.FRESH).start()
         return True
 
     def _poll(self):

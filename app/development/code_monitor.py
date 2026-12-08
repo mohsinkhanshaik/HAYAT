@@ -16,6 +16,7 @@ from typing import Any, Iterator
 
 from app.config import PROJECT_ROOT
 from app.safety.sensitive import redact
+from app import concurrency
 
 
 SOURCE_SUFFIXES = frozenset({
@@ -77,7 +78,7 @@ class CodeMonitor:
         if self.running:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="hayat-code-monitor", daemon=True)
+        self._thread = concurrency.thread(target=self._loop, name="hayat-code-monitor", daemon=True, context=concurrency.FRESH)
         self._thread.start()
 
     def stop(self, timeout: float = 5.0) -> bool:

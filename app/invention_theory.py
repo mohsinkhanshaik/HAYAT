@@ -30,7 +30,6 @@ import ast
 import math
 import random
 import re
-import threading
 import time
 from fractions import Fraction
 from typing import Any
@@ -39,6 +38,7 @@ import sympy as sp
 
 from app import invention_sim
 from app.engineering_units import parse_unit
+from app import concurrency
 
 BASES = ('m', 'kg', 's', 'A', 'K', 'mol', 'cd')
 ZERO = (Fraction(0),) * 7
@@ -94,7 +94,7 @@ class _Budget:
                 box['value'] = function(*args)
             except Exception as exc:  # noqa: BLE001 -- sympy raises many types; an undecided step is reported
                 box['error'] = exc
-        worker = threading.Thread(target=work, daemon=True, name='invention-theory-step')
+        worker = concurrency.thread(target=work, daemon=True, name='invention-theory-step', context=concurrency.CALLER)
         worker.start()
         worker.join(limit)
         if worker.is_alive() or 'error' in box:

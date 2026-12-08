@@ -67,11 +67,31 @@ def gguf_metadata(path: Path | str, wanted: tuple[str, ...] = ("general.", "bloc
         return found
 
 
-def ollama_model_file(models_dir: Path | str, name: str) -> Path | None:
-    """The weights blob of an Ollama model ("hayat:latest") in an Ollama models folder."""
+def manifest_paths(models_dir: Path | str, name: str) -> list[Path]:
+    """Where an Ollama models folder may keep a model's manifest, newest layout first.
+
+    Ollama 0.40 writes ``manifests-v2/ollama.com/...``; earlier versions wrote ``manifests/registry.ollama.ai/...``,
+    and a folder used by both holds both. Until 2026-12-07 only the older one was read, so after the brain moved to
+    Qwen4 (stored by 0.40.21) its neurons could not be counted. A name may carry a namespace ("user/model") or a
+    host ("hf.co/user/model")."""
     model, _, tag = name.partition(":")
-    manifest = Path(models_dir) / "manifests" / "registry.ollama.ai" / "library" / model / (tag or "latest")
-    if not manifest.is_file():
+    parts = model.split("/")
+    folder = Path(models_dir)
+    if len(parts) >= 3:      # host/namespace/model
+        hosts, path = [parts[0]], parts[1:]
+    elif len(parts) == 2:    # namespace/model on the default registry
+        hosts, path = [], parts
+    else:
+        hosts, path = [], ["library", *parts]
+    newer = [folder / "manifests-v2" / host for host in (hosts or ["ollama.com"])]
+    older = [folder / "manifests" / host for host in (hosts or ["registry.ollama.ai"])]
+    return [base.joinpath(*path, tag or "latest") for base in (*newer, *older)]
+
+
+def ollama_model_file(models_dir: Path | str, name: str) -> Path | None:
+    """The weights blob of an Ollama model ("hayat:latest") in an Ollama models folder, in either manifest layout."""
+    manifest = next((path for path in manifest_paths(models_dir, name) if path.is_file()), None)
+    if manifest is None:
         return None
     layers = json.loads(manifest.read_text(encoding="utf-8")).get("layers", [])
     digest = next((layer["digest"] for layer in layers if layer.get("mediaType") == "application/vnd.ollama.image.model"), "")

@@ -14,14 +14,13 @@ import json
 import logging
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextvars import copy_context
 from datetime import UTC, datetime
 from typing import Any
 
 from app.intelligence.explore import bearing_deg, compass, distance_km
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 #: How long a deep look gathers, in all. Its own sources (fires, sky, launches, GPS interference, airspace, fire
@@ -87,18 +86,18 @@ class DeepLook:
                 jobs["perimeters"] = lambda: self.manager.ground.fire_perimeters(name, max(150.0, radius_km))
         count = max(0, min(traffic_cameras, 5))
         found: dict[str, Any] = {}
-        pool = ThreadPoolExecutor(max_workers=1 + len(jobs) + count, thread_name_prefix="hayat-deep-look")
+        pool = concurrency.Pool(max_workers=1 + len(jobs) + count, thread_name_prefix="hayat-deep-look", context=concurrency.CALLER)
         try:
             # Each source in a copy of the caller's context, as if read in turn on the caller's thread: the owner's
             # robots.txt choice and Stop both come from it.
-            looking = pool.submit(copy_context().run, fusion.around, place, latitude=latitude, longitude=longitude,
+            looking = pool.submit(fusion.around, place, latitude=latitude, longitude=longitude,
                                   radius_km=radius_km, resolved=where)
-            futures = {key: pool.submit(copy_context().run, job) for key, job in jobs.items()}
+            futures = {key: pool.submit(job) for key, job in jobs.items()}
             around = looking.result()  # bounded by its own limit
             gaps: dict[str, str] = dict(around.get("unavailable") or {})
             cameras = [camera for camera in around.get("cameras") or [] if camera.get("image")][:count]
             for index, camera in enumerate(cameras):
-                futures[f"traffic:{index}"] = pool.submit(copy_context().run, self.explore.traffic_count, camera["id"])
+                futures[f"traffic:{index}"] = pool.submit(self.explore.traffic_count, camera["id"])
             for key, future in futures.items():
                 label = (f"traffic on camera {int(key.split(':')[1]) + 1}" if key.startswith("traffic:")
                          else {"gnss": "GPS interference", "perimeters": "fire perimeters"}.get(key, key))

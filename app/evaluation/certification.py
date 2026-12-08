@@ -45,12 +45,11 @@ import hashlib
 import json
 import re
 import socket
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
+from app import concurrency
 
 VERSION = 1
 #: Permission classes whose tools reach the internet to read; they are the ones run for real under network loss.
@@ -554,7 +553,7 @@ def _run_bounded(registry: Any, name: str, arguments: dict[str, Any]) -> tuple[A
         finally:
             box["seconds"] = time.perf_counter() - started
 
-    worker = threading.Thread(target=work, name=f"certify-{name}", daemon=True)
+    worker = concurrency.thread(target=work, name=f"certify-{name}", daemon=True, context=concurrency.FRESH)
     worker.start()
     worker.join(FAULT_SECONDS * 2)
     if worker.is_alive():
@@ -589,7 +588,7 @@ def check_network_loss(registry: Any, names: list[str], *, workers: int = 8) -> 
     """Every name under every fault (and "refused" twice, for recovery); tools run side by side within a fault."""
     outcomes: dict[str, dict[str, Any]] = {name: {} for name in names}
     for kind in (*FAULTS, "refused_again"):
-        with network_cut("refused" if kind == "refused_again" else kind), ThreadPoolExecutor(workers) as pool:
+        with network_cut("refused" if kind == "refused_again" else kind), concurrency.Pool(workers, context=concurrency.FRESH) as pool:
             for name, outcome in zip(names, pool.map(lambda tool: fault_outcome(registry, tool), names)):
                 outcomes[name][kind] = asdict(outcome)
     return outcomes
@@ -599,7 +598,7 @@ def check_live(registry: Any, names: list[str], *, workers: int = 4) -> dict[str
     """Real integrations, read-only on the network: each public network tool once on the real network (four at a
     time, to stay polite to the services), except those in LIVE_NOT_RUN, which say why they were not run."""
     run = [name for name in names if name not in LIVE_NOT_RUN]
-    with ThreadPoolExecutor(workers) as pool:
+    with concurrency.Pool(workers, context=concurrency.FRESH) as pool:
         found = {name: asdict(outcome)
                  for name, outcome in zip(run, pool.map(lambda tool: fault_outcome(registry, tool, live=True), run))}
     found.update({name: asdict(FaultOutcome("not_run", 0.0, LIVE_NOT_RUN[name])) for name in names

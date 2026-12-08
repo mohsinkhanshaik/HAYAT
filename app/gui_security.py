@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import queue
-import threading
 import time
 import tkinter as tk
 from pathlib import Path
@@ -14,6 +13,7 @@ from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 def _ban_store() -> Path:
@@ -175,7 +175,7 @@ class SecurityStudio(tk.Toplevel):
             except Exception as exc:
                 results.put((kind, None, exc))
 
-        threading.Thread(target=job, name=f"hayat-security-{kind}", daemon=True).start()
+        concurrency.thread(target=job, name=f"hayat-security-{kind}", daemon=True, context=concurrency.FRESH).start()
 
     def _activity(self) -> None:
         self.busy = bool(self._pending)

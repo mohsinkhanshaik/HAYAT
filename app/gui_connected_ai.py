@@ -14,6 +14,7 @@ from app.connected_ai_tools import ResearchTools
 from app.connected_research import ResearchConnections
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_windows import place_over
+from app import concurrency
 
 
 class ConnectedAIStudio(tk.Toplevel):
@@ -249,7 +250,7 @@ class ConnectedAIStudio(tk.Toplevel):
             except Exception:
                 self._queue.put(("error", "Operation failed. Check the file, credentials or local storage permissions.", {}))
 
-        threading.Thread(target=worker, daemon=True, name="hayat-connected-ai").start()
+        concurrency.thread(target=worker, daemon=True, name="hayat-connected-ai", context=concurrency.FRESH).start()
         return True
 
     def _poll(self):

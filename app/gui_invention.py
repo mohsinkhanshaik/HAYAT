@@ -16,7 +16,6 @@ import json
 import math
 import queue
 import re
-import threading
 import tkinter as tk
 from decimal import InvalidOperation
 from pathlib import Path
@@ -24,6 +23,7 @@ from tkinter import ttk
 
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
+from app import concurrency
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 STATE_COLOURS = {'TESTED': UP, 'TEST_FAILED': DOWN, 'BLOCKED': DOWN, 'NEEDS_VALIDATION': '#E8C46A', 'RUNNING': '#60A5FA',
@@ -514,7 +514,7 @@ class InventionPanel(tk.Frame):
                 self._results.put((mode, result.output if result.success else None, result.error))
             except Exception as exc:
                 self._results.put((mode, None, str(exc)))
-        threading.Thread(target=worker, daemon=True, name='hayat-invention').start()
+        concurrency.thread(target=worker, daemon=True, name='hayat-invention', context=concurrency.FRESH).start()
 
     def _busy_buttons(self):
         return (self.create_button, self.run_button, self.refresh_button, self.try_button, self.work_button,
@@ -1082,7 +1082,7 @@ class InventionPanel(tk.Frame):
                 self._results.put(('open-source', (ticket, validated), None))
             except Exception as exc:
                 self._results.put(('open-source', None, str(exc)))
-        threading.Thread(target=worker, daemon=True, name='hayat-invention-source').start()
+        concurrency.thread(target=worker, daemon=True, name='hayat-invention-source', context=concurrency.FRESH).start()
 
     def draw_chart(self):
         canvas, p = self.chart, self.palette

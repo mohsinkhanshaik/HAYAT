@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import queue
-import threading
 import time
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
@@ -13,6 +12,7 @@ from tkinter import ttk
 
 from app.logging import redact
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 
 PAGE_SIZE = 30
@@ -231,7 +231,7 @@ class WorkspaceExplorer(tk.Frame):
             except Exception as exc:
                 result = {"error": f"Local records unavailable ({type(exc).__name__})"}
             self._results.put((generation, result))
-        threading.Thread(target=load, name=f"hayat-workspace-{self.kind}", daemon=True).start()
+        concurrency.thread(target=load, name=f"hayat-workspace-{self.kind}", daemon=True, context=concurrency.FRESH).start()
 
     def drain(self):
         try:

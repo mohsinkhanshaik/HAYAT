@@ -5,8 +5,7 @@ import os
 import ipaddress
 import re
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import ContextVar, copy_context
+from contextvars import ContextVar
 from dataclasses import replace
 from app.security import xml as ET
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -17,6 +16,7 @@ from bs4 import BeautifulSoup
 from app.research.models import SearchResult
 from app.research.deduplication import canonicalize_url
 from app.research.sources import score_source
+from app import concurrency
 
 
 class WebSearchProvider(abc.ABC):
@@ -273,8 +273,8 @@ class SearchProviderChain(WebSearchProvider):
         active = [provider for provider in self.providers if not hasattr(provider, 'supports') or provider.supports(query)]
         coverage.extend({'provider': provider.name, 'usable_results': 0, 'status': 'not_applicable', 'errors': []}
                         for provider in self.providers if provider not in active)
-        with ThreadPoolExecutor(max_workers=min(3, max(1, len(active))), thread_name_prefix='search-index') as pool:
-            futures = [pool.submit(copy_context().run, read, provider) for provider in active]
+        with concurrency.Pool(max_workers=min(3, max(1, len(active))), thread_name_prefix='search-index', context=concurrency.CALLER) as pool:
+            futures = [pool.submit(read, provider) for provider in active]
             for provider, future in zip(active, futures):
                 rows, failures = future.result()
                 errors.extend(failures)

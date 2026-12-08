@@ -30,6 +30,7 @@ import tkinter as tk
 from typing import Any
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ class FaceView(tk.Frame):
             # GUI tests build the whole window many times; the real face has its own tests.
             self.error = "The face is not drawn during tests."
             return
-        self._worker = threading.Thread(target=self._run, name="ai-face", daemon=True)
+        self._worker = concurrency.thread(target=self._run, name="ai-face", daemon=True, context=concurrency.FRESH)
         self._worker.start()
 
     def _show_newest(self) -> None:

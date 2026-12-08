@@ -3,12 +3,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import secrets
-import threading
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 from app.intelligence.feeds import ALL_FEEDS
 from app.intelligence.view import REGIONS
+from app import concurrency
 
 ASSETS = Path(__file__).resolve().parents[1] / 'assets/intelligence-map'
 
@@ -216,7 +216,7 @@ class IntelligenceMapServer:
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.httpd.daemon_threads = True
         self.url = f'http://127.0.0.1:{self.httpd.server_port}/{self.token}/'
-        self.thread = threading.Thread(target=self.httpd.serve_forever, name='hayat-world-atlas', daemon=True)
+        self.thread = concurrency.thread(target=self.httpd.serve_forever, name='hayat-world-atlas', daemon=True, context=concurrency.FRESH)
         self.thread.start()
 
     def place(self, name):

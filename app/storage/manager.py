@@ -7,7 +7,6 @@ import shutil
 import sqlite3
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +16,7 @@ import httpx
 
 from app.config import PROJECT_ROOT
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ class StorageManager:
             except Exception:
                 log_swallowed(_log, "refreshing storage usage in the background")
 
-        thread = threading.Thread(target=refresh, name="hayat-storage-scan", daemon=True)
+        thread = concurrency.thread(target=refresh, name="hayat-storage-scan", daemon=True, context=concurrency.FRESH)
         thread.start()
         return thread
 
@@ -238,7 +238,7 @@ class StorageManager:
                 response = httpx.get(base_url + "/api/tags", timeout=3, trust_env=not local)
             response.raise_for_status()
             items = response.json().get("models", [])
-            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="model-metadata") as pool:
+            with concurrency.Pool(max_workers=4, thread_name_prefix="model-metadata", context=concurrency.FRESH) as pool:
                 shows = list(pool.map(inspect, items))
             for item, show in zip(items, shows, strict=True):
                 details = item.get("details") or {}

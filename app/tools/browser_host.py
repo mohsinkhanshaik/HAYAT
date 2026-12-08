@@ -28,6 +28,7 @@ from __future__ import annotations
 import queue
 import threading
 from typing import Any, Callable
+from app import concurrency
 
 
 #: A browser action that has not returned within this long is not going to.
@@ -80,7 +81,7 @@ class PlaywrightHost:
                 raise HostStopped("the browser host has been shut down")
             if self._thread is not None and self._thread.is_alive():
                 return
-            self._thread = threading.Thread(target=self._serve, name=self._name, daemon=True)
+            self._thread = concurrency.thread(target=self._serve, name=self._name, daemon=True, context=concurrency.FRESH)
             self._thread.start()
 
     def _serve(self) -> None:

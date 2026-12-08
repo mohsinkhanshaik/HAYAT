@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class HistorySampler:
     def start(self) -> None:
         if self._thread is None or not self._thread.is_alive():
             self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, name="hayat-aircraft-history", daemon=True)
+            self._thread = concurrency.thread(target=self._loop, name="hayat-aircraft-history", daemon=True, context=concurrency.FRESH)
             self._thread.start()
 
     def stop(self) -> None:

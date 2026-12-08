@@ -6,11 +6,11 @@ Split out of app/gui.py. HayatGUI inherits these methods, so they still run as
 """
 from __future__ import annotations
 
-import threading
 from tkinter import messagebox, simpledialog
 from typing import Any
 
 from app.gui_panels import human_bytes
+from app import concurrency
 
 
 class RemoteAccessMixin:
@@ -81,7 +81,7 @@ class RemoteAccessMixin:
                 self._post(self._paint_remote_controls)
                 self._record_failure(title, exc)
 
-        threading.Thread(target=run, name="hayat-owner-control", daemon=True).start()
+        concurrency.thread(target=run, name="hayat-owner-control", daemon=True, context=concurrency.FRESH).start()
 
     def _set_remote_mode(self, mode: str) -> None:
         self.remote_access_var.set(f"Remote access: switching to {mode.replace('_', ' ')}...")

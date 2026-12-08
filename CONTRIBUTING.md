@@ -45,7 +45,7 @@ python -m pytest tests -q --ignore-glob="tests/test_live_*.py" --timeout=300 --b
 python -m ruff check app tests scripts
 ```
 
-The offline suite has about 11,600 tests and takes about 32 minutes on a laptop. While you work, run the files
+The offline suite has about 11,700 tests and takes about 26 minutes on a laptop. While you work, run the files
 related to your change, then the whole suite before you open a pull request. Use a `--basetemp` path **without
 spaces**; a few tests parse paths out of text.
 

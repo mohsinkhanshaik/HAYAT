@@ -7,6 +7,7 @@ import re
 import math
 import threading
 import time
+from app import concurrency
 
 
 def desktop_operation(tool: str) -> bool:
@@ -41,7 +42,7 @@ class OperationMonitor:
         self._frame_id = 0
         self._captured_at = self._error = ''
         self._next_capture = 0.0
-        self._worker = threading.Thread(target=self._run, daemon=True, name='hayat-operation-preview')
+        self._worker = concurrency.thread(target=self._run, daemon=True, name='hayat-operation-preview', context=concurrency.FRESH)
         self._worker.start()
 
     def _permitted(self):

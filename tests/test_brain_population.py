@@ -92,6 +92,30 @@ def gguf(path, values):
     path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, len(values)) + body)
 
 
+def test_models_in_the_newer_manifest_layout_are_found_first(tmp_path):
+    """Ollama 0.40 keeps manifests in manifests-v2/ollama.com/...: after the brain moved to Qwen4 (2026-12-05) the
+    brain view could not find hayat:latest there and counted none of its neurons."""
+    import json as _json
+
+    from app.model_anatomy import manifest_paths, ollama_model_file
+
+    for digest in ("new", "old", "hub"):
+        (tmp_path / "blobs").mkdir(exist_ok=True)
+        (tmp_path / "blobs" / f"sha256-{digest}").write_bytes(b"GGUF")
+    for layout, digest in ((("manifests-v2", "ollama.com", "library", "hayat", "latest"), "new"),
+                           (("manifests", "registry.ollama.ai", "library", "hayat", "latest"), "old"),
+                           (("manifests", "hf.co", "someone", "model", "Q4_K_M"), "hub")):
+        manifest = tmp_path.joinpath(*layout)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(_json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model",
+                                                     "digest": f"sha256:{digest}"}]}))
+    assert ollama_model_file(tmp_path, "hayat:latest").name == "sha256-new"  # the newer layout wins
+    assert ollama_model_file(tmp_path, "hf.co/someone/model:Q4_K_M").name == "sha256-hub"
+    assert ollama_model_file(tmp_path, "missing:latest") is None
+    assert [path.relative_to(tmp_path).as_posix() for path in manifest_paths(tmp_path, "user/model:x")] == [
+        "manifests-v2/ollama.com/user/model/x", "manifests/registry.ollama.ai/user/model/x"]
+
+
 def test_model_neurons_are_counted_from_the_file_and_addressed(tmp_path):
     import json as _json
 

@@ -17,6 +17,7 @@ from app.events import EVENT_TYPES
 from app.execution import execution_scope
 from app.safety.authority import Principal
 from app.safety.sensitive import redact
+from app import concurrency
 
 
 @dataclass(slots=True)
@@ -135,8 +136,8 @@ class EventTriggerEngine:
                 if self.suggest is not None:
                     self.suggest(rule.goal, event)
             elif self.run_goal is not None:
-                threading.Thread(target=self._run, args=(rule, event),
-                                 name=f"hayat-event-{rule.rule_id}", daemon=True).start()
+                concurrency.thread(target=self._run, args=(rule, event),
+                                 name=f"hayat-event-{rule.rule_id}", daemon=True, context=concurrency.FRESH).start()
 
     def _run(self, rule: EventRule, event: dict[str, Any]) -> None:
         # Proactive work has the background learner's narrow authority. It can

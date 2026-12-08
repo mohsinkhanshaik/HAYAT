@@ -1,13 +1,13 @@
 """Immediate owner controls and non-destructive conversation branching."""
 from __future__ import annotations
 
-import threading
 import tkinter as tk
 from tkinter import ttk
 
 from app.gui_empty import show_empty
 from app.gui_windows import place_over
 from app.gui_theme import DarkScrolledText
+from app import concurrency
 
 
 class ExecutionControlsMixin:
@@ -27,7 +27,7 @@ class ExecutionControlsMixin:
             self._post(setattr, self, '_emergency_stopping', False)
             if report['errors']:
                 self._post(self._append, 'error', 'Some workers could not stop: ' + '; '.join(report['errors']))
-        threading.Thread(target=stop, name='hayat-emergency-stop', daemon=True).start()
+        concurrency.thread(target=stop, name='hayat-emergency-stop', daemon=True, context=concurrency.FRESH).start()
 
     def _resume_tools(self):
         if getattr(self, '_emergency_stopping', False) or getattr(self, '_working_since', None) is not None or self.runtime.turns.current() is not None:

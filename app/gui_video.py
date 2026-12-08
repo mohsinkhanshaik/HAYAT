@@ -20,6 +20,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.video import timestamp
 from app.config import PROJECT_ROOT
+from app import concurrency
 
 
 class VideoPreview(tk.Frame):
@@ -137,7 +138,7 @@ class VideoPreview(tk.Frame):
                     process.stdout.close()
                     if self._process is process:
                         self._process = None
-        threading.Thread(target=work, name='hayat-video-preview', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-video-preview', daemon=True, context=concurrency.FRESH).start()
 
     def _stop(self):
         self._generation += 1
@@ -397,7 +398,7 @@ class VideoStudio(tk.Frame):
             if not self._closed:
                 self.gui._post(self._models_complete, result, request)
 
-        threading.Thread(target=work, name='hayat-video-model-status', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-video-model-status', daemon=True, context=concurrency.FRESH).start()
 
     def _models_complete(self, result, request):
         if self._closed or request != self._model_request:
@@ -522,7 +523,7 @@ class VideoStudio(tk.Frame):
                 result = SimpleNamespace(tool=tool, success=False, error=str(exc), output=None)
             if not getattr(self, '_closed', False):
                 self.gui._post(self._complete, result, inspect)
-        threading.Thread(target=work, name='hayat-video-studio', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-video-studio', daemon=True, context=concurrency.FRESH).start()
 
     def _complete(self, result, inspect):
         if getattr(self, '_closed', False):

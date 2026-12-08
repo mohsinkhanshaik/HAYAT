@@ -11,13 +11,13 @@ sent until he presses Send.
 from __future__ import annotations
 
 import logging
-import threading
 import tkinter as tk
 from datetime import datetime, timezone
 from typing import Any
 
 from app.gui_a11y import activatable
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 REFRESH_MS = 30_000
@@ -79,7 +79,7 @@ class RecentChats:
                 items = None
             self.gui._post(self.show, items)
 
-        threading.Thread(target=work, name="hayat-recent-chats", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-recent-chats", daemon=True, context=concurrency.FRESH).start()
 
     def show(self, items: list[dict[str, str]] | None) -> None:
         self._busy = False

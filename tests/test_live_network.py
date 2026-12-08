@@ -163,6 +163,8 @@ def test_a_slow_provider_never_holds_the_whole_answer(network, monkeypatch):
             raise RobotsDisallowed(url, "Disallow: /nwis/")
         if "celestrak.org" in url:
             raise RobotsDisallowed(url, unreachable=True)  # robots.txt did not answer: a passing failure
+        if "db.satnogs.org" in url:
+            raise RobotsDisallowed(url, unreachable=True)  # the fallback did not answer either: the first reason is told
         return providers(url)
     manager.live.get_json = get_json
     try:
@@ -473,3 +475,36 @@ def test_the_owners_own_position_is_never_sent_out_to_be_named(monkeypatch):
         assert asked == [REVERSE_GEOCODER.format(lat=47.6, lon=-122.3)]  # another place: named as before
     finally:
         SHIELD.forget_fix()
+
+
+def test_with_celestrak_refused_the_iss_comes_from_satnogs_and_says_so(network, monkeypatch):
+    """CelesTrak's robots.txt disallows automated element downloads; SatNOGS DB allows them (app/intelligence/orbits.py)."""
+    from app.intelligence import live as live_module
+    from app.research.fetcher import RobotsDisallowed
+
+    frozen = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen if tz else frozen.replace(tzinfo=None)
+
+    monkeypatch.setattr(live_module, "datetime", Clock)
+    (manager, _providers, _registry), asked = network, []
+
+    def get_json(url):
+        asked.append(url)
+        if "celestrak.org" in url:
+            raise RobotsDisallowed(url, "Disallow: /NORAD/elements/gp*.php")
+        if "db.satnogs.org" in url:
+            return [{"tle0": "0 ISS (ZARYA)", "tle_source": "Space-Track.org",
+                     "tle1": "1 25544U 98067A   26340.68150793  .00008806  00000-0  16342-3 0  9995",
+                     "tle2": "2 25544  51.6301 166.4151 0007316 101.7920 258.3889 15.49753518598495"}]
+        raise AssertionError(f"unexpected provider URL {url}")
+
+    manager.live.get_json = get_json
+    position = manager.live.iss()
+    assert position["source"] == "SatNOGS DB (CC BY-SA 4.0), from Space-Track.org, SGP4 (a few km accurate)"
+    assert -52 <= position["latitude"] <= 52 and 380 < position["altitude_km"] < 450
+    assert position["elements_age_days"] == pytest.approx(0.81, abs=0.01)
+    assert [url.split("/")[2] for url in asked] == ["celestrak.org", "db.satnogs.org"]

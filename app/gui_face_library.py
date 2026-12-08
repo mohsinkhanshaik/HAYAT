@@ -18,6 +18,7 @@ from tkinter import ttk
 from typing import Any
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 THUMB = (112, 128)
@@ -182,7 +183,7 @@ class FaceLibraryWindow(tk.Toplevel):
     def _start_thumbnails(self) -> None:
         if os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("HAYAT_FACE_IN_TESTS") != "1":
             return
-        threading.Thread(target=self._render_thumbnails, name="ai-face-thumbs", daemon=True).start()
+        concurrency.thread(target=self._render_thumbnails, name="ai-face-thumbs", daemon=True, context=concurrency.FRESH).start()
 
     def _render_thumbnails(self) -> None:
         try:

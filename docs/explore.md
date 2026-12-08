@@ -258,7 +258,7 @@ reports, not ship traffic (see [markets](markets.md#world-trade-chokepoints)).
 | Feature | Source | Limits HAYAT keeps to |
 |---|---|---|
 | Rocket launches | Launch Library 2 (The Space Devs) | Free tier allows 15 requests an hour: answers are cached for 30 minutes, also on disk |
-| Satellites, passes | CelesTrak GP elements, computed with SGP4 | One group at most every 2 hours, as CelesTrak asks |
+| Satellites, passes | CelesTrak GP elements when they may be read (CelesTrak's robots.txt disallows automated element downloads, so only a request you make yourself, with robots.txt off for your requests); otherwise the group's elements already held, with their age; SatNOGS DB (CC BY-SA 4.0) for the space stations; NASA/JSC's public-domain ISS trajectory for ISS passes. Computed on this computer (SGP4; the ISS trajectory interpolated), and every answer names its source ([app/intelligence/orbits.py](../app/intelligence/orbits.py)) | One group at most every 2 hours, as CelesTrak asks; SatNOGS likewise; NASA's file kept 6 hours |
 | Aircraft details | adsbdb | Registered owners are never shown |
 | Weather maps | NOAA nowCOAST WMS | Infrared, visible and water-vapour imagery is global; radar covers the US and its territories; lightning covers the Americas. Radar and lightning are drawn over NASA Blue Marble relief |
 | Satellite image | NASA Worldview snapshots (GIBS), VIIRS Suomi NPP | One pass a day; yesterday by default |

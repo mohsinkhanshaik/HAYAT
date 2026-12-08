@@ -30,6 +30,7 @@ from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
+from app import concurrency
 
 LOG = logging.getLogger(__name__)
 
@@ -154,7 +155,7 @@ class HardwareSampler:
         import psutil
 
         psutil.cpu_percent(None)
-        self._thread = threading.Thread(target=self._run, name="benchmark-hardware", daemon=True)
+        self._thread = concurrency.thread(target=self._run, name="benchmark-hardware", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         _RUNNING.add(self)
         return self

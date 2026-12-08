@@ -22,6 +22,19 @@ contract. Vision remains a separately configured role served by
 foundation or runtime does not have. The model package reuses Ollama's existing
 foundation blob rather than training or duplicating a foundation from scratch.
 
+**Published, and what setup installs (v1.3.0, 2026-12-08).** The foundation is public as
+[HAYAT-Qwen4-35B-A3B-Abliterated-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF)
+(Apache-2.0; package files in `models/huggingface/hayat-qwen4-35b-a3b-abliterated/`): the merged file the foundation
+is built from (SHA-256 `beab6d3e…`, all 912 tensors identical to SC117's shards), Unsloth's vision projector, a
+`Modelfile` (HAYAT's SYSTEM and the settings of `hayat:latest`) and a `params` file. Hugging Face serves `params` as
+the settings of a pull straight from the Hub; without it, it generates stop words that include `<think>`. On a new
+computer `bootstrap.py` pulls the package and builds `qwen4-35b-a3b-abliterated:ud-q4_k_xl` from
+`models/foundations/qwen4-35b-a3b-abliterated.public.Modelfile` (renderer, parser and settings identical to this
+computer's; `tests/test_bootstrap_brain.py` keeps them so), then `hayat:latest` from `models/hayat/Modelfile`. Checked on
+2026-12-08 in a separate Ollama 0.40.21 with its own store: the foundation's settings layer and `hayat:latest`'s
+weights, projector, SYSTEM and settings layers have the same SHA-256 as here; the package's own Modelfile reproduces
+every layer of this computer's `hayat:latest`. An Ollama older than 0.40.21 gets the earlier Qwen3.6 package.
+
 `escalation_model` in `config/models.yaml` names a larger advisor used only in
 DEEP mode: `qwen4-35b-a3b-abliterated:ud-q4_k_xl`, without thinking and with a sandboxed calculation tool (measured on the 2026-12-05 championship).
 Substantive DEEP turns consult it before HAYAT writes the reply;

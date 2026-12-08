@@ -49,6 +49,7 @@ from app.accounts_atproto import AtprotoAccounts
 from app.accounts_mail import MailAccounts, mail_provider
 from app.accounts_social import NOT_OFFERED, SocialAccounts, social_providers
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 SIGN_IN_SECONDS = 300
@@ -741,9 +742,8 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
             return {"check_view": True, "results": [one(name) for name in keys]}
         # Each check is one independent read of a different provider. One after another, a single provider that
         # does not answer held every other result back for its whole timeout; side by side the slowest one decides.
-        from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=min(6, len(keys)), thread_name_prefix="hayat-account-check") as pool:
+        with concurrency.Pool(max_workers=min(6, len(keys)), thread_name_prefix="hayat-account-check", context=concurrency.CALLER) as pool:
             return {"check_view": True, "results": list(pool.map(one, keys))}
 
     # ------------------------------------------------------------------ way 1: a code
@@ -1432,7 +1432,7 @@ class Loopback:
         except OSError:
             pass
         for server in self.servers:
-            threading.Thread(target=server.serve_forever, name="hayat-sign-in", daemon=True).start()
+            concurrency.thread(target=server.serve_forever, name="hayat-sign-in", daemon=True, context=concurrency.FRESH).start()
 
     def feed(self, address: str, *, pasted: bool = False) -> bool:
         with self._wait_lock:

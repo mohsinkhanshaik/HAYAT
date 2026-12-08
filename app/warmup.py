@@ -22,6 +22,7 @@ import time
 from typing import Any
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -76,6 +77,6 @@ def start(runtime: Any) -> threading.Thread | None:
     """Begin the warm-up in a daemon thread; None when it is switched off or under tests."""
     if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("HAYAT_DISABLE_WARMUP", "").strip() == "1":
         return None
-    thread = threading.Thread(target=warm, args=(runtime,), name="ai-warmup", daemon=True)
+    thread = concurrency.thread(target=warm, args=(runtime,), name="ai-warmup", daemon=True, context=concurrency.FRESH)
     thread.start()
     return thread

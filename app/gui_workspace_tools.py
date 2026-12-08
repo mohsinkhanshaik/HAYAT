@@ -1,7 +1,6 @@
 """Responsive screen reading, person detection and Replica tool workspace."""
 import json
 import queue
-import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
@@ -10,6 +9,7 @@ from app.gui_resources import StringVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.replica import STAGES, CHECKERS
+from app import concurrency
 
 
 class WorkspaceTools(tk.Toplevel):
@@ -342,7 +342,7 @@ class WorkspaceTools(tk.Toplevel):
                 self.results.put((page, result, preview, generation))
             except Exception as exc:
                 self.results.put((page, str(exc), None, generation))
-        threading.Thread(target=worker, daemon=True, name="hayat-workspace-tools").start()
+        concurrency.thread(target=worker, daemon=True, name="hayat-workspace-tools", context=concurrency.FRESH).start()
 
     def tick(self):
         if self.closed:

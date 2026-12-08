@@ -131,6 +131,11 @@ Four parts hold HAYAT to what actually happened, in code rather than in prompts:
   and once for real through the route HAYAT uses on that computer, except six that save what they fetch. The
   certificate records each tool's schema, handler and description digests, so a later change shows which results
   are out of date. Certified means the checked contracts held, not that a tool was shown to work.
+- **Execution context in every thread** (`app/concurrency.py`, [execution context](execution-context.md)). Every
+  thread, timer and thread pool names its context: work for the caller runs in a copy of the caller's context
+  (identity, the explicit request, Stop, budgets, the turn's record of what ran), and services start empty, so a
+  turn's identity or approval never outlives the turn in them. A test reads `app/` and refuses any other way of
+  starting a thread.
 - **Owner isolation in tests** (`tests/conftest.py`, `tests/owner_isolation.py`). The test suite moves every store,
   settings file and state folder to a sandbox, then refuses any write, removal, rename, copy or database open in the
   real data folders, any read of the computer's location, and lookups of IP-location services. It also compares

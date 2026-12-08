@@ -29,6 +29,7 @@ from tkinter import ttk
 from app.gui_intelligence_parts import MAP_TEXT, blend, round_rect
 from app.gui_resources import BooleanVar, StringVar
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -961,7 +962,7 @@ class IntelligenceGlobeViews:
         ttk.Button(actions, text='Go', command=choose, style='HayatAccent.TButton').pack(side='left')
         ttk.Button(actions, text='Close', command=dialog.destroy, style='Hayat.TButton').pack(side='right')
         dialog.choose = choose
-        threading.Thread(target=load_places, daemon=True, name='hayat-places-load').start()
+        concurrency.thread(target=load_places, daemon=True, name='hayat-places-load', context=concurrency.FRESH).start()
         from app.gui_windows import place_over
 
         place_over(dialog, self, (460, 420))

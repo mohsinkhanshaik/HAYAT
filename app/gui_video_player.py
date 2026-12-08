@@ -23,6 +23,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.video import timestamp
 from app.video_player_worker import native_player_available
+from app import concurrency
 
 #: A startup failure moves on to the next matching camera this many times before stopping.
 AUTO_ADVANCE = 2
@@ -327,7 +328,7 @@ class NativeVideoPreview(tk.Frame):
                     if not initialized.wait(35) and current() and process.poll() is None:
                         publish({'kind': 'error', 'error': 'Player startup timed out.'})
                         kill_player_process(process)
-                threading.Thread(target=watchdog, name='hayat-video-startup', daemon=True).start()
+                concurrency.thread(target=watchdog, name='hayat-video-startup', daemon=True, context=concurrency.FRESH).start()
                 request = {'window_id': window_id, 'duration': metadata['duration_seconds']}
                 if self.camera and sys.platform == 'win32':
                     request['picture_frames'] = True
@@ -350,7 +351,7 @@ class NativeVideoPreview(tk.Frame):
                             continue
                         except (OSError, ValueError):
                             return
-                threading.Thread(target=write, name='hayat-video-controls', daemon=True).start()
+                concurrency.thread(target=write, name='hayat-video-controls', daemon=True, context=concurrency.FRESH).start()
                 error_seen = False
                 for line in process.stdout:
                     message = json.loads(line[:1048576])
@@ -373,7 +374,7 @@ class NativeVideoPreview(tk.Frame):
                     process.stdin.close()
                     if self._process is process:
                         self._process = None
-        threading.Thread(target=work, name='hayat-native-video', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-native-video', daemon=True, context=concurrency.FRESH).start()
 
     def _fetch_still(self, generation):
         """The publisher's latest still, through the frame tool and its cooldowns (worker thread)."""
@@ -398,7 +399,7 @@ class NativeVideoPreview(tk.Frame):
                 self._fetch_still(generation)
             except Exception as exc:
                 self._publish({'kind': 'still_retry', 'error': str(exc)[:300]}, generation)
-        threading.Thread(target=work, name='hayat-camera-still', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-camera-still', daemon=True, context=concurrency.FRESH).start()
 
     def _show_still(self, event):
         self._set_badge('STILL', STILL_COLOUR)

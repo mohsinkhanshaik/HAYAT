@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import math
 import queue
-import threading
 import time
 import tkinter as tk
 from datetime import UTC, datetime
@@ -21,6 +20,7 @@ from app.gui_output import DisplayVar
 from app.gui_windows import MARGIN, place_over, work_area
 from app.markets import QUOTES, RANGES, money, signed_pct
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 AMBER_TC = '#E8C46A'
@@ -110,7 +110,7 @@ class TradeCenter(tk.Toplevel):
         self.deiconify()
         from app.gui_icons import apply_icons
         apply_icons(self, p)
-        self._worker = threading.Thread(target=self._work, name='hayat-trade-center', daemon=True)
+        self._worker = concurrency.thread(target=self._work, name='hayat-trade-center', daemon=True, context=concurrency.FRESH)
         self._worker.start()
         self._tick_id = self.after(50, self._tick)
 

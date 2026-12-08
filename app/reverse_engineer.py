@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.config import PROJECT_ROOT
+from app import concurrency
 
 #: Only HAYAT's own Node: everything HAYAT loads lives in its folder, so a missing runtime/node is reported
 #: (setup is needed), never silently replaced by whatever Node is on the system PATH.
@@ -175,7 +176,7 @@ class ReaSession:
                 self._start_error = None
                 self._stop.clear()
                 self._ready.clear()
-                self._thread = threading.Thread(target=self._run, name="hayat-rea", daemon=True)
+                self._thread = concurrency.thread(target=self._run, name="hayat-rea", daemon=True, context=concurrency.FRESH)
                 self._thread.start()
         if not self._ready.wait(self._start_timeout):
             raise ReaError("REA did not start in time.")

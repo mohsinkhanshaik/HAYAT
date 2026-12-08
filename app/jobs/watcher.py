@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class JobWatcher:
         if self._thread and self._thread.is_alive():
             return False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="hayat-jobs", daemon=True)
+        self._thread = concurrency.thread(target=self._run, name="hayat-jobs", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         return True
 

@@ -17,6 +17,7 @@ from typing import Any, Iterable
 import httpx
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -133,8 +134,8 @@ class ResourceController:
                 log_swallowed(_log, "checking memory before preloading HAYAT's model")
                 admission = {}
             if admission.get("already_warm"):
-                threading.Thread(target=self._prime_conversation, args=(provider,), name="prompt-prime",
-                                 daemon=True).start()
+                concurrency.thread(target=self._prime_conversation, args=(provider,), name="prompt-prime",
+                                 daemon=True, context=concurrency.FRESH).start()
                 return {"preloading": False, "model": model, "reason": "already loaded"}
             # The brain is preloaded whenever it fits the machine at all: Ollama spreads it over GPU and RAM, and a
             # momentary shortage of free RAM (other programs open) must not leave HAYAT cold and unable to answer.
@@ -152,7 +153,7 @@ class ResourceController:
                 return
             self._prime_conversation(provider)
 
-        worker = threading.Thread(target=load, name="brain-preload", daemon=True)
+        worker = concurrency.thread(target=load, name="brain-preload", daemon=True, context=concurrency.FRESH)
         worker.start()
         if wait:
             worker.join(timeout=200)

@@ -49,6 +49,7 @@ from typing import Any, Callable
 
 from app.config import PROJECT_ROOT
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -1098,8 +1099,8 @@ class ContinuousLearner:
             self._stop.clear()
             self._wake.clear()
             self.stopped_because = None
-            self._thread = threading.Thread(
-                target=self._loop, args=(topics, interval), name="ai-continuous-learner", daemon=True,
+            self._thread = concurrency.thread(
+                target=self._loop, args=(topics, interval), name="ai-continuous-learner", daemon=True, context=concurrency.FRESH
             )
             self._thread.start()
         return True

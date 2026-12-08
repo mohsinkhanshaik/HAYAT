@@ -5,7 +5,6 @@ the window drops any result still on its way, and every number shown names
 the file it came from.
 """
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 
@@ -13,6 +12,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
+from app import concurrency
 
 
 class CompareRunsWindow(tk.Toplevel):
@@ -76,7 +76,7 @@ class CompareRunsWindow(tk.Toplevel):
                 payload = {'error': f'{type(exc).__name__}: {exc}'}
             if not self._closed:
                 self._results.put(payload)
-        threading.Thread(target=run, daemon=True, name='hayat-compare-runs').start()
+        concurrency.thread(target=run, daemon=True, name='hayat-compare-runs', context=concurrency.FRESH).start()
 
     def compare(self):
         first, second = self._by_label.get(self.first.get()), self._by_label.get(self.second.get())

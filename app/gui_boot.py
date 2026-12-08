@@ -12,6 +12,7 @@ from contextlib import ExitStack
 
 from app.gui_presentation import diagnostic_text
 from app.startup import BOOT_STAGES
+from app import concurrency
 
 
 class BootScreen:
@@ -89,7 +90,7 @@ class BootScreen:
                 self.updates.put(('runtime', runtime))
             except Exception as error:
                 self.updates.put(('error', diagnostic_text(error, 240)))
-        self.worker = threading.Thread(target=work, name='hayat-runtime-startup', daemon=True)
+        self.worker = concurrency.thread(target=work, name='hayat-runtime-startup', daemon=True, context=concurrency.FRESH)
         self.worker.start()
 
     def _paint_steps(self):

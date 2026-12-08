@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import threading
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 
@@ -13,6 +12,7 @@ from typing import Any
 from app.gui_icons import apply_icons
 from app.gui_windows import place_over
 from app.safety.confirmations import KINDS
+from app import concurrency
 
 
 def _open(target: str) -> None:
@@ -133,7 +133,7 @@ class ConfirmDialog(tk.Toplevel):
             finally:
                 secrets.clear()
 
-        threading.Thread(target=work, name="hayat-confirmed-action", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-confirmed-action", daemon=True, context=concurrency.FRESH).start()
         self.after(200, self._poll)
 
     def _poll(self) -> None:

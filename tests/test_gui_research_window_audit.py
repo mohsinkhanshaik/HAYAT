@@ -12,7 +12,7 @@ from app.research.jobs import ResearchJob
 from tests.test_gui_research import studio as studio
 from tests import test_gui_enrolled_faces
 from tests.test_gui_image_research import image_panel as image_panel
-from tests.test_gui import own_gui as own_gui
+from tests.test_gui import only_this_modules_threads, own_gui as own_gui
 from tests.test_public_people_research import research as research
 
 gallery = test_gui_enrolled_faces.studio
@@ -192,7 +192,7 @@ def test_queued_professional_operation_checks_old_stop_ticket_before_reading(pro
             pass
         def is_alive(self):
             return False
-    monkeypatch.setattr('app.gui_person_research.threading.Thread', Deferred)
+    monkeypatch.setattr('app.gui_person_research.concurrency', only_this_modules_threads(Deferred))
     assert panel.work('Queued public operation', lambda: calls.append('read'), lambda value: None, network=True)
     panel.gui.runtime.registry.interlock.halt()
     panel.gui.runtime.registry.interlock.resume()
@@ -212,7 +212,7 @@ def test_cancel_or_close_before_worker_start_prevents_the_operation(professional
             pass
         def is_alive(self):
             return False
-    monkeypatch.setattr('app.gui_person_research.threading.Thread', Deferred)
+    monkeypatch.setattr('app.gui_person_research.concurrency', only_this_modules_threads(Deferred))
     assert panel.work('Queued operation', lambda: calls.append('read'), lambda value: None)
     getattr(panel, finish)()
     workers[0].target()

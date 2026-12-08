@@ -23,12 +23,12 @@ what it is asked and what it is told.
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.intent.models import IntentKind, RequestIntent, TaskComplexity
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -424,7 +424,7 @@ def _start_facet_research(service: Any, asked: str, questions: list[str]) -> str
             except Exception:
                 log_swallowed(_log, "running a search for a goal evaluation", level=logging.WARNING)
 
-    threading.Thread(target=run, name="hayat-goal-research", daemon=True).start()
+    concurrency.thread(target=run, name="hayat-goal-research", daemon=True, context=concurrency.CALLER).start()
     return (f"Searching now: {len(wanted)} question{'s' if len(wanted) != 1 else ''}, one after another. Each answer "
             "comes back with its sources; nothing above depends on them being favourable.")
 

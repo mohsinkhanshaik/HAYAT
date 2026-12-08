@@ -24,12 +24,12 @@ ordinary way.
 """
 from __future__ import annotations
 
-import contextvars
 import json
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from typing import Any
 
 from app.tools.registry import ToolResult
+from app import concurrency
 
 #: Permission categories whose tools only read, so running two at once cannot change what either sees.
 PARALLEL_PERMISSIONS = frozenset({
@@ -81,14 +81,14 @@ def run_together(executor: Any, steps: list[Any], history: list[dict[str, Any]])
     """
     snapshot = list(history)
 
-    def call(step: Any, context: contextvars.Context) -> ToolResult:
+    def call(step: Any) -> ToolResult:
         try:
-            return context.run(executor.execute, step, snapshot)
+            return executor.execute(step, snapshot)
         except Exception as exc:  # the loop treats it like any failed call: verify, retry, replan
             return ToolResult(step.tool, False, error=f"{type(exc).__name__}: {exc}")
 
-    pool = ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(steps)), thread_name_prefix="hayat-step")
+    pool = concurrency.Pool(max_workers=min(MAX_WORKERS, len(steps)), thread_name_prefix="hayat-step", context=concurrency.CALLER)
     try:
-        return [pool.submit(call, step, contextvars.copy_context()) for step in steps]
+        return [pool.submit(call, step) for step in steps]
     finally:
         pool.shutdown(wait=False)  # the submitted calls finish; the pool takes no more

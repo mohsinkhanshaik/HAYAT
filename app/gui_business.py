@@ -13,7 +13,6 @@ file selections and checked delivery bundles through the tool registry.
 from __future__ import annotations
 
 import os
-import threading
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 
@@ -26,6 +25,7 @@ from app.gui_icons import apply_icons
 from app.gui_theme import DarkScrolledText
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 PERIODS = ("this month", "last month", "this year", "last year", "all")
 
@@ -1003,7 +1003,7 @@ class BusinessStudio(tk.Toplevel):
             except Exception as exc:
                 self._email_check["result"] = f"The mail server refused the login: {type(exc).__name__}: {exc}"
 
-        threading.Thread(target=work, name="hayat-email-check", daemon=True).start()
+        concurrency.thread(target=work, name="hayat-email-check", daemon=True, context=concurrency.FRESH).start()
         self.after(200, self._poll_email_check)
 
     def _poll_email_check(self) -> None:

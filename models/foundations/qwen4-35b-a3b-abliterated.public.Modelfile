@@ -1,0 +1,18 @@
+# The Qwen4 foundation on a public install: the same weights and settings as qwen4-35b-a3b-abliterated.Modelfile
+# (the owner's, built from local files), taken from HAYAT's published package on Hugging Face instead
+# (huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF: the two shards of SC117's UD-Q4_K_XL build,
+# revision 5e585e1, joined into one file, and Unsloth's vision projector). bootstrap.py pulls the package, then runs:
+#   ollama create qwen4-35b-a3b-abliterated:ud-q4_k_xl -f qwen4-35b-a3b-abliterated.public.Modelfile
+# Needs Ollama 0.40.21 or later, the release that added Qwen4. The settings below are explained in the owner's file;
+# tests/test_bootstrap_brain.py keeps the two files' settings identical.
+FROM hf.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF:UD-Q4_K_XL
+RENDERER qwen4
+PARSER qwen4
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+PARAMETER draft_num_predict 1
+PARAMETER num_batch 1024
+PARAMETER use_mmap true

@@ -1,7 +1,6 @@
 """Manual revenue inputs, selected attachments and nonblocking tool execution."""
 import json
 import queue
-import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -9,6 +8,7 @@ from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.revenue_inputs import input_guide
+from app import concurrency
 
 
 class RevenueIntake(tk.Toplevel):
@@ -147,7 +147,7 @@ class RevenueIntake(tk.Toplevel):
                 results.put((result.success, result.output if result.success else result.error))
             except Exception as exc:
                 results.put((False, str(exc)))
-        threading.Thread(target=work, name='revenue-intake', daemon=True).start()
+        concurrency.thread(target=work, name='revenue-intake', daemon=True, context=concurrency.FRESH).start()
         self.after(100, self.poll)
 
     def poll(self):

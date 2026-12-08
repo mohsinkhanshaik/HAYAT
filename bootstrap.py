@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import platform
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -204,10 +205,16 @@ def ollama_install_hint() -> str:
 
 
 #: The brains HAYAT can be built on. ``hayat:latest`` is always the name the app uses; only its FROM differs.
+#: ``foundation`` is a Modelfile that turns the pulled package into ``base`` with the renderer, parser and settings it
+#: is run with on the owner's computer; ``min_ollama`` is the first Ollama release that can run the brain.
 BRAINS = {
-    "35b": {"label": "HAYAT 35B-A3B (uncensored, vision; the full brain)",
-            "pull": "hf.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF:Q4_K_M",
-            "base": "qwen3.6-35b-a3b-uncensored:q4_k_m", "download": "22 GB", "min_ram_gib": 30},
+    "35b": {"label": "HAYAT 35B-A3B on Qwen4 (abliterated, vision; the full brain)",
+            "pull": "hf.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF:UD-Q4_K_XL",
+            "base": "qwen4-35b-a3b-abliterated:ud-q4_k_xl", "download": "37 GB", "min_ram_gib": 30,
+            "min_ollama": (0, 40, 21), "foundation": "models/foundations/qwen4-35b-a3b-abliterated.public.Modelfile"},
+    "35b-qwen3.6": {"label": "HAYAT 35B-A3B on Qwen3.6 (uncensored, vision; the full brain until 2026-12-05)",
+                    "pull": "hf.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF:Q4_K_M",
+                    "base": "qwen3.6-35b-a3b-uncensored:q4_k_m", "download": "22 GB", "min_ram_gib": 30},
     "4b": {"label": "HAYAT Open 4B (small and fast; text only)",
            "pull": "hf.co/Mohsinkhanshaik/HAYAT-Open-4B:Q4_K_M",
            "base": "hf.co/Mohsinkhanshaik/HAYAT-Open-4B:Q4_K_M", "download": "2.5 GB", "min_ram_gib": 0},
@@ -255,31 +262,60 @@ def installed_models() -> set[str]:
     return names
 
 
-def choose_brain(ram_gib: float | None, installed: set[str], wanted: str = "") -> tuple[str, str]:
-    """Which brain to build, and why: a brain already installed wins; otherwise the machine's memory decides.
+def ollama_version() -> tuple[int, ...] | None:
+    """The installed Ollama's version (``ollama --version``); None when it cannot be read.
 
-    HAYAT_BRAIN=35b or HAYAT_BRAIN=4b overrides the choice.
+    With a server running it prints ``ollama version is X``; without one, ``client version is X``. The first version
+    printed is the one that runs models.
+    """
+    try:
+        output = subprocess.run(["ollama", "--version"], capture_output=True, text=True, check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", f"{output.stdout or ''}\n{output.stderr or ''}")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def dotted(version: tuple[int, ...]) -> str:
+    return ".".join(str(part) for part in version)
+
+
+def choose_brain(ram_gib: float | None, installed: set[str], wanted: str = "",
+                 ollama: tuple[int, ...] | None = None) -> tuple[str, str]:
+    """Which brain to build, and why: a brain already installed wins; otherwise the machine's memory decides, and an
+    Ollama too old for the Qwen4 brain gets the Qwen3.6 one.
+
+    HAYAT_BRAIN=35b, HAYAT_BRAIN=35b-qwen3.6 or HAYAT_BRAIN=4b overrides the choice. ``ollama`` is the installed
+    Ollama's version (None when it could not be read: no limit is assumed).
     """
     wanted = (wanted or "").strip().lower()
     if wanted in BRAINS:
         return wanted, f"you chose it (HAYAT_BRAIN={wanted})"
     if BRAINS["35b"]["base"] in installed:
         return "35b", "its model is already installed"
+    if BRAINS["35b-qwen3.6"]["base"] in installed:
+        return "35b-qwen3.6", ("its model is already installed (set HAYAT_BRAIN=35b to download the newer Qwen4 "
+                               "brain instead)")
     if ram_gib is None:
         return "4b", "this computer's memory could not be read, so the small brain is the safe start"
-    if ram_gib >= BRAINS["35b"]["min_ram_gib"]:
-        return "35b", f"this computer has {ram_gib:.0f} GB of memory (the full brain needs about 30)"
-    return "4b", (f"this computer has {ram_gib:.0f} GB of memory; the full brain needs about 30, so the small "
-                  "one runs well instead (set HAYAT_BRAIN=35b to try the full one anyway)")
+    if ram_gib < BRAINS["35b"]["min_ram_gib"]:
+        return "4b", (f"this computer has {ram_gib:.0f} GB of memory; the full brain needs about 30, so the small "
+                      "one runs well instead (set HAYAT_BRAIN=35b to try the full one anyway)")
+    needed = BRAINS["35b"]["min_ollama"]
+    if ollama is not None and tuple(ollama) < needed:
+        return "35b-qwen3.6", (f"this computer has {ram_gib:.0f} GB of memory, but its Ollama {dotted(ollama)} is "
+                               f"older than {dotted(needed)}, the first that runs the Qwen4 brain (update Ollama and "
+                               "rerun setup with HAYAT_BRAIN=35b to move to it)")
+    return "35b", f"this computer has {ram_gib:.0f} GB of memory (the full brain needs about 30)"
 
 
 def brain_modelfile(key: str) -> Path:
     """HAYAT's Modelfile built on the chosen brain: the same identity and settings, only FROM changes."""
     source = ROOT / "models" / "hayat" / "Modelfile"
     lines = source.read_text(encoding="utf-8").splitlines()
-    # The repository's Modelfile names the owner's own foundation, which can be newer than the published package a
-    # fresh install pulls (since 2026-12-05 the owner's is Qwen4; the published 35B package is still Qwen3.6): build
-    # on what was installed, never on a model this computer does not have.
+    # The repository's Modelfile names the owner's own foundation (Qwen4 since 2026-12-05, the same as the published
+    # full brain), but an install can run another one (Qwen3.6 on an older Ollama, or the small brain): build on what
+    # was installed, never on a model this computer does not have.
     first_from = next((line for line in lines if line.startswith("FROM ")), "")
     if first_from == f"FROM {BRAINS[key]['base']}":
         return source
@@ -294,15 +330,25 @@ def brain_modelfile(key: str) -> Path:
 
 
 def provision_brain() -> None:
-    key, reason = choose_brain(total_ram_gib(), installed_models(), os.environ.get("HAYAT_BRAIN", ""))
+    version = ollama_version()
+    key, reason = choose_brain(total_ram_gib(), installed_models(), os.environ.get("HAYAT_BRAIN", ""), version)
     brain = BRAINS[key]
     print(f"    Brain: {brain['label']} - {reason}.")
+    needed = brain.get("min_ollama")
+    if needed and version is not None and version < needed:
+        print(f"    This Ollama is {dotted(version)}; this brain needs {dotted(needed)} or newer. Update Ollama if it "
+              "does not load.")
     if brain["base"] not in installed_models():
         print(f"    Downloading it ({brain['download']}); this is the longest step and can be resumed by rerunning.")
         if run(["ollama", "pull", brain["pull"]], check=False) != 0:
             print("    The download did not finish. Rerun setup to resume it.")
             return
-        if brain["base"] != brain["pull"]:
+        if brain.get("foundation"):
+            # The package becomes the foundation with the renderer, parser and settings measured for it.
+            if run(["ollama", "create", brain["base"], "-f", str(ROOT / brain["foundation"])], check=False) != 0:
+                print("    Ollama could not build the brain from the download. Update Ollama and rerun setup.")
+                return
+        elif brain["base"] != brain["pull"]:
             run(["ollama", "cp", brain["pull"], brain["base"]], check=False)
     run(["ollama", "create", "hayat:latest", "-f", str(brain_modelfile(key))], check=False)
 

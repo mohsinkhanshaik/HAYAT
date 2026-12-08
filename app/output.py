@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, TextIO
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -249,7 +250,7 @@ class Spinner:
         if self._thread and self._thread.is_alive():
             return False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="ai-spinner", daemon=True)
+        self._thread = concurrency.thread(target=self._run, name="ai-spinner", daemon=True, context=concurrency.FRESH)
         self._thread.start()
         return True
 

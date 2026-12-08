@@ -221,6 +221,8 @@ $env:HAYAT_CERTIFY_NETWORK = "1"
 $env:HAYAT_CERTIFY_LIVE = "1"
 # write the certificate from this run (the committed one is written with both sweeps)
 $env:HAYAT_CERTIFY_WRITE = "1"
+# or: check this computer and keep the result elsewhere, leaving the committed certificate as it is
+$env:HAYAT_CERTIFY_WRITE_TO = ".test-runs/certificate-check.json"
 ```
 
 The network-loss sweep is opt-in because it runs real handlers: the offline suite stays offline even for a tool that

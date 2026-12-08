@@ -3,7 +3,6 @@ import json
 from collections import Counter
 import math
 import queue
-import threading
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -21,6 +20,7 @@ from app.intelligence.classify import CATEGORIES, SEVERITY_COLOURS, SEVERITY_LAB
 from app.intelligence.feeds import ALL_FEEDS, configured
 from app.intelligence.view import REGIONS, TIME_RANGES, MapViewport, format_point, relative_time
 from app.gui_fonts import DISPLAY
+from app import concurrency
 
 SEVERITY_FILTERS = {'All severities': '', 'High only': 'high', 'Medium and above': 'medium', 'Low and above': 'low'}
 CATEGORY_FILTERS = {'All events': '', **{title: key for key, (title, _colour, _shape) in CATEGORIES.items()}}
@@ -1478,7 +1478,7 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
                 self.updates.put(('record', token, self.manager.event_record(identifier)))
             except Exception as exc:
                 self.updates.put(('record_error', token, str(exc)))
-        threading.Thread(target=run, daemon=True, name='hayat-intelligence-details').start()
+        concurrency.thread(target=run, daemon=True, name='hayat-intelligence-details', context=concurrency.FRESH).start()
 
     def show_record(self, value):
         p = self.palette
@@ -1735,7 +1735,7 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
             except Exception as exc:
                 result = ToolResult(tool, False, error=str(exc))
             self.updates.put(result)
-        threading.Thread(target=run, daemon=True, name='hayat-intelligence-ui').start()
+        concurrency.thread(target=run, daemon=True, name='hayat-intelligence-ui', context=concurrency.FRESH).start()
         return True
 
     def fetch(self):

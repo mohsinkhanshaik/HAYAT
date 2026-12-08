@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import threading
 import time
 import tkinter as tk
 import webbrowser
@@ -21,6 +20,7 @@ from app.gui_empty import show_empty
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -156,7 +156,7 @@ class RouterPanel:
                     found[tool] = {"error": f"{type(exc).__name__}: {exc}"}
             self.results.put(("refresh", found))
 
-        threading.Thread(target=job, name="hayat-router-tab", daemon=True).start()
+        concurrency.thread(target=job, name="hayat-router-tab", daemon=True, context=concurrency.FRESH).start()
 
     def update_vendors(self) -> None:
         if self.busy:
@@ -170,7 +170,7 @@ class RouterPanel:
             self.results.put(("vendors", {"update": result.output if result.success else {"error": result.error},
                                           "network_devices": devices.output if devices.success else {"error": devices.error}}))
 
-        threading.Thread(target=job, name="hayat-router-vendors", daemon=True).start()
+        concurrency.thread(target=job, name="hayat-router-vendors", daemon=True, context=concurrency.FRESH).start()
 
     def poll(self, visible: bool) -> None:
         """Called by the window's poll loop; paints results and refreshes on a timer while visible."""
@@ -370,4 +370,4 @@ def guard_tick(gui: Any) -> None:
             log_swallowed(_log, "checking the network for new devices")
             state["results"].put({})
 
-    threading.Thread(target=job, name="hayat-network-guard", daemon=True).start()
+    concurrency.thread(target=job, name="hayat-network-guard", daemon=True, context=concurrency.FRESH).start()

@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
 from app.logging import log_swallowed
 from app.models.base import ModelProvider
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -160,7 +160,7 @@ class Escalation:
             except Exception:
                 log_swallowed(_log, "preloading the DEEP-mode escalation model")
 
-        threading.Thread(target=load, name="escalation-warm", daemon=True).start()
+        concurrency.thread(target=load, name="escalation-warm", daemon=True, context=concurrency.FRESH).start()
         return True
 
     def status(self) -> dict[str, Any]:

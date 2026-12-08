@@ -15,6 +15,7 @@ from typing import Any, Callable
 from app.config import PROJECT_ROOT
 from app.execution import UNSET, current_context
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -150,7 +151,7 @@ class EventBus:
                     db.execute(f"ALTER TABLE events ADD COLUMN {name} {declaration}")
             db.execute("CREATE INDEX IF NOT EXISTS idx_events_turn ON events(turn_id, id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp)")
-        self._writer = threading.Thread(target=self._drain, name="ai-event-writer", daemon=True)
+        self._writer = concurrency.thread(target=self._drain, name="ai-event-writer", daemon=True, context=concurrency.FRESH)
         self._writer.start()
 
     def publish(

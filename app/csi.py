@@ -49,6 +49,7 @@ from typing import Any, Callable, Iterator
 
 from app.config import PROJECT_ROOT
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -490,7 +491,7 @@ class CsiHub:
             if record:
                 self._start_recording(connection)
             self._connections[label] = connection
-        connection.thread = threading.Thread(target=self._pump, args=(connection,), name=f"csi-{label}", daemon=True)
+        connection.thread = concurrency.thread(target=self._pump, args=(connection,), name=f"csi-{label}", daemon=True, context=concurrency.FRESH)
         connection.thread.start()
         self._wait_for_first_frame(connection, wait_seconds)
         status = self._status(connection)

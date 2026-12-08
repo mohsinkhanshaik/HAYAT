@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app import concurrency
 
 _log = logging.getLogger(__name__)
 
@@ -310,8 +311,8 @@ class ResearchJobs:
         context = current_context()
         job._context = context
         self._publish("RESEARCH_STARTED", job)
-        threading.Thread(target=self._run, args=(job, context), name=f"hayat-research-{job.job_id}", daemon=True).start()
-        threading.Thread(target=self._watch, args=(job, context), name=f"hayat-research-watch-{job.job_id}", daemon=True).start()
+        concurrency.thread(target=self._run, args=(job, context), name=f"hayat-research-{job.job_id}", daemon=True, context=concurrency.FRESH).start()
+        concurrency.thread(target=self._watch, args=(job, context), name=f"hayat-research-watch-{job.job_id}", daemon=True, context=concurrency.FRESH).start()
         self._changed(job)
         return job
 

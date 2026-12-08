@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import queue
-import threading
 import tkinter as tk
 from tkinter import ttk
 
@@ -11,6 +10,7 @@ from app.gui_output import DisplayVar, SafeTreeview
 from app.gui_resources import StringVar
 from app.gui_theme import DarkScrolledText
 from app.gui_presentation import safe_text
+from app import concurrency
 
 
 def check_label(check):
@@ -131,7 +131,7 @@ class ConnectionsView(tk.Frame):
                 results.put((build_snapshot(runtime), None))
             except Exception as exc:
                 results.put((None, f'{type(exc).__name__}: {exc}'))
-        threading.Thread(target=work, name='hayat-connections', daemon=True).start()
+        concurrency.thread(target=work, name='hayat-connections', daemon=True, context=concurrency.FRESH).start()
         self._poll_id = self.after(50, self._poll)
 
     def _poll(self):

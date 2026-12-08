@@ -1,7 +1,6 @@
 """Search the real feature and tool inventory, then open or run a declared action."""
 from dataclasses import dataclass
 import json
-import threading
 import uuid
 import tkinter as tk
 from tkinter import ttk
@@ -15,6 +14,7 @@ from app.gui_workspace import WorkspaceCommand
 from app.safety.sensitive import redact
 from app.gui_fonts import DISPLAY
 from app.gui_layout import ResponsiveSplit
+from app import concurrency
 
 
 @dataclass
@@ -418,7 +418,7 @@ class FeaturesWindow(tk.Toplevel):
             except Exception as exc:
                 message = str(redact(str(exc)))
             self.gui._post(self.finish, tool, message[:24000])
-        threading.Thread(target=run, daemon=True, name='hayat-feature-tool').start()
+        concurrency.thread(target=run, daemon=True, name='hayat-feature-tool', context=concurrency.FRESH).start()
 
     def finish(self, tool, message):
         self._busy = False

@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 from app.logging import log_swallowed
 from app.identity import IDENTITY, pronouns as _pronouns
+from app import concurrency
 
 _P = _pronouns(IDENTITY.owner_pronoun)
 
@@ -261,7 +262,7 @@ class ModelPulls:
             self._approved.discard(name)
             job = PullJob(name, size_bytes)
             self.jobs.append(job)
-        threading.Thread(target=self._run, args=(job,), name=f"model-pull-{name}", daemon=True).start()
+        concurrency.thread(target=self._run, args=(job,), name=f"model-pull-{name}", daemon=True, context=concurrency.FRESH).start()
         return job
 
     def cancel(self) -> PullJob | None:

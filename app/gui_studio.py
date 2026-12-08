@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import queue
-import threading
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 
@@ -13,6 +12,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_hologram import NeuralWorkspace
 from app.gui_icons import apply_icons
 from app.gui_windows import place_over
+from app import concurrency
 
 
 
@@ -370,7 +370,7 @@ class ControlStudio(tk.Toplevel):
             except Exception as exc:
                 self.gui._record_failure(title, exc)
                 self.results.put((page, complete, None, str(exc)))
-        threading.Thread(target=run, daemon=True, name="hayat-control-studio").start()
+        concurrency.thread(target=run, daemon=True, name="hayat-control-studio", context=concurrency.FRESH).start()
 
     def update_live(self, activity, voice, camera):
         while not self.results.empty():
