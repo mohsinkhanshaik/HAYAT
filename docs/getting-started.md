@@ -176,6 +176,18 @@ local recognition guide.
 
 ## Ask HAYAT about itself
 
+### Radio, electricity and connectivity
+
+Ask **Radio stations near Lahore** for the stations around a place, with their frequencies where given, language,
+genre and the local time there, or **What is the frequency of WAMU?** for a U.S. station's FCC licence, transmitter and
+coverage area. **Play BBC Radio 4** listens through HAYAT's own audio player, and **Stop the radio** ends it. The
+station directory closes its API to robots, so HAYAT uses it only for what you ask, and only when Research access is
+set to skip robots.txt for your own requests. **Is there electricity in Chad?** gives the share of people with power
+and the plants nearby; **Free Wi-Fi near Alexanderplatz** lists mapped hotspots and masts, which is not a coverage map.
+On the world atlas, the Radio, networks and sensors group has radio stations (with Play and Stop), Wi-Fi and masts,
+and network lines; Night lights is under base maps. In Global intelligence, **Map options → Globe → Radio stations near
+the centre** puts the stations around the globe's centre on the 3D globe.
+
 ### Global intelligence workspace
 
 Ask **Play live camera in Delaware in chat** to open public HLS video inside the

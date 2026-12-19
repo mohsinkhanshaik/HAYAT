@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
+import queue
 import threading
 import time
 import tkinter as tk
@@ -125,8 +126,71 @@ class IntelligenceGlobeViews:
         self._globe_pointer_inside = False
         self._globe_pin = None
         self._globe_scale = 1.0
+        # Radio stations near the centre (2026-12-19): read when the owner switches them on, drawn as real points.
+        self.globe_radio_on = BooleanVar(self, False)
+        self._globe_radio, self._globe_radio_note = [], ''
+        self._globe_radio_queue = queue.Queue()
         self.country_hover = self.selected_country = None
         self._country_rows = []
+
+    def globe_radio_changed(self):
+        """Radio stations around the globe's centre, drawn as real points (Radio Browser through HAYAT's radio module).
+
+        Read only when the owner switches this on (again to refresh after turning the globe): their own request, so
+        their robots.txt choice applies, as on the atlas and in chat. The reading runs on a worker thread and comes back
+        through a queue the window polls; Tk is touched only on its own thread."""
+        if not self.globe_radio_on.get():
+            self._globe_radio, self._globe_radio_note = [], ''
+            self.request_draw()
+            return
+        explore = getattr(getattr(getattr(self.gui, 'runtime', None), 'intelligence', None), 'explore', None)
+        radio = getattr(explore, 'radio', None)
+        if radio is None:
+            self._globe_radio, self._globe_radio_note = [], 'Radio stations are not available in this session.'
+            self.request_draw()
+            return
+        camera = self.globe_camera
+        span = max(1.0, min(40.0, 60.0 / max(camera.zoom, 1.0)))
+        wrap = lambda value: ((value + 180.0) % 360.0) - 180.0
+        box = (max(-89.0, camera.latitude - span), wrap(camera.longitude - span * 1.5),
+               min(89.0, camera.latitude + span), wrap(camera.longitude + span * 1.5))
+        self._globe_radio_note = 'Reading radio stations near the centre…'
+        self.request_draw()
+
+        def run():
+            from app.execution import execution_scope
+            try:
+                with execution_scope(explicitly_requested=True):
+                    rows = radio.layer_rows(*box)
+                note = f'{len(rows)} radio stations with a position near the centre (Radio Browser)'
+            except Exception as exc:
+                rows, note = [], f'Radio stations unavailable: {str(exc)[:160]}'
+            self._globe_radio_queue.put((rows, note))
+        concurrency.thread(target=run, daemon=True, name='hayat-globe-radio', context=concurrency.FRESH).start()
+        self.after(150, self._globe_radio_poll, time.monotonic() + 90)
+
+    def _globe_radio_poll(self, deadline):
+        try:
+            rows, note = self._globe_radio_queue.get_nowait()
+        except queue.Empty:
+            if time.monotonic() < deadline and self.winfo_exists():
+                self.after(200, self._globe_radio_poll, deadline)
+            return
+        if self.globe_radio_on.get():
+            self._globe_radio, self._globe_radio_note = rows, note
+            self.request_draw()
+
+    def _draw_globe_radio(self, camera, width, height):
+        """The radio stations on the side facing the viewer: violet (grey when the stream failed its last check),
+        named when close."""
+        for row in self._globe_radio:
+            x, y, depth = camera.project(row['longitude'], row['latitude'], width, height)
+            if depth <= 0 or not (0 <= x <= width and 0 <= y <= height):
+                continue
+            colour = '#D2A8FF' if row.get('working', True) else '#6E7681'
+            self.map.create_oval(x - 3, y - 3, x + 3, y + 3, fill=colour, outline='', tags=('radio',))
+            if camera.zoom >= 6:
+                self._shadow_text(x + 6, y, str(row.get('name', ''))[:28], colour, ('Segoe UI', 8), 'w', ('radio',))
 
     def globe_settings(self):
         camera = self.globe_camera
@@ -195,6 +259,7 @@ class IntelligenceGlobeViews:
         menu.add_checkbutton(label='Day and night (the sun now)', variable=self.globe_lighting, command=self.globe_option_changed)
         menu.add_checkbutton(label='Country borders', variable=self.globe_borders, command=self.globe_option_changed)
         menu.add_checkbutton(label='Turn slowly', variable=self.globe_spin, command=self.globe_option_changed)
+        menu.add_checkbutton(label='Radio stations near the centre', variable=self.globe_radio_on, command=self.globe_radio_changed)
         menu.add_separator()
         from app.earth_globe import COUNTRY_LAYERS, QUALITY_LABELS
 
@@ -355,6 +420,8 @@ class IntelligenceGlobeViews:
                 visible.append((row, x, y))
                 if 0 <= x <= width and 0 <= y <= height:
                     in_view.append(row)
+        if self._globe_radio:
+            self._draw_globe_radio(camera, width, height)
         self._draw_markers(visible, camera.flat_zoom(width, height))
         selected = self.selected_record['event']['id'] if self.selected_record else None
         if selected in self.map_rows:
@@ -373,6 +440,9 @@ class IntelligenceGlobeViews:
             heading += f" · daylight for {moment:%H:%M} UTC"
         self._shadow_text(12, 12, heading, MAP_TEXT, ('Segoe UI', 9), 'nw', ())
         top = 34
+        if self._globe_radio_note and self.globe_radio_on.get():
+            self._shadow_text(12, 32, self._globe_radio_note, '#D2A8FF', ('Segoe UI', 8), 'nw', ('radio',))
+            top = 52
         if self.selected_country is not None:
             top = self._draw_country_card(width, height, top)
         bottom = self._draw_globe_info(width, height, moment, lighting)

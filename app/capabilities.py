@@ -102,13 +102,17 @@ CATALOG: tuple[Capability, ...] = (
         opens='_open_learning_atlas', opens_label='Learning atlas'),
     Capability(
         'public_intelligence', 'Global intelligence workspace', '🌍',
-        'Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live transit, GPS jamming signs, airspace, whales, street photos, typhoons worldwide, the aurora, tides and airport weather.',
+        'Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit, airspace, typhoons, aurora, tides, airport weather, seas, rivers, radiation, plates, power plants, rocks and travel reach.',
         'Ask "Play live camera in Delaware in chat" for a public stream, then "Pause camera", "Next camera" or "Stop camera". After "Find public cameras in London", say "play" or "play the second one". Dead streams are skipped; London plays clips and New York refreshing stills, labelled as not live. Global intelligence also provides maps, publisher directories, weather and retained evidence. Everyday questions work too: planes over a city, rain tomorrow, earthquakes or storms near a place, space weather, a world brief, and watching a place for a hazard. Also: "next rocket launch", "when can I see the ISS?", "radar over Chicago", "satellite image of Dubai", "fire hotspots near Los Angeles", "directions from Detroit to Ann Arbor", "bike share near Paris", "what plane is UAE1". It also watches the world as one picture: military aircraft that broadcast, emergency squawks, '
         'what flew near a place at a given time, conflict and attack reports merged across outlets and marked CONFIRMED, LIKELY, UNVERIFIED or '
         'FALSE/CONTRADICTED, what was near an event before and after it, unusual patterns, official maritime security warnings, ports, and '
         'identifying the aircraft, ships, vehicles, landmarks, weather or smoke a public camera shows (never people). '
         'And: typhoons and cyclones worldwide (JTWC beside NHC), the chance of seeing the northern or southern lights tonight, '
-        'high and low tide times on US coasts, and an airport\'s METAR and TAF in plain words.',
+        'high and low tide times on US coasts, and an airport\'s METAR and TAF in plain words. '
+        'And: offshore wind farms, oil and gas platforms, shipwrecks and dumped munitions in European seas, water levels on '
+        'German rivers, the gamma dose rate in Germany, which tectonic plate a place is on and the nearest boundary, power '
+        'plants near a place or in a country, the rocks under a place, how far you can walk, cycle or drive in a given time, '
+        'USGS river cameras, and a credited aircraft photo once you set a research contact.',
         ('Play live camera in Delaware in chat', 'Next camera', 'Stop camera', 'Show global intelligence', 'Open world atlas', 'Find public cameras in London', 'Which planes are flying over Dubai?', 'Will it rain in Lahore tomorrow?', 'Any earthquakes near Tokyo right now?', 'Give me a world brief', 'Watch Istanbul for earthquakes', 'Show camera directories', 'Recall intelligence knowledge about floods', 'Analyze intelligence in Europe', 'Refresh intelligence feeds',
          'What new sources did you find?', 'Discover new camera sources', 'When is the next rocket launch?', 'When can I see the ISS?',
          'Show me the weather radar over Chicago', 'Satellite image of Dubai', 'Any fire hotspots near Los Angeles?',
@@ -121,12 +125,15 @@ CATALOG: tuple[Capability, ...] = (
          'Show major events over the last 24 hours', 'What official sources confirm this attack?', 'Any piracy warnings?',
          'Are ships being attacked in the Red Sea?', 'Identify what is on the camera near Dover', 'Search intelligence for port of Rotterdam',
          'Can I see the northern lights in Tromsø tonight?', 'When is high tide in Boston?', 'METAR for KJFK',
-         'Where is the typhoon heading?'),
+         'Where is the typhoon heading?', 'Offshore wind farms near Aberdeen', 'Water level of the Rhine at Cologne',
+         'Radiation levels in Munich', 'Which tectonic plate is Tokyo on?', 'Nuclear power plants in France',
+         'What rock is under Edinburgh?', 'How far can I walk in 15 minutes from Alexanderplatz?'),
         tools=('intelligence_*', 'discovery_*', 'space_launches', 'satellites_overhead', 'satellite_pass', 'aircraft_info', 'weather_map',
                'satellite_image', 'fire_hotspots', 'fire_clusters', 'route_directions', 'bike_share', 'traffic_count',
                'transit_vehicles', 'gps_interference', 'airspace_check', 'fire_perimeters', 'whale_sightings', 'street_photo',
                'place_elevation', 'tropical_cyclones', 'mapped_infrastructure', 'plate_readers',
-               'aurora_forecast', 'tide_times', 'airport_weather'), keywords=('global intelligence', 'discovery', 'new sources', 'discover', 'intelligence feeds', 'intelligence alerts',
+               'aurora_forecast', 'tide_times', 'airport_weather', 'offshore_sites', 'water_levels', 'radiation_levels',
+               'tectonic_plates', 'power_plants', 'geology_at', 'travel_reach'), keywords=('global intelligence', 'discovery', 'new sources', 'discover', 'intelligence feeds', 'intelligence alerts',
             'osiris', 'earthquake', 'natural events', 'space weather', 'watch region', 'zoom', 'pan', 'world situation', 'event revisions', 'cctv', 'webcam', 'camera', 'street map', 'world atlas', 'weather', 'source recall', 'planes', 'flights', 'air traffic', 'forecast', 'rain', 'storm', 'hurricane', 'wildfire', 'flood', 'world brief',
             'rocket', 'launch', 'satellite', 'iss', 'space station', 'radar', 'directions', 'route', 'bike share', 'fire hotspots', 'traffic',
             'deep look', 'sitrep', 'situation report', 'growing fires', 'buses', 'trams', 'public transport', 'gps jamming', 'elevation', 'above sea level', 'hurricane cone', 'tropical storm forecast', 'data centres', 'dams', 'military bases', 'plate readers', 'alpr',
@@ -135,7 +142,30 @@ CATALOG: tuple[Capability, ...] = (
             'military aviation', 'squawk', 'emergency squawk', 'conflicts', 'conflict', 'attack', 'airstrike', 'explosion', 'osint',
             'confirmed', 'unverified', 'correlate', 'maritime', 'piracy', 'shipping threats', 'red sea', 'port of', 'identify',
             'aurora', 'northern lights', 'southern lights', 'kp index', 'tide', 'tides', 'high tide', 'low tide', 'tide times',
-            'metar', 'taf', 'airport weather', 'flight category', 'ifr', 'vfr', 'typhoon', 'cyclone', 'jtwc'),
+            'metar', 'taf', 'airport weather', 'flight category', 'ifr', 'vfr', 'typhoon', 'cyclone', 'jtwc',
+            'offshore', 'wind farm', 'oil rig', 'oil platform', 'shipwreck', 'wreck', 'dumped munitions', 'water level', 'river level',
+            'pegel', 'gauge', 'radiation', 'gamma dose', 'dose rate', 'tectonic plate', 'plate boundary', 'fault line',
+            'power plant', 'power station', 'nuclear plant', 'coal plant', 'solar farm', 'geology', 'bedrock', 'rocks under',
+            'isochrone', 'how far can i walk', 'travel time area', 'river cameras', 'aircraft photo'),
+        opens='_open_intelligence', opens_label='Global intelligence',
+    ),
+    Capability(
+        'radio_connectivity', 'Radio, electricity and connectivity', '📻',
+        'Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines.',
+        'Ask "radio stations near Lahore", "radio stations called Jazz FM", or "what is the frequency of WAMU" for a U.S. '
+        'station\'s FCC licence: frequency or channel, class, transmitter, power and the area its signal covers. '
+        '"Play BBC Radio 4" listens through HAYAT\'s own audio player, and "stop the radio" ends it. The station directory '
+        '(Radio Browser) closes its API to robots, so HAYAT uses it only for what you ask, and only when Research access is set '
+        'to skip robots.txt for your own requests. "Is there electricity in Chad?" gives the share of people with power '
+        'and the power plants nearby. "Free Wi-Fi near Alexanderplatz" and "cell towers near Leeds" list what OpenStreetMap '
+        'has mapped: mapped infrastructure, not a coverage map. On the atlas: radio stations, night lights, undersea cables '
+        'and pipelines, and power and telecom lines.',
+        ('Radio stations near Lahore', 'What is the frequency of WAMU?', 'Play BBC Radio 4', 'Stop the radio',
+         'Is there electricity in Chad?', 'Free Wi-Fi near Alexanderplatz', 'Cell towers near Leeds'),
+        tools=('radio_stations', 'radio_station', 'radio_play', 'radio_stop', 'electricity_access', 'connectivity_near'),
+        keywords=('radio', 'radio station', 'fm', 'am radio', 'frequency', 'call sign', 'broadcaster', 'listen to radio',
+                  'tune in', 'electricity', 'power supply', 'electrification', 'wifi', 'wi-fi', 'hotspot', 'cell tower',
+                  'mobile mast', 'telecom mast', 'mobile signal', 'internet access', 'undersea cable', 'power line'),
         opens='_open_intelligence', opens_label='Global intelligence',
     ),
     Capability(

@@ -110,6 +110,13 @@ PROVIDERS: dict[str, dict[str, Any]] = {
                       "url": "https://gtfs.org/realtime/", "license": "each operator's open-data licence (credited per answer)",
                       "refresh_seconds": 20, "per_minute": 4,
                       "restrictions": "Vehicles without GPS (most metros) are absent; Barrie and York Region need a licence accepted."},
+    "pegelonline": {"provider": "PEGELONLINE (Federal Waterways and Shipping Administration, WSV)", "types": ["SENSOR"],
+                    "coverage": "Germany's federal waterways", "url": "https://www.pegelonline.wsv.de/webservices/rest-api/v2/",
+                    "license": "dl-de/zero-2-0", "refresh_seconds": 600, "per_minute": 4,
+                    "restrictions": "Federal waterways only (rivers run by the states are not included); raw readings."},
+    "bfs_odl": {"provider": "BfS ODL network (Federal Office for Radiation Protection)", "types": ["SENSOR"],
+                "coverage": "Germany", "url": "https://www.imis.bfs.de/ogc/opendata/ows", "license": "dl-de/by-2-0 (© BfS)",
+                "refresh_seconds": 900, "per_minute": 4, "restrictions": "Hourly ambient gamma dose rate; natural background."},
     "met": {"provider": "MET Norway Locationforecast", "types": ["WEATHER"], "coverage": "World",
             "url": "https://api.met.no/weatherapi/locationforecast/2.0/", "license": "CC BY 4.0 (MET Norway)",
             "refresh_seconds": 1800, "per_minute": 10, "restrictions": "Model forecast, not a local measurement."},
@@ -402,9 +409,28 @@ class LiveData:
             site["distance_km"] = round(distance_km(lat, lon, site["latitude"], site["longitude"]), 1)
         return sorted([site for site in found if site['distance_km'] <= radius_km], key=lambda item: item["distance_km"])[:5]
 
+    def gauges_de(self, lat: float, lon: float, radius_km: float = 25) -> list[dict[str, Any]]:
+        """Gauges on Germany's federal waterways near a point (PEGELONLINE), nearest first, shaped like gauges()."""
+        from app.intelligence import waterways
+        found = waterways.near(self._fetch("pegelonline", waterways.STATIONS), lat, lon, radius_km, limit=5)
+        return [{"site": f"{item['name']} ({item['water']})", "latitude": item["latitude"], "longitude": item["longitude"],
+                 "level_cm": item["level_cm"], "state": item.get("state"), "observed_at": item.get("observed_at"),
+                 "distance_km": item["distance_km"], "source": "PEGELONLINE"} for item in found]
+
+    def dose_rates(self, lat: float, lon: float, radius_km: float = 30) -> list[dict[str, Any]]:
+        """BfS gamma probes in operation near a point, nearest first."""
+        from app.intelligence import radiation
+        found = []
+        for item in radiation.stations(self._fetch("bfs_odl", radiation.LATEST)):
+            away = distance_km(lat, lon, item["latitude"], item["longitude"])
+            if away <= radius_km and item["operating"]:
+                found.append({**item, "distance_km": round(away, 1)})
+        return sorted(found, key=lambda item: item["distance_km"])[:25]
+
     def sensors(self, lat: float, lon: float, radius_km: float = 30) -> dict[str, Any]:
         """Individual sensors around a place, each with its position and reading, for the atlas's Sensors layer:
-        USGS river gauges (US only) and Sensor.Community citizen air sensors (anywhere; uncalibrated).
+        USGS river gauges (US only), PEGELONLINE water gauges and BfS gamma probes (Germany only, 2026-12-19) and
+        Sensor.Community citizen air sensors (anywhere; uncalibrated).
 
         Both are slow at times (28 s and 18 s measured on 2026-12-12): a source that fails or times out is named in
         `unavailable` and the other's sensors are still returned; only when every source fails is it an error."""
@@ -423,6 +449,27 @@ class LiveData:
                                   "source": "USGS Water Services"})
             except Exception as exc:
                 unavailable.append(f"USGS river gauges ({type(exc).__name__})")
+        if 47.2 <= lat <= 55.1 and 5.8 <= lon <= 15.1:  # PEGELONLINE and BfS measure in Germany only
+            tried += 1
+            try:
+                for site in self.gauges_de(lat, lon, min(radius_km, 40)):
+                    found.append({"id": f"pegel:{site['site']}", "kind": "water gauge", "label": site["site"],
+                                  "latitude": site["latitude"], "longitude": site["longitude"],
+                                  "reading": f"water level {site['level_cm']:g} cm" + (f" ({site['state']})" if site.get("state") else ""),
+                                  "observed_at": site.get("observed_at"), "distance_km": site["distance_km"],
+                                  "source": "PEGELONLINE (WSV), dl-de/zero-2-0"})
+            except Exception as exc:
+                unavailable.append(f"PEGELONLINE water gauges ({type(exc).__name__})")
+            tried += 1
+            try:
+                for probe in self.dose_rates(lat, lon, min(radius_km, 50)):
+                    found.append({"id": f"odl:{probe['id'] or probe['code']}", "kind": "radiation probe",
+                                  "label": f"Gamma probe {probe['name']}", "latitude": probe["latitude"],
+                                  "longitude": probe["longitude"], "reading": f"gamma dose {probe['usv_h']:.3f} µSv/h",
+                                  "observed_at": probe.get("hour_end"), "distance_km": probe["distance_km"],
+                                  "source": "© Bundesamt für Strahlenschutz (BfS), dl-de/by-2-0"})
+            except Exception as exc:
+                unavailable.append(f"BfS gamma probes ({type(exc).__name__})")
         tried += 1
         try:
             rows = self._fetch("air", f"https://data.sensor.community/airrohr/v1/filter/area={lat:.3f},{lon:.3f},{max(1, min(radius_km, 50)):.0f}")

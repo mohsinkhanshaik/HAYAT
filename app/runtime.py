@@ -843,6 +843,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     intelligence.explore = Explore(PublicFetcher('HAYAT-Explore/1.0', timeout=40, delay=.35),
                                    intelligence.store.path.parent / 'explore', intelligence.fusion.resolve,
                                    frame=camera_still, land=PROJECT_ROOT / 'app/assets/world-land.json')
+    intelligence.explore.live = intelligence.live  # water_levels answers US places with USGS gauges (2026-12-19)
     register_explore_tools(registry, intelligence.explore)
     # More from gods-eye-view: live transit worldwide, GPS interference, US airspace, fire perimeters, whales, street photos.
     from app.intelligence.airspace import Airspace, register_airspace_tools

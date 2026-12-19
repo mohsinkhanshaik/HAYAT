@@ -142,6 +142,64 @@ class IntelligenceMapServer:
                         if cyclones is None:
                             raise ValueError('Tropical cyclone forecasts are not available in this session.')
                         self.json(cyclones.map_layer())
+                    elif name in ('seas', 'power'):
+                        # Fifth wave (2026-12-19): offshore sites in European seas and power plants inside the view.
+                        explore = getattr(service.manager, 'explore', None)
+                        source = getattr(explore, 'seas' if name == 'seas' else 'power_plants', None)
+                        if source is None:
+                            raise ValueError('This layer is not available in this session.')
+                        bounds = [float(query.get(key, 'nan')) for key in ('s', 'w', 'n', 'e')]
+                        self.json(source.layer(*bounds) if name == 'seas' else source.layer(*bounds, fuel=query.get('fuel', '')))
+                    elif name == 'plates':
+                        plates = getattr(getattr(service.manager, 'explore', None), 'plates', None)
+                        if plates is None:
+                            raise ValueError('The plate model is not available in this session.')
+                        self.json(plates.layer())
+                    elif name == 'radio':
+                        radio = getattr(getattr(service.manager, 'explore', None), 'radio', None)
+                        if radio is None:
+                            raise ValueError('Radio is not available in this session.')
+                        bounds = [float(query.get(key, 'nan')) for key in ('s', 'w', 'n', 'e')]
+                        # The owner switched this layer on or moved the map: their own request, so their robots.txt
+                        # choice applies as it does in chat (access_routes.for_owner_request).
+                        from app.execution import execution_scope
+                        with execution_scope(explicitly_requested=True):
+                            rows = radio.layer_rows(*bounds)
+                        service.radio_seen = {row['id']: row for row in rows if row.get('id')}  # what Play may start
+                        self.json({'items': [{key: row[key] for key in ('id', 'name', 'latitude', 'longitude', 'country',
+                                                                         'language', 'tags', 'codec', 'bitrate', 'frequency',
+                                                                         'call_sign', 'working', 'votes')} for row in rows],
+                                   'count': len(rows), 'source': 'Radio Browser (radio-browser.info), community directory',
+                                   'playing': getattr(service.manager.explore, 'radio_player').status()
+                                   if getattr(service.manager.explore, 'radio_player', None) else {}})
+                    elif name == 'radio-coverage':
+                        radio = getattr(getattr(service.manager, 'explore', None), 'radio', None)
+                        if radio is None:
+                            raise ValueError('Radio is not available in this session.')
+                        self.json(radio.station(query.get('call', ''), query.get('band', '')))
+                    elif name in ('netlines', 'wifi'):
+                        utilities = getattr(getattr(service.manager, 'explore', None), 'utilities', None)
+                        if utilities is None:
+                            raise ValueError('This layer is not available in this session.')
+                        latitude, longitude = float(query.get('lat', 'nan')), float(query.get('lon', 'nan'))
+                        if name == 'wifi':
+                            self.json(utilities.connectivity_at(latitude, longitude, float(query.get('radius_km', '2'))))
+                        else:
+                            bounds = [float(query.get(key, 'nan')) for key in ('s', 'w', 'n', 'e')]
+                            value = utilities.sea_lines(*bounds)
+                            if float(query.get('zoom', '0')) >= 11 and -90 <= latitude <= 90 and -180 <= longitude <= 180:
+                                try:
+                                    value['land'] = utilities.lines_around(latitude, longitude, 3.0)
+                                except ValueError as exc:
+                                    value['land_unavailable'] = str(exc)
+                            self.json(value)
+                    elif name == 'reach':
+                        reach = getattr(getattr(service.manager, 'explore', None), 'reach', None)
+                        if reach is None:
+                            raise ValueError('Travel reach is not available in this session.')
+                        latitude, longitude = float(query.get('lat', 'nan')), float(query.get('lon', 'nan'))
+                        minutes = int(float(query.get('minutes', '15')))
+                        self.json(reach.around(latitude, longitude, minutes, query.get('mode', 'walk')))
                     elif name == 'gnss':
                         gnss = getattr(service.manager, 'gnss', None)
                         if gnss is None:
@@ -191,9 +249,33 @@ class IntelligenceMapServer:
 
             def do_POST(self):
                 expected = '127.0.0.1:' + str(self.server.server_port)
+                route = urlsplit(self.path).path
                 if (self.headers.get('Host') != expected or self.headers.get('Origin') != 'http://' + expected
-                        or urlsplit(self.path).path != '/' + service.token + '/views'):
+                        or route not in ('/' + service.token + '/views', '/' + service.token + '/radio')):
                     self.respond(403, b'Origin or route not allowed', 'text/plain')
+                    return
+                if route.endswith('/radio'):
+                    # Play a station the radio layer listed (by its id, never an address from the page), or stop.
+                    try:
+                        length = int(self.headers.get('Content-Length', '0'))
+                        if not 0 < length <= 1024 or self.headers.get_content_type() != 'application/json':
+                            raise ValueError('Supply a small JSON radio request.')
+                        arguments = json.loads(self.rfile.read(length))
+                        explore = getattr(service.manager, 'explore', None)
+                        player = getattr(explore, 'radio_player', None)
+                        if player is None or not isinstance(arguments, dict) or arguments.get('action') not in ('play', 'stop'):
+                            raise ValueError('Use play with a listed station, or stop.')
+                        if arguments['action'] == 'stop':
+                            self.json(player.stop())
+                            return
+                        station = getattr(service, 'radio_seen', {}).get(str(arguments.get('id') or ''))
+                        if station is None:
+                            raise ValueError('That station is not on the radio layer now.')
+                        status = player.play(station)
+                        explore.radio.click(station['id'])
+                        self.json({**status, 'station': station['name']})
+                    except Exception as exc:
+                        self.respond(400, json.dumps({'error': str(exc)[:1000]}).encode(), 'application/json')
                     return
                 try:
                     length = int(self.headers.get('Content-Length', '0'))
@@ -218,7 +300,8 @@ class IntelligenceMapServer:
                 self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
                 self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                                  # data: is Leaflet's blank tile when a layer unloads; it never reaches the network.
-                                 "img-src 'self' blob: data: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu https://gibs.earthdata.nasa.gov; "
+                                 "img-src 'self' blob: data: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu https://gibs.earthdata.nasa.gov "
+                                 "https://wms.gebco.net https://tiles.macrostrat.org; "
                                  f"connect-src 'self' {VIDEO_SOURCES}; media-src 'self' blob: {VIDEO_SOURCES}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
                 for key, value in (extra or {}).items():
                     self.send_header(key, value)
@@ -313,7 +396,8 @@ class IntelligenceMapServer:
             value = live.sensors(latitude, longitude, radius)
             items, gaps = value['items'], value['unavailable']
             return {'kind': kind, 'items': items[:400], 'count': len(items), 'radius_km': radius, 'unavailable': gaps,
-                    'source': 'USGS river gauges (US); Sensor.Community citizen air sensors (uncalibrated)'
+                    'source': 'USGS river gauges (US); PEGELONLINE water gauges and BfS gamma probes (Germany); '
+                              'Sensor.Community citizen air sensors (uncalibrated)'
                               + (f" · not answering now: {', '.join(gaps)}" if gaps else '')}
         items = getattr(live, kind)(latitude, longitude, radius)
         if kind == 'transit':  # the operators actually read for this view

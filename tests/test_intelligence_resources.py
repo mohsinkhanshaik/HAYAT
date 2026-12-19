@@ -15,8 +15,9 @@ from app.intelligence.live import LIVESTREAMS
 #: Cameras added 2026-10-11: Tallinn's list ships with HAYAT (no fetch), plus the Norway and Estonia fixture records.
 from app.intelligence.live import static_records  # noqa: E402
 # Norway, Estonia, Luxembourg, València, NSW and Lyon fixtures; then (2026-11-06) two Florida, two King County,
-# one Houston (its id-0 row is skipped) and one A22 camera.
-ADDED_CAMERAS = len(static_records('cameras_tallinn')) + 6 + 6
+# one Houston (its id-0 row is skipped) and one A22 camera; then (2026-12-19) one USGS HIVIS river camera (its hidden
+# row is skipped).
+ADDED_CAMERAS = len(static_records('cameras_tallinn')) + 6 + 6 + 1
 
 #: Livestreams with a place on the map, plus the ISS broadcast at the station's position.
 PLACED_LIVESTREAMS = sum(item.get("latitude") is not None for item in LIVESTREAMS) + 1
@@ -173,6 +174,10 @@ def open_camera_payloads():
             'latitude': 41.409, 'longitude': -122.193, 'hasImages': 'Y', 'lastImageTimestamp': 4102444800,
             'currentMediumImageUrl': 'https://volcview.wr.usgs.gov/ashcam-api/images/webcams/shasta-n/current-medium.jpg'},
             {'webcamCode': 'nowhere', 'webcamName': 'Unplaced camera', 'latitude': 0, 'longitude': 0, 'hasImages': 'Y'}]},
+        'cameras_usgs_rivers': [{'camId': 'IL_Lick_Creek_near_Woodside', 'nwisId': '05576100', 'camName': 'Lick Creek near Woodside',
+                                 'camDesc': 'Lick Creek near Woodside, IL', 'lat': '39.71553889', 'lng': '-89.7024444',
+                                 'stateAbrv': 'IL', 'newestImageDT': '2099-12-19T15:45:24.000Z', 'hideCam': False},
+                                {'camId': 'HIDDEN_CAMERA', 'camName': 'Hidden', 'lat': '40.0', 'lng': '-90.0', 'hideCam': True}],
         **cars_payloads(),
         'cameras_missouri': [{'location': '141 AT 21, MM 27.1', 'x': -90.424496, 'y': 38.4623, 'rtmp': None,
                               'html': 'https://sfs02-traveler.modot.mo.gov/rtplive/MODOT_CAM_209/playlist.m3u8'},

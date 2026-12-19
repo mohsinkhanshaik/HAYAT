@@ -61,6 +61,12 @@ WEATHER_MAPS = {
     "radar": ("weather_radar", "base_reflectivity_mosaic", "Weather radar (US, Alaska, Hawaii, Caribbean, Guam)"),
     "lightning": ("lightning_detection", "ldn_lightning_strike_density", "Lightning strike density (Americas)"),
 }
+#: Planespotters.net's photo API (2026-12-19, fifth wave): one thumbnail per aircraft, shown with its photographer's
+#: name and a link to its page, as Planespotters' terms ask. Its API refuses programs whose User-Agent names no contact,
+#: so photos are asked for only when the owner has set a research contact (access_routes.research_user_agent).
+PLANESPOTTERS = "https://api.planespotters.net/pub/photos/"
+#: Its thumbnails come from plnspttrs.net (and its subdomains); a photo links only to www.planespotters.net.
+PLANESPOTTERS_IMAGE_HOST, PLANESPOTTERS_PAGE_HOST = "plnspttrs.net", "www.planespotters.net"
 WORLDVIEW = "https://wvs.earthdata.nasa.gov/api/v1/snapshot"
 GIBS_WMS = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi"
 FIRMS = "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv"
@@ -332,6 +338,67 @@ def compass(azimuth: float) -> str:
     return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int((azimuth + 22.5) // 45) % 8]
 
 
+_DERIVED_GATES: dict[str, threading.Lock] = {}
+_DERIVED_GUARD = threading.Lock()
+
+
+def derived(explore: Any, key: str, url: str, ttl: float, max_bytes: int, accept: set[str] | None,
+            build: Callable[[bytes], Any]) -> Any:
+    """A large download kept only in the shape HAYAT reads (2026-12-19, fifth wave): `build` turns the raw bytes into
+    JSON-ready data, which is kept in memory on this explore and on disk in its cache folder for ttl seconds.
+
+    For files of many megabytes that are read for a few fields (a 12 MB power-plant table, a 10 MB plate model):
+    the raw file is never stored, and one download serves every caller (each key has its own gate)."""
+    memo = explore.__dict__.setdefault("_derived", {})
+    with _DERIVED_GUARD:
+        gate = _DERIVED_GATES.setdefault(key, threading.Lock())
+    with gate:
+        held = memo.get(key)
+        if held and time.time() - held[0] < ttl:
+            return held[1]
+        folder = getattr(explore, "folder", None)
+        path = Path(folder) / "cache" / (re.sub(r"[^\w.-]", "_", key) + ".json") if isinstance(folder, (str, Path)) else None
+        value = None
+        if path is not None and path.exists() and time.time() - path.stat().st_mtime < ttl:
+            try:
+                value = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                log_swallowed(_log, f"reading the cached {key}; downloading it again")
+        if value is None:
+            value = build(bytes(explore.fetcher.fetch(url, max_bytes, accept).content))
+            if path is not None:
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    temporary = path.with_suffix(".part")
+                    temporary.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")
+                    temporary.replace(path)
+                except OSError:
+                    log_swallowed(_log, f"caching {key} on disk")
+        memo[key] = (time.time(), value)
+        return value
+
+
+def inside(latitude: float, longitude: float, south: float, west: float, north: float, east: float) -> bool:
+    """A point inside map bounds; a view across the date line has east < west."""
+    if not south <= latitude <= north:
+        return False
+    return west <= longitude <= east if west <= east else longitude >= west or longitude <= east
+
+
+def bounds(south: float, west: float, north: float, east: float) -> tuple[float, float, float, float]:
+    """Map bounds checked and normalised: latitudes clamped, longitudes wrapped into -180..180."""
+    values = [float(value) for value in (south, west, north, east)]
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Give the map bounds s, w, n, e in degrees.")
+    south, west, north, east = values
+    if south > north:
+        raise ValueError("The map bounds are upside down: south must be below north.")
+    wrap = lambda value: ((value + 180.0) % 360.0) - 180.0 if not -180 <= value <= 180 else value
+    if east - west >= 360:
+        west, east = -180.0, 180.0
+    return max(-90.0, south), wrap(west), min(90.0, north), wrap(east)
+
+
 # ---------------------------------------------------------------------- the service
 class Explore:
     def __init__(self, fetcher: Any, folder: Path | str, resolve: Callable[[str], dict[str, Any]],
@@ -597,8 +664,45 @@ class Explore:
                 "as unresolved brief crossings because their rise/set duration is not resolved."}
 
     # ----------------------------------------------------------------- aircraft
-    def aircraft_info(self, query: str) -> dict[str, Any]:
-        """Type and registration (by ICAO hex or registration) or route (by callsign). Registered owners are not shown."""
+    def aircraft_photo(self, hex_code: str = "", registration: str = "") -> dict[str, Any]:
+        """One Planespotters.net thumbnail of an aircraft (by ICAO hex, else registration), with its photographer and
+        page; {"unavailable": why} without a research contact, or {} when Planespotters has no photo."""
+        from app.research.access_routes import research_user_agent
+        agent = research_user_agent("HAYAT-Explore/1.0")
+        if "(+" not in agent:
+            return {"unavailable": "Planespotters.net answers only programs that name a contact in their requests; set a "
+                                   "research contact (Research access) to see aircraft photos."}
+        path = (f"hex/{hex_code.upper()}" if re.fullmatch(r"[0-9A-Fa-f]{6}", hex_code or "")
+                else f"reg/{registration.upper()}" if re.fullmatch(r"[A-Za-z0-9-]{2,10}", registration or "") else "")
+        if not path:
+            return {}
+        data = json.loads(bytes(self.fetcher.fetch(PLANESPOTTERS + path, 256 * 1024, JSON_TYPES, {"User-Agent": agent}).content))
+        from urllib.parse import urlsplit
+
+        def host(url: Any) -> str:
+            try:
+                parts = urlsplit(str(url or ""))
+            except ValueError:
+                return ""
+            return str(parts.hostname or "") if parts.scheme == "https" and not parts.username and not parts.password else ""
+
+        for photo in (data.get("photos") or [])[:3] if isinstance(data, dict) else []:
+            photo = photo if isinstance(photo, dict) else {}
+            link = photo.get("link")
+            if host(link) != PLANESPOTTERS_PAGE_HOST:
+                continue
+            for size in ("thumbnail_large", "thumbnail"):
+                thumbnail = (photo.get(size) or {}).get("src") if isinstance(photo.get(size), dict) else None
+                image_host = host(thumbnail)
+                if image_host == PLANESPOTTERS_IMAGE_HOST or image_host.endswith("." + PLANESPOTTERS_IMAGE_HOST):
+                    return {"thumbnail": thumbnail, "link": link,
+                            "photographer": " ".join(str(photo.get("photographer") or "").split())[:80],
+                            "credit": "Planespotters.net"}
+        return {}
+
+    def aircraft_info(self, query: str, photo: bool = False) -> dict[str, Any]:
+        """Type and registration (by ICAO hex or registration) or route (by callsign). Registered owners are not shown.
+        With photo, a Planespotters.net thumbnail too (credited and linked), when the owner has set a research contact."""
         value = re.sub(r"[^A-Za-z0-9-]", "", str(query or "")).upper()
         if not 2 <= len(value) <= 10:
             raise ValueError("Give a callsign (UAE1), an ICAO hex address (896450) or a registration (A6-EUA).")
@@ -624,6 +728,16 @@ class Explore:
                 log_swallowed(_log, "looking up a flight route")
         if "aircraft" not in result and "route" not in result:
             raise ValueError(f"adsbdb has no aircraft or flight route for {value}.")
+        if photo and (result.get("aircraft") or looks_hex):
+            aircraft = result.get("aircraft") or {}
+            try:
+                result["photo"] = self.aircraft_photo(str(aircraft.get("mode_s") or (value if looks_hex else "")),
+                                                      str(aircraft.get("registration") or (value if looks_registration else "")))
+            except Exception as exc:
+                result["photo"] = {"unavailable": f"Planespotters.net did not answer ({type(exc).__name__})."}
+        elif photo:
+            result["photo"] = {"unavailable": "a photo needs the aircraft's registration or ICAO hex code; a flight "
+                                              "number names a route, not one aircraft."}
         result["basis"] = ("adsbdb's crowd-maintained records; a route is the callsign's usual schedule, not proof of today's flight. "
                            "Registered owners are not shown.")
         return result
@@ -1028,16 +1142,29 @@ NEIGHBOUR_TOOLS = ("transit_vehicles", "gps_interference", "airspace_check", "fi
 WAVE3_TOOLS = ("place_elevation", "tropical_cyclones", "mapped_infrastructure", "plate_readers")
 #: Fourth wave (2026-12-19), registered below from aurora.py, tides.py and aviation_weather.py (JTWC joined cyclones.py).
 WAVE4_TOOLS = ("aurora_forecast", "tide_times", "airport_weather")
-EXPLORE_TOOLS = OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS + WAVE4_TOOLS
+#: Fifth wave (2026-12-19), registered below from seas.py, waterways.py, radiation.py, plates.py, power_plants.py,
+#: geology.py and reach.py (USGS HIVIS river cameras joined the camera feeds; Planespotters photos joined aircraft_info).
+WAVE5_TOOLS = ("offshore_sites", "water_levels", "radiation_levels", "tectonic_plates", "power_plants", "geology_at",
+               "travel_reach")
+#: Sixth wave (2026-12-19): radio (radio.py, listening through radio_player.py), electricity and connectivity
+#: (utilities.py).
+WAVE6_TOOLS = ("radio_stations", "radio_station", "radio_play", "radio_stop", "electricity_access", "connectivity_near")
+EXPLORE_TOOLS = OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS + WAVE4_TOOLS + WAVE5_TOOLS + WAVE6_TOOLS
 #: Asked before the deep look, fusion and world requests in tools.direct_plan: naming an airport is more specific
-#: than "the weather at a place".
-EXPLORE_FIRST = ("airport_weather",)
+#: than "the weather at a place", and a water level, a dose rate, a plate, a power plant or the rocks under a place
+#: more specific than the picture around it.
+EXPLORE_FIRST = ("airport_weather", "water_levels", "radiation_levels", "tectonic_plates", "power_plants", "geology_at",
+                 "offshore_sites", "travel_reach") + WAVE6_TOOLS
 #: explore kind → the module whose report_lines writes its reply.
 REPORTERS = {"transit": "transit", "gnss": "gnss", "gnss_world": "gnss", "airspace": "airspace", "perimeters": "ground",
              "whales": "ground", "street_photo": "ground", "camera_check": "camera_health",
              "elevation": "terrain", "elevation_profile": "terrain", "cyclones": "cyclones",
              "infrastructure": "infrastructure", "plate_readers": "infrastructure",
-             "aurora": "aurora", "tides": "tides", "airport_weather": "aviation_weather"}
+             "aurora": "aurora", "tides": "tides", "airport_weather": "aviation_weather",
+             "offshore": "seas", "water_levels": "waterways", "radiation": "radiation", "plates": "plates",
+             "power_plants": "power_plants", "geology": "geology", "reach": "reach",
+             "radio": "radio", "radio_station": "radio", "radio_play": "radio", "radio_stop": "radio",
+             "electricity": "utilities", "connectivity": "utilities"}
 
 
 def register_explore_tools(registry: Any, explore: Explore) -> None:
@@ -1057,7 +1184,9 @@ def register_explore_tools(registry: Any, explore: Explore) -> None:
                       "visible to the naked eye.", obj({"place": place, "name": {"type": "string", "maxLength": 60},
                       "days": {"type": "integer", "minimum": 1, "maximum": 7}}), "low", "public_web_read", explore.satellite_pass)
     registry.register("aircraft_info", "Aircraft type and registration by ICAO hex or registration, or a flight's usual route by "
-                      "callsign (adsbdb). Registered owners are not shown.", obj({"query": {"type": "string", "minLength": 2, "maxLength": 12}},
+                      "callsign (adsbdb). Registered owners are not shown. photo: also a credited Planespotters.net "
+                      "thumbnail of the aircraft (needs the owner's research contact).",
+                      obj({"query": {"type": "string", "minLength": 2, "maxLength": 12}, "photo": {"type": "boolean"}},
                       ["query"]), "low", "public_web_read", explore.aircraft_info)
     registry.register("weather_map", "A current weather map image of an area from NOAA: infrared clouds, visible or water-vapour "
                       "satellite (global), radar (US) or lightning (Americas).", obj({"place": place, "kind": {"enum": list(WEATHER_MAPS)},
@@ -1101,6 +1230,33 @@ def register_explore_tools(registry: Any, explore: Explore) -> None:
     register_aurora_tools(registry, explore.aurora)
     register_tide_tools(registry, explore.tides)
     register_aviation_weather_tools(registry, explore.aviation_weather)
+    # Fifth wave (2026-12-19): European seas, German water levels and radiation, plates, power plants, rocks, reach.
+    from app.intelligence.geology import Geology, register_geology_tools
+    from app.intelligence.plates import TectonicPlates, register_plate_tools
+    from app.intelligence.power_plants import PowerPlants, register_power_tools
+    from app.intelligence.radiation import Radiation, register_radiation_tools
+    from app.intelligence.reach import Reach, register_reach_tools
+    from app.intelligence.seas import EuropeanSeas, register_sea_tools
+    from app.intelligence.waterways import Waterways, register_water_tools
+    explore.seas, explore.waterways, explore.radiation = EuropeanSeas(explore), Waterways(explore), Radiation(explore)
+    explore.plates, explore.power_plants = TectonicPlates(explore), PowerPlants(explore)
+    explore.geology, explore.reach = Geology(explore), Reach(explore)
+    register_sea_tools(registry, explore.seas)
+    register_water_tools(registry, explore.waterways)
+    register_radiation_tools(registry, explore.radiation)
+    register_plate_tools(registry, explore.plates)
+    register_power_tools(registry, explore.power_plants)
+    register_geology_tools(registry, explore.geology)
+    register_reach_tools(registry, explore.reach)
+    # Sixth wave (2026-12-19): radio stations and listening, electricity and connectivity.
+    from app.intelligence.radio import Radio, register_radio_tools
+    from app.intelligence.radio_player import RadioPlayer
+    from app.intelligence.utilities import Utilities, register_utility_tools
+    explore.radio, explore.utilities = Radio(explore), Utilities(explore)
+    if getattr(explore, "radio_player", None) is None:
+        explore.radio_player = RadioPlayer(validate=getattr(getattr(explore, "fetcher", None), "validate_url", None))
+    register_radio_tools(registry, explore.radio, explore.radio_player)
+    register_utility_tools(registry, explore.utilities)
 
 
 # ---------------------------------------------------------------------- chat
@@ -1109,6 +1265,29 @@ _END = r"\s*[?.!]*$"
 _PLACE = r"(?P<place>(?!(?:the\s+)?(?:last|next)\s)[^\s,?.!].{0,60}?)"
 _NOW = r"(?:\s+(?:now|right\s+now|today|tonight|currently))?"
 _AURORA = r"(?:the\s+)?(?:aurora(?:\s+(?:borealis|australis))?|auroras|northern\s+lights|southern\s+lights|polar\s+lights)"
+#: Fifth wave. The federal waterways PEGELONLINE measures, in English and German (waterways.RIVERS maps them).
+_RIVER = (r"(?P<river>rhine|rhein|danube|donau|elbe|moselle|mosel|main|weser|oder|odra|neckar|ems|saar|havel|spree|saale|"
+          r"lahn|fulda|werra|aller|leine|ruhr|lippe|peene|trave|kiel\s+canal|nord-ostsee-kanal|mittelland\s+canal|"
+          r"mittellandkanal|jade|eider|ilmenau|hunte|dahme|elde)")
+_FUEL = (r"(?P<fuel>nuclear|atomic|coal|coal-fired|lignite|gas|gas-fired|natural\s+gas|oil|diesel|hydro|hydroelectric|"
+         r"hydropower|wind|solar|photovoltaic|biomass|waste|geothermal|tidal|battery|storage)")
+_MINUTES = r"(?P<minutes>\d{1,2})\s*(?:-\s*)?(?:minutes?|mins?)|(?P<hour>an|one|1)\s+hour|(?P<half>half\s+an\s+hour)"
+_TRAVEL = {"walk": "walk", "walking": "walk", "drive": "car", "driving": "car", "cycle": "bike", "cycling": "bike",
+           "bike": "bike", "biking": "bike", "ride": "bike"}
+
+
+def _minutes(match: re.Match[str]) -> int:
+    if match["half"]:
+        return 30
+    if match["hour"]:
+        return 60
+    return max(1, min(60, int(match["minutes"])))
+
+
+def _sea_kind(word: str) -> str:
+    word = word.lower()
+    return ("wind_farms" if "wind" in word else "platforms" if re.search(r"platform|rig|installation", word)
+            else "wrecks" if "wreck" in word else "munitions")
 
 
 def _c(pattern: str) -> re.Pattern[str]:
@@ -1138,6 +1317,10 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
     (_c(_LEAD + r"(?:what\s+(?:plane|aircraft|flight)\s+is|who\s+operates|which\s+airline\s+is|flight\s+info(?:rmation)?\s+(?:for|on)|"
         r"aircraft\s+info(?:rmation)?\s+(?:for|on)|details\s+(?:for|of|on)\s+(?:flight|aircraft))\s+(?P<query>[A-Z0-9-]{2,10})" + _END),
      lambda m: ("aircraft_info", {"query": m["query"]})),
+    # A photo of an aircraft (2026-12-19): only an aircraft's id is taken, never a person or a place.
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|find\s+|get\s+)?(?:a\s+|the\s+)?(?:photo|picture|pic|image)\s+of\s+(?:the\s+)?"
+        r"(?:(?:plane|aircraft|airplane|jet)\s+(?P<query>[A-Z0-9-]{2,10})|(?P<code>(?-i:[0-9A-F]{6})|(?-i:[A-Z0-9]{1,2}-[A-Z0-9]{2,5})))" + _END),
+     lambda m: ("aircraft_info", {"query": m["query"] or m["code"], "photo": True})),
     (_c(_LEAD + r"(?:show\s+(?:me\s+)?)?(?:the\s+)?(?:current\s+|live\s+|latest\s+)?(?P<kind>weather\s+radar|radar|lightning|cloud|clouds|satellite\s+clouds|"
         r"water\s+vapou?r|infrared)(?:\s+(?:map|image|picture|imagery))?\s+(?:over|for|of|near|around|in)\s+" + _PLACE + _NOW + _END),
      lambda m: ("weather_map", {"place": m["place"], "kind": {"weather radar": "radar", "radar": "radar", "lightning": "lightning",
@@ -1317,6 +1500,118 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
      lambda m: ("airport_weather", {"airport": m["airport"]})),
     (_c(_LEAD + r"is\s+(?P<airport>[^\s,?.!].{1,60}?)(?:\s+airport)?\s+(?:vfr|ifr|mvfr|lifr)" + _NOW + _END),
      lambda m: ("airport_weather", {"airport": m["airport"]})),
+    # Fifth wave (2026-12-19). Offshore sites in European seas (seas.py): "wind farms" alone may be on land, so it
+    # goes to the power plants below; dumped munitions need words that cannot be news about bombings.
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|are\s+there\s+(?:any\s+)?|any\s+|list\s+|find\s+)?(?:the\s+)?(?:nearest\s+)?"
+        r"(?P<what>offshore\s+wind\s*farms?|offshore\s+wind\s+turbines|(?:offshore\s+)?(?:oil\s+and\s+gas|oil|gas)\s+"
+        r"(?:platforms?|rigs?|installations?)|offshore\s+(?:platforms?|rigs?|installations?)|(?:historic\s+)?ship\s*wrecks?|"
+        r"wrecks|(?:dumped|sunken|underwater|sea)\s+(?:munitions?|ordnance|mines|bombs)|munitions?\s+dump(?:s|\s+sites?|ing\s+"
+        r"(?:grounds?|sites?))?)\s+(?:near|off(?:\s+the\s+coast\s+of)?|around|in|close\s+to)\s+" + _PLACE + _END),
+     lambda m: ("offshore_sites", {"place": m["place"], "kind": _sea_kind(m["what"])})),
+    (_c(_LEAD + r"what(?:'s|\s+is)\s+(?:out\s+)?(?:at\s+sea\s+|offshore\s+)(?:near|off|around)\s+" + _PLACE + _END),
+     lambda m: ("offshore_sites", {"place": m["place"]})),
+    # Water levels on Germany's federal waterways (waterways.py).
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+|show\s+(?:me\s+)?|get\s+)?(?:the\s+)?(?:current\s+|latest\s+)?(?:water\s+)?levels?\s+"
+        r"(?:of|on|in)\s+(?:the\s+)?" + _RIVER + r"(?:\s+river)?(?:\s+(?:at|in|near|by)\s+" + _PLACE + r")?" + _NOW + _END),
+     lambda m: ("water_levels", {"river": m["river"], **({"place": m["place"]} if m["place"] else {})})),
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+|show\s+(?:me\s+)?)?(?:the\s+)?(?:current\s+)?" + _RIVER
+        + r"(?:\s+river)?\s+(?:water\s+)?(?:levels?|gauges?|pegel)(?:\s+(?:at|in|near|by|for)\s+|\s+)?" + r"(?P<place>(?!now\b|today\b)[^\s,?.!].{0,60}?)?" + _NOW + _END),
+     lambda m: ("water_levels", {"river": m["river"], **({"place": m["place"]} if m["place"] else {})})),
+    (_c(_LEAD + r"(?:how\s+high\s+is|is)\s+(?:the\s+)?" + _RIVER + r"(?:\s+river)?(?:\s+(?:flooding|high|low|rising|falling|"
+        r"in\s+flood))?\s+(?:at|in|near|by)\s+" + _PLACE + _NOW + _END),
+     lambda m: ("water_levels", {"river": m["river"], "place": m["place"]})),
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:current\s+)?(?:river\s+|water\s+)level\s+(?:at|in|near)\s+" + _PLACE + _NOW + _END),
+     lambda m: ("water_levels", {"place": m["place"]})),
+    (_c(_LEAD + r"pegel(?:stand)?\s+(?:in\s+|at\s+|für\s+)?" + _PLACE + _END),
+     lambda m: ("water_levels", {"place": m["place"]})),
+    # Gamma dose rates in Germany (radiation.py). "What is radiation?" names no place and stays with the brain.
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+|show\s+(?:me\s+)?|check\s+|get\s+)?(?:the\s+)?(?:current\s+|latest\s+)?"
+        r"(?:(?:background\s+radiation|gamma\s+(?:dose(?:\s+rate)?|radiation)|dose\s+rate)(?:\s+(?:levels?|readings?|"
+        r"measurements?))?|(?:radiation|radioactivity)\s+(?:levels?|readings?|measurements?))\s+(?:in|at|near|around)\s+"
+        + _PLACE + _NOW + _END),
+     lambda m: ("radiation_levels", {"place": m["place"]})),
+    (_c(_LEAD + r"is\s+(?:the\s+)?(?:radiation|radioactivity|background\s+radiation)(?:\s+level)?\s+(?:normal|high|safe|ok|okay|"
+        r"elevated|raised)\s+(?:in|at|near|around)\s+" + _PLACE + _NOW + _END),
+     lambda m: ("radiation_levels", {"place": m["place"]})),
+    # Tectonic plates (plates.py). "What is a tectonic plate?" names no place.
+    (_c(_LEAD + r"(?:which|what)\s+tectonic\s+plate\s+(?:is|are|lies)\s+(?:under\s+|beneath\s+)?" + _PLACE
+        + r"(?:\s+(?:on|in|sitting\s+on|located\s+on))?" + _END),
+     lambda m: ("tectonic_plates", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:which|what)\s+plate\s+(?:is|are)\s+" + _PLACE + r"\s+(?:on|sitting\s+on|located\s+on)" + _END),
+     lambda m: ("tectonic_plates", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:where\s+is\s+|what\s+is\s+|show\s+(?:me\s+)?)?(?:the\s+)?(?:nearest|closest)\s+(?:tectonic\s+)?"
+        r"(?:plate\s+boundary|plate\s+edge|fault\s+line)\s+(?:to|from|near)\s+" + _PLACE + _END),
+     lambda m: ("tectonic_plates", {"place": m["place"]})),
+    (_c(_LEAD + r"is\s+" + _PLACE + r"\s+(?:on|near|close\s+to)\s+(?:a\s+|the\s+)?(?:tectonic\s+)?(?:plate\s+boundary|"
+        r"plate\s+edge|fault\s+line)" + _END),
+     lambda m: ("tectonic_plates", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?)?(?:the\s+)?tectonic\s+plates?\s+(?:near|at|under|around|of|for)\s+" + _PLACE + _END),
+     lambda m: ("tectonic_plates", {"place": m["place"]})),
+    # Power plants (power_plants.py). "Dams near X" stays with mapped infrastructure.
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|list\s+|find\s+|are\s+there\s+(?:any\s+)?|any\s+|what\s+are\s+)?(?:the\s+)?"
+        r"(?:biggest\s+|largest\s+|main\s+|nearest\s+)?(?:(?:" + _FUEL + r"\s+)?power\s+(?:plants?|stations?)|"
+        r"(?P<fuel2>nuclear|atomic|coal|coal-fired|lignite|gas-fired|hydroelectric|hydropower|geothermal)\s+(?:plants?|stations?))"
+        r"\s+(?:near|in|around|close\s+to)\s+" + _PLACE + _END),
+     lambda m: ("power_plants", {"place": m["place"], **({"fuel": m["fuel"] or m["fuel2"]} if m["fuel"] or m["fuel2"] else {})})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|list\s+|find\s+|are\s+there\s+(?:any\s+)?|any\s+)?(?:the\s+)?(?:biggest\s+|largest\s+)?"
+        r"(?P<farm>wind|solar)\s+(?:farms?|parks?)\s+(?:near|in|around|close\s+to)\s+" + _PLACE + _END),
+     lambda m: ("power_plants", {"place": m["place"], "fuel": m["farm"].lower()})),
+    # The rocks under a place (geology.py).
+    (_c(_LEAD + r"(?:what|which)\s+(?:kind\s+of\s+|type\s+of\s+)?(?:rocks?|bedrock|geology)\s+(?:is|are|lies|lie)\s+"
+        r"(?:under|beneath|below)\s+" + _PLACE + _END),
+     lambda m: ("geology_at", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+|show\s+(?:me\s+)?|tell\s+me\s+)?(?:the\s+)?(?:geology|bedrock|geologic(?:al)?\s+map)\s+"
+        r"(?:of|at|under|in|around|for)\s+" + _PLACE + _END),
+     lambda m: ("geology_at", {"place": m["place"]})),
+    (_c(_LEAD + r"how\s+old\s+(?:is|are)\s+the\s+(?:rocks?|bedrock)\s+(?:in|at|under|of|around)\s+" + _PLACE + _END),
+     lambda m: ("geology_at", {"place": m["place"]})),
+    # How far you can get in a given time (reach.py).
+    (_c(_LEAD + r"how\s+far\s+can\s+(?:i|we|you|one)\s+(?P<way>walk|drive|cycle|bike|ride)\s+in\s+(?:" + _MINUTES + r")\s+"
+        r"(?:from|of|around)\s+" + _PLACE + _END),
+     lambda m: ("travel_reach", {"place": m["place"], "minutes": _minutes(m), "mode": _TRAVEL[m["way"].lower()]})),
+    (_c(_LEAD + r"what(?:'s|\s+is)\s+within\s+(?:a\s+|an\s+)?(?:" + _MINUTES + r")\s+(?P<way>walk|walking|drive|driving|cycle|"
+        r"cycling|bike|biking|ride)(?:\s+ride)?\s+(?:of|from)\s+" + _PLACE + _END),
+     lambda m: ("travel_reach", {"place": m["place"], "minutes": _minutes(m), "mode": _TRAVEL[m["way"].lower()]})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?)?(?:the\s+)?(?:" + _MINUTES + r")\s+(?P<way>walk|walking|drive|driving|cycle|cycling|bike|"
+        r"biking)(?:ing)?\s+(?:area|radius|zone|reach|isochrone)\s+(?:from|around|of)\s+" + _PLACE + _END),
+     lambda m: ("travel_reach", {"place": m["place"], "minutes": _minutes(m), "mode": _TRAVEL[m["way"].lower()]})),
+    (_c(_LEAD + r"(?:what|where)\s+can\s+(?:i|we)\s+(?:reach|get\s+to|go)\s+(?:in|within)\s+(?:" + _MINUTES + r")"
+        r"(?:\s+(?P<how>on\s+foot|walking|by\s+bike|by\s+bicycle|cycling|by\s+car|driving))?\s+(?:from|of|around)\s+" + _PLACE + _END),
+     lambda m: ("travel_reach", {"place": m["place"], "minutes": _minutes(m),
+                                 "mode": "walk" if not m["how"] or re.search(r"foot|walk", m["how"], re.I)
+                                 else "bike" if re.search(r"bike|bicycle|cycl", m["how"], re.I) else "car"})),
+    # Sixth wave (2026-12-19). Radio (radio.py): stations near a place, a U.S. call sign's licence, listening.
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|list\s+|find\s+|what\s+are\s+(?:the\s+)?|what\s+|which\s+|any\s+)?(?:the\s+)?(?:local\s+)?"
+        r"(?:(?:fm|am)\s+(?:radio\s+)?stations?|(?:internet\s+)?radio(?:\s+stations?|\s+channels?)?)\s+(?:are\s+there\s+)?"
+        r"(?:near|in|around|close\s+to|from)\s+" + _PLACE + _NOW + _END),
+     lambda m: ("radio_stations", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|find\s+)?radio\s+stations?\s+(?:called|named)\s+(?P<query>[^?!]{2,80}?)" + _END),
+     lambda m: ("radio_stations", {"query": m["query"]})),
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:frequency|channel|coverage|signal\s+area|licen[cs]e)\s+(?:of|for)\s+"
+        r"(?P<call>(?-i:[KW][A-Z]{2,3}(?:-(?:FM|TV|AM))?))" + _END),
+     lambda m: ("radio_station", {"call_sign": m["call"]})),
+    (_c(_LEAD + r"(?:what\s+(?:frequency|channel)\s+is\s+)?(?P<call>(?-i:[KW][A-Z]{2,3}(?:-(?:FM|TV|AM))?))(?:\s+(?:on|at))?"
+        r"(?:\s+(?:frequency|channel|coverage|signal|licen[cs]e))?" + _END),
+     lambda m: ("radio_station", {"call_sign": m["call"]}) if re.search(r"(?i)frequency|channel|coverage|signal|licen", m[0])
+     else None),
+    (_c(_LEAD + r"(?:play|put\s+on|tune\s+(?:in\s+)?to|listen\s+to|start)\s+(?:the\s+)?(?:radio\s+station\s+)?"
+        r"(?P<station>(?=[^?!]*\b(?:radio|fm|am)\b)(?!(?:the\s+)?radio\s*$)[^?!]{2,80}?)(?:\s+(?:radio\s+)?station)?" + _END),
+     lambda m: ("radio_play", {"station": re.sub(r"(?i)^radio\s+station\s+", "", m["station"]).strip()})),
+    (_c(_LEAD + r"(?:(?:stop|turn\s+off|switch\s+off|end)\s+(?:the\s+)?radio|radio\s+off)(?:\s+now)?" + _END),
+     lambda m: ("radio_stop", {})),
+    # Electricity and connectivity (utilities.py). Coverage questions get mapped infrastructure, said to be just that.
+    (_c(_LEAD + r"(?:(?:is\s+there|do\s+they\s+have|does\s+it\s+have)\s+(?:reliable\s+)?electricity|electricity\s+access|"
+        r"access\s+to\s+electricity|how\s+many\s+(?:people\s+)?have\s+electricity|power\s+supply|electrification)\s+"
+        r"(?:in|at|for|near)\s+" + _PLACE + _END),
+     lambda m: ("electricity_access", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|find\s+|any\s+|are\s+there\s+(?:any\s+)?|where\s+(?:is|are)\s+(?:the\s+)?)?(?:the\s+)?"
+        r"(?:nearest\s+)?(?:free\s+|public\s+)?(?:wi-?fi(?:\s+hotspots?)?|hotspots?|cell(?:phone)?\s+towers?|mobile\s+masts?|"
+        r"phone\s+masts?|telecom(?:munication)?s?\s+masts?|telecom\s+towers?|internet\s+access)\s+(?:near|in|around|close\s+to)\s+"
+        + _PLACE + _END),
+     lambda m: ("connectivity_near", {"place": m["place"]})),
+    (_c(_LEAD + r"is\s+there\s+(?:any\s+)?(?:mobile|phone|cell|internet|network|wi-?fi)\s+(?:signal|coverage|network|access|service)\s+"
+        r"(?:in|at|near|around)\s+" + _PLACE + _END),
+     lambda m: ("connectivity_near", {"place": m["place"]})),
 )
 
 
@@ -1325,8 +1620,8 @@ def explore_request(text: str) -> dict[str, Any] | None:
     if not value or len(value) > 220:
         return None
     for pattern, build in ROUTES:
-        if match := pattern.match(value):
-            tool, arguments = build(match)
+        if (match := pattern.match(value)) and (built := build(match)) is not None:
+            tool, arguments = built
             place = arguments.get("place")
             if isinstance(place, str) and place.lower() in ("me", "us", "my location", "where i am"):
                 arguments["place"] = "here"
@@ -1391,6 +1686,14 @@ def explore_report(value: dict[str, Any]) -> str | None:
             lines.append(f"{value['query']}: {aircraft.get('manufacturer') or ''} {aircraft.get('type') or ''} ({aircraft.get('icao_type') or '?'})"
                          f" · registration {aircraft.get('registration') or '?'} · Mode S {aircraft.get('mode_s') or '?'}"
                          + (f" · registered in {aircraft['registered_owner_country_name']}" if aircraft.get("registered_owner_country_name") else ""))
+        picture = value.get("photo")
+        if picture and picture.get("thumbnail"):
+            credit = f"© {picture['photographer']}, Planespotters.net" if picture.get("photographer") else "Planespotters.net"
+            lines.append(f"Photo: {picture['thumbnail']} · {credit} ({picture['link']})")
+        elif picture and picture.get("unavailable"):
+            lines.append(f"No photo: {picture['unavailable']}")
+        elif picture is not None:
+            lines.append("Planespotters.net has no photo of this aircraft.")
         if route:
             origin, destination = route["origin"], route["destination"]
             lines.append(f"Flight {route.get('callsign')}" + (f" ({route['airline']})" if route.get("airline") else "")

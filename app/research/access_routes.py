@@ -540,6 +540,9 @@ PUBLISHERS: tuple[Publisher, ...] = (
     Publisher("LinkedIn", ("linkedin.com",), note="LinkedIn shows profiles and posts only to signed-in members."),
     Publisher("Meta", ("facebook.com", "instagram.com", "threads.net", "threads.com"),
               note="Meta shows this only to signed-in visitors; its embed API needs a Meta app token."),
+    Publisher("FOSSGIS routing servers", ("routing.openstreetmap.de", "valhalla1.openstreetmap.de"), min_delay=1.0,
+              note="FOSSGIS's routing policy asks for at most one request a second, a valid User-Agent and no heavy "
+                   "use (routing.openstreetmap.de/about.html)."),
     Publisher("U.S. SEC", ("sec.gov",), min_delay=.1,
               note="The SEC asks automated tools to declare who runs them in the User-Agent and to stay under 10 "
                    "requests a second.", owner_action="Set a research contact if the SEC refuses HAYAT."),

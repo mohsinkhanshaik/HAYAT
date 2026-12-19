@@ -48,6 +48,8 @@ MEDIA_HOSTS = {
     'cameras_estonia': ({'tarktee.transpordiamet.ee'}, set(), set()),
     'cameras_tallinn': ({'ristmikud.tallinn.ee'}, set(), set()),
     'cameras_volcanoes': ({'avo-volcview.wr.usgs.gov', 'volcview.wr.usgs.gov'}, set(), set()),
+    # USGS HIVIS stills: /720/<camera id>/<camera id>_newest.jpg on the image bucket, built from the id (camera_url).
+    'cameras_usgs_rivers': ({'usgs-nims-images.s3.amazonaws.com'}, set(), set()),
     # TxDOT answers a snapshot request with JSON carrying the JPEG in base64 (see camera_frame).
     'cameras_txdot': ({'its.txdot.gov'}, set(), set()),
     'cameras_alabama': ({'api.algotraffic.com'}, {'cdn3.wowza.com'}, {'www.algotraffic.com'}),
@@ -98,6 +100,11 @@ CARS_STATE_NAMES = {'mn': 'Minnesota', 'co': 'Colorado', 'ne': 'Nebraska', 'in':
 #: Minnesota's video previews answer 403; its stills and streams work.
 CARS_NO_PREVIEW = {'mn'}
 KING_COUNTY_HANDLER = '/transportation/kcdot/Roads/TrafficCameras/ImageHandler/Handler.ashx'
+
+
+#: USGS HIVIS camera ids ("IL_Lick_Creek_near_Woodside", "NM_EAGLE_LAKE_(SOUTH_12)") and their newest 720 px still.
+HIVIS_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.()-]{0,119}')
+HIVIS_IMAGE = re.compile(r'/720/([A-Za-z0-9][A-Za-z0-9_.()-]{0,119})/([A-Za-z0-9][A-Za-z0-9_.()-]{0,119})_newest\.jpg')
 
 
 def network(feed):
@@ -169,6 +176,9 @@ def camera_url(url, feed, *, video=False, page=False):
         return url if host in images and re.fullmatch(r'/snapshots/cctv/[1-9]\d{2,4}\.jpg', path) and not parts.query else ''
     if key == 'cameras_a22':
         return url if host in images and re.fullmatch(r'/WebCamImg/km\d{1,3}\.jpg', path) and not parts.query else ''
+    if key == 'cameras_usgs_rivers':
+        match = HIVIS_IMAGE.fullmatch(path)
+        return url if host in images and match and match[1] == match[2] and not parts.query and not parts.fragment else ''
     return url if host in images and path.lower().endswith(('.jpg', '.jpeg', '.png')) else ''
 
 
@@ -253,6 +263,8 @@ def open_camera_items(feed, payload):
         return payload.get('cameras') if isinstance(payload, dict) else None
     if key == 'cameras_volcanoes':
         return payload.get('webcams') if isinstance(payload, dict) else None
+    if key == 'cameras_usgs_rivers':
+        return payload if isinstance(payload, list) else None
     if key in ('cameras_nsw', 'cameras_lyon', 'cameras_finland', 'cameras_quebec', 'cameras_iowa', 'cameras_alertca', 'cameras_illinois', 'cameras_toronto',
                'cameras_washington', 'cameras_norway', 'cameras_valencia', 'cameras_queensland'):
         return payload.get('features') if isinstance(payload, dict) else None
@@ -653,6 +665,23 @@ def open_camera(feed, item):
                       modified=timestamp(datetime.fromtimestamp(newest, UTC).isoformat()) if newest else None,
                       volcano=volcano, camera_type='volcano webcam', page=None,
                       media_kind='volcano observatory webcam still; the newest image time is publisher-reported')
+    if key == 'cameras_usgs_rivers':
+        identifier = str(item.get('camId') or '')
+        if not HIVIS_ID.fullmatch(identifier) or item.get('hideCam') is True:
+            return None  # a camera HIVIS hides is not shown here either
+        latitude, longitude = finite(item.get('lat')), finite(item.get('lng'))
+        if latitude is None or longitude is None:
+            return None
+        newest = timestamp(item.get('newestImageDT'))
+        from datetime import UTC, datetime
+        recent = bool(newest and (datetime.now(UTC) - datetime.fromisoformat(newest)).total_seconds() < 86400)
+        return camera(feed, identifier, text(item.get('camName')) or identifier.replace('_', ' '), [longitude, latitude],
+                      'U.S. Geological Survey (HIVIS)', 'United States',
+                      image=f'https://usgs-nims-images.s3.amazonaws.com/720/{identifier}/{identifier}_newest.jpg',
+                      available=recent, modified=newest, refresh=900, state=text(item.get('stateAbrv'), 4),
+                      streamgage=text(item.get('nwisId'), 20), view=text(item.get('camDesc'), 200),
+                      camera_type='stream camera',
+                      media_kind='USGS streamgage camera still, taken every 15 to 60 minutes (some only in daylight)')
     if key.startswith('cameras_511_'):
         # 511 v2 API: one record per site with Views[{Url, Status}]; older sites put Url on the record.
         views = item.get('Views') if isinstance(item.get('Views'), list) else [{'Url': item.get('Url'), 'Status': item.get('Status')}]

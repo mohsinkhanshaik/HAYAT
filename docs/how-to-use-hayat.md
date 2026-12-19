@@ -83,7 +83,8 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 | [Replica app studio](#replica) | Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers. |
 | [Invention and executive reasoning](#invention) | Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it. |
 | [Learning atlas](#learning-atlas) | Explore twelve fields, find prerequisite gaps, and track your assessed understanding and review dates. |
-| [Global intelligence workspace](#public-intelligence) | Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live transit, GPS jamming signs, airspace, whales, street photos, typhoons worldwide, the aurora, tides and airport weather. |
+| [Global intelligence workspace](#public-intelligence) | Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit, airspace, typhoons, aurora, tides, airport weather, seas, rivers, radiation, plates, power plants, rocks and travel reach. |
+| [Radio, electricity and connectivity](#radio-connectivity) | Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines. |
 | [Markets & Trade Center](#markets) | Crypto and stocks streamed live, charts with expected ranges and a measured track record, world events by industry, alerts. Read-only: it never trades. |
 | [Accounts & sign-in](#accounts) | Connect your own Google, Microsoft, GitHub, LinkedIn, Notion and Slack accounts, then read your mail, calendar, files, repositories and channels. Sending or creating anything waits for your confirmation. |
 | [Jobs & applications](#jobs) | Search public jobs, compare CV evidence, simulate skills and plan practice in Career radar. Track applications and conditional interview forecasts. Sending requires your confirmation. |
@@ -212,9 +213,9 @@ Explore twelve fields, find prerequisite gaps, and track your assessed understan
 
 ### Global intelligence workspace
 
-Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live transit, GPS jamming signs, airspace, whales, street photos, typhoons worldwide, the aurora, tides and airport weather.
+Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit, airspace, typhoons, aurora, tides, airport weather, seas, rivers, radiation, plates, power plants, rocks and travel reach.
 
-**How it works:** Ask "Play live camera in Delaware in chat" for a public stream, then "Pause camera", "Next camera" or "Stop camera". After "Find public cameras in London", say "play" or "play the second one". Dead streams are skipped; London plays clips and New York refreshing stills, labelled as not live. Global intelligence also provides maps, publisher directories, weather and retained evidence. Everyday questions work too: planes over a city, rain tomorrow, earthquakes or storms near a place, space weather, a world brief, and watching a place for a hazard. Also: "next rocket launch", "when can I see the ISS?", "radar over Chicago", "satellite image of Dubai", "fire hotspots near Los Angeles", "directions from Detroit to Ann Arbor", "bike share near Paris", "what plane is UAE1". It also watches the world as one picture: military aircraft that broadcast, emergency squawks, what flew near a place at a given time, conflict and attack reports merged across outlets and marked CONFIRMED, LIKELY, UNVERIFIED or FALSE/CONTRADICTED, what was near an event before and after it, unusual patterns, official maritime security warnings, ports, and identifying the aircraft, ships, vehicles, landmarks, weather or smoke a public camera shows (never people). And: typhoons and cyclones worldwide (JTWC beside NHC), the chance of seeing the northern or southern lights tonight, high and low tide times on US coasts, and an airport's METAR and TAF in plain words.
+**How it works:** Ask "Play live camera in Delaware in chat" for a public stream, then "Pause camera", "Next camera" or "Stop camera". After "Find public cameras in London", say "play" or "play the second one". Dead streams are skipped; London plays clips and New York refreshing stills, labelled as not live. Global intelligence also provides maps, publisher directories, weather and retained evidence. Everyday questions work too: planes over a city, rain tomorrow, earthquakes or storms near a place, space weather, a world brief, and watching a place for a hazard. Also: "next rocket launch", "when can I see the ISS?", "radar over Chicago", "satellite image of Dubai", "fire hotspots near Los Angeles", "directions from Detroit to Ann Arbor", "bike share near Paris", "what plane is UAE1". It also watches the world as one picture: military aircraft that broadcast, emergency squawks, what flew near a place at a given time, conflict and attack reports merged across outlets and marked CONFIRMED, LIKELY, UNVERIFIED or FALSE/CONTRADICTED, what was near an event before and after it, unusual patterns, official maritime security warnings, ports, and identifying the aircraft, ships, vehicles, landmarks, weather or smoke a public camera shows (never people). And: typhoons and cyclones worldwide (JTWC beside NHC), the chance of seeing the northern or southern lights tonight, high and low tide times on US coasts, and an airport's METAR and TAF in plain words. And: offshore wind farms, oil and gas platforms, shipwrecks and dumped munitions in European seas, water levels on German rivers, the gamma dose rate in Germany, which tectonic plate a place is on and the nearest boundary, power plants near a place or in a country, the rocks under a place, how far you can walk, cycle or drive in a given time, USGS river cameras, and a credited aircraft photo once you set a research contact.
 
 **Try saying:**
 
@@ -271,6 +272,33 @@ Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live tr
 - “When is high tide in Boston?”
 - “METAR for KJFK”
 - “Where is the typhoon heading?”
+- “Offshore wind farms near Aberdeen”
+- “Water level of the Rhine at Cologne”
+- “Radiation levels in Munich”
+- “Which tectonic plate is Tokyo on?”
+- “Nuclear power plants in France”
+- “What rock is under Edinburgh?”
+- “How far can I walk in 15 minutes from Alexanderplatz?”
+
+**Window:** Global intelligence
+
+<a id="radio-connectivity"></a>
+
+### Radio, electricity and connectivity
+
+Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines.
+
+**How it works:** Ask "radio stations near Lahore", "radio stations called Jazz FM", or "what is the frequency of WAMU" for a U.S. station's FCC licence: frequency or channel, class, transmitter, power and the area its signal covers. "Play BBC Radio 4" listens through HAYAT's own audio player, and "stop the radio" ends it. The station directory (Radio Browser) closes its API to robots, so HAYAT uses it only for what you ask, and only when Research access is set to skip robots.txt for your own requests. "Is there electricity in Chad?" gives the share of people with power and the power plants nearby. "Free Wi-Fi near Alexanderplatz" and "cell towers near Leeds" list what OpenStreetMap has mapped: mapped infrastructure, not a coverage map. On the atlas: radio stations, night lights, undersea cables and pipelines, and power and telecom lines.
+
+**Try saying:**
+
+- “Radio stations near Lahore”
+- “What is the frequency of WAMU?”
+- “Play BBC Radio 4”
+- “Stop the radio”
+- “Is there electricity in Chad?”
+- “Free Wi-Fi near Alexanderplatz”
+- “Cell towers near Leeds”
 
 **Window:** Global intelligence
 

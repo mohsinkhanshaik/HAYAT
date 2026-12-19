@@ -49,7 +49,8 @@ def format_point(latitude, longitude):
 
 #: The browser atlas's optional map layers (OPTIONAL_LAYERS in app/assets/intelligence-map/map.js).
 ATLAS_LAYERS = ('streets', 'satellite', 'radar', 'aircraft', 'military', 'vessels', 'transit', 'iss', 'fires', 'gnss',
-                'sensors', 'storms', 'aurora', 'trade')
+                'sensors', 'storms', 'aurora', 'seas', 'plates', 'power', 'gebco', 'geology', 'reach', 'nightlights', 'radio',
+                'wifi', 'netlines', 'trade')
 #: The atlas's event layers (map.js EVENT_LAYERS): kinds of reported events a saved view may hide.
 ATLAS_EVENT_LAYERS = ('conflict', 'attack', 'earthquakes', 'fires', 'emergencies', 'weather', 'traffic', 'news',
                       'maritime', 'aviation', 'other')

@@ -175,13 +175,15 @@ class Fusion:
         lat, lon = where["latitude"], where["longitude"]
         parts = [part for part in (include or ALL_PARTS) if part in ALL_PARTS]
         us = (where.get("country_code") or "").upper() == "US"
+        german = (where.get("country_code") or "").upper() == "DE"  # PEGELONLINE gauges (2026-12-19)
         jobs: dict[str, Callable[[], Any]] = {
             "cameras": lambda: self._cameras(lat, lon, radius),
             "events": lambda: self._events(lat, lon, radius),
             "weather": lambda: self.live.weather(lat, lon),
             "stations": lambda: self.live.stations(lat, lon, where.get("state_code", ""), max(radius, 40)) if us else [],
             "air": lambda: self.live.air(lat, lon, min(radius, 30)),
-            "gauges": lambda: self.live.gauges(lat, lon, min(radius, 40)) if us else [],
+            "gauges": lambda: (self.live.gauges(lat, lon, min(radius, 40)) if us else
+                               self.live.gauges_de(lat, lon, min(radius, 40)) if german else []),
             "aircraft": lambda: self.live.aircraft(lat, lon, min(radius, 100)),
             "vessels": lambda: self.live.vessels(lat, lon, radius),
             "transit": lambda: self.live.transit(lat, lon, min(radius, 25)),
@@ -353,7 +355,9 @@ class Fusion:
             from app.intelligence.transit import COVERAGE_SHORT
             notes.append(f"Transit: no live vehicle feed covers this place yet (connected: {COVERAGE_SHORT}).")
         if not us and "stations" in parts:
-            notes.append("Weather stations and river gauges: US networks only so far.")
+            notes.append("Weather stations: US networks only so far; river gauges here come from PEGELONLINE (Germany's "
+                         "federal waterways)." if (where.get("country_code") or "").upper() == "DE" else
+                         "Weather stations and river gauges: US networks (and Germany's federal waterways) only so far.")
         if "cameras" in parts and results.get("cameras") == []:
             notes.append("Cameras: no connected public camera within this radius.")
         closed = sorted(part for part, why in gaps.items() if "robots.txt does not allow" in why)
@@ -418,7 +422,11 @@ class Fusion:
         gauges = results.get("gauges") or []
         if gauges:
             gauge = gauges[0]
-            lines.append(f"River: {gauge['site']} at {gauge.get('gauge_height_ft')} ft (USGS).")
+            if gauge.get("source") == "PEGELONLINE":
+                lines.append(f"River: {gauge['site']} at {gauge['level_cm']:g} cm"
+                             + (f", {gauge['state']}" if gauge.get("state") else "") + " (PEGELONLINE).")
+            else:
+                lines.append(f"River: {gauge['site']} at {gauge.get('gauge_height_ft')} ft (USGS).")
         iss = results.get("iss")
         if iss and iss.get("overhead"):
             lines.append(f"The ISS is about {iss['distance_km']} km away horizontally, at {iss['altitude_km']:.0f} km altitude.")

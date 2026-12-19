@@ -8,6 +8,11 @@ L.control.zoom({position: 'topright'}).addTo(map);
 L.control.scale({position: 'bottomleft', imperial: false}).addTo(map);
 map.attributionControl.setPrefix(false);
 map.createPane('atlas-land').style.zIndex = '190';
+// Whatever order layers are switched on in, they stack by kind (2026-12-19): areas under lines, lines under points,
+// all under the moving observations and the event markers.
+map.createPane('atlas-areas').style.zIndex = '405';
+map.createPane('atlas-lines').style.zIndex = '415';
+map.createPane('atlas-points').style.zIndex = '425';
 const markers = L.layerGroup().addTo(map);
 const cartography = L.layerGroup();
 let rows = [], total = 0, loading = 0, pending = null, config = null, landLayer = null;
@@ -1000,7 +1005,7 @@ async function refreshStorms() {
     stormLayer.clearLayers();
     for (const area of value.outlook) {
       if (!area.area) continue;
-      L.geoJSON(area.area, {style: {color: STORM_COLOURS.watched, weight: 1, dashArray: '4 4', fillOpacity: .08}})
+      L.geoJSON(area.area, {pane: 'atlas-areas', style: {color: STORM_COLOURS.watched, weight: 1, dashArray: '4 4', fillOpacity: .08}})
         .bindTooltip(node('span', `Watched for a storm to form · ${area.chance_2_days || '?'} in 2 days, ${area.chance_7_days || '?'} in 7 days`))
         .addTo(stormLayer);
     }
@@ -1012,7 +1017,7 @@ async function refreshStorms() {
     for (const storm of value.storms) {
       const swath = (storm.area_kind || '').includes('swath');
       if (storm.area) {
-        L.geoJSON(storm.area, {style: {color: swath ? STORM_COLOURS.swath : STORM_COLOURS.cone, weight: 1.5, fillOpacity: swath ? .18 : .12}})
+        L.geoJSON(storm.area, {pane: 'atlas-areas', style: {color: swath ? STORM_COLOURS.swath : STORM_COLOURS.cone, weight: 1.5, fillOpacity: swath ? .18 : .12}})
           .bindTooltip(node('span', `${storm.name}: ${storm.area_kind}`)).addTo(stormLayer);
       }
       const track = [[storm.latitude, storm.longitude], ...storm.forecast.map(point => [point.latitude, point.longitude])]
@@ -1056,7 +1061,7 @@ async function refreshAurora() {
     if (auroraRequest !== request || !$('aurora').checked) return;
     auroraLayer.clearLayers();
     for (const cell of value.cells) {
-      L.rectangle([[cell.latitude - .5, cell.longitude - .5], [cell.latitude + .5, cell.longitude + .5]], {stroke: false,
+      L.rectangle([[cell.latitude - .5, cell.longitude - .5], [cell.latitude + .5, cell.longitude + .5]], {pane: 'atlas-areas', stroke: false,
         fillColor: auroraColour(cell.percent), fillOpacity: Math.min(.65, .12 + cell.percent / 120), className: 'aurora-cell'})
         .bindTooltip(node('span', `Aurora overhead: ${cell.percent}% chance · ${cell.latitude}°, ${cell.longitude}°`)).addTo(auroraLayer);
     }
@@ -1068,6 +1073,285 @@ async function refreshAurora() {
   finally { busy(-1); if (auroraRequest === request) auroraRequest = null; }
 }
 $('aurora').addEventListener('change', refreshAurora);
+/* ---------------------------------------------------------------- earth and infrastructure (2026-12-19)
+   Ocean depths (GEBCO) and geology (Macrostrat) are public tiles this browser loads directly, like radar and
+   satellite. Offshore sites (EMODnet), plate boundaries (PB2002), power plants (WRI) and travel reach (Valhalla)
+   come through HAYAT, which reads each source politely and keeps what it read. */
+overlays.gebco = L.tileLayer.wms('https://wms.gebco.net/mapserv?', {layers: 'GEBCO_LATEST', format: 'image/png', version: '1.3.0',
+  opacity: .85, zIndex: 3, className: 'gebco-tiles',
+  attribution: 'Imagery reproduced from the GEBCO_2026 Grid, GEBCO Compilation Group (2026) · not for navigation'});
+overlays.geology = L.tileLayer('https://tiles.macrostrat.org/carto/{z}/{x}/{y}.png', {opacity: .62, maxNativeZoom: 16, maxZoom: 18,
+  zIndex: 4, className: 'geology-tiles', attribution: 'Geology: Macrostrat (CC BY 4.0), maps from their original publishers'});
+overlays.nightlights = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/'
+  + 'GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', {maxNativeZoom: 8, maxZoom: 14, zIndex: 3, opacity: .9, className: 'nightlights-tiles',
+  attribution: 'NASA Black Marble 2016 (VIIRS night lights) · GIBS'});
+function earthTiles() {
+  for (const id of ['gebco', 'geology', 'nightlights']) {
+    if ($(id).checked) overlays[id].addTo(map); else map.removeLayer(overlays[id]);
+    setLayerStatus(id, $(id).checked ? 'enabled' : 'off', !$(id).checked ? 'Off'
+      : id === 'gebco' ? 'GEBCO 2026 depths and relief · not for navigation'
+      : id === 'nightlights' ? 'Lit at night in 2016: where electricity is used (NASA)' : 'Macrostrat geologic map · zoom in for detail');
+  }
+}
+for (const id of ['gebco', 'geology', 'nightlights']) {
+  $(id).addEventListener('change', earthTiles);
+  overlays[id].on('tileerror', () => { if ($(id).checked) setLayerStatus(id, 'error', 'Some tiles are unavailable.'); });
+}
+function viewQuery() {
+  const bounds = map.getBounds(), clamp = value => Math.max(-180, Math.min(180, value));
+  const wide = bounds.getEast() - bounds.getWest() >= 360;
+  return `s=${Math.max(-90, bounds.getSouth()).toFixed(2)}&w=${wide ? -180 : clamp(longitudeNear(bounds.getWest(), 0)).toFixed(2)}`
+    + `&n=${Math.min(90, bounds.getNorth()).toFixed(2)}&e=${wide ? 180 : clamp(longitudeNear(bounds.getEast(), 0)).toFixed(2)}`;
+}
+/* European seas (seas.py): EMODnet's offshore wind farms, oil and gas installations, historic shipwrecks and dumped
+   munitions inside the view, each kind its share, nearest to the centre first. */
+const seasLayer = L.layerGroup(), seasRenderer = L.canvas({padding: .3, pane: 'atlas-points'});
+const SEA_COLOURS = {wind_farms: '#56d4dd', platforms: '#e8c46a', wrecks: '#c9d1d9', munitions: '#f05d5e'};
+const SEA_NAMES = {wind_farms: 'Offshore wind farm', platforms: 'Oil and gas installation', wrecks: 'Historic shipwreck',
+  munitions: 'Dumped munitions'};
+let seasTimer = null, seasRequest = null;
+async function refreshSeas() {
+  clearTimeout(seasTimer); seasTimer = null;
+  if (seasRequest) seasRequest.abort(); seasRequest = null;
+  if (!$('seas').checked) { seasLayer.clearLayers(); map.removeLayer(seasLayer); setLayerStatus('seas', 'off', 'Off'); return; }
+  seasLayer.addTo(map);
+  const request = new AbortController(); seasRequest = request; busy(+1); setLayerStatus('seas', 'loading', 'Reading EMODnet…');
+  try {
+    const value = await json('seas?' + viewQuery(), request.signal);
+    if (seasRequest !== request || !$('seas').checked) return;
+    seasLayer.clearLayers();
+    for (const item of value.items) {
+      const colour = SEA_COLOURS[item.kind] || '#c9d1d9';
+      L.circleMarker([item.latitude, item.longitude], {renderer: seasRenderer, radius: ['wind_farms', 'platforms'].includes(item.kind) ? 5 : 3.5,
+        color: colour, weight: 1, fillColor: colour, fillOpacity: .7})
+        .bindTooltip(node('span', `${SEA_NAMES[item.kind] || 'Site'}: ${item.label}`)).addTo(seasLayer);
+    }
+    const inView = Object.values(value.in_view || {}).reduce((sum, count) => sum + count, 0);
+    message(`European seas: ${value.count.toLocaleString()} of ${inView.toLocaleString()} sites in view`
+      + `${(value.unavailable || []).length ? ' · not read: ' + value.unavailable.join(', ') : ''} · ${value.source}`);
+    setLayerStatus('seas', value.count ? 'ready' : 'empty', value.count ? `${value.count.toLocaleString()} sites in view`
+      : 'None in view (European seas only)');
+  } catch (error) { if (seasRequest === request && error.name !== 'AbortError') { setLayerStatus('seas', 'error', 'Unavailable: ' + error.message); message(`European seas unavailable: ${error.message}`); } }
+  finally { busy(-1); if (seasRequest === request) seasRequest = null; }
+}
+$('seas').addEventListener('change', refreshSeas);
+/* Plate boundaries (plates.py): PB2002's boundaries coloured by kind. Red and orange: plates meeting (subduction,
+   convergence); violet: continents colliding; green and gold: plates parting (ridges, rifts); blue: sliding past. */
+const platesLayer = L.layerGroup();
+const PLATE_COLOURS = {SUB: '#f05d5e', OCB: '#f0883e', CCB: '#d2a8ff', OSR: '#7ee787', CRB: '#e8c46a', OTF: '#79c0ff', CTF: '#58a6ff'};
+let platesRequest = null, platesLoaded = 0;
+async function refreshPlates() {
+  if (platesRequest) platesRequest.abort(); platesRequest = null;
+  if (!$('plates').checked) { map.removeLayer(platesLayer); setLayerStatus('plates', 'off', 'Off'); return; }
+  platesLayer.addTo(map);
+  if (platesLoaded) { setLayerStatus('plates', 'ready', `${platesLoaded.toLocaleString()} boundary lines · PB2002`); return; }
+  const request = new AbortController(); platesRequest = request; busy(+1); setLayerStatus('plates', 'loading', 'Reading the plate model…');
+  try {
+    const value = await json('plates', request.signal);
+    if (platesRequest !== request || !$('plates').checked) return;
+    platesLayer.clearLayers();
+    const named = codes => codes.split(/[-\\/]/).filter(Boolean).map(code => (value.names || {})[code] || code).join(' and ');
+    for (const line of value.lines) {
+      L.polyline(line.points.map(([longitude, latitude]) => [latitude, longitude]), {pane: 'atlas-lines', color: PLATE_COLOURS[line.kind] || '#c9d1d9',
+        weight: 2, opacity: .85, className: 'plate-boundary'})
+        .bindTooltip(node('span', `${(value.kinds || {})[line.kind] || line.kind} · ${named(line.plates)}`)).addTo(platesLayer);
+    }
+    platesLoaded = value.lines.length;
+    message(`Tectonic plate boundaries: ${value.count.toLocaleString()} lines · ${value.source}`);
+    setLayerStatus('plates', 'ready', `${value.count.toLocaleString()} boundary lines · PB2002`);
+  } catch (error) { if (platesRequest === request && error.name !== 'AbortError') { setLayerStatus('plates', 'error', 'Unavailable: ' + error.message); message(`Plate boundaries unavailable: ${error.message}`); } }
+  finally { busy(-1); if (platesRequest === request) platesRequest = null; }
+}
+$('plates').addEventListener('change', refreshPlates);
+/* Power plants (power_plants.py): WRI's database inside the view, largest first, sized by capacity and coloured by fuel.
+   The database stopped in 2021: newer plants are missing, closed ones may still show. */
+const powerLayer = L.layerGroup(), powerRenderer = L.canvas({padding: .3, pane: 'atlas-points'});
+const FUEL_COLOURS = {Coal: '#8b949e', Gas: '#f0883e', Oil: '#a5714f', Nuclear: '#d2a8ff', Hydro: '#58a6ff', Wind: '#56d4dd',
+  Solar: '#e8c46a', Biomass: '#7ee787', Waste: '#6e7681', Geothermal: '#f05d5e', Storage: '#ffffff'};
+let powerTimer = null, powerRequest = null;
+function megawatts(value) { return value >= 1000 ? `${(value / 1000).toFixed(1)} GW` : `${Math.round(value).toLocaleString()} MW`; }
+async function refreshPower() {
+  clearTimeout(powerTimer); powerTimer = null;
+  if (powerRequest) powerRequest.abort(); powerRequest = null;
+  if (!$('power').checked) { powerLayer.clearLayers(); map.removeLayer(powerLayer); setLayerStatus('power', 'off', 'Off'); return; }
+  powerLayer.addTo(map);
+  const request = new AbortController(); powerRequest = request; busy(+1); setLayerStatus('power', 'loading', 'Reading WRI power plants…');
+  try {
+    const value = await json('power?' + viewQuery(), request.signal);
+    if (powerRequest !== request || !$('power').checked) return;
+    powerLayer.clearLayers();
+    for (const item of value.items) {
+      const colour = FUEL_COLOURS[item.fuel] || '#c9d1d9';
+      L.circleMarker([item.latitude, item.longitude], {renderer: powerRenderer, radius: Math.min(14, 2.5 + Math.sqrt(item.capacity_mw) / 5),
+        color: colour, weight: 1, fillColor: colour, fillOpacity: .55})
+        .bindTooltip(node('span', `${item.name} · ${megawatts(item.capacity_mw)} · ${item.fuel}`
+        + `${item.started ? ' · since ' + item.started : ''} · ${item.country}`)).addTo(powerLayer);
+    }
+    message(`Power plants: ${value.count.toLocaleString()} of ${value.in_view.toLocaleString()} in view, largest first · ${value.source}`
+      + ' · not updated since 2021');
+    setLayerStatus('power', value.count ? 'ready' : 'empty', value.count ? `${value.count.toLocaleString()} plants in view · WRI 2021` : 'None in view');
+  } catch (error) { if (powerRequest === request && error.name !== 'AbortError') { setLayerStatus('power', 'error', 'Unavailable: ' + error.message); message(`Power plants unavailable: ${error.message}`); } }
+  finally { busy(-1); if (powerRequest === request) powerRequest = null; }
+}
+$('power').addEventListener('change', refreshPower);
+/* Travel reach (reach.py): the area reachable from the map centre in the chosen minutes on foot, by bike or by car
+   (Valhalla on the FOSSGIS server). Asked again only when the centre moves more than 300 m or the choice changes. */
+const reachLayer = L.layerGroup();
+let reachTimer = null, reachRequest = null, reachCentre = null;
+const REACH_WAYS = {walk: 'on foot', bike: 'by bike', car: 'by car'};
+async function refreshReach(force = false) {
+  clearTimeout(reachTimer); reachTimer = null;
+  if (!$('reach').checked) {
+    if (reachRequest) reachRequest.abort(); reachRequest = null; reachCentre = null;
+    reachLayer.clearLayers(); map.removeLayer(reachLayer); setLayerStatus('reach', 'off', 'Off'); return;
+  }
+  reachLayer.addTo(map);
+  const centre = map.getCenter();
+  if (!force && reachCentre && map.distance(centre, reachCentre) < 300) return;
+  if (reachRequest) reachRequest.abort();
+  const mode = $('reach-mode').value, minutes = $('reach-minutes').value;
+  const request = new AbortController(); reachRequest = request; busy(+1); setLayerStatus('reach', 'loading', 'Asking Valhalla…');
+  try {
+    const value = await json(`reach?lat=${centre.lat.toFixed(5)}&lon=${longitudeNear(centre.lng, 0).toFixed(5)}&minutes=${minutes}`
+      + `&mode=${mode}`, request.signal);
+    if (reachRequest !== request || !$('reach').checked) return;
+    reachLayer.clearLayers(); reachCentre = centre;
+    for (const ring of value.polygons) {
+      L.polygon(ring.map(([longitude, latitude]) => [latitude, longitude]), {pane: 'atlas-areas', color: '#e8c46a', weight: 2, fillOpacity: .14,
+        className: 'reach-area'}).addTo(reachLayer);
+    }
+    L.circleMarker([value.latitude, value.longitude], {radius: 4, color: '#e8c46a', fillColor: '#e8c46a', fillOpacity: 1}).addTo(reachLayer);
+    message(`Travel reach: ${minutes} min ${REACH_WAYS[mode]} · ${value.area_km2} km², up to ${value.farthest_km} km to the `
+      + `${value.farthest_direction} · ${value.source}. ${value.basis}`);
+    setLayerStatus('reach', 'ready', `${minutes} min ${REACH_WAYS[mode]} · ${value.area_km2} km²`);
+  } catch (error) { if (reachRequest === request && error.name !== 'AbortError') { setLayerStatus('reach', 'error', 'Unavailable: ' + error.message); message(`Travel reach unavailable: ${error.message}`); } }
+  finally { busy(-1); if (reachRequest === request) reachRequest = null; }
+}
+$('reach').addEventListener('change', () => refreshReach(true));
+for (const id of ['reach-mode', 'reach-minutes']) $(id).addEventListener('change', () => refreshReach(true));
+/* Radio stations (radio.py): Radio Browser's stations with a position inside the view. Play and Stop go to HAYAT's own
+   audio player by the station's id (the page never sends an address); a U.S. call sign shows its FCC coverage area. */
+const radioLayer = L.layerGroup(), radioCoverage = L.layerGroup(), radioRenderer = L.canvas({padding: .3, pane: 'atlas-points'});
+let radioTimer = null, radioRequest = null;
+function radioFrequency(item) {
+  const found = item.frequency || {};
+  return found.band === 'FM' ? `FM ${found.mhz} MHz` : found.band === 'AM' ? `AM ${found.khz} kHz` : '';
+}
+async function radioCommand(action, item) {
+  try {
+    const value = await requestJSON('radio', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(action === 'play' ? {action, id: item.id} : {action})});
+    message(action === 'play' ? `Playing ${value.station || item.name} through HAYAT's audio player.` : 'Radio stopped.');
+    setLayerStatus('radio', 'ready', action === 'play' ? `Playing ${value.station || item.name}` : 'Stopped');
+  } catch (error) { message(`Radio: ${error.message}`); }
+}
+async function radioShowCoverage(item) {
+  try {
+    const value = await json(`radio-coverage?call=${encodeURIComponent(item.call_sign)}`);
+    radioCoverage.clearLayers();
+    if (value.contour) L.polygon(value.contour.map(([longitude, latitude]) => [latitude, longitude]), {pane: 'atlas-areas', color: '#79c0ff',
+      weight: 2, fillOpacity: .12}).bindTooltip(node('span', `${value.call_sign}: FCC protected service area`)).addTo(radioCoverage);
+    radioCoverage.addTo(map);
+    message(`${value.call_sign}: ${value.mhz ? 'FM ' + value.mhz + ' MHz, channel ' + value.channel : value.band || value.service}`
+      + `${value.class ? ', class ' + value.class : ''}${value.status ? ', ' + value.status : ''} · ${value.source}. ${value.basis}`);
+  } catch (error) { message(`Coverage unavailable: ${error.message}`); }
+}
+function radioPanel(item) {
+  const panel = node('div', '', 'radio-popup');
+  panel.append(node('strong', item.name));
+  panel.append(node('p', [radioFrequency(item), item.call_sign, item.language, (item.tags || '').split(',').slice(0, 3).join(', '),
+    item.codec && item.bitrate ? `${item.codec} ${item.bitrate} kbit/s` : ''].filter(Boolean).join(' · ') || 'Internet radio', 'note'));
+  if (!item.working) panel.append(node('p', 'Its stream failed the directory\'s last check.', 'note'));
+  panel.append(button('Play', () => radioCommand('play', item)), button('Stop', () => radioCommand('stop', item)));
+  if (item.call_sign) panel.append(button('FCC coverage', () => radioShowCoverage(item)));
+  return panel;
+}
+async function refreshRadio() {
+  clearTimeout(radioTimer); radioTimer = null;
+  if (radioRequest) radioRequest.abort(); radioRequest = null;
+  if (!$('radio').checked) { radioLayer.clearLayers(); radioCoverage.clearLayers(); map.removeLayer(radioLayer); map.removeLayer(radioCoverage); setLayerStatus('radio', 'off', 'Off'); return; }
+  radioLayer.addTo(map);
+  const request = new AbortController(); radioRequest = request; busy(+1); setLayerStatus('radio', 'loading', 'Reading Radio Browser…');
+  try {
+    const value = await json('radio?' + viewQuery(), request.signal);
+    if (radioRequest !== request || !$('radio').checked) return;
+    radioLayer.clearLayers();
+    for (const item of value.items) {
+      L.circleMarker([item.latitude, item.longitude], {renderer: radioRenderer, radius: 5, color: '#d2a8ff', weight: 1,
+        fillColor: item.working ? '#d2a8ff' : '#6e7681', fillOpacity: .75})
+        .bindTooltip(node('span', `${item.name}${radioFrequency(item) ? ' · ' + radioFrequency(item) : ''}`))
+        .bindPopup(() => radioPanel(item), {maxWidth: 300}).addTo(radioLayer);
+    }
+    message(`Radio: ${value.count.toLocaleString()} stations with a position in view · ${value.source}`);
+    setLayerStatus('radio', value.count ? 'ready' : 'empty', value.count ? `${value.count.toLocaleString()} stations in view` : 'No positioned stations in view');
+  } catch (error) { if (radioRequest === request && error.name !== 'AbortError') { setLayerStatus('radio', 'error', 'Unavailable: ' + error.message); message(`Radio unavailable: ${error.message}`); } }
+  finally { busy(-1); if (radioRequest === request) radioRequest = null; }
+}
+$('radio').addEventListener('change', refreshRadio);
+/* Wi-Fi hotspots and masts (utilities.py): what OpenStreetMap has mapped around the map centre. Mapped
+   infrastructure, not a coverage map. */
+const wifiLayer = L.layerGroup(), wifiRenderer = L.canvas({padding: .3, pane: 'atlas-points'});
+const WIFI_COLOURS = {wifi: '#7ee787', masts: '#f0883e', substations: '#e8c46a'};
+let wifiTimer = null, wifiRequest = null;
+async function refreshWifi() {
+  clearTimeout(wifiTimer); wifiTimer = null;
+  if (wifiRequest) wifiRequest.abort(); wifiRequest = null;
+  if (!$('wifi').checked) { wifiLayer.clearLayers(); map.removeLayer(wifiLayer); setLayerStatus('wifi', 'off', 'Off'); return; }
+  wifiLayer.addTo(map);
+  if (map.getZoom() < 12) { wifiLayer.clearLayers(); setLayerStatus('wifi', 'paused', 'Zoom in to a town (zoom 12) to read OpenStreetMap'); return; }
+  const centre = map.getCenter();
+  const request = new AbortController(); wifiRequest = request; busy(+1); setLayerStatus('wifi', 'loading', 'Reading OpenStreetMap…');
+  try {
+    const value = await json(`wifi?lat=${centre.lat.toFixed(5)}&lon=${longitudeNear(centre.lng, 0).toFixed(5)}&radius_km=2`, request.signal);
+    if (wifiRequest !== request || !$('wifi').checked) return;
+    wifiLayer.clearLayers();
+    if (value.unavailable) { setLayerStatus('wifi', 'error', value.unavailable); message(value.unavailable); return; }
+    let count = 0;
+    for (const kind of ['wifi', 'masts', 'substations']) for (const item of value[kind] || []) {
+      count += 1;
+      L.circleMarker([item.latitude, item.longitude], {renderer: wifiRenderer, radius: kind === 'masts' ? 5 : 4, color: WIFI_COLOURS[kind],
+        weight: 1, fillColor: WIFI_COLOURS[kind], fillOpacity: .75})
+        .bindTooltip(node('span', `${({wifi: 'Wi-Fi', masts: 'Telecom mast', substations: 'Power substation'})[kind]}: `
+        + `${item.name || item.kind || 'unnamed'}${item.operator ? ' · ' + item.operator : ''}${item.fee ? ' · fee: ' + item.fee : ''}`)).addTo(wifiLayer);
+    }
+    message(`Within 2 km of the centre: ${(value.wifi || []).length} Wi-Fi hotspots, ${(value.masts || []).length} masts, `
+      + `${(value.substations || []).length} substations mapped · ${value.source}. ${value.basis}`);
+    setLayerStatus('wifi', count ? 'ready' : 'empty', count ? `${count} mapped within 2 km` : 'Nothing mapped within 2 km');
+  } catch (error) { if (wifiRequest === request && error.name !== 'AbortError') { setLayerStatus('wifi', 'error', 'Unavailable: ' + error.message); message(`Wi-Fi and masts unavailable: ${error.message}`); } }
+  finally { busy(-1); if (wifiRequest === request) wifiRequest = null; }
+}
+$('wifi').addEventListener('change', refreshWifi);
+/* Network lines (utilities.py): EMODnet's undersea telecom and power cables and pipelines in the view, and from zoom 11
+   OpenStreetMap's power and telecom lines around the centre. */
+const netLayer = L.layerGroup();
+const NET_COLOURS = {telecom: '#56d4dd', power: '#e8c46a', pipeline: '#a5714f'};
+let netTimer = null, netRequest = null;
+async function refreshNetlines() {
+  clearTimeout(netTimer); netTimer = null;
+  if (netRequest) netRequest.abort(); netRequest = null;
+  if (!$('netlines').checked) { netLayer.clearLayers(); map.removeLayer(netLayer); setLayerStatus('netlines', 'off', 'Off'); return; }
+  netLayer.addTo(map);
+  const centre = map.getCenter();
+  const request = new AbortController(); netRequest = request; busy(+1); setLayerStatus('netlines', 'loading', 'Reading EMODnet and OpenStreetMap…');
+  try {
+    const value = await json(`netlines?${viewQuery()}&lat=${centre.lat.toFixed(5)}&lon=${longitudeNear(centre.lng, 0).toFixed(5)}&zoom=${map.getZoom()}`, request.signal);
+    if (netRequest !== request || !$('netlines').checked) return;
+    netLayer.clearLayers();
+    const all = [...(value.lines || []).map(line => ({...line, sea: true})), ...((value.land || {}).lines || [])];
+    for (const line of all) {
+      L.polyline(line.points.map(([longitude, latitude]) => [latitude, longitude]), {pane: 'atlas-lines', color: NET_COLOURS[line.kind] || '#c9d1d9',
+        weight: line.sea ? 2 : 1.5, opacity: .85, dashArray: line.underground && !line.sea ? '4 4' : null})
+        .bindTooltip(node('span', `${line.sea ? 'Undersea ' : ''}${({telecom: 'telecom cable', power: line.sea ? 'power cable' : 'power line', pipeline: 'pipeline'})[line.kind] || line.kind}`
+        + `${line.name ? ': ' + line.name : ''}${line.voltage ? ' · ' + line.voltage + ' V' : ''}${line.operator ? ' · ' + line.operator : ''}`)).addTo(netLayer);
+    }
+    const land = value.land ? `${value.land.count} power and telecom lines around the centre (OpenStreetMap)` : value.land_unavailable ? value.land_unavailable : 'zoom in to 11 for lines on land';
+    message(`Network lines: ${(value.lines || []).length} undersea in view (EMODnet, European seas) · ${land}.`);
+    setLayerStatus('netlines', all.length ? 'ready' : 'empty', all.length ? `${all.length} lines in view` : 'No mapped lines in view');
+  } catch (error) { if (netRequest === request && error.name !== 'AbortError') { setLayerStatus('netlines', 'error', 'Unavailable: ' + error.message); message(`Network lines unavailable: ${error.message}`); } }
+  finally { busy(-1); if (netRequest === request) netRequest = null; }
+}
+$('netlines').addEventListener('change', refreshNetlines);
+function refreshEarth() { earthTiles(); refreshSeas(); refreshPlates(); refreshPower(); refreshReach(true); refreshRadio(); refreshWifi(); refreshNetlines(); }
 /* ---------------------------------------------------------------- world trade
    Shipping chokepoints, ringed by the events HAYAT's feeds report near each (red: a high-severity
    report, gold: others, green: none, grey: unknown because no event feed was read lately), with what passes there
@@ -1119,6 +1403,12 @@ $('trade').addEventListener('change', refreshTrade);
 map.on('moveend', () => { if ($('fires').checked) { clearTimeout(fireTimer); fireTimer = setTimeout(refreshFires, 700); } });
 map.on('moveend', () => { if ($('gnss').checked) { clearTimeout(gnssTimer); gnssTimer = setTimeout(refreshGnss, 1500); } });
 map.on('moveend', () => { if ($('aurora').checked) { clearTimeout(auroraTimer); auroraTimer = setTimeout(refreshAurora, 900); } });
+map.on('moveend', () => { if ($('seas').checked) { clearTimeout(seasTimer); seasTimer = setTimeout(refreshSeas, 900); } });
+map.on('moveend', () => { if ($('power').checked) { clearTimeout(powerTimer); powerTimer = setTimeout(refreshPower, 900); } });
+map.on('moveend', () => { if ($('reach').checked) { clearTimeout(reachTimer); reachTimer = setTimeout(refreshReach, 2000); } });
+map.on('moveend', () => { if ($('radio').checked) { clearTimeout(radioTimer); radioTimer = setTimeout(refreshRadio, 1200); } });
+map.on('moveend', () => { if ($('wifi').checked) { clearTimeout(wifiTimer); wifiTimer = setTimeout(refreshWifi, 1500); } });
+map.on('moveend', () => { if ($('netlines').checked) { clearTimeout(netTimer); netTimer = setTimeout(refreshNetlines, 1200); } });
 /* ---------------------------------------------------------------- navigation
    The search box takes the map to a typed place ("Chicago", "21.42, 39.83") and filters
    records only when the words name no place. Street detail joins in once a city is in view,
@@ -1448,7 +1738,7 @@ async function atlasViewAction(action) {
         for (const id of OPTIONAL_LAYERS) $(id).checked = wanted.has(id);
         baseLayers(); basemapStatus();
         for (const kind of Object.keys(LIVE)) refreshLive(kind);
-        refreshISS(); refreshFires(); refreshGnss(); refreshStorms(); refreshAurora(); refreshTrade(); updateLayerSummary(); renderChips();
+        refreshISS(); refreshFires(); refreshGnss(); refreshStorms(); refreshAurora(); refreshTrade(); refreshEarth(); updateLayerSummary(); renderChips();
       }
       $('view-name').textContent = name + ' view'; await load();
       $('saved-view-state').textContent = `Opened ${name}. Sources re-checked now. ` + (value.changes || []).join(' ');
@@ -1463,7 +1753,7 @@ async function atlasViewAction(action) {
 }
 for (const [id, action] of [['save-atlas-view','save'], ['open-atlas-view','open'], ['delete-atlas-view','delete']]) $(id).addEventListener('click', () => atlasViewAction(action));
 const OPTIONAL_LAYERS = ['streets', 'satellite', 'radar', 'aircraft', 'military', 'vessels', 'transit', 'iss', 'fires', 'gnss', 'sensors',
-  'storms', 'aurora', 'trade'];
+  'storms', 'aurora', 'seas', 'plates', 'power', 'gebco', 'geology', 'reach', 'nightlights', 'radio', 'wifi', 'netlines', 'trade'];
 function updateLayerSummary() {
   const active = OPTIONAL_LAYERS.filter(id => $(id).checked).length;
   $('layer-summary').textContent = 'Map & live layers' + (active ? ` · ${active} on` : '');
@@ -1497,7 +1787,7 @@ $('clear-overlays').addEventListener('click', () => {
   for (const id of OPTIONAL_LAYERS) $(id).checked = false;
   rememberStreets(false); baseLayers();
   for (const kind of Object.keys(LIVE)) refreshLive(kind);
-  refreshISS(); refreshFires(); refreshGnss(); refreshStorms(); refreshAurora(); refreshTrade(); closeWall();
+  refreshISS(); refreshFires(); refreshGnss(); refreshStorms(); refreshAurora(); refreshTrade(); refreshEarth(); closeWall();
   updateLayerSummary(); message('Optional overlays and video wall stopped. Camera and event observations remain available.');
 });
 updateLayerSummary();

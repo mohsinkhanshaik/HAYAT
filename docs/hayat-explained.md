@@ -40,17 +40,17 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
   them; predictions are checked against what actually happened.
 - **Zero cost, enforced.** Paid APIs and cloud fallbacks are blocked in code, not just turned off.
 - **Plain answers.** Results are explained in words — never raw JSON or dictionaries.
-- **Huge but tested.** About 244,000 lines of Python across 797 modules, with 11,836 automated tests.
+- **Huge but tested.** About 262,000 lines of Python across 843 modules, with 13,279 automated tests.
 
 ## Working status and tests
 
-For release v1.3.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
+For release v1.4.1 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 
 | Check | Result |
 | --- | --- |
-| Automated tests in this repository | **11,836** (11,655 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
-| Full offline suite on a fresh public build, with no private data or runtime folder | **11,655 passed, 0 failed**, 181 skipped, in about 26 minutes |
-| Tool certification: all 680 tools against admission and approvals; the 135 network-bound tools also with the network cut (675 calls), and 129 of them once on the real network through Tor | **671 certified** for what was checked, 9 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Automated tests in this repository | **13,279** (13,088 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
+| Full offline suite on a fresh public build, with no private data or runtime folder | **13,088 passed, 0 failed**, 191 skipped, in about 27 minutes |
+| Tool certification: all 693 tools against admission and approvals; the 148 network-bound tools also with the network cut (740 calls), and 142 of them once on the real network through Tor | **681 certified** for what was checked, 12 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
 | Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
 | Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
 | GitHub automatic checks on every change | Passing: lint and the core tests on a clean Windows machine |
@@ -215,7 +215,7 @@ no order button, no wallet and no exchange account; requests to trade are refuse
 ## Global intelligence, cameras and the world map
 
 Public feeds — earthquakes, weather and alerts, wildfires, rocket launches, satellites and ISS passes, news — on a
-live world map, with about 42,200 public camera feeds (traffic, city and landmark cameras from official
+live world map, with about 43,400 public camera feeds (traffic, city, river and landmark cameras from official
 publishers), watches and alerts, a hazard radar for your area, "explore" and "deep look" around any place, a video
 wall, and AI-written briefs that separate confirmed reports from single-source claims. Unknown locations are never
 plotted as if known.

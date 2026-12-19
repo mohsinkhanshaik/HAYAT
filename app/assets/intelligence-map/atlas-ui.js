@@ -248,6 +248,8 @@ document.addEventListener('change', viewChanged);
    the remedy (zoom, go to the covered area, check again); × turns the layer off. */
 const CHIP_NAMES = {streets: 'Street detail', satellite: 'Satellite', radar: 'Radar', aircraft: 'Flights', military: 'Military aviation',
   vessels: 'Ships', transit: 'Transit', iss: 'ISS', fires: 'Fires', gnss: 'GPS interference', sensors: 'Sensors', storms: 'Tropical cyclones', aurora: 'Aurora',
+  seas: 'European seas', plates: 'Plate boundaries', power: 'Power plants', gebco: 'Ocean depths', geology: 'Geology', reach: 'Travel reach',
+  nightlights: 'Night lights', radio: 'Radio stations', wifi: 'Wi-Fi and masts', netlines: 'Network lines',
   trade: 'Chokepoints'};
 const CHIP_WORDS = {loading: 'loading…', ready: 'on', enabled: 'on', empty: 'none here', coverage: 'no coverage here',
   error: 'unavailable', paused: 'paused', off: 'off'};
@@ -256,8 +258,11 @@ const RADAR_COVERAGE = L.latLngBounds([[20, -130], [55, -60]]);  // the NEXRAD m
 const REFRESH = {aircraft: () => refreshLive('aircraft'), military: () => refreshLive('military'), sensors: () => refreshLive('sensors'),
   vessels: () => refreshLive('vessels'), transit: () => refreshLive('transit'),
   iss: () => refreshISS(), fires: () => refreshFires(), gnss: () => refreshGnss(), storms: () => refreshStorms(),
-  aurora: () => refreshAurora(), trade: () => refreshTrade()};
-const TILES = {streets: () => street, satellite: () => overlays.satellite, radar: () => overlays.radar};
+  aurora: () => refreshAurora(), seas: () => refreshSeas(), plates: () => refreshPlates(), power: () => refreshPower(),
+  reach: () => refreshReach(true), radio: () => refreshRadio(), wifi: () => refreshWifi(), netlines: () => refreshNetlines(),
+  trade: () => refreshTrade()};
+const TILES = {streets: () => street, satellite: () => overlays.satellite, radar: () => overlays.radar,
+  gebco: () => overlays.gebco, geology: () => overlays.geology, nightlights: () => overlays.nightlights};
 function minZoom(id) { return LIVE[id]?.minZoom ?? (id === 'gnss' ? 4 : null); }
 function viewTouches(bounds) {
   const view = map.getBounds();

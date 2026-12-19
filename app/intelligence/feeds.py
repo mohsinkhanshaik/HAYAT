@@ -162,6 +162,10 @@ OPEN_CAMERA_FEEDS = (
          'https://traffic.ottawa.ca/service/camera', 3600, 'https://traffic.ottawa.ca/'),
     Feed('cameras_volcanoes', 'USGS volcano observatories · AshCam volcano webcams',
          'https://volcview.wr.usgs.gov/ashcam-api/webcamApi/webcams', 3600, 'https://volcview.wr.usgs.gov/'),
+    # USGS HIVIS (2026-12-19, fifth gods-eye-view wave): stream, river and lake cameras at streamgages, public domain.
+    # Keyless: an api.data.gov key only raises the rate limit, and none is sent. robots.txt leaves /nims/ open.
+    Feed('cameras_usgs_rivers', 'USGS HIVIS · stream, river and lake cameras',
+         'https://api.waterdata.usgs.gov/nims/v0/cameras', 3600, 'https://apps.usgs.gov/hivis/'),
     # Castle Rock CARS traveler gateways behind the 511 sites of these states:
     # keyless JSON, robots.txt allows it (South Dakota's disallows, so it is not here).
     *(Feed(f'cameras_cars_{state}', f'{title} · road cameras', f'https://{state}tg.carsprogram.org/cameras_v1/api/cameras',

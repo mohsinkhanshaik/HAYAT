@@ -555,6 +555,41 @@ cone or JTWC's danger swath, and the areas watched for formation) and **Aurora**
 
 Details, limits, the live check and the sources checked and not used: Fourth gods-eye-view wave.
 
+### Fifth gods-eye-view wave: seas, rivers, radiation, plates, power plants, rocks, travel reach (2026-12-19)
+
+Seven new tools:
+
+- `offshore_sites`: offshore wind farms, oil and gas installations, historic shipwrecks and dumped munitions near a
+  place in European seas (EMODnet).
+- `water_levels`: water levels on Germany's federal waterways (PEGELONLINE), near a place or along a river, with
+  whether they are rising or falling.
+- `radiation_levels`: the hourly gamma dose rate near a place in Germany (BfS), with the nearest probe's past week and
+  all of Germany now.
+- `tectonic_plates`: which plate a place is on, and the nearest plate boundaries with their kind and speed (PB2002).
+- `power_plants`: power plants near a place or in a country, largest first, with the area's capacity by fuel (WRI,
+  as of 2021).
+- `geology_at`: the rocks mapped under a place (Macrostrat).
+- `travel_reach`: how far you can walk, cycle or drive from a place in a given time (Valhalla on the FOSSGIS server).
+
+USGS's stream, river and lake cameras (HIVIS) join the camera catalog: about 1,200 cameras, some 950 of them sending
+pictures every day. `aircraft_info` can add a credited Planespotters.net photo once the owner has set a research
+contact.
+
+The browser atlas has a new group, **Earth and infrastructure**, with six layers:
+
+- European seas;
+- tectonic plate boundaries;
+- power plants;
+- ocean depths (GEBCO);
+- geology (Macrostrat);
+- travel reach from the map centre.
+
+In Germany, the Sensors layer and the picture around a place also read PEGELONLINE gauges, and the Sensors layer
+BfS's gamma probes.
+
+Details, limits, the live check and what was left out (Smithsonian volcano data, DWD warnings, SeeSat-L) are in
+Fifth gods-eye-view wave.
+
 ### Official hazard warnings (2026-10-14)
 
 The nine feeds above come from the agencies that issue the warnings, so they count as official sources when events are merged and verified. JMA and GeoNet quakes also merge with the USGS and EMSC reports of the same quake, which gives independent confirmation. Severity follows each publisher's own scale, and the reason is shown:

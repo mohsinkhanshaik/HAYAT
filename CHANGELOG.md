@@ -4,6 +4,70 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.4.1 — 19 December 2026
+
+Everything since v1.4.0, the same day. Nothing was removed; every tool and protection of v1.4.0 is still there. The
+owner asked for these to be part of 1.4.
+
+### Radio, electricity and networks
+
+- **Radio stations near a place**, or by name or country, with the frequency where the station gives it, the
+  language, genre and stream quality, how far away each is, and the local time there. For U.S. stations, the FCC's
+  record: frequency or channel, class, licence status, transmitter, power and the area its signal covers
+  ("what is the frequency of WAMU?"). The directory (Radio Browser) closes its API to robots, so HAYAT uses it only
+  for what you ask, and only when Research access is set to skip robots.txt for your own requests.
+- **Listening:** "play BBC Radio 4" plays the station through HAYAT's own audio player (an isolated process that plays
+  only a checked public stream); "stop the radio" ends it. The atlas's radio layer has Play, Stop and FCC coverage.
+- **Electricity at a place:** the share of people with electricity at home (World Bank, via Our World in Data) and
+  the power plants nearby; a Night lights layer shows where electric light is seen from space.
+- **Connectivity:** mapped Wi-Fi hotspots, telecom masts and power substations near a place (OpenStreetMap), said to
+  be mapped infrastructure, not a coverage map.
+- **Network lines** on the atlas: undersea telecom and power cables and pipelines in European seas (EMODnet), and
+  power and telecom lines on land around the map centre (OpenStreetMap).
+- **The 3D globe** in Global intelligence can show the radio stations near its centre (Map options → Globe).
+- **The atlas's layers are sorted** into six groups (base maps and imagery, moving now, hazards and sky, radio and
+  networks, earth and infrastructure, world trade), and they stack by kind: areas under lines, lines under points,
+  whatever order they are switched on in.
+
+Checked and left out: internet-outage data from IODA (no licence stated) and mobile coverage maps (OpenCelliD and the
+FCC broadband map need a key; Ookla's open data is non-commercial). Military radio was not built: hearing it needs
+receivers whose public directories (KiwiSDR, WebSDR) publish no licence, and listening to transmissions not meant for
+the public is unlawful in some countries.
+
+### The world picture
+
+- **European seas.** Offshore wind farms, oil and gas installations, historic shipwrecks and dumped munitions near a
+  place, from EMODnet (CC BY 4.0).
+- **German rivers and radiation.** Water levels on Germany's federal waterways, with whether they are rising or
+  falling (PEGELONLINE), and the hourly gamma dose rate near a place (BfS), with the probe's past week and all of
+  Germany now. In the United States, the water-level answer uses the USGS gauges HAYAT already reads.
+- **The ground under a place.** Which tectonic plate a place is on and the nearest plate boundaries with their kind
+  and speed (PB2002), and the rocks mapped there (Macrostrat).
+- **Power plants** near a place or in a country, largest first, with the area's capacity by fuel. The source is WRI's
+  database, frozen in 2021, and every answer says so.
+- **Travel reach:** how far you can walk, cycle or drive from a place in a given time (Valhalla on the FOSSGIS server).
+- **1,221 USGS river cameras** join the camera catalog.
+- **Aircraft photos:** a credited Planespotters.net photo, once you set a research contact.
+- **Six new atlas layers** under Earth and infrastructure: European seas, plate boundaries, power plants, ocean depths
+  (GEBCO), geology (Macrostrat) and travel reach from the map centre. In Germany, the Sensors layer also shows water
+  gauges and radiation probes.
+
+Checked and left out: the Smithsonian's volcano data (non-commercial terms), DWD's warnings (its map server's
+robots.txt forbids automated reading) and SeeSat-L (no licence).
+
+### Fixed
+
+- `power_plants` and `water_levels` check what was asked before reading their sources: a request they cannot answer
+  (no place, or a fuel or river the source does not have) no longer downloads WRI's 12 MB table or every gauge first.
+
+### Checked
+
+- **The certificate for v1.4.1:** all 693 tools checked for who may run them and for approvals; the 148 that read the
+  network also with the network cut (740 calls, none crashed) and 142 of them once on the real network through Tor
+  (none crashed): **681 certified for what was checked, 12 for review, 0 failing**. The new `radio_stop` is in review
+  because it answers from this computer, and two market tools because their sources were slow through Tor; each tool
+  in review is explained in [certification](docs/certification.md).
+
 ## v1.4.0 — 19 December 2026
 
 Everything since v1.3.0. Nothing was removed; every tool and protection of v1.3.0 is still there.
