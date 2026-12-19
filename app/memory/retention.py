@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.identity import RESOLVED_OWNER_SHORT
 from app.logging import log_swallowed
 
 _log = logging.getLogger(__name__)
@@ -42,8 +43,8 @@ the a an and or but of to in on at by for from with about into is are was were b
 those i me my we our you your he she they them his her their what which who when where why how do does did have has
 had will would can could should may might must not no yes so if then than there here just also very more most some
 any all each other such only own same again still even now today task goal result results tool tools step steps
-success failed failure true false none null user assistant hayat owner mohsin request reply answer
-""".split())
+success failed failure true false none null user assistant hayat owner request reply answer
+""".split()) | {RESOLVED_OWNER_SHORT.lower()}  # the owner's own name, whoever owns this copy (app/identity.py)
 
 
 def _words(text: str) -> list[str]:

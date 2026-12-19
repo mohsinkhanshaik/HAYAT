@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from app.portable import CONTEXT_LENGTH
 from app.resource_control import ResourceController
 
 
@@ -19,12 +20,13 @@ def test_resource_profiles_update_every_live_ollama_reference_once():
     runtime, provider = _runtime()
     controller = ResourceController(runtime)
     result = controller.set_mode("eco")
-    assert result == {"mode": "eco", "keep_alive": "2m", "num_ctx": 4096,
+    # Eco was 4,096: smaller than HAYAT's own ~3,800-token instructions with any answer (2026-12-08).
+    assert result == {"mode": "eco", "keep_alive": "2m", "num_ctx": 8192,
                       "providers_updated": 1}
-    assert provider.keep_alive == "2m" and provider.num_ctx == 4096
-    assert provider.context_length == 4096
+    assert provider.keep_alive == "2m" and provider.num_ctx == 8192
+    assert provider.context_length == 8192
     result = controller.set_mode("performance")
-    assert result["keep_alive"] == "30m" and provider.num_ctx == 16384
+    assert result["keep_alive"] == "30m" and provider.num_ctx == CONTEXT_LENGTH == 32768
 
 
 def test_the_deep_mode_advisor_gets_the_same_window_as_hayat():
@@ -37,7 +39,7 @@ def test_the_deep_mode_advisor_gets_the_same_window_as_hayat():
     result = ResourceController(runtime).set_mode("balanced")
     assert result["providers_updated"] == 2
     window = PROFILES[ResourceMode.BALANCED]["num_ctx"]
-    assert advisor.num_ctx == provider.num_ctx == advisor.context_length == window == 16384
+    assert advisor.num_ctx == provider.num_ctx == advisor.context_length == window == CONTEXT_LENGTH
 
 
 def _brain_runtime(**admission):
@@ -50,11 +52,12 @@ def _brain_runtime(**admission):
 def test_the_brain_is_preloaded_with_the_window_the_mode_gave_it():
     runtime, _ = _brain_runtime()
     posted = []
-    controller = ResourceController(runtime)  # balanced: 16K since 2026-12-05 (8K cut hard answers off), 10 minutes
+    # balanced: 16K from 2026-12-05 (8K cut hard answers off), 32K since 2026-12-08 (measured free), 10 minutes
+    controller = ResourceController(runtime)
     result = controller.preload_brain(poster=lambda url, json, timeout: posted.append((url, json)), wait=True)
-    assert result == {"preloading": True, "model": "hayat:latest", "num_ctx": 16384}
+    assert result == {"preloading": True, "model": "hayat:latest", "num_ctx": CONTEXT_LENGTH}
     assert posted == [("http://localhost:11434/api/generate",
-                       {"model": "hayat:latest", "keep_alive": "10m", "options": {"num_ctx": 16384}})]
+                       {"model": "hayat:latest", "keep_alive": "10m", "options": {"num_ctx": CONTEXT_LENGTH}})]
 
 
 def test_the_brain_is_not_preloaded_when_warm_or_when_it_would_not_fit():
@@ -124,3 +127,27 @@ def test_release_memory_only_unloads_hayat_models_and_caches(monkeypatch):
     assert report["drivers_removed"] is False
     assert report["unrelated_processes_terminated"] is False
     assert runtime.router._availability is None and runtime.model_resources._cache is None
+
+
+def test_a_preload_that_finds_the_service_down_brings_it_back_then_checks_a_real_reply():
+    """2026-12-08: the preload failed against a port nobody served and nothing happened until the owner's first
+    question. A refused preload now has the supervisor bring the service back, and the brain must then reply."""
+    import httpx
+
+    runtime, _ = _brain_runtime()
+    recovered, verified = [], []
+    runtime._service_recovery = lambda: recovered.append(1) or (True, "restarted")
+    runtime.supervisor = SimpleNamespace(inspect=lambda verify_generation=False: verified.append(verify_generation))
+
+    def refused(url, json, timeout):
+        raise httpx.ConnectError("[WinError 10061] refused", request=httpx.Request("POST", url))
+
+    ResourceController(runtime).preload_brain(poster=refused, wait=True)
+    assert recovered == [1] and verified == [True]
+    recovered.clear(), verified.clear()
+
+    def slow(url, json, timeout):
+        raise httpx.ReadTimeout("slow", request=httpx.Request("POST", url))
+
+    ResourceController(runtime).preload_brain(poster=slow, wait=True)
+    assert recovered == [] and verified == []  # slow is not down: nothing restarted, nothing claimed

@@ -5,8 +5,11 @@ import json
 import logging
 import re
 import threading
+import time
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
 import httpx
 
@@ -120,6 +123,41 @@ def cancelled(events: tuple[threading.Event, ...]) -> bool:
 def check_cancelled(cancel=None):
     if cancelled(cancel_events(cancel)):
         raise GenerationCancelled("Response cancelled")
+
+
+#: How often a waiting caller looks at its stop events (the browser host's figure, app/tools/browser_host.py).
+_STOP_POLL = 0.05
+
+
+def result_or_stop(future: Future, timeout: float | None = None, *,
+                   events: tuple[threading.Event, ...] | None = None) -> Any:
+    """``future.result(timeout)``, except that Stop ends the wait at once.
+
+    ``events`` are the caller's stop events, ``cancel_events()`` captured now unless given. They are looked at every
+    0.05 s. When one is set, the future is cancelled if it has not started and GenerationCancelled is raised here. Work
+    that has started cannot be interrupted from here: a CALLER worker (app.concurrency) carries the same events, and its
+    model calls and page fetches end at their next check.
+
+    ``future.result(timeout)`` alone waited out its whole limit after Stop: 25 s in a camera check or a deep look, 15 s
+    in a look around a place, and with no limit at all when choosing which camera to show (2026-12-13). A future that is
+    done is answered, even when Stop came in the same instant; time running out raises TimeoutError, as
+    ``future.result`` does.
+    """
+    stops = cancel_events() if events is None else events
+    deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+    while True:
+        if future.done():
+            return future.result()
+        if cancelled(stops):
+            future.cancel()
+            raise GenerationCancelled("Response cancelled")
+        left = None if deadline is None else deadline - time.monotonic()
+        if left is not None and left <= 0:
+            raise FutureTimeout()
+        try:
+            return future.result(timeout=_STOP_POLL if left is None else min(_STOP_POLL, left))
+        except FutureTimeout:
+            continue
 
 
 #: httpx.post as httpx ships it. A replaced one is a test's stand-in, and is called as it is.

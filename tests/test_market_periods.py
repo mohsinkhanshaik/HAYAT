@@ -1,13 +1,14 @@
 """Possibilities by time period (1 hour to 1 year), compared across markets, in chat and in the Trade Center's Periods tab."""
 import math
 import random
+import statistics
 import time
 from types import SimpleNamespace
 
 import pytest
 
-from app.market_periods import (LABELS, MIN_PERIODS, compare, detail_lines, measure, nice_step, period_key, periods, quantile,
-                                record_verdict, trim)
+from app.market_periods import (LABELS, MIN_PERIODS, VOL_WINDOW, compare, detail_lines, measure, nice_step, period_key, periods,
+                                quantile, record_verdict, trim)
 from app.markets import market_request, register_market_tools, report
 
 HOUR = 3600
@@ -94,6 +95,106 @@ def test_the_range_method_that_held_better_on_its_own_past_is_used():
     assert record_verdict(5, 50, 90) == "too few past tests to judge these ranges"
     assert record_verdict(40, 52, 88) == "the ranges held about as often as stated"
     assert record_verdict(40, 70, 99).startswith("the ranges were wider")
+
+
+def _as_shown(rows, length):
+    """How the ranges HAYAT would have shown held: at every past test point, measure() runs on the candles up to that
+    point alone, and the range it shows is scored on the move that followed. (tests, % inside middle, % inside wide)"""
+    closes = [row["close"] for row in rows]
+    first = VOL_WINDOW + max(MIN_PERIODS * length, 30) + length  # the first test point, as in app/market_periods.py
+    tested = middle = wide = 0
+    for start in range(first, len(rows) - length, length):
+        shown = measure(rows[:start + 1], length, "x")["range"]
+        later = closes[start + length]
+        tested += 1
+        middle += shown["p25"]["price"] <= later <= shown["p75"]["price"]
+        wide += shown["p05"]["price"] <= later <= shown["p95"]["price"]
+    return tested, round(middle / tested * 100, 1), round(wide / tested * 100, 1)
+
+
+@pytest.mark.parametrize("length, count", [(1, 170), (7, 260)])
+def test_the_record_shown_is_how_the_ranges_hayat_would_have_shown_held(length, count):
+    """The track record belongs to the ranges HAYAT shows (2026-12-13): it must be exactly how the ranges it would have
+    shown at each past test held. Before, it reported the record of the way of sizing ranges that scored best on
+    those same tests: a record the choice had already seen. Calm, then four times the swings, so the way that holds
+    best changes on the way."""
+    rows = walk(3, count=count, sigma=.024, calm_until=count * 3 // 5, calm=.006)
+    tested, middle, wide = _as_shown(rows, length)
+    value = measure(rows, length, "x")
+    record = value["track_record"]
+    assert (record["tested"], record["inside_middle_pct"], record["inside_wide_pct"]) == (tested, middle, wide)
+    # The details say what the record is: the ranges as HAYAT would have chosen and shown them then.
+    said = next(line for line in detail_lines({**value, "label": "x"}) if line.startswith("Ranges: "))
+    assert f"At each of {tested} past tests HAYAT chose the way with only what it knew then" in said
+    assert f"held {record['inside_middle_pct']:.0f}% (middle half) and {record['inside_wide_pct']:.0f}% (9 in 10)" in said
+
+
+def test_with_no_volatility_reading_the_plain_range_stands_in_today_as_in_the_record():
+    """A price that stood still for 20 candles (a closed market's hours) leaves no volatility reading, so the ranges
+    scaled to it cannot be sized. The plain range stands in as it is, today and at such past tests alike, and is
+    named (before 2026-12-13 it was still called scaled, and resized with the scaled way's widths when the resized
+    scaled way had been chosen)."""
+    import app.market_periods as mp
+    rows = walk(5, count=200, sigma=.024, calm_until=100, calm=.006)
+    for index in [*range(130, 156), *range(176, 200)]:  # trading stopped: the price stood still
+        rows[index] = {**rows[index], "close": rows[index - 1]["close"]}
+    closes = [row["close"] for row in rows]
+    moves = [math.log(closes[start + 1] / closes[start]) for start in range(len(rows) - 1)]
+    sigmas = mp._sigmas([math.log(after / before) for before, after in zip(closes, closes[1:])], len(rows))
+    records = [(mp.calibrated_record if calibrated else mp.track_record)(moves, sigmas, len(rows), 1, scaled)
+               for scaled, calibrated in mp.METHODS]
+    assert mp.METHODS[mp._choose(records)] == (True, False) and sigmas[-1] is None  # scaled held best; no reading today
+    value = measure(rows, 1, "x")
+    assert value["method"] == "all past periods as they were" and not value["calibrated"]
+    record = value["track_record"]
+    assert (record["tested"], record["inside_middle_pct"], record["inside_wide_pct"]) == _as_shown(rows, 1)
+
+
+def _summary(hits):
+    """A record from per-test outcomes ((inside the middle half, inside 9 in 10), or None for no range)."""
+    held = [hit for hit in hits if hit is not None]
+    if not held:
+        return {"tested": 0, "verdict": "too few past tests to judge these ranges"}
+    middle, wide = (round(sum(hit[part] for hit in held) / len(held) * 100, 1) for part in (0, 1))
+    return {"tested": len(held), "inside_middle_pct": middle, "inside_wide_pct": wide,
+            "verdict": record_verdict(len(held), middle, wide)}
+
+
+def test_choosing_among_equally_good_ways_does_not_flatter_the_record(monkeypatch):
+    """Four ways of sizing the ranges that are truly equal: at every test each holds the middle half with chance 1/2
+    and 9 in 10 with chance 9/10, independently of the others. Whichever HAYAT picks, its ranges hold at those rates
+    on later tests, so the record it reports must be no better than the chosen way's record on tests the choice never
+    saw. Reporting the best of four on the very tests it was chosen on did beat it (2026-12-13)."""
+    import app.market_periods as mp
+    tests, markets = 120, 200
+    ways = [(False, False), (True, False), (False, True), (True, True)]  # (scaled, recalibrated)
+    past, calls = {}, []
+
+    def equal(rng):
+        draw = rng.random()
+        return .25 <= draw < .75, .05 <= draw < .95
+
+    def record(scaled, calibrated):
+        calls.append((scaled, calibrated))
+        hits = past[(scaled, calibrated)]
+        return {**_summary(hits), "hits": hits}
+
+    monkeypatch.setattr(mp, "track_record", lambda moves, sigmas, count, length, scaled: record(scaled, False))
+    monkeypatch.setattr(mp, "calibrated_record", lambda moves, sigmas, count, length, scaled: record(scaled, True))
+    rows = walk(11, count=120)
+    reported, later = [], []
+    for market in range(markets):
+        rng = random.Random(market)
+        past.clear()
+        past.update({way: [equal(rng) for _ in range(tests)] for way in ways})
+        after = {way: [equal(rng) for _ in range(tests)] for way in ways}
+        value = measure(rows, 1, "1 day")
+        chosen = (value["method"].startswith("scaled"), value["calibrated"])
+        reported.append(mp._error(value["track_record"]))
+        later.append(mp._error(_summary(after[chosen])))
+    assert len(calls) == 4 * markets  # every way was scored through the record functions
+    # Error: points from 50 % (middle half) plus points from 90 % (9 in 10); lower looks better.
+    assert statistics.fmean(reported) >= statistics.fmean(later) - 1.0, (statistics.fmean(reported), statistics.fmean(later))
 
 
 def test_untraded_candles_before_a_market_opened_are_dropped():

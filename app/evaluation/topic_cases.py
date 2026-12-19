@@ -11,9 +11,13 @@ that leans on its topic, words its standalone search query must contain.
 * relation accuracy        -- the relation decided for each message
 * grouping accuracy        -- pairs of messages put together or apart as the labels say
 * reference resolution     -- leaning follow-ups whose query names the topic's subject
-* context contamination    -- answers whose history still holds a message from an unrelated topic
+* context contamination    -- answers whose history still holds a message from an unrelated topic, out of the
+                              recent flow: older than the last few exchanges, or kept after the owner said the subject
+                              changed. The last exchanges are always in view (app/topics.RECENT_EXCHANGES, 2026-12-08):
+                              hidden on a word-overlap guess, they were the context an answer needed.
+* recent context kept      -- answers that kept every one of the last few exchanges (unless the owner changed subject)
 
-and the same four for the *baseline* -- the behaviour before topics existed: every message continues one thread,
+and the same for the *baseline* -- the behaviour before topics existed: every message continues one thread,
 follow-ups are searched as typed, and the reply sees the whole recent history.
 """
 from __future__ import annotations
@@ -117,17 +121,112 @@ HOLDOUT_CASES: list[tuple[str, list[Turn]]] = [
     ]),
 ]
 
+#: Going back to an earlier topic takes its meaning, not only its words (app/topic_meaning.py, 2026-12-16). In the
+#: owner's record, words that only say what kind of request it is ("write a Python function ... add tests, run them",
+#: "create an image", "check ... systems") sent four new requests back to older topics that happened to share them.
+#: These are made-up conversations built on those four and on the record's right returns (the same question again,
+#: "you were working on ..."), plus a return said in other words. The meaning thresholds were set on the record and
+#: on these.
+MEANING_CASES: list[tuple[str, list[Turn]]] = [
+    ("a new coding request is not the earlier one that shares its words", [
+        ("Write a Python function longest_palindrome(s) that returns the longest palindromic substring, add tests "
+         "and run them", "new_conversation", "pal", None, 0),
+        ("open the calculator and work out 1234 times 5678", "new_topic", "calc", None, 3),
+        ("Write a Python function that reverses the words in a sentence, add 3 tests, run them and tell me the "
+         "result.", "new_topic", "rev", None, 4),
+    ]),
+    ("making a picture is not reading the earlier one", [
+        ("Can you analyze this image? I want to create a poster from it: C:\\Users\\Sam\\Pictures\\draft.png",
+         "new_conversation", "poster", None, 0),
+        ("what's the tallest building in Europe?", "new_topic", "tower", None, 2),
+        ("create an image of a lighthouse at sunset", "new_topic", "lighthouse", None, 3),
+    ]),
+    ("a check of the systems is not the complaint about them", [
+        ("STOP repeating old errors I never asked about. Check your facts and your systems before you answer.",
+         "new_conversation", "complaint", None, 0),
+        ("What's the boiling point of water at 3000 meters?", "new_topic", "boil", None, 2),
+        ("Check that all your systems work.", "new_topic", "check", None, 3),
+    ]),
+    ("the same question again goes back to its topic", [
+        ("what's a good way to learn Rust in a month?", "new_conversation", "rust", None, 0),
+        ("what's the difference between a crocodile and an alligator?", "new_topic", "croc", None, 5),
+        ("what's a good way to learn Rust in a month?", "return", "rust", None, 3),
+    ]),
+    ("pointing back at earlier work goes back to it", [
+        ("Create a 3d model of a wooden chair", "new_conversation", "chair", None, 0),
+        ("how many moons does Jupiter have?", "new_topic", "moons", None, 2),
+        ("you were working on the 3d chair model, show me what you made", "return", "chair", None, 3),
+    ]),
+    ("going back by meaning when the words differ", [
+        ("How do I make a sourdough starter from scratch?", "new_conversation", "bread", None, 0),
+        ("what's the capital of Canada?", "new_topic", "canada", None, 2),
+        ("let's go back to the bread thing - how often do I feed it?", "return", "bread", None, 3),
+    ]),
+    ("a cue with no subject stays in the current topic", [
+        ("How do I make cold brew coffee?", "new_conversation", "coffee", None, 0),
+        ("what year did the Berlin Wall fall?", "new_topic", "berlin", None, 2),
+        ("as we discussed earlier, why did it happen?", "reference", "berlin", None, 1),
+    ]),
+]
 
-def _run(cases: list[tuple[str, list[Turn]]], *, baseline: bool) -> dict[str, Any]:
-    from app.topics import ConversationTopics
+#: Written before the meaning check was scored on anything, and scored once after it was built.
+MEANING_HOLDOUT: list[tuple[str, list[Turn]]] = [
+    ("a second shell script is its own task", [
+        ("Write a bash script that backs up my photos folder every night", "new_conversation", "backup", None, 0),
+        ("who painted the Mona Lisa?", "new_topic", "art", None, 2),
+        ("Write a bash script that renames all my photos by date", "new_topic", "rename", None, 3),
+    ]),
+    ("a different function with the same request words", [
+        ("Write a Python function that checks if a number is prime, with tests", "new_conversation", "prime", None, 0),
+        ("how long does it take light to reach Mars?", "new_topic", "mars", None, 2),
+        ("Write a Python function that checks if a string is a palindrome, with tests", "new_topic", "palin", None, 3),
+    ]),
+    ("going back to the garden by name", [
+        ("My tomato plants have yellow leaves at the bottom, what's wrong?", "new_conversation", "tomato", None, 0),
+        ("convert 50 miles to kilometers", "new_topic", "convert", None, 2),
+        ("back to my tomatoes - should I remove those yellow leaves?", "return", "tomato", None, 3),
+    ]),
+    ("the same question after a long break", [
+        ("How do I reset my router's admin password?", "new_conversation", "router", None, 0),
+        ("recommend a good science fiction book", "new_topic", "book", None, 2),
+        ("How do I reset my router's admin password?", "return", "router", None, 400),
+    ]),
+    ("going back to a trip in other words", [
+        ("What should I pack for a week of hiking in Scotland?", "new_conversation", "hike", None, 0),
+        ("how do noise cancelling headphones work?", "new_topic", "phones", None, 2),
+        ("going back to my Scottish trip, do I need waterproof boots?", "return", "hike", None, 3),
+    ]),
+    ("a new picture request is not the earlier picture", [
+        ("Describe this image and create a caption for it: C:\\Users\\Alex\\Pictures\\beach.jpg",
+         "new_conversation", "beach", None, 0),
+        ("what's the speed of sound in water?", "new_topic", "sound", None, 2),
+        ("create an image of a dragon over the mountains", "new_topic", "dragon", None, 3),
+    ]),
+    ("the same fault again goes back to it", [
+        ("my laptop fan is very loud when I play games", "new_conversation", "fan", None, 0),
+        ("give me a recipe for banana bread", "new_topic", "banana", None, 2),
+        ("the laptop fan is loud again even when it's idle", "return", "fan", None, 4),
+    ]),
+    ("a general cue with nothing to go back to", [
+        ("Explain how a bill becomes a law in the US", "new_conversation", "law", None, 0),
+        ("what's the best way to store fresh basil?", "new_topic", "basil", None, 2),
+        ("like I asked before, why is that?", "reference", "basil", None, 1),
+    ]),
+]
+
+
+def _run(cases: list[tuple[str, list[Turn]]], *, baseline: bool, meaning: Any = None) -> dict[str, Any]:
+    from app.topics import ConversationTopics, recent_start
 
     relation_total = relation_ok = 0
     pairs_total = pairs_ok = 0
     lean_total = lean_ok = 0
     contamination_turns = contaminated = 0
+    recent_turns = recent_kept = 0
     failures: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as folder:
         store = ConversationTopics(Path(folder) / "topics.db")
+        store.meaning = meaning
         for index, (name, turns) in enumerate(cases):
             session = f"bench-{index}"
             moment = datetime(2026, 11, 9, 9, 0, tzinfo=UTC)
@@ -157,13 +256,21 @@ def _run(cases: list[tuple[str, list[Turn]]], *, baseline: bool) -> dict[str, An
                 kept = history if baseline else store.scope_history(session, history, decision)[0]
                 if position:
                     groups_by_text = {item[2]: item[0] for item in placed}
-                    others = [item for item in kept[:-1] if item.get("role") == "user"
-                              and groups_by_text.get(item["content"], group) != group]
+                    # The recent flow is context by design, unless the owner said the subject changed.
+                    recent = [] if decision.said_new_subject else history[recent_start(history):-1]
+                    flow = {id(item) for item in recent}
+                    kept_ids = {id(item) for item in kept}
+                    recent_turns += 1
+                    recent_kept += all(id(item) in kept_ids for item in recent)
+
+                    def unrelated(items: list[dict[str, Any]], current: str = group) -> list[dict[str, Any]]:
+                        return [item for item in items if item.get("role") == "user" and id(item) not in flow
+                                and groups_by_text.get(item["content"], current) != current]
+
                     # A connect message is meant to see both topics.
-                    if relation != "connect" and any(groups_by_text.get(item["content"]) != group
-                                                     for item in history[:-1] if item.get("role") == "user"):
+                    if relation != "connect" and unrelated(history[:-1]):
                         contamination_turns += 1
-                        contaminated += bool(others)
+                        contaminated += bool(unrelated(kept[:-1]))
                 answer = f"(reply about {decision.title})"
                 store.observe_reply(decision, answer, session_id=session, now=moment + timedelta(seconds=20))
                 history.append({"role": "assistant", "content": answer})
@@ -176,14 +283,18 @@ def _run(cases: list[tuple[str, list[Turn]]], *, baseline: bool) -> dict[str, An
         "grouping_accuracy": round(pairs_ok / pairs_total, 3) if pairs_total else None,
         "reference_resolution": round(lean_ok / lean_total, 3) if lean_total else None,
         "contamination_rate": round(contaminated / contamination_turns, 3) if contamination_turns else 0.0,
-        "contamination_turns": contamination_turns, "failures": failures,
+        "contamination_turns": contamination_turns,
+        "recent_kept": round(recent_kept / recent_turns, 3) if recent_turns else 1.0, "failures": failures,
     }
 
 
-def run_benchmark(cases: list[tuple[str, list[Turn]]] | None = None) -> dict[str, Any]:
-    """The topic engine's measured accuracy on the labelled cases, with the one-thread baseline beside it."""
+def run_benchmark(cases: list[tuple[str, list[Turn]]] | None = None, *, meaning: Any = None) -> dict[str, Any]:
+    """The topic engine's measured accuracy on the labelled cases, with the one-thread baseline beside it.
+
+    ``meaning`` is a :class:`app.topic_meaning.TopicMeaning` to decide returns by meaning as well (None: words only).
+    """
     cases = cases or CASES
-    result = _run(cases, baseline=False)
+    result = _run(cases, baseline=False, meaning=meaning)
     baseline = _run(cases, baseline=True)
     baseline.pop("failures", None)
     result["baseline"] = baseline

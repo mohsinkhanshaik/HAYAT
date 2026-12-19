@@ -51,6 +51,55 @@ def test_conversation_cannot_bypass_selector_refusal(tmp_path):
     base.generate.assert_not_called()
 
 
+class _Brain:
+    name, model = "ollama", "hayat:latest"
+    num_ctx = context_length = 32768
+
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, messages, **kwargs):
+        self.calls += 1
+        return ModelResponse("Steering into the fall keeps a bicycle upright.", "hayat:latest", "ollama")
+
+
+def _chat(tmp_path, selector, restorer):
+    from app.agent.conversation import ConversationService
+    from app.memory.database import MemoryDatabase
+    memory = MemoryDatabase(tmp_path / "memory.db")
+    memory.initialize()
+    brain = _Brain()
+    chat = ConversationService(brain, memory, "test", model_selector=selector)
+    chat.answer_model_name = "hayat:latest"
+    chat.brain_restorer = restorer
+    return chat, brain
+
+
+# 2026-12-08: with the brain's service down, or its breaker open after failures, every reply was "main model
+# unavailable" until a cooldown passed. The runtime's restorer now brings it back first.
+def test_a_brain_held_back_is_brought_back_before_unavailable_is_said(tmp_path):
+    state, restored = {"held": True, "brain": None}, []
+
+    def restore():
+        restored.append(1)
+        state["held"] = False
+        return ""
+
+    chat, brain = _chat(tmp_path, lambda *_: None if state["held"] else state["brain"], restore)
+    state["brain"] = brain
+    reply = chat.reply("Explain how a bicycle stays upright")
+    assert "unavailable" not in reply and "Steering into the fall" in reply
+    assert restored == [1] and brain.calls >= 1
+
+
+def test_a_brain_that_cannot_be_brought_back_says_what_failed_and_what_to_do(tmp_path):
+    reason = "HAYAT's own Ollama is missing from its folder (D:\\AI\\runtime\\ollama\\ollama.exe). Run setup.py."
+    chat, brain = _chat(tmp_path, lambda *_: None, lambda: reason)
+    reply = chat.reply("Explain how a bicycle stays upright")
+    assert reply.startswith("HAYAT's main model is currently unavailable.") and reason in reply
+    assert brain.calls == 0
+
+
 def test_memory_pressure_is_rechecked_before_an_existing_route_runs(tmp_path):
     brain = router(tmp_path)
     admission = {"allowed": True}

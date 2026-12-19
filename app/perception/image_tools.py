@@ -60,52 +60,6 @@ def _local_path(path):
     return resolved
 
 
-class _MemoryJob:
-    """Bound child memory on Windows and kill descendants when the handle closes."""
-    def __init__(self, process):
-        self.handle = None
-        if os.name != 'nt':
-            return
-        import ctypes
-        from ctypes import wintypes
-        size_t = ctypes.c_size_t
-        class Basic(ctypes.Structure):
-            _fields_ = [('ProcessTime', ctypes.c_longlong), ('JobTime', ctypes.c_longlong),
-                        ('Flags', wintypes.DWORD), ('MinimumWorkingSet', size_t), ('MaximumWorkingSet', size_t),
-                        ('ActiveProcessLimit', wintypes.DWORD), ('Affinity', size_t),
-                        ('PriorityClass', wintypes.DWORD), ('SchedulingClass', wintypes.DWORD)]
-        class Counters(ctypes.Structure):
-            _fields_ = [(key, ctypes.c_ulonglong) for key in ('ReadOps', 'WriteOps', 'OtherOps', 'ReadBytes', 'WriteBytes', 'OtherBytes')]
-        class Extended(ctypes.Structure):
-            _fields_ = [('Basic', Basic), ('Io', Counters), ('ProcessMemoryLimit', size_t), ('JobMemoryLimit', size_t),
-                        ('PeakProcessMemoryUsed', size_t), ('PeakJobMemoryUsed', size_t)]
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-        kernel.CreateJobObjectW.restype = wintypes.HANDLE
-        kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        kernel.SetInformationJobObject.restype = wintypes.BOOL
-        kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        kernel.AssignProcessToJobObject.restype = wintypes.BOOL
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel.CloseHandle.restype = wintypes.BOOL
-        handle = kernel.CreateJobObjectW(None, None)
-        if not handle:
-            raise OSError('Could not create the bounded image worker job.')
-        limits = Extended()
-        limits.Basic.Flags = 0x00002000 | 0x00000100  # KILL_ON_JOB_CLOSE | PROCESS_MEMORY
-        limits.ProcessMemoryLimit = WINDOWS_MEMORY_BYTES
-        if (not kernel.SetInformationJobObject(handle, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-                or not kernel.AssignProcessToJobObject(handle, wintypes.HANDLE(int(process._handle)))):
-            kernel.CloseHandle(handle)
-            raise OSError('Could not apply the image worker memory boundary.')
-        self.handle, self.kernel = handle, kernel
-
-    def close(self):
-        if self.handle is not None:
-            self.kernel.CloseHandle(self.handle)
-            self.handle = None
-
-
 def _worker_environment():
     from app.safety.sandbox import ProcessSandbox
     environment = ProcessSandbox().environment()
@@ -128,6 +82,7 @@ def _run_worker(operation, paths, check):
     # Imported here, not at the top: this file also runs as the isolated worker (python -I image_tools.py
     # --worker), where the app package cannot be imported.
     from app import concurrency
+    from app.safety.process_limits import MemoryJob
 
     _guard(check)
     checked = [str(_local_path(path)) for path in paths]
@@ -146,7 +101,7 @@ def _run_worker(operation, paths, check):
         if os.name == 'nt':
             options['creationflags'] = subprocess.CREATE_NO_WINDOW
         process = subprocess.Popen([sys.executable, '-I', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'], **options)
-        job = _MemoryJob(process)
+        job = MemoryJob(process, WINDOWS_MEMORY_BYTES)
         overflow, buffers = threading.Event(), {'output': bytearray(), 'error': bytearray()}
         def drain(stream, key, maximum):
             while True:

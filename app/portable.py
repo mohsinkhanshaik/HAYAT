@@ -23,6 +23,19 @@ PORT = 11435
 MODELS = ("hayat:latest", "qwen4-35b-a3b-abliterated:ud-q4_k_xl", "nomic-embed-text:latest")
 #: Set to "0" to run against the machine's Ollama even when runtime/ exists.
 SWITCH = "HAYAT_PORTABLE"
+#: The brain's context window in tokens: what HAYAT asks for on every request and its own server's default, so no
+#: request makes Ollama reload the model (~12 s each way when two windows alternate). Measured 2026-12-08 on this
+#: laptop (Qwen4-35B-A3B, Ollama 0.40.21, q8_0 cache, prompt filled to ~80 %): 4,096 to 32,768 tokens all load in
+#: 9-10 s, use the same memory (~6.5 GB of GPU, ~19.6 GB working set), write ~33 tok/s and recall every planted fact;
+#: 65,536 is the first size that costs something (less of the model on the GPU, follow-ups ~13 % slower). The context
+#: budget's largest turn (a deep question or a long thread) asks for 32,768, so that is the window.
+CONTEXT_LENGTH = 32768
+#: Where Ollama keeps model manifests, newest layout first, as (folder, default registry host). Ollama 0.40 writes
+#: ``manifests-v2/ollama.com/...`` and still reads the older ``manifests/registry.ollama.ai/...``, moving a manifest
+#: to the new layout whenever it rewrites one. On 2026-12-05 the brain's manifests moved; a check that knew only the
+#: old layout then called the folder incomplete, so no launch path started HAYAT's own Ollama and every reply failed
+#: with "main model unavailable".
+MANIFEST_LAYOUTS = (("manifests-v2", "ollama.com"), ("manifests", "registry.ollama.ai"))
 
 
 def runtime_dir(root: Path = ROOT) -> Path:
@@ -50,9 +63,31 @@ def base_url() -> str:
     return f"http://127.0.0.1:{PORT}"
 
 
+def _manifest_parts(name: str) -> tuple[str, list[str], str]:
+    """(registry host, or "" for Ollama's own; the model's path parts; the tag) of a model name.
+
+    ``hayat`` is ``library/hayat:latest`` on Ollama's registry; ``hf.co/user/repo:Q4_K_M`` names its host.
+    """
+    model, sep, tag = name.rpartition(":")
+    if not sep or "/" in tag:
+        model, tag = name, ""
+    parts = [part for part in model.split("/") if part]
+    host = parts.pop(0) if len(parts) > 1 and "." in parts[0] else ""
+    if len(parts) == 1:
+        parts.insert(0, "library")
+    return host, parts, tag or "latest"
+
+
+def manifest_candidates(store: Path, name: str) -> list[Path]:
+    """Every place a model's manifest can be, one per layout in :data:`MANIFEST_LAYOUTS`, newest first."""
+    host, parts, tag = _manifest_parts(name)
+    return [store / folder / (host or registry) / Path(*parts) / tag for folder, registry in MANIFEST_LAYOUTS]
+
+
 def manifest_path(store: Path, name: str) -> Path:
-    model, _, tag = name.partition(":")
-    return store / "manifests" / "registry.ollama.ai" / "library" / model / (tag or "latest")
+    """Where the manifest of ``name`` is; the older layout's place when it is in neither."""
+    candidates = manifest_candidates(store, name)
+    return next((path for path in candidates if path.is_file()), candidates[-1])
 
 
 def blob_path(store: Path, digest: str) -> Path:
@@ -125,6 +160,12 @@ def environment(root: Path = ROOT) -> dict[str, str]:
         # Set either variable yourself to override.
         "OLLAMA_FLASH_ATTENTION": os.environ.get("OLLAMA_FLASH_ATTENTION", "1"),
         "OLLAMA_KV_CACHE_TYPE": os.environ.get("OLLAMA_KV_CACHE_TYPE", "q8_0"),
+        # The window a request without its own gets. Ollama 0.40 otherwise picks one from free VRAM (4,096 on this
+        # 8 GB GPU), and a request at a different window than the loaded one reloads the model.
+        "OLLAMA_CONTEXT_LENGTH": os.environ.get("OLLAMA_CONTEXT_LENGTH", str(CONTEXT_LENGTH)),
+        # One answer at a time: what Ollama 0.40 chooses for this brain anyway, stated so HAYAT's own count of the
+        # server's parallel requests (app/agents/capacity.py) is the real one rather than Ollama's general default.
+        "OLLAMA_NUM_PARALLEL": os.environ.get("OLLAMA_NUM_PARALLEL", "1"),
         # Never delete blobs at start-up. Ollama 0.35 does not read the manifests 0.40 writes (manifests-v2/), so on
         # 2026-12-05 starting the old engine once deleted the new Qwen4 brain's 36 GB as "unused": a rollback to an
         # older engine must not destroy the newer brain. Removing a model is `ollama rm`, done on purpose.

@@ -168,6 +168,36 @@ def _sandbox_the_transfer_log() -> None:
 _sandbox_the_transfer_log()
 
 
+def _sandbox_the_tool_vectors() -> None:
+    """The tool-meaning cache (app/tools/relevance.py) is a JSON file beside the memory folder, so the guard above did
+    not move it: a live run in a checkout without it, or after the tools changed, wrote data/embeddings/tool-vectors.json
+    (blocked by the owner-isolation check, 2026-12-08). It moves to the sandbox like a database, starting from a copy
+    of the existing cache when there is one, so a run does not embed every tool again."""
+    import shutil
+
+    try:
+        from app.tools import relevance
+    except Exception:  # an environment without the relevance module's dependencies
+        return
+    real_use = relevance.use_embeddings
+    if getattr(real_use, "sandboxed", False):
+        return
+
+    def use_embeddings(provider, cache=None):
+        if cache is not None:
+            target = Path(sandboxed(Path(cache)))
+            if target != Path(cache) and Path(cache).is_file() and not target.exists():
+                shutil.copyfile(cache, target)
+            cache = target
+        return real_use(provider, cache)
+
+    use_embeddings.sandboxed = True
+    relevance.use_embeddings = use_embeddings
+
+
+_sandbox_the_tool_vectors()
+
+
 def _sandbox_the_intelligence_store() -> None:
     """The intelligence database moved with the guard above, but not what is kept beside it: the brief the monitor
     rewrites after each refresh (intelligence/latest-brief.md), camera previews and checks, the explore cache and the
@@ -190,6 +220,28 @@ def _sandbox_the_intelligence_store() -> None:
 
 
 _sandbox_the_intelligence_store()
+
+
+def _sandbox_the_server_log() -> None:
+    """The model server's log (app/launcher.py) is opened by whatever starts HAYAT's Ollama, the desktop boot and the
+    supervisor's restarts included since 2026-12-08. A test that drives a start writes it in the sandbox, never in the
+    owner's data/logs/ollama-hayat.log."""
+    try:
+        from app import launcher
+    except Exception:  # an environment without the launcher's dependencies
+        return
+    real_path = launcher.server_log_path
+    if getattr(real_path, "sandboxed", False):
+        return
+
+    def server_log_path(root=launcher.ROOT):
+        return Path(sandboxed(real_path(root)))
+
+    server_log_path.sandboxed = True
+    launcher.server_log_path = server_log_path
+
+
+_sandbox_the_server_log()
 
 
 def _sandbox_the_tor_state() -> None:

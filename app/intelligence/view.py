@@ -48,7 +48,11 @@ def format_point(latitude, longitude):
 
 
 #: The browser atlas's optional map layers (OPTIONAL_LAYERS in app/assets/intelligence-map/map.js).
-ATLAS_LAYERS = ('streets', 'satellite', 'radar', 'aircraft', 'vessels', 'transit', 'iss', 'fires', 'gnss', 'trade')
+ATLAS_LAYERS = ('streets', 'satellite', 'radar', 'aircraft', 'military', 'vessels', 'transit', 'iss', 'fires', 'gnss',
+                'sensors', 'storms', 'aurora', 'trade')
+#: The atlas's event layers (map.js EVENT_LAYERS): kinds of reported events a saved view may hide.
+ATLAS_EVENT_LAYERS = ('conflict', 'attack', 'earthquakes', 'fires', 'emergencies', 'weather', 'traffic', 'news',
+                      'maritime', 'aviation', 'other')
 
 
 def validate_view(data):
@@ -81,8 +85,11 @@ def validate_view(data):
     if data.get('atlas') is not None:
         atlas = data['atlas']
         flags = ('cameras', 'events', 'fresh_only', 'hide_failed')
-        if not isinstance(atlas, dict) or set(atlas) - {'zoom', 'media', 'layers', *flags}:
+        if not isinstance(atlas, dict) or set(atlas) - {'zoom', 'media', 'layers', 'hidden_events', *flags}:
             raise ValueError('Use only registered browser atlas view options.')
+        if 'hidden_events' in atlas and (not isinstance(atlas['hidden_events'], list)
+                                         or any(key not in ATLAS_EVENT_LAYERS for key in atlas['hidden_events'])):
+            raise ValueError('Hidden event layers must be registered event layer names.')
         if 'layers' in atlas and (not isinstance(atlas['layers'], list) or len(atlas['layers']) > len(ATLAS_LAYERS)
                                   or any(layer not in ATLAS_LAYERS for layer in atlas['layers'])):
             raise ValueError('Atlas layers must be registered map layer names.')

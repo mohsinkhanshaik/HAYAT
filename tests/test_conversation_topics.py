@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -63,19 +64,57 @@ def test_an_unrelated_question_is_a_new_topic_and_going_back_restores_only_that_
     assert "is the RTX 5060 enough?" in restored and not any("pasta" in item for item in restored)
 
 
-def test_reply_history_keeps_its_topic_and_names_what_was_set_aside(tmp_path):
+def test_reply_history_keeps_the_recent_exchanges_and_sets_aside_only_older_other_topics(tmp_path):
     store = ConversationTopics(tmp_path / "t.db")
-    texts = ["What is the GDP growth forecast for India in 2026?", "Which GPU should I buy for local LLMs?"]
+    texts = ["What is the GDP growth forecast for India in 2026?", "Which GPU should I buy for local LLMs?",
+             "how much VRAM does a 35B model need on a GPU?", "is 8 GB of VRAM enough for a 4-bit GPU model?",
+             "which GPU gives the most VRAM per dollar?", "does a used GPU with 24 GB VRAM make sense?"]
     decisions = _talk(store, texts)
-    history = []
+    history = [{"role": "user", "content": "unseen notice text"}]
     for text, decision in zip(texts, decisions):
         history += [{"role": "user", "content": text}, {"role": "assistant", "content": f"reply about {decision.title}"}]
-    history.append({"role": "user", "content": "unseen notice text"})
-    kept, aside = store.scope_history("s", history, decisions[1])
+    history.pop()  # the last message is the one being answered
+    kept, aside = store.scope_history("s", history, decisions[-1])
     contents = [item["content"] for item in kept]
-    assert texts[1] in contents and texts[0] not in contents
+    assert all(text in contents for text in texts[1:])  # the last exchanges are always in view
+    assert texts[0] not in contents and aside == [decisions[0].title]  # an older, unrelated topic is not
     assert "unseen notice text" in contents  # never-seen messages are kept, not dropped on a guess
-    assert aside == [decisions[0].title]
+
+
+def test_an_answer_in_new_words_keeps_the_conversation_it_answers(tmp_path):
+    """2026-12-08, the owner's chat (its personal details made up): each message below was filed as a new topic by
+    its words, the history of the reply lost the plan it answered, and the brain asked again what he was aiming for
+    and whether he knew Linux."""
+    store = ConversationTopics(tmp_path / "t.db")
+    texts = ["am not at any job and maybe am learning to go for sre or ai infrastructure but i dont know how to start",
+             "but i dont have that much time and i need money coming in within a few weeks",
+             "am in sample city, moved here from exampleshire last year and i have a car",
+             "i know linux python and ubuntu even"]
+    decisions = _talk(store, texts)
+    replies = ["Six-month SRE plan: Linux, networking, Python, cloud.", "Then cash first: gig work this week.",
+               "Got it. Do you already use Linux, write Python, or is that all new?"]
+    history = []
+    for text, reply in zip(texts, [*replies, None]):
+        history.append({"role": "user", "content": text})
+        if reply:
+            history.append({"role": "assistant", "content": reply})
+    kept, _ = store.scope_history("s", history, decisions[-1])
+    contents = [item["content"] for item in kept]
+    assert all(text in contents for text in texts) and all(reply in contents for reply in replies)
+    note = decisions[-1].note().lower()
+    assert "new topic" not in note and "new subject" not in note and "were set aside" not in note
+
+
+def test_saying_the_subject_changed_sets_the_rest_aside(tmp_path):
+    store = ConversationTopics(tmp_path / "t.db")
+    texts = ["Explain how a heat pump works in winter", "different question: what should I name my new cat?"]
+    decisions = _talk(store, texts)
+    history = [{"role": "user", "content": texts[0]}, {"role": "assistant", "content": "reply about heat pumps"},
+               {"role": "user", "content": texts[1]}]
+    kept, aside = store.scope_history("s", history, decisions[1])
+    assert decisions[1].said_new_subject and texts[0] not in [item["content"] for item in kept]
+    decisions[1].set_aside = aside
+    assert "said this is a new subject" in decisions[1].note() and "heat pump" in decisions[1].note().lower()
 
 
 def test_corrections_status_people_and_small_talk(tmp_path):
@@ -125,7 +164,10 @@ def test_benchmark_beats_the_one_thread_baseline_in_and_out_of_sample():
         assert result["relation_accuracy"] >= 0.9, result["failures"]
         assert result["relation_accuracy"] > result["baseline"]["relation_accuracy"] + 0.25
         assert result["reference_resolution"] >= 0.9 > result["baseline"]["reference_resolution"]
-        assert result["contamination_rate"] <= 0.1 < result["baseline"]["contamination_rate"]
+        # The recent exchanges are always in view (2026-12-08); contamination is what is kept out of that flow.
+        assert result["recent_kept"] == 1.0
+        assert result["contamination_rate"] <= min(0.1, result["baseline"]["contamination_rate"])
+    assert tuned["contamination_turns"] and tuned["contamination_rate"] < tuned["baseline"]["contamination_rate"]
 
 
 def test_anchor_reads_compare_with_a_year():
@@ -165,8 +207,9 @@ def test_the_reply_writer_sees_only_its_topic_and_the_owners_words(tmp_path):
         chat.reply(text)
     sent = [str(message.content) for message in model.calls[-1]]
     assert "give me a pasta recipe for dinner" in sent
-    assert "Explain how a heat pump works in winter" not in sent  # the exchange is out; only its title is named
-    assert any("were set aside" in content and "heat pump" in content.lower() for content in sent)
+    # New words are not the owner's say-so: the exchange just before stays in view and nothing claims a new topic.
+    assert "Explain how a heat pump works in winter" in sent
+    assert not any("set aside" in content or "new subject" in content for content in sent)
     chat.topic_decision = decision = store.decide("s", "and what about lasagne", today=TODAY)
     chat.reply(decision.anchored or "and what about lasagne")
     users = [row["content"] for row in memory.conversation_history("s", 20) if row["role"] == "user"]
@@ -201,6 +244,35 @@ def test_a_real_turn_routes_the_topic_reading_and_records_the_owners_words(tmp_p
     topic = reply.response.metadata["topic"]
     assert topic["relation"] == "continue" and year in topic["query"] and topic["title"].startswith("GDP growth")
     assert [item["role"] for item in rt.topics.messages(topic["topic_id"])] == ["user", "assistant"] * 2
+
+
+def test_a_follow_up_about_his_own_day_is_never_searched_for_the_words_of_his_own_sentence(tmp_path, monkeypatch):
+    """Live 2026-12-09: "Which of those meetings is right before lunch?" was re-read as "..., about the I have 3
+    meetings today: ..." and searched for the "today" in his own sentence; the reply was articles on stand-up meetings.
+    A topic that is the owner telling about himself is read through for a search only when the follow-up itself needs
+    one."""
+    from tests.test_assistant_service import runtime
+
+    rt = runtime(tmp_path)
+    rt.topics = ConversationTopics(tmp_path / "topics.db")
+    rt.research = SimpleNamespace(recall_verified=lambda text: None)   # the real "needs a look" gate runs
+    searched = []
+    monkeypatch.setattr(rt.assistant, "_research_in_background",
+                        lambda text, **kw: searched.append(f"{text} | {kw.get('query', '')}") or "searching")
+    monkeypatch.setattr(rt.assistant, "_researched", lambda text, *a, **kw: searched.append(text) or "searched")
+    rt.assistant.handle("I have 3 meetings today: 9am standup, 11am design review, and a 2pm one-on-one with Sara.")
+    for question in ("Which of those meetings is right before lunch?", "What time is my one-on-one?"):
+        rt.assistant.handle(question)
+        assert rt.session.last_intent.intent in {IntentKind.QUESTION, IntentKind.CONVERSATION}, question
+    assert searched == []
+    other = runtime(tmp_path / "trip")
+    other.topics = ConversationTopics(tmp_path / "trip-topics.db")
+    other.research = rt.research
+    monkeypatch.setattr(other.assistant, "_research_in_background",
+                        lambda text, **kw: searched.append(f"{text} | {kw.get('query', '')}") or "searching")
+    other.assistant.handle("I'm planning a trip to Lisbon in May with my two kids.")
+    other.assistant.handle("What's the weather there right now?")
+    assert len(searched) == 1 and "Lisbon" in searched[0]   # a lookup it asks for itself still reads the topic
 
 
 def test_someone_joining_the_plan_stays_in_the_plans_topic(tmp_path):
@@ -272,3 +344,51 @@ def test_a_hinglish_or_elliptical_follow_up_stays_with_what_it_follows(tmp_path)
     code, change = _talk(other, ["write a python function that checks for a palindrome",
                                  "now make it ignore punctuation too"])
     assert change.topic_id == code.topic_id and change.relation == "continue"
+
+
+#: The owner's 2026-12-08 conversation (its personal details made up), with the questions HAYAT asked in that
+#: day's live run.
+SRE_NIGHT = [
+    ("am not at any job and maybe am learning to go for sre or ai infrastructure but i dont know how to start",
+     "Here's the honest path: Linux, one cloud, containers. What's your current comfort level with Linux and command line?"),
+    ("but i dont have that much time thats the problem and i need money coming in within a few weeks",
+     "Then cash first. How much time per day can you realistically give? And do you have a laptop and internet right now?"),
+    ("am in sample city and am new here and am from exampleshire and i have a car",
+     "With a car in Sample City you have options. Do you already have any tech skills (even basic Python, Excel, anything)?"),
+    ("i know linux python and ubuntu even",
+     "Then skip the Linux basics. What Python have you done: web apps, data scripts, or something else?"),
+]
+
+
+def test_an_answer_to_what_hayat_asked_stays_in_its_conversation(tmp_path):
+    store = ConversationTopics(tmp_path / "t.db")
+    decisions = []
+    for index, (text, reply) in enumerate(SRE_NIGHT):
+        decision = store.decide("s", text, now=START + timedelta(minutes=2 * index))
+        store.observe_reply(decision, reply, session_id="s", now=START + timedelta(minutes=2 * index, seconds=40))
+        decisions.append(decision)
+    assert [decision.relation for decision in decisions[1:]] == ["continue"] * 3
+    assert len({decision.topic_id for decision in decisions}) == 1
+    assert "answers what HAYAT just asked" in decisions[-1].reasons
+    # Not every message after a question is its answer: a request about something else is still a new subject.
+    pasta = store.decide("s", "give me a quick pasta recipe for dinner", now=START + timedelta(minutes=9))
+    assert pasta.relation == "new_topic" and pasta.topic_id != decisions[0].topic_id
+
+
+def test_without_a_question_from_hayat_new_words_are_judged_as_before(tmp_path):
+    store = ConversationTopics(tmp_path / "t.db")
+    first = store.decide("s", "Explain how a heat pump works in winter", now=START)
+    store.observe_reply(first, "A heat pump moves heat; it does not make it.", session_id="s",
+                        now=START + timedelta(seconds=30))
+    later = store.decide("s", "i want to learn spanish this year", now=START + timedelta(minutes=2))
+    assert later.relation == "new_topic"
+
+
+def test_a_follow_up_that_leans_on_its_topic_is_still_read_through_it_after_a_question(tmp_path):
+    store = ConversationTopics(tmp_path / "t.db")
+    first = store.decide("s", "What is the GDP growth forecast for India in 2026?", now=START, today=TODAY)
+    store.observe_reply(first, "About 6.5%. Do you want the 2027 forecast too?", session_id="s",
+                        now=START + timedelta(seconds=30))
+    follow = store.decide("s", "yes, and for 2028?", now=START + timedelta(minutes=1), today=TODAY)
+    assert follow.relation == "continue" and follow.topic_id == first.topic_id
+    assert "gdp" in follow.anchored.lower() and "answers what HAYAT just asked" not in follow.reasons

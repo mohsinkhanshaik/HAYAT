@@ -49,6 +49,11 @@ class SessionState:
     pending_learning: dict[str, Any] | None = None
     #: The language replies are written and spoken in: "en" unless Mohsin asks for "ar".
     reply_language: str = "en"
+    #: Whether he chose that language himself ("English please", the Languages window). Until he does, a message he
+    #: writes in another language is answered in it (app/assistant.py, _talk_language).
+    reply_language_chosen: bool = False
+    #: The language the conversation is in because he writes in it; "" while it is the reply language.
+    talk_language: str = ""
     #: A software or language install HAYAT explained and is waiting for Mohsin's yes on.
     pending_install: dict[str, Any] | None = None
     #: Repeated yes after a model pull reports its status instead of asking again.

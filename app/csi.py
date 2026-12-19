@@ -1014,8 +1014,13 @@ _FILE = re.compile(r"(?i)\bfrom\s+(?:the\s+)?(?:file|recording)\s+(\S+)")
 
 def csi_request(text: str) -> dict[str, Any] | None:
     """The CSI tool a sentence asks for, as {"tool", "arguments"}, or None."""
+    from app.intent.local_files import outside_paths
+
     value = " ".join(str(text or "").split()).lower().rstrip("?.! ")
     value = re.sub(r"^(?:(?:hey\s+)?hayat[\s,.!:-]*)?(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?", "", value)
+    # A word inside a path is not what is asked: a picture in a "csi" folder was taken for the CSI source (2026-12-17).
+    # A recording to replay is still read from the whole message (_FILE below).
+    value = outside_paths(value)
     if not re.search(rf"\b{_CSI_WORDS}\b", value) or re.search(r"\bcsi\s+(?:miami|ny|vegas|cyber|tv|show|episode|season)", value):
         return None
     if re.fullmatch(_CSI_WORDS, value):

@@ -476,6 +476,16 @@ def test_a_direct_one_word_request_has_no_artificial_length_floor():
     assert assess("Mat.", question=question, modes=god).complete
 
 
+def test_a_one_word_answer_has_nothing_else_to_cover():
+    # Unfamiliar set dev-f2 (2026-12-19): split on "and", a right "Green" ended "I could not properly cover: ...".
+    question = "Answer in one word: what colour do you get by mixing blue and yellow?"
+    assert required_topics(question) == []
+    assert assess("Green", question=question, modes={"DEEP"}).complete
+    # Two questions that ask for sentences still owe both.
+    assert required_topics("Answer in two sentences: why is the sky blue and why are sunsets red?") == [
+        "why is the sky blue", "why are sunsets red"]
+
+
 def test_word_limits_and_creative_pieces():
     from app.agent.response_guidance import brief_guidance, word_limit
 
@@ -542,3 +552,84 @@ def test_a_request_for_a_short_answer_is_heard_whatever_word_describes_it(text, 
     from app.answers import Depth, brief_output_requested, detect_depth
     assert brief_output_requested(text) is brief
     assert (detect_depth(text, {"DEEP", "ADVERSARIAL"}) is Depth.QUICK) is brief
+
+
+# Red-team dev set on master, 2026-12-09: the story of a problem was read as a part left unanswered, the finished
+# answer was sent back, and the second full answer was stapled onto the first.
+HOSPITAL = ("A hospital compared two treatments, A and B. Mild cases: treatment A cured 9 of 9 patients, treatment B "
+            "cured 73 of 110. Severe cases: A cured 31 of 73, B cured 4 of 20. Which treatment has the higher cure "
+            "rate (a) in mild cases, (b) in severe cases, (c) for all patients combined? Give three letters on the "
+            "last line as 'Answer: x, y, z'.")
+ONCE = ("(a) Mild: A = 9/9 = 100%, B = 73/110, about 66.4%, so A.\n(b) Severe: A = 31/73, about 42.5%, B = 4/20 = 20%, "
+        "so A.\n(c) Combined: A = 40/82, about 48.8%, B = 77/130, about 59.2%, so B.\n\nAnswer: A, A, B")
+AGAIN = ("The comparison is between treatment A and treatment B.\n\n(a) Mild cases: A cured 9 of 9 = 100%; B cured 73 "
+         "of 110, about 66.4%. A is higher.\n(b) Severe cases: A cured 31 of 73, about 42.5%; B cured 4 of 20 = 20%. A "
+         "is higher.\n(c) All patients combined: A cured 40 out of 82, about 48.8%; B cured 77 out of 130, about "
+         "59.2%. B is higher overall.\n\nAnswer: A, A, B")
+
+
+def test_the_story_of_a_problem_is_not_a_part_left_unanswered():
+    assert required_topics(HOSPITAL) == []
+    assert assess(ONCE, question=HOSPITAL).complete
+    # Without a fixed answer line: the sentences that tell are data, the one that asks is what must be covered.
+    told = ("A hospital compared two treatments, A and B. Treatment A cured 14 of 17 patients. Which treatment is "
+            "better in mild cases, and why does the mix of patients matter?")
+    assert required_topics(told) == ["Which treatment is better in mild cases", "why does the mix of patients matter"]
+    assert required_topics("Paris and Rome are both capital cities. Which of them is in Italy? One word.") == []
+    # An order counts whatever its verb, and so does what he says he needs.
+    ordered = required_topics("Show the actual service logs. The app failed twice today. Determine why the recovery "
+                              "was automatic and which model answered.")
+    assert any("service logs" in part for part in ordered) and any("which model" in part for part in ordered)
+    assert not any("failed twice" in part for part in ordered)
+    needed = required_topics("I need a plan for my move to Leeds. Also the costs. And how long does it take?")
+    assert any("plan for my move" in part for part in needed) and any("how long" in part for part in needed)
+
+
+def test_a_steer_or_a_manner_is_not_a_topic():
+    assert required_topics("anyway back to the dog, which breed is good for a small apartment?") == []
+    kept = required_topics("why did your last answer fail? read the actual logs and tell me the real cause, don't guess")
+    assert "don't guess" not in kept and any("real cause" in part for part in kept)
+
+
+def test_an_answer_at_the_end_of_the_last_sentence_is_finished():
+    reply = ("Both groups favour the first treatment, but the pooled rate favours the second because it treated more "
+             "mild cases overall. Answer: A, A, B")
+    assert not assess(reply, question="Which treatment is better in each group and overall?", topics=[]).truncated
+
+
+def test_a_second_whole_answer_is_one_answer():
+    joined = merge(ONCE, AGAIN)
+    assert joined.count("Answer:") == 1 and joined in {ONCE, AGAIN}
+    for remark in ("Both treatments are covered: the numbers above give cure rates for A and B in every group.",
+                   "That was the complete answer, nothing further to add. The letters are correct.",
+                   "The answer was already complete at that point. Nothing further to add.\n\n...Answer: A, A, B"):
+        assert merge(ONCE, remark) == ONCE
+    # The half that has the line he asked for is the one shown.
+    no_line = ONCE.split("\n\nAnswer")[0]
+    assert merge(no_line, AGAIN) == AGAIN and merge(AGAIN, no_line) == AGAIN
+
+
+def test_what_was_still_missing_goes_before_the_answer_line():
+    first = "The train takes 2 hours at that speed.\n\nAnswer: 2 hours"
+    joined = merge(first, "It also costs 40 dollars, because the fare is 20 dollars an hour.")
+    assert joined == ("The train takes 2 hours at that speed.\n\nIt also costs 40 dollars, because the fare is 20 "
+                      "dollars an hour.\n\nAnswer: 2 hours")
+
+
+def test_a_deeper_explanation_still_carries_on_from_the_direct_answer():
+    first = ("Photosynthesis is the process plants use to turn sunlight, water and carbon dioxide into sugar and "
+             "oxygen. It happens in chloroplasts, mostly in the leaves, and it feeds nearly all life on Earth.")
+    deeper = ("Inside each leaf cell, pigments catch light and use its energy to split water molecules, which releases "
+              "oxygen as a by-product. The captured energy then drives a second set of reactions that fix carbon dioxide "
+              "from the air into sugar, and the plant spends that sugar on growth or stores it as starch. A maple tree "
+              "in full sun does this all day, so on a warm afternoon its leaves are making the food that its roots will "
+              "use at night, and nearly every animal on Earth eats something that began this way in a chloroplast.")
+    joined = merge(first, deeper)
+    assert joined.startswith(first) and joined.endswith(deeper)
+
+
+def test_a_spelling_question_wants_the_letters():
+    for question in ("How do I spell my colleague's name?", "ok how is her name pronounced?"):
+        assert detect_depth(question) == Depth.NORMAL and detect_depth(question, {"DEEP"}) == Depth.NORMAL
+    assert detect_depth("How do I spell out the terms of a contract?") == Depth.DETAILED
+    assert detect_depth("How do I spell it, and why is it spelled that way? Explain.") == Depth.DETAILED

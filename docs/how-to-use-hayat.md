@@ -83,7 +83,7 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 | [Replica app studio](#replica) | Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers. |
 | [Invention and executive reasoning](#invention) | Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it. |
 | [Learning atlas](#learning-atlas) | Explore twelve fields, find prerequisite gaps, and track your assessed understanding and review dates. |
-| [Global intelligence workspace](#public-intelligence) | Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live buses and trains, GPS jamming signs, US airspace, whales, street photos, directions and bike share. |
+| [Global intelligence workspace](#public-intelligence) | Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live transit, GPS jamming signs, airspace, whales, street photos, typhoons worldwide, the aurora, tides and airport weather. |
 | [Markets & Trade Center](#markets) | Crypto and stocks streamed live, charts with expected ranges and a measured track record, world events by industry, alerts. Read-only: it never trades. |
 | [Accounts & sign-in](#accounts) | Connect your own Google, Microsoft, GitHub, LinkedIn, Notion and Slack accounts, then read your mail, calendar, files, repositories and channels. Sending or creating anything waits for your confirmation. |
 | [Jobs & applications](#jobs) | Search public jobs, compare CV evidence, simulate skills and plan practice in Career radar. Track applications and conditional interview forecasts. Sending requires your confirmation. |
@@ -212,9 +212,9 @@ Explore twelve fields, find prerequisite gaps, and track your assessed understan
 
 ### Global intelligence workspace
 
-Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live buses and trains, GPS jamming signs, US airspace, whales, street photos, directions and bike share.
+Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live transit, GPS jamming signs, airspace, whales, street photos, typhoons worldwide, the aurora, tides and airport weather.
 
-**How it works:** Ask "Play live camera in Delaware in chat" for a public stream, then "Pause camera", "Next camera" or "Stop camera". After "Find public cameras in London", say "play" or "play the second one". Dead streams are skipped; London plays clips and New York refreshing stills, labelled as not live. Global intelligence also provides maps, publisher directories, weather and retained evidence. Everyday questions work too: planes over a city, rain tomorrow, earthquakes or storms near a place, space weather, a world brief, and watching a place for a hazard. Also: "next rocket launch", "when can I see the ISS?", "radar over Chicago", "satellite image of Dubai", "fire hotspots near Los Angeles", "directions from Detroit to Ann Arbor", "bike share near Paris", "what plane is UAE1".
+**How it works:** Ask "Play live camera in Delaware in chat" for a public stream, then "Pause camera", "Next camera" or "Stop camera". After "Find public cameras in London", say "play" or "play the second one". Dead streams are skipped; London plays clips and New York refreshing stills, labelled as not live. Global intelligence also provides maps, publisher directories, weather and retained evidence. Everyday questions work too: planes over a city, rain tomorrow, earthquakes or storms near a place, space weather, a world brief, and watching a place for a hazard. Also: "next rocket launch", "when can I see the ISS?", "radar over Chicago", "satellite image of Dubai", "fire hotspots near Los Angeles", "directions from Detroit to Ann Arbor", "bike share near Paris", "what plane is UAE1". It also watches the world as one picture: military aircraft that broadcast, emergency squawks, what flew near a place at a given time, conflict and attack reports merged across outlets and marked CONFIRMED, LIKELY, UNVERIFIED or FALSE/CONTRADICTED, what was near an event before and after it, unusual patterns, official maritime security warnings, ports, and identifying the aircraft, ships, vehicles, landmarks, weather or smoke a public camera shows (never people). And: typhoons and cyclones worldwide (JTWC beside NHC), the chance of seeing the northern or southern lights tonight, high and low tide times on US coasts, and an airport's METAR and TAF in plain words.
 
 **Try saying:**
 
@@ -258,6 +258,19 @@ Public feeds, about 42,200 cameras, maps, weather, alerts, space, fires, live bu
 - “Is Miami in the hurricane cone?”
 - “Data centres near Frankfurt”
 - “Are there licence plate readers near Atlanta?”
+- “Show military aircraft worldwide”
+- “What aircraft were near Detroit at 14:20?”
+- “What conflicts are active worldwide?”
+- “Show major events over the last 24 hours”
+- “What official sources confirm this attack?”
+- “Any piracy warnings?”
+- “Are ships being attacked in the Red Sea?”
+- “Identify what is on the camera near Dover”
+- “Search intelligence for port of Rotterdam”
+- “Can I see the northern lights in Tromsø tonight?”
+- “When is high tide in Boston?”
+- “METAR for KJFK”
+- “Where is the typhoon heading?”
 
 **Window:** Global intelligence
 
@@ -564,6 +577,7 @@ Open and close programs, read a window, press its buttons and menus by name, typ
 - “Open Chrome”
 - “Click the Save button in notepad”
 - “What buttons are in the calculator app?”
+- “Press Ctrl+S in Notepad”
 - “Copy 'see you at 5' to the clipboard”
 - “List my devices”
 - “Where am I right now?”

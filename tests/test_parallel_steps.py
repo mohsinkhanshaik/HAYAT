@@ -122,6 +122,21 @@ def test_devices_placeholders_and_riskier_tools_stay_sequential(tmp_path):
     assert independent_run([step("lookup", "a"), step("lookup", "b"), step("lookup", "c")], 0, registry, limit=2) == [0, 1]
 
 
+def test_a_feed_refresh_finishes_before_the_answer_that_waits_for_it(tmp_path):
+    """The planner puts a refresh first so the answer reads current feeds; run together, the answer read the old copy."""
+    from app.intelligence.tools import ROUTED_NAMES, direct_plan
+
+    _agent_, _clock, _, registry = _agent(tmp_path, [])
+    for name, permission in (("intelligence_refresh", "public_web_read"), ("intelligence_objects", "filesystem_read")):
+        registry.register(name, name, {"type": "object", "properties": {}, "additionalProperties": True}, "low", permission,
+                          lambda **arguments: {"ok": True})
+    assert direct_plan("Any piracy warnings?", list(ROUTED_NAMES))["refresh_first"] == ["maritime_marad"]
+    steps = [PlanStep("refresh", "intelligence_refresh", {"feeds": ["maritime_marad"], "due_only": True}, {"type": "tool_success"}, 0),
+             PlanStep("answer", "intelligence_objects", {"category": "maritime"}, {"type": "tool_success"}, 0)]
+    assert not parallel_safe(steps[0], registry) and parallel_safe(steps[1], registry)
+    assert independent_run(steps, 0, registry, limit=4) == []
+
+
 def test_a_failed_early_result_is_retried_the_ordinary_way(tmp_path):
     plan = [step("flaky_lookup", "busy"), step("lookup", "fine")]
     agent, clock, _, _ = _agent(tmp_path, plan)

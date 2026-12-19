@@ -32,6 +32,7 @@ CATEGORIES = {
     'health': ('Disease outbreaks', '#C77DFF', 'ring'),
     'space': ('Asteroids & fireballs', '#9AD0FF', 'star'),
     'air_quality': ('Air quality', '#B5B35C', 'ring'),
+    'maritime': ('Maritime security', '#2EC4B6', 'diamond'),
     'news': ('News', '#A0A7B4', 'ring'),
 }
 SEVERITY_RANK = {'high': 3, 'medium': 2, 'low': 1, 'info': 0}
@@ -52,7 +53,7 @@ PROVIDERS = {'earthquakes': 'USGS', 'natural_events': 'NASA EONET', 'cyber': 'CI
 from app.intelligence.hazards import HAZARD_FEEDS  # noqa: E402 - the hazard parsers import nothing from here
 
 HAZARD_ASSESSED = frozenset(HAZARD_FEEDS)
-PRIMARY_ISSUERS = {'earthquakes', 'cyber', 'space_weather', *HAZARD_ASSESSED}
+PRIMARY_ISSUERS = {'earthquakes', 'cyber', 'space_weather', 'maritime_marad', *HAZARD_ASSESSED}
 
 SPACE_HEADLINE = re.compile(r'^\s*(EXTENDED WARNING|CONTINUED ALERT|CANCEL WATCH|CANCEL WARNING|CANCEL ALERT|'
                             r'CANCEL SUMMARY|WARNING|ALERT|WATCH|SUMMARY)\s*:\s*(.+?)\s*$', re.IGNORECASE | re.MULTILINE)
@@ -82,6 +83,8 @@ def category(row):
         return 'aviation'
     if feed == 'earthquakes_emsc':
         return 'earthquakes'
+    if feed == 'maritime_marad':
+        return 'maritime'
     from app.intelligence.hazards import CATEGORY as HAZARD_CATEGORY
     if feed in HAZARD_CATEGORY:
         return HAZARD_CATEGORY[feed]
@@ -233,6 +236,14 @@ def assess(row):
     elif feed in HAZARD_ASSESSED:
         from app.intelligence.hazards import assess as hazard_assess
         level, basis, badge, subtitle = hazard_assess(row)
+    elif feed == 'maritime_marad':
+        # The advisory's own threat: attacks and combat zones high, piracy and interference medium.
+        level = details.get('advisory_severity') or 'low'
+        until = details.get('effective_until')
+        basis = (f"US Maritime Administration advisory {details.get('advisory')}"
+                 + (f", in force until {until}" if until else "") + ". Placed at the centre of the named waters.")
+        badge = str(details.get('advisory') or '')
+        subtitle = ' · '.join(str(part) for part in (details.get('place'), f'until {until}' if until else '') if part)
     elif feed == 'airports_faa':
         kind = str(row.get('kind') or '')
         level = 'medium' if 'ground stop' in kind or 'closure' in kind and 'non sked' not in str(details.get('reason', '')).lower() else 'low'

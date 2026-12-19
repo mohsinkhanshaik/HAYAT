@@ -1094,7 +1094,9 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
             tag = 'failed' if source['status'] == 'failed' else 'stale' if source['stale'] else 'ok'
             health = checked.get(source['key'])
             cameras = ('' if not source['key'].startswith('cameras_') else 'not tested' if not health else
-                       f"{health['working']}/{health['working'] + health['failing']} working" + (' · down' if health['down'] else ''))
+                       f"{health['working']}/{health['working'] + health['failing']} working"
+                       + (f" · {health['undecoded']} unconfirmed" if health.get('undecoded') else '')
+                       + (' · down' if health['down'] else ''))
             self.source_tree.insert('', 'end', iid=source['key'], text=source['title'], tags=(tag,), values=(
                 # A feed read fine but past its interval is "out of date", not the contradictory "current · stale".
                 'out of date' if source['stale'] and source['status'] == 'ok' else

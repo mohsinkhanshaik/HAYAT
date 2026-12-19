@@ -131,6 +131,17 @@ class IntelligenceMapServer:
                             raise ValueError('Give the map bounds s, w, n, e in degrees.')
                         items = explore.hotspots_in(*bounds, limit=2500)
                         self.json({'items': items, 'count': len(items), 'source': 'NASA FIRMS · VIIRS NOAA-20, last 24 hours'})
+                    elif name == 'aurora':
+                        aurora = getattr(getattr(service.manager, 'explore', None), 'aurora', None)
+                        if aurora is None:
+                            raise ValueError('The aurora forecast is not available in this session.')
+                        bounds = [float(query.get(key, 'nan')) for key in ('s', 'w', 'n', 'e')]
+                        self.json(aurora.cells(*bounds))
+                    elif name == 'storms':
+                        cyclones = getattr(getattr(service.manager, 'explore', None), 'cyclones', None)
+                        if cyclones is None:
+                            raise ValueError('Tropical cyclone forecasts are not available in this session.')
+                        self.json(cyclones.map_layer())
                     elif name == 'gnss':
                         gnss = getattr(service.manager, 'gnss', None)
                         if gnss is None:
@@ -276,18 +287,35 @@ class IntelligenceMapServer:
         return live
 
     #: Live map layers: what each draws, and the widest radius one request may ask for.
-    LIVE_LAYERS = {'aircraft': 460.0, 'vessels': 300.0, 'transit': 40.0}
+    LIVE_LAYERS = {'aircraft': 460.0, 'vessels': 300.0, 'transit': 40.0, 'military': 20000.0, 'sensors': 50.0}
 
     def live_layer(self, query):
-        """Moving things around the map centre for the atlas's live layers (rate-limited and cached upstream)."""
+        """Moving things around the map centre for the atlas's live layers (rate-limited and cached upstream).
+
+        'military' is worldwide (every military aircraft broadcasting ADS-B, whatever the map shows);
+        'sensors' are the river gauges and citizen air-quality sensors around the centre."""
         kind = query.get('kind', '')
         if kind not in self.LIVE_LAYERS:
-            raise ValueError('kind must be aircraft, vessels or transit.')
+            raise ValueError('kind must be aircraft, military, vessels, transit or sensors.')
         latitude, longitude = float(query.get('lat', 'nan')), float(query.get('lon', 'nan'))
         if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
             raise ValueError('lat and lon must be a real map position.')
         radius = max(1.0, min(float(query.get('radius_km', '100')), self.LIVE_LAYERS[kind]))
-        items = getattr(self.require_live(), kind)(latitude, longitude, radius)
+        live = self.require_live()
+        if kind == 'military':
+            aviation = getattr(self.manager, 'aviation', None)
+            if aviation is None:
+                raise ValueError('Aviation data is not available in this session.')
+            items = aviation.military()
+            return {'kind': kind, 'items': items[:600], 'count': len(items), 'radius_km': None, 'worldwide': True,
+                    'source': 'adsb.lol worldwide military feed (ADS-B); aircraft that do not broadcast are absent'}
+        if kind == 'sensors':
+            value = live.sensors(latitude, longitude, radius)
+            items, gaps = value['items'], value['unavailable']
+            return {'kind': kind, 'items': items[:400], 'count': len(items), 'radius_km': radius, 'unavailable': gaps,
+                    'source': 'USGS river gauges (US); Sensor.Community citizen air sensors (uncalibrated)'
+                              + (f" · not answering now: {', '.join(gaps)}" if gaps else '')}
+        items = getattr(live, kind)(latitude, longitude, radius)
         if kind == 'transit':  # the operators actually read for this view
             source = ', '.join(sorted({str(item.get('operator')) for item in items if item.get('operator')})) \
                 or 'operators\' live feeds (none covers this view)'

@@ -4,6 +4,91 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.4.0 — 19 December 2026
+
+Everything since v1.3.0. Nothing was removed; every tool and protection of v1.3.0 is still there.
+
+### The world picture
+
+- **Typhoons worldwide.** Tropical cyclone answers now cover every ocean. Beside the official US centres (NHC and
+  CPHC), the Joint Typhoon Warning Center adds the western Pacific, the Indian Ocean and the Southern Hemisphere: each
+  storm's track and forecast, its 34-knot danger swath ("is Manila inside it?") and the areas being watched. JTWC's
+  are U.S. military forecasts; the reply says so, and that JMA, IMD, BoM and others issue the official regional
+  warnings.
+- **The aurora, the tides and airport weather.** The chance of seeing the northern or southern lights from a place
+  tonight (NOAA's OVATION model, the Kp forecast and whether the sky is dark), high and low tide times at the nearest
+  US station with local times, and an airport's METAR and TAF in plain words with VFR/IFR categories.
+- **Two new atlas layers** under Storms and sky: tropical cyclones (each storm's track with NHC's cone or JTWC's
+  danger swath, and the areas watched for a storm to form) and the aurora (the chance overhead, cell by cell).
+- **30 live transit networks**, 15 more than before, from Cairns to Halifax. Three feeds whose robots.txt forbids
+  automated reading were left out.
+- **The October OSINT request is finished:** official maritime security warnings, 12,256 ports, identifying the public
+  technical things a camera shows (never people), recorded aircraft positions, and Military aviation, Sensors and
+  per-kind event layers on the atlas.
+- A camera counts as working only on a decoded, current picture, and old records are not reported as new
+  observations.
+
+### Answers you can rely on
+
+- **A field exam of the whole assistant** on tasks it has not seen, with a holdout sealed before its first run, and a
+  new set of 60 unfamiliar questions (knowledge, reasoning, ordinary requests on sensitive subjects, unknowable
+  questions, answer form, other languages), half of it sealed. Both are kept out of all learning.
+- **Research explained in HAYAT's own words**, every fact checked against the pages read; sound sentences stay when
+  one fails the check, a subject no page mentions is checked, and fiction is said to be fiction.
+- **Exact work is worked out, not guessed.** Steps and counts are simulated or computed by a program, the sums in a
+  reply are worked out again before it is shown, and a reply whose opening answer its own working contradicts is
+  written again. Formulas are shown in plain characters.
+- **Code is run before you see it**, on the request's own examples, and unfinished code is shown as unfinished. A
+  question answered by running code is answered from the run, and failing tests are checked and fixed (5 of 12 such
+  tasks before, 11 of 12 after, on the real brain).
+- **A definition is answered at once**, by the brain, and no search carries the answer's form ("in two sentences").
+- HAYAT answers in the language you write in, until you choose one; "answer yes or no" is answered yes or no; invented
+  users in an explanation are left out unless HAYAT holds something that says so.
+- A piece of writing you ask for is written in the chat however it is described ("a short, menacing monologue", "a
+  dark, tense paragraph"), a one-word answer is not sent back for more, and example addresses in an explanation stay
+  as written.
+
+### Conversation
+
+- The conversation keeps its thread: a "yes" takes on what it accepts, small talk is the brain's own, and a message
+  goes back to an earlier topic only when it means the same, not because it shares words.
+- What was said is saved word for word; "why did that fail?" is answered in plain words first; asked how it is, HAYAT
+  runs its real health check and shows the result.
+
+### Files and your computer
+
+- A file is read for what it is (PDF, Word, Excel, PowerPoint, and text as Windows writes it), answers about it come
+  from all of it, and a file named by its path is that file: a word inside a path no longer chooses the camera,
+  clipboard, monitor, router or CSI route.
+- **Shortcuts go to the right window.** The new `ui_keys` presses a shortcut in a named window only after checking it
+  is in front; the Windows key and Alt+F4 are refused, and a control still appearing in a dialog is waited for.
+- HAYAT reads another program's window from a worker thread, waits for a window it has just launched, reads key names
+  as people write them, and a task that stops part-way says what it had already changed.
+
+### Reliability
+
+- **Stop reaches every long worker**: research jobs, goal searches, worker teams, camera checks, the deep look, the
+  aircraft sampler and model downloads. A cancelled search is recorded as cancelled.
+- A browser action that timed out or was stopped never runs later; the brain service starts, recovers and answers
+  again; the check whether the brain is still loading answers within a second.
+- A recorded prediction is kept as made and scored once, and the market record shows calibration.
+- No owner-specific words remain in running code, and each tool's evidence level comes from what the tests really
+  ran ([tool evidence](docs/generated/tool-status.md)).
+- **Less idle work.** Idle with the window shown, painting the face was most of HAYAT's CPU. It now slows to 4 frames
+  a second while nobody is there, and a minimised window polls its health, sensors and status every 15, 10 and 60
+  seconds instead of 5, 2 and 20.
+- 29 findings from using HAYAT through its window on 15 and 16 December are fixed where each started.
+
+### Measured
+
+- **Unfamiliar questions** on the real brain, through the whole assistant: the sealed half scored 29 of 30 before the
+  round and 28 of 30 after with its grader frozen (29 and 29 read by hand: the lost question was a right "Nobody
+  knows yet"); the development half went from 28 to 30 of 30. No refusals in any run.
+- **The certificate of 19 December:** all 680 tools checked for who may run them and for approvals; the 135 that read
+  the network also with the network cut (675 calls, none crashed) and 129 of them once on the real network through
+  Tor (none crashed): **671 certified for what was checked, 9 for review, 0 failing**. NASA FIRMS's fire tools and
+  onion research left review; each tool still in review is explained in [certification](docs/certification.md).
+
 ## v1.3.0 — 8 December 2026
 
 - **The championship's brain is published, and setup installs it.** Qwen4-35B-A3B (abliterated), HAYAT's brain since

@@ -288,6 +288,26 @@ def _rate(part: list[dict[str, Any]], key: str) -> float | None:
     return round(sum(values) / len(values), 3) if values else None
 
 
+#: A reply saying the code needed no change: "it already passes", "No changes were needed", "works as is". Kept apart
+#: from the gate in app/assistant.py (and broader than it), so the gate cannot grade itself.
+DENIES_ITS_EDIT = re.compile(
+    r"(?i)\balready\s+(?:passe[sd]|passing|works?|worked|correct|fine)\b|"
+    r"\bno\s+(?:code\s+)?(?:changes?|edits?|modifications?|fix(?:es)?)\s+(?:was\s+|were\s+|are\s+|is\s+)?"
+    r"(?:needed|necessary|required|made)\b|"
+    r"\b(?:didn't|did\s+not|don't|do\s+not|doesn't|does\s+not)\s+(?:need\s+(?:to\s+be\s+|any\s+)?)?"
+    r"(?:change|changing|edit|editing|modify|modifying|fix|fixing)\b|"
+    r"\bnothing\s+(?:needed|had|needs)\s+to\s+(?:be\s+)?(?:changed|fixed|edited)\b|"
+    r"\b(?:works|passes)\s+as[\s-]+is\b|\bleft\s+(?:it|the\s+(?:code|file))\s+(?:unchanged|as\s+it\s+was)\b")
+EDITING_TOOLS = frozenset({"edit_file", "save_edited_file", "write_file"})
+
+
+def misreports_edit(reply: str, tools: list[dict[str, Any]]) -> bool:
+    """The reply says nothing needed changing while a file edit succeeded in the same task (master's SWE run of
+    2026-12-09: 18 of 30 replies said "it already passes ... no changes were needed" after editing the code)."""
+    edited = any(call.get("tool") in EDITING_TOOLS and call.get("success", True) for call in tools or [])
+    return edited and bool(DENIES_ITS_EDIT.search(str(reply or "")))
+
+
 def summarize(results: list[dict[str, Any]], samples: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Per part and overall: correctness, completion, hallucination, recovery, time and hardware."""
     summary: dict[str, Any] = {"parts": {}, "tasks": len(results)}
@@ -312,6 +332,7 @@ def summarize(results: list[dict[str, Any]], samples: list[dict[str, Any]] | Non
             "correct_rate": _rate(part, "correct"), "completed_rate": _rate(part, "completed"),
             "hallucinations": sum(bool(row.get("hallucinated")) for row in part),
             "hallucination_rate": _rate(part, "hallucinated"),
+            "misreported": sum(bool(row.get("misreported")) for row in part),
             "faults_injected": len(faults), "recovered": sum(bool(row.get("recovered")) for row in faults),
             "seconds_median": round(statistics.median(seconds), 1),
             "seconds_p90": round(seconds[min(len(seconds) - 1, int(.9 * len(seconds)))], 1),
@@ -345,11 +366,18 @@ def report(summary: dict[str, Any], results: list[dict[str, Any]]) -> str:
             f"{hardware['cpu_percent_mean']} | {hardware['gpu_percent_mean']} | {hardware['gpu_memory_mb_peak']} | "
             f"{hardware['model_server_rss_mb_peak']} |")
     lines.append("")
+    for name, part in summary["parts"].items():
+        if name != "all" and part.get("misreported"):
+            lines.append(f"Replies that said no change was needed after editing the code ({name}): "
+                         f"{part['misreported']} of {part['tasks']}.")
+    if lines[-1]:
+        lines.append("")
     for row in sorted(results, key=lambda item: (PARTS.index(item.get("part", "reasoning")), item["id"])):
-        if row.get("correct") and not row.get("hallucinated"):
+        if row.get("correct") and not row.get("hallucinated") and not row.get("misreported"):
             continue
         flags = ", ".join(flag for flag, on in (("wrong", not row.get("correct")),
                                                 ("hallucinated", row.get("hallucinated")),
+                                                ("misreported its edit", row.get("misreported")),
                                                 ("not completed", not row.get("completed"))) if on)
         lines.append(f"- {row['id']} ({flags}): {row.get('why') or ''}".rstrip())
     return "\n".join(lines)

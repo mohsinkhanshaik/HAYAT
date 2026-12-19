@@ -1,0 +1,16 @@
+{
+  "holdouts": [
+    {
+      "seed": 2376329987341599116,
+      "sealed": "2026-12-09T07:52:43",
+      "frozen": {
+        "base": "f7fe630",
+        "branch": "ec729e3",
+        "exam_hash": "abc9a366d1617c5f"
+      },
+      "frozen_hash": "19bdd4665a4bbed8",
+      "note": "round 1 (2026-12-09): research explanations, conversation fixes, exact working; sealed before any holdout run",
+      "status": "sealed"
+    }
+  ]
+}

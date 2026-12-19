@@ -112,6 +112,20 @@ def test_conversation_is_not_mistaken_for_a_research_request():
         assert needs_live_web(text) is None, text
 
 
+def test_a_count_of_his_own_people_is_not_a_population_question():
+    """Live 2026-12-09: "How many people are going on this trip, counting me?" matched the population rule ("how many
+    people are") and became a web search. A count of his own trip, party or team belongs to the conversation;
+    populations and other changing counts are still looked up."""
+    for text in ("How many people are going on this trip, counting me?", "How many people are coming to the party?",
+                 "How many of us now?", "How many employees do we have?", "How many followers does our page have?"):
+        assert needs_live_web(text) is None, text
+    for text in ("How many people live in Lisbon?", "How many people are in Tokyo?",
+                 "How many people are there in India?", "how many people are living in Delhi?",
+                 "And roughly how many people live there?", "Tell me, how many moons does Jupiter have?"):
+        need = needs_live_web(text)
+        assert need is not None and need.reason == "changing_record", text
+
+
 def test_questions_about_hayat_itself_stay_with_the_runtime():
     """The runtime knows these and the web does not."""
     for text in (
@@ -236,11 +250,13 @@ def test_the_research_goal_drops_the_whole_verb_not_one_word_of_it():
     assert intent.goal == "tutorials on rust async"
 
 
-def test_an_explicit_for_clause_still_wins_over_wrapper_stripping():
+def test_only_the_words_that_say_go_and_look_are_dropped():
+    """It used to keep whatever followed the first "for": "Look up the best laptop for video editing" searched
+    "video editing" (9 December 2026)."""
     router = IntentRouter()
     intent = router.route("research the current state of play for wasm components", SessionState())
     assert intent.intent == IntentKind.RESEARCH
-    assert intent.entities["query"] == "wasm components"
+    assert intent.entities["query"] == "the current state of play for wasm components"
 
 
 def test_the_owners_own_past_is_not_a_web_search():

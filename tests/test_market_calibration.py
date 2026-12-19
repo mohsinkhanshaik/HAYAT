@@ -1,4 +1,8 @@
-"""Conformal range calibration improves coverage and can never worsen the chosen ranges."""
+"""Conformal range calibration improves coverage where the plain ranges miscalibrate.
+
+The record reported with the chosen ranges counts the choice (a nested walk-forward, 2026-12-13), so it is no longer
+the best of the four records by construction; tests/test_market_periods.py checks that it is the record of the ranges
+HAYAT would have shown."""
 from __future__ import annotations
 
 import math
@@ -45,7 +49,10 @@ def test_needed_factor_is_one_at_the_edge_and_larger_beyond_it():
     assert mp._needed_factor(-0.5, ranges, "p25", "p75") == 0.5  # inside, below the median
 
 
-def test_measure_never_picks_ranges_worse_than_the_uncalibrated_bases():
+def test_on_a_miscalibrated_market_the_chosen_ranges_hold_better_than_the_plain_ones():
+    """Before 2026-12-13 this held by construction: the best of four records was reported, so it could never be
+    worse than the plain one. The record now counts the choice and could be; on this deliberately miscalibrated
+    market the resized ways hold so much better that the honest record still beats the plain ranges' own."""
     series = _heavy_tailed_series()
     result = mp.measure(series, length=5, label="week")
     assert result["available"] is True
@@ -55,7 +62,7 @@ def test_measure_never_picks_ranges_worse_than_the_uncalibrated_bases():
                                       mp._sigmas([math.log(series[i + 1]["close"] / series[i]["close"])
                                                   for i in range(len(series) - 1)], len(series)),
                                       len(series), 5, False))
-    # The selected ranges are at least as well-calibrated as the plain baseline.
+    # The chosen ranges, choice included, are at least as well-calibrated as the plain baseline here.
     assert chosen <= plain + 1e-9
 
 

@@ -11,9 +11,9 @@ TOOL_NAMES = ('intelligence_dashboard', 'intelligence_refresh', 'intelligence_wa
               'intelligence_around', 'intelligence_changes', 'intelligence_best_camera', 'intelligence_sources',
               'intelligence_camera_look', 'intelligence_aircraft', 'intelligence_positions',
               'intelligence_region_changes', 'intelligence_objects', 'intelligence_correlate',
-              'intelligence_anomalies', 'intelligence_search', 'intelligence_deep_look')
+              'intelligence_anomalies', 'intelligence_search', 'intelligence_deep_look', 'intelligence_identify')
 # Every tool a chat sentence may route to here, including launches, satellites, maps and routes (explore.py).
-from app.intelligence.explore import EXPLORE_TOOLS  # noqa: E402
+from app.intelligence.explore import EXPLORE_FIRST, EXPLORE_TOOLS  # noqa: E402
 MY_CAMERA_TOOLS = ('my_camera_list', 'my_camera_add', 'my_camera_remove', 'my_camera_play')
 # The radar answers "am I safe?" / "what's happening around me"; without it here the router never offered it.
 ROUTED_NAMES = TOOL_NAMES + EXPLORE_TOOLS + MY_CAMERA_TOOLS + ('intelligence_radar',)
@@ -119,6 +119,7 @@ def direct_plan(text, names, session=None):
         normalized = ' '.join(cleaned.lower().split())
         from app.intelligence.camera_chat import camera_request
         from app.intelligence.camera_eyes import look_request
+        from app.intelligence.identify import identify_request
         from app.intelligence.fusion import fusion_request
         from app.intelligence.osint import osint_request
         from app.intelligence.world_requests import world_request
@@ -128,12 +129,18 @@ def direct_plan(text, names, session=None):
         if (mine := my_camera_request(value)) and mine['tool'] in names:
             # "play my front door camera" is the owner's camera, never a public one with that name.
             tool, arguments = mine['tool'], mine['arguments']
+        elif (identify := identify_request(value)) and identify['tool'] in names:
+            tool, arguments = identify['tool'], identify['arguments']
         elif (look := look_request(value)) and look['tool'] in names:
             tool, arguments = look['tool'], look['arguments']
         elif camera := camera_request(value, session):
             tool, arguments = camera
         elif (osint := osint_request(cleaned)) and osint['tool'] in names:
             tool, arguments = osint['tool'], osint['arguments']
+            if arguments.get('category') == 'maritime' and 'intelligence_refresh' in names:
+                # Read the advisories in force first, as the hazard questions do: "any piracy warnings?"
+                # must not answer from a feed HAYAT has not read since it started.
+                refresh = ['maritime_marad']
             if arguments.get('object_id') == '@last':
                 # Resolve against an observed result in this conversation only.
                 from app.intelligence.osint import last_object_id
@@ -141,6 +148,9 @@ def direct_plan(text, names, session=None):
                 if not object_id:
                     return None
                 arguments['object_id'] = object_id
+        elif (early := explore_request(value)) and early['tool'] in EXPLORE_FIRST and early['tool'] in names:
+            # "weather at Denver airport" names an airport: more specific than the weather around a place (fusion).
+            tool, arguments = early['tool'], early['arguments']
         elif (deep := deep_request(value)) and deep['tool'] in names:
             tool, arguments = deep['tool'], deep['arguments']
         elif (fusion := fusion_request(value)) and fusion['tool'] in names:
@@ -276,8 +286,9 @@ def report(history):
             sections.append(refresh_line(value))
             continue
         from app.intelligence.deep import deep_report
+        from app.intelligence.identify import identify_report
         from app.intelligence.osint import osint_report
-        reading = deep_report(value) or osint_report(value)
+        reading = deep_report(value) or osint_report(value) or identify_report(value)
         if reading:
             sections.append(reading)
             continue

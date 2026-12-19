@@ -20,29 +20,65 @@ _log = logging.getLogger(__name__)
 
 
 class HistorySampler:
-    """Every few minutes, record worldwide military aircraft and emergency squawks into the position history.
+    """Every few minutes, record into the position history what is flying where it matters.
 
-    Small requests (a few hundred KB an hour), rate-limited upstream; paused while the owner
-    has privacy mode on. This is what makes "what was flying near here at 14:20" answerable
-    for places nobody happened to be looking at.
+    Each round: the military aircraft and the emergency squawks broadcasting anywhere in the world (four small
+    requests), and the aircraft around up to four watched places -- the regions of the owner's watch rules and
+    the places in settings (intelligence.history.places). Rate-limited upstream; nothing runs while privacy mode
+    is on. This is what makes "what was flying near here at 14:20" answerable for places nobody happened to be
+    looking at then. Places nobody watches are only recorded when someone looks at them.
     """
 
-    def __init__(self, aviation: Any, interval_seconds: float = 300.0, allowed: Any = None) -> None:
+    MAX_PLACES = 4
+
+    def __init__(self, aviation: Any, interval_seconds: float = 300.0, allowed: Any = None,
+                 places: Any = None, radius_km: float = 150.0) -> None:
         self.aviation, self.interval = aviation, max(60.0, float(interval_seconds))
         self.allowed = allowed or (lambda: True)
+        self.places = places or (lambda: [])
+        self.radius_km = max(10.0, min(float(radius_km), 460.0))
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last: dict[str, Any] = {}
 
     def sample(self) -> dict[str, Any]:
+        """One round. stop() ends it at the next request: the request under way finishes, no other is sent (until
+        2026-12-13 stop() was read only between rounds, so the rest of a round of up to six requests still went out)."""
         result: dict[str, Any] = {"at": datetime.now(UTC).isoformat(timespec="seconds")}
         for name, call in (("military", self.aviation.military), ("emergencies", self.aviation.emergencies)):
+            if self._stop.is_set():
+                return self._stopped(result)
             try:
                 result[name] = len(call())
             except Exception as exc:
                 result[name] = f"unavailable ({type(exc).__name__})"
+        watched = []
+        try:
+            places = list(self.places() or [])[:self.MAX_PLACES]
+        except Exception as exc:
+            places, result["places_error"] = [], f"{type(exc).__name__}"
+        for latitude, longitude, name in places:
+            if self._stop.is_set():
+                result["places"] = watched
+                return self._stopped(result)
+            try:
+                count = len(self.aviation.live.aircraft(float(latitude), float(longitude), self.radius_km))
+                watched.append({"place": name, "aircraft": count})
+            except Exception as exc:
+                watched.append({"place": name, "aircraft": f"unavailable ({type(exc).__name__})"})
+        result["places"] = watched
         self.last = result
         return result
+
+    def _stopped(self, result: dict[str, Any]) -> dict[str, Any]:
+        result["stopped"] = "the sampler was stopped during this round; the rest of it was not asked"
+        self.last = result
+        return result
+
+    def status(self) -> dict[str, Any]:
+        running = bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
+        return {"running": running, "every_seconds": self.interval, "radius_km": self.radius_km, "last": self.last,
+                "records": "worldwide military aircraft and emergency squawks, plus aircraft around watched places"}
 
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
@@ -60,6 +96,33 @@ class HistorySampler:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def watched_places(manager: Any, configured: Any = ()) -> list[tuple[float, float, str]]:
+    """Centres of the owner's watch-rule regions, then the places named in settings (names or 'lat, lon')."""
+    found: list[tuple[float, float, str]] = []
+    try:
+        for watch in manager.store.watches():
+            bbox = watch.get("bbox")
+            if watch.get("enabled", True) and bbox:
+                west, south, east, north = bbox
+                found.append(((south + north) / 2, (west + east) / 2, str(watch.get("title") or "watched region")))
+    except Exception:
+        log_swallowed(_log, "reading watched regions for aircraft history")
+    for entry in configured or ():
+        value = str(entry or "").strip()
+        if not value:
+            continue
+        match = re.fullmatch(r"(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)", value)
+        try:
+            if match:
+                found.append((float(match[1]), float(match[2]), value))
+            elif getattr(manager, "fusion", None) is not None:
+                place = manager.fusion.resolve(value)
+                found.append((place["latitude"], place["longitude"], place["name"]))
+        except Exception:
+            log_swallowed(_log, f"placing {value!r} for aircraft history")
+    return found[:HistorySampler.MAX_PLACES]
 
 
 def _moment(text: str) -> datetime:
@@ -88,6 +151,10 @@ def register_osint_tools(registry: Any, manager: Any) -> None:
             raise ValueError("Supply both latitude and longitude.")
         if latitude is not None and longitude is not None:
             return float(latitude), float(longitude), f"{latitude:.3f}, {longitude:.3f}"
+        from app.intelligence.maritime import SEA_AREAS, area_name
+        sea = re.sub(r"(?i)^the\s+", "", str(place_name or "")).strip().lower()
+        if sea in SEA_AREAS:  # named waters ("the Red Sea") are not places a geocoder knows
+            return SEA_AREAS[sea][0], SEA_AREAS[sea][1], area_name(sea) + " (centre of the named waters)"
         found = manager.fusion.resolve(place_name or "here")
         return found["latitude"], found["longitude"], found["name"]
 
@@ -127,7 +194,10 @@ def register_osint_tools(registry: Any, manager: Any) -> None:
     def history_tool(place="", latitude=None, longitude=None, radius_km=50.0, at="", window_minutes=10, kind="aircraft"):
         lat, lon, name = where(place, latitude, longitude)
         value = manager.history.near(lat, lon, float(radius_km or 50), _moment(at), int(window_minutes or 10), kind)
-        return {"intelligence": True, "history_view": True, "place": name, **value}
+        sampler = getattr(manager, "history_sampler", None)
+        return {"intelligence": True, "history_view": True, "place": name, **value,
+                "sampling": sampler.status() if sampler is not None else
+                {"running": False, "records": "only what was looked at (no background sampling in this session)"}}
 
     def changes_tool(place="", latitude=None, longitude=None, radius_km=150.0, hours=6.0):
         lat, lon, name = where(place, latitude, longitude)
@@ -212,6 +282,15 @@ def register_osint_tools(registry: Any, manager: Any) -> None:
 # ------------------------------------------------------------------ routing
 _PLACE = r"(?P<place>.+?)"
 _ROUTES: tuple[tuple[re.Pattern[str], Any], ...] = (
+    # Official warnings to shipping (MARAD advisories in force): "any piracy warnings?", "shipping threats in the Red Sea".
+    (re.compile(r"(?i)^(?:show|list|what\s+are|are\s+there(?:\s+any)?|any)\s+(?:me\s+)?(?:the\s+)?(?:current\s+|active\s+)?"
+                r"(?:maritime\s+(?:security\s+)?(?:advisories|warnings|threats|alerts)|piracy\s+(?:warnings|reports|advisories|alerts)|"
+                r"shipping\s+(?:threats|warnings|advisories|alerts)|threats\s+to\s+shipping)"
+                r"(?:\s+(?:in|near|around|for)\s+" + _PLACE + r")?(?:\s+right\s+now|\s+now|\s+today)?\s*[?.!]*$"),
+     lambda m: ("intelligence_objects", {"category": "maritime", **({"place": m["place"]} if m["place"] else {})})),
+    (re.compile(r"(?i)^(?:is|are)\s+(?:it\s+)?(?:shipping|ships|vessels|commercial\s+ships)\s+(?:safe|being\s+attacked|under\s+attack|"
+                r"at\s+risk|targeted)\s+(?:in|near|around|through)\s+" + _PLACE + r"(?:\s+right\s+now|\s+now)?\s*[?.!]*$"),
+     lambda m: ("intelligence_objects", {"category": "maritime", "place": m["place"], "radius_km": 1000})),
     (re.compile(r"(?i)^what\s+(?:aircraft|planes|flights)\s+(?:were|was)\s+(?:near|around|over)\s+" + _PLACE
                 + r"\s+at\s+(?P<at>\d{1,2}:\d{2}(?:\s*utc)?)\s*[?.!]*$"),
      lambda m: ("intelligence_positions", {"place": m["place"], "at": m["at"]})),
@@ -313,6 +392,11 @@ def osint_report(value: dict[str, Any]) -> str | None:
         lines.append(f"{len(value['found'])} craft observed near {value['place']} at {value['moment']} "
                      f"(±{value['window_minutes']} minutes).")
         aircraft(value["found"])
+        sampling = value.get("sampling") or {}
+        if sampling.get("running"):
+            lines.append(f"Recording every {sampling['every_seconds'] / 60:g} minutes: {sampling['records']}.")
+        elif sampling:
+            lines.append(f"Background recording is off: {sampling.get('records')}.")
     elif value.get("intelligence_objects"):
         lines.append(f"{value['total']} merged event reports match; showing {min(12, len(value['objects']))}.")
         events(value["objects"])
@@ -334,6 +418,10 @@ def osint_report(value: dict[str, Any]) -> str | None:
         sections = value["sections"]
         if sections.get("place"):
             lines.append(f"Around {sections['place']['name']} within {sections['place']['radius_km']:g} km.")
+        if sections.get("port"):
+            port = sections["port"]
+            lines.append(f"Port: {port['name']} ({port['locode']}), {port['country']} · {port['latitude']:.3f}, "
+                         f"{port['longitude']:.3f} (Fintraffic SafeSeaNet location list, CC BY 4.0).")
         events(sections.get("events") or [])
         aircraft(sections.get("aircraft") or sections.get("aircraft_now") or [])
         for row in (sections.get("records") or [])[:12]:

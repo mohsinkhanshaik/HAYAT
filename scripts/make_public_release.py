@@ -55,6 +55,7 @@ PUBLISHED_REPORTS = ("docs/championship-2026-12-05.md",)
 PRIVATE_PATHS = (
     "release",
     "HAYAT_CONTINUATION.md",
+    "HANDOVER.md",
     "docs/MAX-LEVEL-UPGRADE-AUDIT.md",
     "docs/MAX-LEVEL-UPGRADE-RESULTS.md",
     "docs/HAYAT-OPERATOR-ARCHITECTURE-REPORT.md",

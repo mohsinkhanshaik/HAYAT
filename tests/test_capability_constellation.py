@@ -271,6 +271,10 @@ def test_frame_time_with_864_particles(sphere, root):
     # The goal is under ~20 ms on the owner's PC. Measured 2026-11-08 with other test runs loading the
     # machine: ~31 ms, against ~49 ms for the old 144-point globe in the same run. The bound leaves room
     # for a busy test machine; the printed numbers are the measurement.
+    # Rechecked 2026-11-08 evening after a full run measured 136 ms (sphere alone 5.4 ms) while HAYAT and other
+    # sessions ran: idle machine alone 30.4 ms, in full-run order after the 1,189 tests before it 30.2 ms, with
+    # all 32 cores kept busy 56.3 ms (sphere alone 6.3 ms). The redraw path had not changed since it was written;
+    # a failure here with sphere-alone above ~5 ms is the machine, not the widget.
     assert median < 70
 
 

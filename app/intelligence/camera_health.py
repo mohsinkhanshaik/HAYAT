@@ -9,9 +9,11 @@ is treated as down. `intelligence_camera_check` tests a sample of each network o
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import random
 import re
+import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import UTC, datetime, timedelta
@@ -24,9 +26,10 @@ from app import concurrency
 _log = logging.getLogger(__name__)
 
 #: How long a sampled camera check takes before it answers. Sampling every network (about 75: four stills and two
-#: streams each, one frame decoded from each stream) took about 55 s in the certification's live run. A network being
-#: checked then still finishes and records what it found; networks not reached are named, and the networks checked
-#: longest ago go first, so asking again reaches them.
+#: streams each, one frame decoded from each stream) took about 55 s in the certification's live run. A camera being
+#: asked then still answers and is recorded, and no other camera is asked after the answer (until 2026-12-13 a network
+#: under way went on through every sampled camera, recording verdicts after the check had answered). Networks not
+#: reached are named, and the networks checked longest ago go first, so asking again reaches them.
 CHECK_SECONDS = 25.0
 #: Networks sampled at once.
 CHECK_WORKERS = 8
@@ -36,9 +39,26 @@ FAILURE_MEMORY = timedelta(hours=6)
 NETWORK_DOWN = 5
 #: A camera's stream is recorded as "<camera id>#stream", apart from its still (services.STREAM).
 STREAM = "#stream"
+#: A camera seen working longer ago than this is "not checked lately", never "working now": a check observes one
+#: moment, and its record is kept for 30 days (store.record_camera). Before 2026-12-12 a camera that worked weeks ago
+#: was listed as working; only failures expired.
+WORKING_MEMORY = timedelta(hours=6)
+#: The same picture, byte for byte, for longer than this: the camera is frozen (the publisher keeps serving its last
+#: frame). Real stills change with light, traffic and sensor noise between refreshes of a few minutes.
+FROZEN_AFTER = timedelta(hours=3)
+#: The publisher's own Last-Modified older than this: the picture is stale, whatever the time it was fetched.
+STALE_AFTER = timedelta(hours=24)
+#: A stream whose playlist lists video segments but whose frames were not decoded: it answers, but that is no proof of
+#: a picture (a playlist can carry the publisher's slate), so it is never counted as working.
+UNDECODED = "undecoded"
 WORDS = {"working": "working", "card": "showing the publisher's 'unavailable' card", "error": "not answering",
          "web_page": "answering with a web page instead of a picture", "drm": "encrypted video (DRM) no player here can show",
-         "stream_dead": "stream not answering", "empty": "stream with no video segments"}
+         "stream_dead": "stream not answering", "empty": "stream with no video segments",
+         "broken_picture": "sending a picture that cannot be decoded",
+         "frozen": "showing the same picture for hours (frozen)",
+         "stale": "showing a picture its publisher dates as old",
+         UNDECODED: "stream answering, but no frame decoded to prove a picture"}
+_PICTURE = re.compile(r"picture ([0-9a-f]{16}) since (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:[+-]\d\d:\d\d|Z)?)")
 
 
 def now() -> datetime:
@@ -69,33 +89,113 @@ def label(record: dict[str, Any] | None, moment: datetime | None = None) -> str:
     minutes = int(((moment or now()) - at).total_seconds() // 60) if at else None
     age = "" if minutes is None else "just now" if minutes < 1 else f"{minutes} min ago" if minutes < 90 else f"{minutes // 60} h ago"
     word = {"working": "working", "card": "publisher card", "web_page": "web page, no picture", "error": "not answering",
-            "drm": "encrypted video", "stream_dead": "stream down", "empty": "empty stream"}.get(record.get("verdict"), record.get("verdict"))
+            "drm": "encrypted video", "stream_dead": "stream down", "empty": "empty stream",
+            "broken_picture": "broken picture", "frozen": "frozen picture", "stale": "old picture",
+            UNDECODED: "stream answers, frame not checked"}.get(record.get("verdict"), record.get("verdict"))
     return f"{word}, {age}" if age else str(word)
 
 
+def verified(record: dict[str, Any] | None) -> bool:
+    """A real picture was seen at that check: a still decoded in full and not a card, frozen or stale, or a stream frame
+    decoded and not a slate. A stream that only answered with a playlist is not verified."""
+    return bool(record) and bool(record.get("ok")) and record.get("verdict") == "working"
+
+
+def working_now(record: dict[str, Any] | None, moment: datetime | None = None) -> bool | None:
+    """True: seen working within WORKING_MEMORY. False: failed within FAILURE_MEMORY. None: not known now -- never
+    checked, checked too long ago, or a stream whose frames were not decoded."""
+    if failing(record, moment):
+        return False
+    if not verified(record):
+        return None
+    at = _moment(record)  # type: ignore[arg-type] -- verified() ruled out None
+    return True if at is not None and (moment or now()) - at <= WORKING_MEMORY else None
+
+
+def observed_since(records: dict[str, dict[str, Any]], started: datetime) -> dict[str, dict[str, Any]]:
+    """Only the records written at or after `started`: what a check itself saw. A camera whose check wrote nothing (an
+    error before its verdict was recorded) still has its older record, which must not pass for a new observation.
+    Records keep whole seconds, so the start is compared at whole seconds too."""
+    begin = started.replace(microsecond=0)
+    return {key: record for key, record in records.items() if (at := _moment(record)) is not None and at >= begin}
+
+
+def judge_still(*, card: bool, digest: str, last_modified: str | None, previous: dict[str, Any] | None,
+                moment: datetime | None = None) -> tuple[bool, str, str]:
+    """(ok, verdict, detail) for a still that decoded in full.
+
+    The publisher's card; a picture its publisher dates (Last-Modified) more than STALE_AFTER ago; the same picture,
+    byte for byte, for FROZEN_AFTER; or working. A working still keeps its fingerprint and since when it has been the
+    same ("picture <16 hex> since <time>") in the detail, so the next check can tell a frozen camera from a live one."""
+    moment = moment or now()
+    if card:
+        return False, "card", "the publisher's 'unavailable' card"
+    stamp = _http_date(last_modified)
+    if stamp is not None and moment - stamp > STALE_AFTER:
+        hours = int((moment - stamp).total_seconds() // 3600)
+        return False, "stale", f"the publisher dates this picture {stamp.isoformat(timespec='minutes')}, {hours} h ago"
+    since = moment
+    match = _PICTURE.search(str((previous or {}).get("detail") or ""))
+    if match and match.group(1) == digest:
+        try:
+            earlier = datetime.fromisoformat(match.group(2).replace("Z", "+00:00"))
+            since = min(moment, earlier if earlier.tzinfo else earlier.replace(tzinfo=UTC))
+        except ValueError:
+            since = moment
+    note = f"picture {digest} since {since.isoformat(timespec='seconds')}"
+    if moment - since >= FROZEN_AFTER:
+        return False, "frozen", f"{note}: unchanged for {int((moment - since).total_seconds() // 3600)} h"
+    return True, "working", note
+
+
+def _http_date(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    from email.utils import parsedate_to_datetime
+
+    try:
+        stamp = parsedate_to_datetime(str(value))
+    except (TypeError, ValueError, IndexError):
+        return None
+    return stamp.replace(tzinfo=UTC) if stamp.tzinfo is None else stamp
+
+
+def last_modified(resource: Any) -> str | None:
+    """The response's Last-Modified header, whatever the case of its name."""
+    headers = getattr(resource, "headers", None) or {}
+    return next((str(value) for key, value in dict(headers).items() if str(key).lower() == "last-modified"), None)
+
+
 def network_states(store: Any, moment: datetime | None = None) -> dict[str, dict[str, Any]]:
-    """Per network, the checks within FAILURE_MEMORY: how many cameras worked, how many failed, and whether it is down."""
+    """Per network, the checks within FAILURE_MEMORY: cameras seen working, cameras that failed, streams that answered
+    without a decoded frame (neither), and whether the network is down."""
     moment = moment or now()
     states: dict[str, dict[str, Any]] = {}
     for record in store.camera_health().values():
         at = _moment(record)
         if at is None or moment - at > FAILURE_MEMORY:
             continue
-        state = states.setdefault(record["feed"], {"working": 0, "failing": 0, "verdicts": {}, "last": record["at"]})
-        state["working" if record["ok"] else "failing"] += 1
+        state = states.setdefault(record["feed"], {"working": 0, "failing": 0, "undecoded": 0, "verdicts": {},
+                                                   "last": record["at"]})
+        state["failing" if not record["ok"] else "working" if verified(record) else "undecoded"] += 1
         if not record["ok"]:
             state["verdicts"][record["verdict"]] = state["verdicts"].get(record["verdict"], 0) + 1
         state["last"] = max(state["last"], record["at"])
     for state in states.values():
-        state["down"] = state["working"] == 0 and state["failing"] >= NETWORK_DOWN
+        state["down"] = state["working"] == 0 and state["undecoded"] == 0 and state["failing"] >= NETWORK_DOWN
     return states
 
 
 def picture_state(content: bytes, feed: str) -> tuple[bytes, bool]:
     """(the still as JPEG or PNG bytes, whether it is the publisher's 'unavailable' card).
 
-    Raises ValueError for bytes that are not an accepted picture within the size limits. The viewer (camera_frame) and
-    the full check use the same rules, so a camera is judged the same way wherever it is looked at."""
+    Raises ValueError for bytes that are not an accepted picture within the size limits, and for a picture that does
+    not decode in full. The viewer (camera_frame) and the full check use the same rules, so a camera is judged the same
+    way wherever it is looked at.
+
+    Until 2026-12-12 only the file's structure was verified (PIL's verify() does not decode the pixels), and a picture
+    OpenCV could not decode was taken for "not a card", so a truncated or corrupted still counted as a working camera.
+    Now every pixel is decoded, and a failure is the camera's verdict ("broken_picture")."""
     from io import BytesIO
 
     from PIL import Image
@@ -104,7 +204,10 @@ def picture_state(content: bytes, feed: str) -> tuple[bytes, bool]:
         maximum_pixels = 20000000 if feed == 'cameras_nsw' else 10000000
         if picture.format not in ('JPEG', 'PNG', 'GIF') or picture.width * picture.height > maximum_pixels:
             raise ValueError('Camera image format or dimensions exceed preview limits.')
-        picture.verify()
+        try:
+            picture.load()  # decodes every pixel: a truncated or corrupted picture fails here
+        except Exception as exc:
+            raise BrokenPicture(f"the picture could not be decoded ({type(exc).__name__}: {exc})"[:200]) from exc
     if content.startswith(b'GIF8'):
         # King County labels some stills image/jpeg that are GIFs; the preview keeps JPEG or PNG only.
         with Image.open(BytesIO(content)) as picture:
@@ -116,7 +219,45 @@ def picture_state(content: bytes, feed: str) -> tuple[bytes, bool]:
 
     from app.intelligence.explore import placeholder
     decoded = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
-    return content, bool(decoded is not None and placeholder(decoded))
+    if decoded is None:
+        raise BrokenPicture("the picture could not be decoded for checking")
+    return content, bool(placeholder(decoded))
+
+
+class BrokenPicture(ValueError):
+    """A still that arrived as a picture but does not decode: the camera's fault, recorded as 'broken_picture'."""
+
+
+def clip_state(clip: bytes, folder: Any) -> tuple[str, str]:
+    """A recorded clip judged by its first frame, decoded from the bytes already downloaded (no second request).
+
+    ('live', ...) when the frame decodes and shows a scene, ('card', ...) for the publisher's slate, ('stream_dead', ...)
+    when no frame decodes. Until 2026-12-12 a clip of 10 KB or more counted as working without being decoded."""
+    import tempfile
+    from pathlib import Path
+
+    import cv2
+
+    from app.intelligence.explore import placeholder
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".mp4", delete=False) as handle:
+        handle.write(clip)
+        target = Path(handle.name)
+    try:
+        capture = cv2.VideoCapture(str(target))
+        try:
+            ok, frame = capture.read()
+        finally:
+            capture.release()
+    finally:
+        target.unlink(missing_ok=True)
+    if not ok or frame is None:
+        return "stream_dead", "the clip arrived, but no frame of it decodes"
+    if placeholder(frame):
+        return "card", "the clip shows the publisher's slate, not the road"
+    return "live", "a frame of the clip was decoded and shows a scene"
 
 
 # ---------------------------------------------------------------------- HLS
@@ -130,6 +271,8 @@ def hls_state(fetch: Callable[[str], bytes], url: str) -> tuple[str, str]:
     audio rendition). Every nested response is validated; cycles and large
     variant lists are bounded. Playlist availability is not proof of decoding.
     """
+    from app.models.streaming import GenerationCancelled
+
     visited: set[str] = set()
 
     def inspect(address: str, depth: int) -> tuple[str, str]:
@@ -138,6 +281,8 @@ def hls_state(fetch: Callable[[str], bytes], url: str) -> tuple[str, str]:
         visited.add(address)
         try:
             text = bytes(fetch(address)).decode("utf-8-sig", "replace")
+        except GenerationCancelled:
+            raise  # Stop refused the request: that says nothing about the stream
         except Exception as exc:
             return "stream_dead", f"{type(exc).__name__}: {exc}"[:160]
         if not text.lstrip().startswith("#EXTM3U"):
@@ -222,7 +367,13 @@ def _camera_feed_keys(feed: str) -> list[str]:
 
 def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4, streams: int = 2, decode: bool = True) -> dict[str, Any]:
     """Fetch real stills and probe real streams (decoding one frame each with FFmpeg when `decode`) from a sample of each
-    matching network, recording every result."""
+    matching network, recording every result.
+
+    Stop (app.models.streaming.cancel_events) ends the check at once with GenerationCancelled, and is never recorded as
+    a camera's verdict. When the check answers, by Stop or at CHECK_SECONDS, the request under way finishes and nothing
+    more is asked."""
+    from app.models.streaming import GenerationCancelled, cancel_events, cancel_scope, check_cancelled, result_or_stop
+
     networks_rows = _networks(manager, feed, query)
     keys = list(networks_rows)
     if not keys:
@@ -243,28 +394,36 @@ def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4
         videos = pick([row for row in rows if row["details"].get("video_url")], streams)
         offline = set()  # not checked: this computer was offline (nothing recorded, so an older record must not count)
         for row in stills:
+            check_cancelled()  # Stop, or this check has answered: no other camera is asked
             try:
                 manager.camera_frame(row["id"], fresh=True)
+            except GenerationCancelled:
+                raise  # not a verdict: camera_frame recorded nothing, and the check ends
             except Exception as exc:  # camera_frame recorded the verdict; the check goes on
                 if manager._offline_now(exc):
                     offline.add(row["id"])
                     continue
                 log_swallowed(_log, f"checking camera {row['id']}")
         for row in videos:
+            check_cancelled()
             if manager.stream_health(row, decode=decode, timeout=10) is None:
                 offline.add(row["id"] + STREAM)
         # A camera's still and its stream are separate records (STREAM suffix): both are counted.
         checked = [(row, record_id) for row, record_id in [(row, row["id"]) for row in stills]
                    + [(row, row["id"] + STREAM) for row in videos] if record_id not in offline]
-        results = manager.store.camera_health([key for _row, key in checked])
+        # Only what this check wrote: an older record left by a check that failed before its verdict is not news.
+        results = observed_since(manager.store.camera_health([record_id for _row, record_id in checked]), started)
         verdicts: dict[str, int] = {}
         for record in results.values():
             verdicts[record["verdict"]] = verdicts.get(record["verdict"], 0) + 1
         examples = list(dict.fromkeys(
-            f"{row['title'][:60]}{' (video)' if key.endswith(STREAM) else ''}: {WORDS.get(results[key]['verdict'], results[key]['verdict'])}"
-            for row, key in checked if key in results and not results[key]["ok"]))[:3]
+            f"{row['title'][:60]}{' (video)' if record_id.endswith(STREAM) else ''}: "
+            f"{WORDS.get(results[record_id]['verdict'], results[record_id]['verdict'])}"
+            for row, record_id in checked if record_id in results and not results[record_id]["ok"]))[:3]
         return {"feed": key, "cameras": len(rows), "stills_checked": len(stills), "streams_checked": len(videos),
-                "working": sum(record["ok"] for record in results.values()), "checked": len(results),
+                "working": sum(verified(record) for record in results.values()),
+                "undecoded": sum(record["verdict"] == UNDECODED for record in results.values()),
+                "checked": len(results), "not_observed": len(checked) - len(results),
                 "verdicts": verdicts, "examples": examples, "offline": len(offline)}
 
     def last_checked(key: str) -> str:
@@ -272,70 +431,111 @@ def check_cameras(manager: Any, feed: str = "", query: str = "", sample: int = 4
                     for row in networks_rows[key] for suffix in ("", STREAM)), default="")
 
     started, deadline = now(), time.monotonic() + CHECK_SECONDS
-    networks, unfinished = [], []
-    pool = concurrency.Pool(max_workers=CHECK_WORKERS, thread_name_prefix="hayat-camera-check", context=concurrency.CALLER)
-    try:
-        # Networks checked longest ago (or never) first; each in a copy of the caller's context (Stop, the owner's
-        # robots.txt choice), as when checked on the caller's thread.
-        futures = {key: pool.submit(one, key) for key in sorted(keys, key=last_checked)}
-        for key, future in futures.items():
-            try:
-                networks.append(future.result(timeout=max(0.0, deadline - time.monotonic())))
-            except FutureTimeout:
-                unfinished.append(key)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)  # one being checked finishes and records; the rest wait
+    networks, unfinished, broken = [], [], {}
+    stops = cancel_events()        # the caller's: the Stop reply, a turn taken back, a cancelled task
+    answered = threading.Event()   # set when this check answers, by Stop or in time
+    with cancel_scope(answered):
+        pool = concurrency.Pool(max_workers=CHECK_WORKERS, thread_name_prefix="hayat-camera-check",
+                                context=concurrency.CALLER)
+        try:
+            # Networks checked longest ago (or never) first; each in a copy of the caller's context (Stop, the owner's
+            # robots.txt choice), as when checked on the caller's thread. The copies also carry `answered`, so once
+            # this check has answered no worker asks another camera.
+            futures = {key: pool.submit(one, key) for key in sorted(keys, key=last_checked)}
+            for key, future in futures.items():
+                try:
+                    networks.append(result_or_stop(future, max(0.0, deadline - time.monotonic()), events=stops))
+                except FutureTimeout:
+                    unfinished.append(key)
+                except GenerationCancelled:
+                    raise
+                except Exception as exc:  # a fault while checking one network is HAYAT's, not its cameras': named
+                    log_swallowed(_log, f"checking camera network {key}", level=logging.WARNING)
+                    broken[key] = f"{type(exc).__name__}: {exc}"[:200]
+        finally:
+            answered.set()
+            pool.shutdown(wait=False, cancel_futures=True)  # the request under way finishes and records; no more
     from app.intelligence.feeds import BY_KEY
     for item in networks:
         item["title"] = BY_KEY[item["feed"]].title if item["feed"] in BY_KEY else item["feed"]
-        item["state"] = ("nothing to check" if not item["checked"] else "working" if item["working"] == item["checked"] else "down" if item["working"] == 0
-                         else "partly working" if item["checked"] else "nothing to check")
-    networks.sort(key=lambda item: ({"down": 0, "partly working": 1, "working": 2}.get(item["state"], 3), item["feed"]))
+        item["state"] = network_state(item)
+    networks.sort(key=lambda item: (STATE_ORDER.get(item["state"], 9), item["feed"]))
     checked, left_out = sum(item["checked"] for item in networks), sum(item["offline"] for item in networks)
-    outage = {"offline": True, "not_checked_offline": left_out} if left_out else {}
+    outage: dict[str, Any] = {"offline": True, "not_checked_offline": left_out} if left_out else {}
     if left_out and not checked:
         outage["error"] = "This computer is offline: no camera could be checked, and none is marked as not working."
     if unfinished:
         outage["not_checked_in_time"] = [BY_KEY[key].title if key in BY_KEY else key for key in unfinished]
+    if broken:
+        outage["not_checked_error"] = {BY_KEY[key].title if key in BY_KEY else key: error for key, error in broken.items()}
     return {"intelligence": True, "explore": "camera_check", "networks": networks, **outage,
             "checked": checked, "working": sum(item["working"] for item in networks),
+            "undecoded": sum(item["undecoded"] for item in networks),
+            "not_observed": sum(item["not_observed"] for item in networks),
             "seconds": round((now() - started).total_seconds(), 1),
             "source": "the publishers' own stills and stream playlists, fetched now",
-            "basis": "A sample, not every camera. A still counts as working when a real picture arrives that is not the "
-                     "publisher's 'unavailable' card; a stream when its playlist lists video segments without DRM. Cameras "
-                     "that failed are skipped for six hours when HAYAT picks a camera to show, then tried again."}
+            "basis": "A sample, not every camera. " + BASIS + " Cameras that failed are skipped for six hours when HAYAT "
+                     "picks a camera to show, then tried again."}
+
+
+#: How a still and a stream earn "working", said wherever a check is reported.
+BASIS = ("A still counts as working when a real picture arrives, decodes in full and is not the publisher's "
+         "'unavailable' card, a picture unchanged for hours, or one its publisher dates as old; a stream when a frame "
+         "decoded from it shows a scene. A stream that only answers with a playlist is counted apart, as unconfirmed.")
+STATE_ORDER = {"down": 0, "partly working": 1, "unconfirmed": 2, "working": 3, "nothing to check": 4}
+
+
+def network_state(item: dict[str, Any]) -> str:
+    """A network's state from what one check saw: streams without a decoded frame count neither way."""
+    undecoded = item.get("undecoded", 0)
+    failed = item["checked"] - item["working"] - undecoded
+    if not item["checked"]:
+        return "nothing to check"
+    if failed <= 0:
+        return "working" if item["working"] else "unconfirmed"
+    if item["working"] == 0 and not undecoded:
+        return "down"
+    return "partly working"
 
 
 #: Picture types a still may arrive as (Ottawa sends the non-standard image/jpg).
 STILL_TYPES = {'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'application/octet-stream'}
 
 
-def _still_verdict(manager: Any, feed: str, url: str) -> tuple[bool, str, str]:
-    """Fetch one still now and judge it like the viewer does (picture_state), without keeping a preview."""
+def _still_verdict(manager: Any, feed: str, url: str,
+                   previous: dict[str, Any] | None = None) -> tuple[bool, str, str]:
+    """Fetch one still now and judge it like the viewer does (picture_state, judge_still), without keeping a preview.
+    `previous` is the camera's last record, which tells a frozen picture from a live one."""
     try:
         if feed.startswith('cameras_txdot_'):
             resource = manager._txdot_snapshot(url)
         else:
             maximum = (4 if feed in ('cameras_nsw', 'cameras_toronto') else 2) * 1024 * 1024
             resource = manager.camera_fetcher.fetch(url, maximum, STILL_TYPES, timeout=25)
-        _content, card = picture_state(bytes(resource.content), feed)
+        original = bytes(resource.content)
+        _content, card = picture_state(original, feed)
+    except BrokenPicture as exc:
+        return False, 'broken_picture', str(exc)[:300]
     except Exception as exc:  # every failure is a verdict, recorded; the sweep goes on
         text = f'{type(exc).__name__}: {exc}'
         if manager._offline_now(exc):  # this computer's outage: no verdict on the camera, and the sweep stops
             return False, 'offline', text[:300]
         return False, 'web_page' if 'text/html' in text else 'error', text[:300]
-    return (False, 'card', "the publisher's 'unavailable' card") if card else (True, 'working', '')
+    return judge_still(card=card, digest=hashlib.sha256(original).hexdigest()[:16],
+                       last_modified=last_modified(resource), previous=previous)
 
 
 def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6, streams: bool = True,
                        per_host: int = 2, workers: int = 24, progress: Callable[[int, int, int], None] | None = None,
-                       stop: Any = None) -> dict[str, Any]:
+                       stop: Any = None, decode_streams: bool = False) -> dict[str, Any]:
     """Every camera of every connected network (or of one network or network family): each still fetched now and
     judged, each stream's playlist probed, every result recorded so HAYAT shows working cameras first.
 
     Polite by construction: at most `per_host` requests at a time to any one publisher, on top of the fetcher's own
     pause between requests to the same host. Cameras checked within `recheck_hours` are skipped (0 checks all), so a
-    stopped check resumes where it left off."""
+    stopped check resumes where it left off: every 200 verdicts are written as they come, so the store is the
+    checkpoint. Streams are probed by playlist unless `decode_streams` (one FFmpeg frame each, far slower); a stream
+    whose frame was not decoded is counted as unconfirmed, never as working."""
     import threading
     from collections import defaultdict, deque
     from urllib.parse import urlsplit
@@ -376,7 +576,7 @@ def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6
     gates: dict[str, threading.BoundedSemaphore] = defaultdict(lambda: threading.BoundedSemaphore(max(1, per_host)))
     gate_lock, record_lock = threading.Lock(), threading.Lock()
     pending: list[tuple[str, str, bool, str, str]] = []
-    counts = {"done": 0, "working": 0}
+    counts = {"done": 0, "working": 0, "not_checked_error": 0}
     processed: set[str] = set()      # only these count as checked by this run (older records are not this run's)
 
     def flush() -> None:
@@ -395,10 +595,18 @@ def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6
             if (stop is not None and stop.is_set()) or offline.is_set():
                 return
             if kind == "stream":
-                ok = manager.stream_health(row, decode=False, timeout=10)   # records its own verdict
-                verdict = "offline" if ok is None else ""
+                try:
+                    answered = manager.stream_health(row, decode=decode_streams, timeout=10)  # records its own verdict
+                except Exception:  # a fault in HAYAT's own check says nothing about the camera: not recorded, counted
+                    log_swallowed(_log, f"checking the stream of camera {row['id']}", level=logging.WARNING)
+                    with record_lock:
+                        counts["not_checked_error"] += 1
+                    return
+                verdict = "offline" if answered is None else ""
+                # Working only when a frame was decoded: an answering playlist alone is recorded as UNDECODED.
+                ok = answered is not None and verified(manager.store.camera_health([record_id]).get(record_id))
             else:
-                ok, verdict, detail = _still_verdict(manager, key, url)
+                ok, verdict, detail = _still_verdict(manager, key, url, checked_before.get(record_id))
             if verdict == "offline":
                 offline.set()
                 return
@@ -416,40 +624,47 @@ def check_every_camera(manager: Any, feed: str = "", *, recheck_hours: float = 6
             progress(done, len(jobs), working)
 
     started = now()
-    with concurrency.Pool(max_workers=max(1, workers), context=concurrency.FRESH) as pool:
-        list(pool.map(run, jobs))
-    with record_lock:
-        flush()
-    results = manager.store.camera_health(sorted(processed))
+    try:
+        # CALLER: each camera in a copy of this thread's context, which CameraSweep binds to whoever started the check
+        # (their turn, so their robots.txt choice and the transfer log's attribution). A FRESH pool dropped both until
+        # 2026-12-13, while the sample check (check_cameras) kept them. The sweep carries no turn's budgets or Stop: it
+        # stops on `stop`.
+        with concurrency.Pool(max_workers=max(1, workers), context=concurrency.CALLER) as pool:
+            list(pool.map(run, jobs))
+    finally:
+        with record_lock:
+            flush()  # verdicts already reached are kept, even if the run itself fails
+    results = observed_since(manager.store.camera_health(sorted(processed)), started)
     from app.intelligence.feeds import BY_KEY
     summary: dict[str, dict[str, Any]] = {}
     for key, row, kind, _url, record_id in jobs:
         item = summary.setdefault(key, {"feed": key, "title": BY_KEY[key].title if key in BY_KEY else key,
                                         "cameras": len(networks[key]), "stills": 0, "streams": 0, "checked": 0,
-                                        "working": 0, "verdicts": {}, "examples": []})
+                                        "working": 0, "undecoded": 0, "verdicts": {}, "examples": []})
         item["stills" if kind == "still" else "streams"] += 1
         record = results.get(record_id)
-        if record is None:      # stopped before this camera was reached
+        if record is None:      # stopped before this camera was reached, or its check failed on HAYAT's side
             continue
         item["checked"] += 1
-        item["working"] += int(bool(record["ok"]))
+        item["working"] += int(verified(record))
+        item["undecoded"] += int(record["verdict"] == UNDECODED)
         item["verdicts"][record["verdict"]] = item["verdicts"].get(record["verdict"], 0) + 1
         if not record["ok"] and len(item["examples"]) < 3:
             item["examples"].append(f"{row['title'][:60]}{' (video)' if kind == 'stream' else ''}: "
                                     f"{WORDS.get(record['verdict'], record['verdict'])}")
     networks_out = sorted(summary.values(), key=lambda item: (item["working"] / max(1, item["checked"]), item["feed"]))
     for item in networks_out:
-        item["state"] = ("nothing to check" if not item["checked"] else "working" if item["working"] == item["checked"]
-                         else "down" if item["working"] == 0 else "partly working")
+        item["state"] = network_state(item)
     return {"intelligence": True, "explore": "camera_check", "every_camera": True, "networks": networks_out,
             "checked": sum(item["checked"] for item in networks_out),
-            "working": sum(item["working"] for item in networks_out), "skipped_recent": skipped,
+            "working": sum(item["working"] for item in networks_out),
+            "undecoded": sum(item["undecoded"] for item in networks_out),
+            "not_checked_error": counts["not_checked_error"], "to_check": len(jobs), "skipped_recent": skipped,
             "stopped": bool(stop is not None and stop.is_set()) or offline.is_set(), "offline": offline.is_set(),
             "seconds": round((now() - started).total_seconds(), 1),
             "source": "the publishers' own stills and stream playlists, fetched now",
-            "basis": "Every camera with a still or a stream, not a sample. A still counts as working when a real picture "
-                     "arrives that is not the publisher's 'unavailable' card; a stream when its playlist lists video "
-                     f"segments without DRM. Cameras checked in the last {recheck_hours:g} h were not asked again."}
+            "basis": "Every camera with a still or a stream, not a sample. " + BASIS
+                     + f" Cameras checked in the last {recheck_hours:g} h were not asked again."}
 
 
 class CameraSweep:
@@ -472,6 +687,10 @@ class CameraSweep:
         return self._thread is not None and self._thread.is_alive()
 
     def start(self, feed: str = "", recheck_hours: float = 6, streams: bool = True) -> dict[str, Any]:
+        """Start the check in the background. It works for whoever started it, as a research job does: their identity
+        (turn, session, explicit request) is bound on its thread, never the turn's budgets or Stop. It ends with
+        stop(), Emergency stop or HAYAT closing (IntelligenceManager.stop)."""
+        from app.execution import current_context
 
         with self._lock:
             if self.running:
@@ -486,7 +705,7 @@ class CameraSweep:
             self._stop.clear()
             self.progress, self.result, self.error = {"done": 0, "total": 0, "working": 0}, None, ""
             self.started_at = now()
-            self._thread = concurrency.thread(target=self._run, args=(feed, recheck_hours, streams),
+            self._thread = concurrency.thread(target=self._run, args=(feed, recheck_hours, streams, current_context()),
                                             name="hayat-camera-sweep", daemon=True, context=concurrency.FRESH)
             self._thread.start()
         return {**self.status(), "just_started": True}
@@ -494,10 +713,13 @@ class CameraSweep:
     def _progress(self, done: int, total: int, working: int) -> None:
         self.progress = {"done": done, "total": total, "working": working}
 
-    def _run(self, feed: str, recheck_hours: float, streams: bool) -> None:
+    def _run(self, feed: str, recheck_hours: float, streams: bool, context: Any = None) -> None:
+        from app.execution import execution_scope
+
         try:
-            self.result = check_every_camera(self.manager, feed, recheck_hours=recheck_hours, streams=streams,
-                                             progress=self._progress, stop=self._stop)
+            with execution_scope(context=context):
+                self.result = check_every_camera(self.manager, feed, recheck_hours=recheck_hours, streams=streams,
+                                                 progress=self._progress, stop=self._stop)
         except Exception as exc:  # reported by status(); never raised into a background thread's void
             self.error = f"{type(exc).__name__}: {exc}"[:300]
             log_swallowed(_log, "checking every public camera")
@@ -552,6 +774,19 @@ def report_lines(value: dict[str, Any]) -> list[str]:
     lines = [f"{'Every camera checked' if every else 'Camera check'}: {value['working']:,} of {value['checked']:,} "
              f"{'' if every else 'sampled '}cameras working across "
              f"{len(value['networks'])} network{'s' if len(value['networks']) != 1 else ''} ({value['seconds']:g} s)."]
+    if value.get("undecoded"):
+        lines.append(f"{value['undecoded']:,} more stream{'s answer' if value['undecoded'] != 1 else ' answers'} with a "
+                     "playlist, but no frame was decoded, so they are not counted as working.")
+    if value.get("not_observed"):
+        lines.append(f"{value['not_observed']:,} camera check{'s' if value['not_observed'] != 1 else ''} ended before a "
+                     "verdict was recorded; their older results are not counted as new ones.")
+    if value.get("not_checked_error"):
+        failed = value["not_checked_error"]
+        names = ", ".join(failed) if isinstance(failed, dict) else ""
+        count = len(failed) if isinstance(failed, dict) else int(failed)
+        lines.append(f"{count:,} {'network' if isinstance(failed, dict) else 'check'}{'s' if count != 1 else ''} could "
+                     f"not be checked because of a fault on HAYAT's side" + (f": {names}" if names else "")
+                     + ". Nothing was recorded against those cameras.")
     if value.get("offline"):
         lines.append(("This computer went offline, so the check stopped there" if every
                       else f"This computer was offline for {value.get('not_checked_offline', 0):,} of the checks")
@@ -568,8 +803,8 @@ def report_lines(value: dict[str, Any]) -> list[str]:
         if not item["checked"]:
             continue
         problems = ", ".join(f"{count} {WORDS.get(verdict, verdict)}" for verdict, count in item["verdicts"].items() if verdict != "working")
-        lines.append(f"{'✓' if item['state'] == 'working' else '✗' if item['state'] == 'down' else '◐'} {item['title']}: "
-                     f"{item['working']}/{item['checked']} working" + (f" — {problems}" if problems else ""))
+        mark = {"working": "✓", "down": "✗", "unconfirmed": "?"}.get(item["state"], "◐")
+        lines.append(f"{mark} {item['title']}: {item['working']}/{item['checked']} working" + (f" — {problems}" if problems else ""))
         lines.extend(f"    {example}" for example in item["examples"][:2] if item["state"] != "working")
     return lines
 

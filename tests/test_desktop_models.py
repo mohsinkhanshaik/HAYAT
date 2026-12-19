@@ -45,7 +45,12 @@ def test_load_and_unload_require_confirmed_residency(monkeypatch, load):
         return SimpleNamespace(raise_for_status=lambda: None)
     monkeypatch.setattr(module.httpx, "post", post)
     assert controller.change_residency("small", load)[0]["loaded"] is load
-    assert calls[0][1]["json"] == {"model": "small", "prompt": "", "stream": False, "keep_alive": "5m" if load else 0}
+    from app.portable import CONTEXT_LENGTH
+
+    expected = {"model": "small", "prompt": "", "stream": False, "keep_alive": "5m" if load else 0}
+    if load:  # at HAYAT's window, so the next reply does not load it again at another (2026-12-08)
+        expected["options"] = {"num_ctx": CONTEXT_LENGTH}
+    assert calls[0][1]["json"] == expected
     monkeypatch.setattr(controller, "inventory", lambda: [{"name": "small", "loaded": not load}])
     with pytest.raises(RuntimeError, match="not confirmed"):
         controller.change_residency("small", load)

@@ -73,7 +73,7 @@ def test_layer_desk_reports_empty_and_error_states_in_place(atlas):  # noqa: F81
     atlas.evaluate('() => map.setView([51.5,-.1],8,{animate:false})')
     atlas.get_by_role('button', name='Layers', exact=False).click()
     expect(atlas.locator('#layer-desk')).to_have_attribute('open', '')
-    atlas.get_by_role('checkbox', name='Aircraft', exact=True).check()
+    atlas.get_by_role('checkbox', name='Flights', exact=True).check()
     expect(atlas.locator('#aircraft-status')).to_have_attribute('data-state', 'empty')
     expect(atlas.locator('#aircraft-status')).to_contain_text('0 in the returned area')
     atlas.locator('#aircraft').uncheck()

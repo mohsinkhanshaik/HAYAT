@@ -27,11 +27,22 @@ video, track markets and jobs, and remember what matters — with a local langua
 
 ---
 
-> **New in v1.3.0:** the brain the championship chose (Qwen4-35B-A3B, abliterated) is published on
-> [Hugging Face](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF) and setup installs it;
-> every thread says whose work it does, so people and prospect searches, account checks and goal research now keep
-> your context; satellite answers without CelesTrak; and HAYAT knows which release it is.
-> Read the [changelog](CHANGELOG.md) or the [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
+> **New in v1.4.0:** typhoon warnings for every ocean, the chance of seeing the aurora, tide times, airport weather
+> and 30 live transit networks; the October OSINT request finished (maritime warnings, ports, recorded aircraft, new
+> atlas layers); research explained in HAYAT's own words with every fact checked; code run before you see it, and
+> failing tests fixed; definitions answered at once; Stop that reaches every long worker; shortcuts sent only to the
+> window you named; and a face that rests while nobody is there. Read the [changelog](CHANGELOG.md) or the
+> [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
+
+### How v1.4.0 compares
+
+| | v1.0.0 | v1.1.0 | v1.2.0 | v1.3.0 | v1.4.0 |
+| --- | --- | --- | --- | --- | --- |
+| Released | 25 Oct 2026 | 12 Nov 2026 | 7 Dec 2026 | 8 Dec 2026 | 19 Dec 2026 |
+| Brain | Qwen3.6-35B-A3B | Qwen3.6-35B-A3B, or HAYAT Open 4B on smaller machines | Qwen4-35B-A3B on the development machine | Qwen4-35B-A3B, published and installed by setup | The same |
+| Registered tools | 597 | 650 | 677 | 677 | 680 |
+| Capability areas | about 40 | 41 | 42 | 42 | 42 |
+| Biggest step | First public release | Talk in about 4 seconds, wake words, six languages | A brain chosen by evidence; claims held to what ran; every tool certified | The brain published; HAYAT knows its version | The world picture, checked answers, Stop everywhere, safer computer use |
 
 ## Why HAYAT
 
@@ -51,8 +62,8 @@ video, track markets and jobs, and remember what matters — with a local langua
   (46 and 47 of 54): the gain came from the system around the model.
 - **Evidence over promises.** What HAYAT says it did is checked against a ledger of what ran
   ([execution truth](docs/execution-truth.md)). Every registered tool is checked against the contracts that apply to
-  it ([certification](docs/certification.md)); the certificate of 7 December covers all of them (665 of 677 certified
-  for what was checked, 12 for review) and says what was checked and what was not. The
+  it ([certification](docs/certification.md)); the certificate of 19 December covers all of them (671 of 680 certified
+  for what was checked, 9 for review) and says what was checked and what was not. The
   evaluation evidence is in the repository, and the published tables can be recomputed from it.
 - **It learns from its own record.** Finished tasks become lessons, failures are kept with what fixed them, and
   predictions are checked against what happened.
@@ -66,11 +77,11 @@ video, track markets and jobs, and remember what matters — with a local langua
 | **Voice** | Push-to-talk, hands-free, or wake words "Hayat" and "Jarvis"; local speech recognition and speech output |
 | **Research** | Background web research with cited sources, freshness and conflict checks; optional Tor and onion research |
 | **See** | Webcam and screen understanding, text reading (OCR), person detection, consent-only face enrollment |
-| **Use your computer** | Open and drive Windows apps by control name, browse websites, fill forms with your OK; work on files you name by path (read, count, edit, zip and unzip) and check free disk space |
+| **Use your computer** | Open and drive Windows apps by control name, press shortcuts only in the window you named once it is in front, browse websites, fill forms with your OK; work on files you name by path (read, count, edit, zip and unzip) and check free disk space |
 | **Create** | Images (SDXL) and short local video clips, documents, PDFs and Word files, code |
 | **Remember** | Long-term memory with recall, a running picture of what you are working on, and lessons from past mistakes; forgets what you ask it to forget |
 | **Work and money** | Job search with CV matching, business planning, invoices, a read-only Trade Center for crypto and stocks |
-| **World awareness** | Global intelligence: public cameras, hazards, weather, satellites and news on a live map |
+| **World awareness** | Global intelligence: public cameras, hazards, typhoons in every ocean, the aurora, tides, airport weather, 30 live transit networks, satellites and news on a live map and a 3D globe |
 | **Privacy tools** | Tor masking, location-exposure checks, network guard, secret redaction, Windows Hello owner checks |
 | **Build** | Reverse-engineering workbench, code tools, automations and reminders, worker teams for bigger jobs |
 
@@ -195,11 +206,11 @@ flowchart LR
   are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
   files a fresh copy does not have.
 - Every tool is registered with a permission class and [certified](docs/certification.md) against the contracts
-  that apply to it. All 677 are checked for who may run them and for approvals. The 131 that read the network are
-  also run with the network cut (655 calls, none crashed), and 125 of them once on the real network through the
-  route HAYAT uses (none crashed; the other 6 save what they fetch, so they are not run live). In this release 665
-  are certified for what was checked, 12 are for review with the reason for each, and none is failing. Certified is
-  not a claim that a tool works: only those 125 calls read the real network, and writes, sign-ins, conflicting data
+  that apply to it. All 680 are checked for who may run them and for approvals. The 135 that read the network are
+  also run with the network cut (675 calls, none crashed), and 129 of them once on the real network through the
+  route HAYAT uses (none crashed; the other 6 save what they fetch, so they are not run live). In this release 671
+  are certified for what was checked, 9 are for review with the reason for each, and none is failing. Certified is
+  not a claim that a tool works: only those 129 calls read the real network, and writes, sign-ins, conflicting data
   and long-running work are not exercised. What HAYAT says it did is held to the record of what ran
   ([execution truth](docs/execution-truth.md)). Trusted skills carry their [provenance](docs/skills.md) and can be
   rolled back.

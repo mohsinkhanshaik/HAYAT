@@ -27,6 +27,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.portable import CONTEXT_LENGTH
+
 
 #: Roughly four characters per token for English prose. Wrong for code and for
 #: other scripts, and right enough to size a window: every use here is a
@@ -209,9 +211,10 @@ class ContextBudget:
             # could finish. This machine has 48 GiB of RAM, so the honest ceiling
             # is not "what fits in spare VRAM" but "what fits once the overflow
             # spills to RAM" -- slower per token, but the whole answer arrives.
-            # 16384 doubles the room for prompt-plus-reply and is the value
-            # local.py allocates, so the two never disagree.
-            return max(MINIMUM_CONTEXT, min(tokens, 16384)), "little free VRAM, cache spills to RAM"
+            # The cap is the brain's own window (app/portable.py, measured: on
+            # this hybrid brain 32,768 costs no more memory or speed than
+            # 4,096), the value local.py allocates, so the two never disagree.
+            return max(MINIMUM_CONTEXT, min(tokens, CONTEXT_LENGTH)), "little free VRAM, cache spills to RAM"
         # Capped, because a ceiling of six million tokens is not a ceiling --
         # it is arithmetic nobody checked, and it would read as one in any
         # status display that showed it. No local model here accepts more

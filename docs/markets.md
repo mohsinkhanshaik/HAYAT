@@ -160,11 +160,13 @@ For each period:
 - **Chance higher** at the end, with a 95 % interval counted on *separate* periods. Overlapping
   windows are not independent evidence: two years of daily data hold only 24 separate months.
 - **Price ranges** from the live price: the middle half (25th–75th percentile of past moves) and
-  9 in 10 (5th–95th). Each range is worked out two ways: from all past periods as they were, and
-  scaled to today's volatility. HAYAT uses whichever held better in its own test, and names it.
-- **Track record.** Each range is tested walk-forward on the market's past, using only data from
-  before each test. The middle half should hold about half the time and 9 in 10 about 90 %. A
-  range that held less often is called "too narrow", in amber in the table.
+  9 in 10 (5th–95th). Each range is worked out four ways: from all past periods as they were or
+  scaled to today's volatility, each as it is or resized to the widths that held as stated in past
+  tests (since 2026-10-16). HAYAT uses whichever held best in its own test, and names it.
+- **Track record.** The ranges HAYAT would have shown are tested walk-forward on the market's past,
+  using only data from before each test, the choice of way included (2026-12-13, below). The middle
+  half should hold about half the time and 9 in 10 about 90 %. A range that held less often is
+  called "too narrow", in amber in the table.
 - **Possibilities:** how often the move was a big fall, a fall, about flat, a rise or a big rise.
   The steps are sized to the period (for example ±10 % for a Bitcoin month).
 - **On the way:** how often the price touched a step up or down during the period, even when it
@@ -211,16 +213,56 @@ microsoft") stay an ordinary question unless a market word or a period is added.
 | Bitcoin | 1 year | 66.9 % (40–86 %, 13 years) | too few tests to check |
 | Apple | 1 week | 59.4 % | 50 % / 85 % of 46 tests |
 
+These records date from before 2026-12-13, when the way was still chosen on the same tests that
+were reported (below), so they may look better than the ranges really held. They were not measured
+again.
+
 Long periods mirror a market's own past growth: Bitcoin rose over most past years, which need not
 repeat, and the answer says so. A thin market's unchanged hours pull "higher" below half without
 any fall, so those are marked "thin trading" and never coloured as a lean.
+
+**The record counts the choice (2026-12-13).** Until then HAYAT scored the ways of sizing the
+ranges on the market's past, picked the best and showed that same record. A record the choice has
+already seen flatters: of four ways that are truly equal, the one that looks best was only luckier
+on those tests. The record now comes from a nested walk-forward. At each past test the way is
+chosen exactly as today's is, from the earlier tests alone, and that way's range is scored on what
+followed. Where the chosen way had no range, the plain range stands in, as it does today. So the
+record is that of the ranges HAYAT would have shown at each test with only the candles it had then.
+A test checks exactly that: it runs the measurement on every shorter history and scores each range
+it would have shown.
+
+Measured on the tests' data (coverage error: points away from 50 % for the middle half plus points
+away from 90 % for 9 in 10):
+
+| Test data | Shown before | Shown now | Out of sample |
+|---|---|---|---|
+| Four truly equal ways, 200 markets × 120 tests | error 2.71 | error 5.83 | error 5.88: the chosen way on 120 later tests |
+| 1 day, 170 simulated days, calm then four times the swings | 48.2 % / 90.9 % of 110 tests | 44.9 % / 89.0 % of 118 | 44.9 % / 89.0 % of 118: the ranges it showed |
+| 1 week, the same kind of market over 260 days | 53.3 % / 86.7 % of 15 tests: "held about as often as stated" | 60.9 % / 82.6 % of 23: "too narrow" | 60.9 % / 82.6 % of 23 |
+| 40 random walks of 400 days, 1 day | error 1.93 | error 2.45 | error 2.45: the ranges it showed (now equal on all 40, before on none) |
+
+The ranges and the way chosen for them are the same as before (420 comparisons on 60 simulated
+markets, no difference), with one exception:
+when the chosen way has no range today (no volatility reading, as when a price stood still for 20
+candles), the plain range now stands in as it is, as it does in the record, and is named. Before,
+the plain range was still called scaled, and when the resized scaled way had been chosen it was
+resized with that way's widths. The record now counts every test, and the plain way fills the first
+ones before any way has enough tests to judge. The resized way is now described as "resized to the
+widths that held as stated in past tests" rather than "recalibrated so the ranges held as stated",
+which read as a claim about the record.
+Predictions HAYAT has already recorded (conversation forecasts, scored market scenarios) are kept as
+they were made.
 
 **The Periods tab:**
 - **Cone:** one column per period, with the 9-in-10 range (line), the middle half (bar) and the
   middle move (tick), on a square-root scale so an hour and a year fit side by side. The share
   higher sits on top, green or red only when its whole interval clears 50 %.
-- **Table:** higher, middle half, 9 in 10 and how often the ranges held.
-- **Details:** click a row or a column for the details above.
+- **Table:** higher, middle half, 9 in 10 and how often the ranges held ("Held": 9 in 10, as HAYAT
+  would have shown them at each past test).
+- **Details:** click a row or a column for the details above. The ranges line names the way used
+  and the record of the ranges as HAYAT would have chosen and shown them then: "At each of 118 past
+  tests HAYAT chose the way with only what it knew then, and those ranges held 45% (middle half) and
+  89% (9 in 10)".
 
 The side tabs are now named Book, Outlook, Events, Scenarios, Calendar and Periods, so all six
 fit the panel.
@@ -513,6 +555,17 @@ before HAYAT says it exists, and every number carries its sample size.
 | "How are big funds positioned in bitcoin futures?" (`market_positioning`) | CFTC Commitments of Traders (Traders in Financial Futures) for Bitcoin, Ether, S&P 500, Nasdaq-100, euro, yen and VIX futures: asset managers, leveraged funds and dealers, net position as a share of open interest, the weekly change, and where it stands in three years. For BTC and ETH, whether changes in leveraged funds' position preceded the next week's move. Live 2026-11-09: leveraged funds net short but near their least short in three years; their changes did **not** predict the next week (r −0.02 over 154 weeks). | publicreporting.cftc.gov (robots allow, 1 request/s) |
 | "Is the news about nvidia negative?" (`market_sentiment`) | The average tone of worldwide news coverage by day for three months, the last week against usual, and whether a change in tone ever preceded the next day's move. Cached three hours; GDELT allows one request every five seconds and sometimes answers "too many requests", which HAYAT reports instead of guessing. | GDELT 2.0 DOC API |
 | "Give me a full bitcoin brief" (`market_brief`, Trade Center → Scenarios → **Full brief**) | The situation, what could happen this week with odds and a weak/middle/strong range, what moves it, big players' positioning, news tone, HAYAT's own track record and the risks (big-move frequency, positioning at a three-year extreme), in plain words, with what was not available. | All of the above |
+
+**Kept as made, scored once (2026-12-12).** A recorded forecast's odds and range never change after it is
+issued, and its score never changes after it is given. The database refuses both
+([app/prediction_records.py](../app/prediction_records.py)). Before this, nothing stopped a rewrite. Two
+scorings running at once could also score one forecast twice, the second time from other prices. The record
+also shows **calibration**: for each tenth of stated chance (for example "60–70 % up"), how many forecasts
+were given and how often the price really went up. It also gives the average gap between the two, in
+percentage points. The gap is put into words only once 20 forecasts are scored. The same rule keeps
+conversation forecasts ([app/forecasts.py](../app/forecasts.py)) and the guess of your next request
+([app/situation.py](../app/situation.py)) as they were made. Your own verdict on a conversation forecast
+can still be corrected, and you can still delete your data.
 
 Not built: company fundamentals. SEC EDGAR asks every client to declare a contact e-mail in its user agent,
 and HAYAT never sends the owner's address without being asked; tokenized-stock prices come from Kraken.

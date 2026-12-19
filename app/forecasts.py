@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from app.logging import log_swallowed
+from app.prediction_records import guard
 
 _log = logging.getLogger(__name__)
 
@@ -105,6 +106,8 @@ class ForecastLedger:
                     verdict TEXT NOT NULL DEFAULT '', judged_at TEXT, note TEXT NOT NULL DEFAULT '');
                 CREATE INDEX IF NOT EXISTS forecasts_due ON forecasts(verdict, check_on);
             """)
+            # What HAYAT said is never rewritten; the owner's verdict can still be corrected (prediction_records.py).
+            guard(db, "forecasts", made=("made_at", "question", "forecast", "subject", "topic_id", "check_on"))
             self._ready = True
         return db
 

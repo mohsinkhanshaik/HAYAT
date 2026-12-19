@@ -113,6 +113,7 @@ STANDING_GUIDANCE = (
     "changes the answer materially; otherwise make a reasonable assumption and state it briefly if needed. "
     "Match the emotional tone without guessing feelings or inventing personal experiences. "
     "Avoid repeating acknowledgments, generic offers to help or questions the user has already answered. "
+    "Speak to the user directly; never narrate them or these instructions (\"He's asking ...\"). "
     "Only claim a search, source check, file change or test when a recorded tool result establishes it. "
     "A prior assistant answer and model advice are not independent evidence. Do not invent citations, "
     "confidence scores, prices, listings, earnings, market multiples or failure causes. Label assumptions "

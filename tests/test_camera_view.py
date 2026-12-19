@@ -78,19 +78,66 @@ def _settle(root, view, frames: int = 3, seconds: float = 5.0):
 # ------------------------------------------------------------------ the picture
 
 
-def test_frames_reach_the_screen(root):
+def test_frames_reach_the_screen(root, monkeypatch):
+    """Frames reach the screen scaled down to the width in effect when each was grabbed.
+
+    That width is PREVIEW_WIDTH until a layout reaches the picture, then
+    whatever fits the window (CameraView._fit_picture); the reader takes a new
+    width up at its next grab. This test used to demand PREVIEW_WIDTH of the
+    third frame. Withdrawn, the window never lays out its picture -- but
+    building it shows it for a moment (place_over measures it before the test
+    can withdraw it), and in a full run on 2026-12-17 it was shown again from
+    outside the test: laid out at 1280 x 860, the picture was 926 x 492 and
+    the frames 860 px wide before the third. When such a layout lands is not
+    the test's to decide, so each frame is checked against the widths that
+    could have applied while it was grabbed, and one resize is made here so
+    both sides of a resize are checked in every run.
+    """
+    resizes, widths, frames = [], [PREVIEW_WIDTH], []
+    fit, grab = CameraView._fit_picture, CameraStream._grab
+
+    def recording_fit(self, event):
+        resizes.append((event.width, event.height))  # counted before the width changes
+        fit(self, event)
+        widths.append(self.stream.width)  # recorded once it has
+
+    def recording_grab(self):
+        first = len(widths) - 1  # the width in effect now, or a later one ...
+        image = grab(self)
+        if image is not None:
+            frames.append((first, len(resizes), image.width))  # ... up to the last resize begun by now
+        return image
+
+    monkeypatch.setattr(CameraView, "_fit_picture", recording_fit)
+    monkeypatch.setattr(CameraStream, "_grab", recording_grab)
     runtime, backend = _runtime()
     view = CameraView(root, runtime, Palette)
     view.window.withdraw()
     try:
+        # No Tk event has run since _fit_picture was bound, so nothing is laid out yet.
+        assert view.stream.width == PREVIEW_WIDTH and not resizes
         assert _settle(root, view) >= 3
         assert backend.reads >= 3
         assert view.stream._photo is not None
-        # Scaled down: 1280 wide would make the preview larger than the
-        # assistant it belongs to.
-        assert view.stream._photo.width() == PREVIEW_WIDTH
+
+        painted = view.stream._frames
+        view._fit_picture(SimpleNamespace(width=708, height=420))  # as if the picture area became 708 x 420
+        assert view.stream.width == 700  # its width less the 8 px margin; 16:9 of its height is wider
+        deadline = time.time() + 5
+        while time.time() < deadline and (view.stream._frames < painted + 3
+                                          or view.stream._photo.width() != view.stream.width):
+            root.update()
+            time.sleep(0.02)
+        # The newest picture has the newest width.
+        assert view.stream._photo.width() == view.stream.width
     finally:
         view.close()
+
+    # Scaled down: 1280 wide would make the preview larger than the
+    # assistant it belongs to. Frames grabbed before any resize are exactly
+    # PREVIEW_WIDTH; every other one has a width the view asked for while it
+    # was being grabbed.
+    assert all(width in widths[first:last + 1] for first, last, width in frames), (frames, widths, resizes)
 
 
 def test_the_reader_never_touches_tk(root):

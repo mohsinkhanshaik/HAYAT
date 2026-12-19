@@ -67,8 +67,11 @@ def _kind(group: str) -> str:
     return rf"(?P<{group}>timers?|countdowns?|alarms?|reminders?)"
 
 
-_LEFT = re.compile(rf"(?i){_ASK}how\s+(?:long|much(?:\s+time)?)\s+(?:is\s+|has\s+)?(?:left|remaining|to\s+go)"
-                   r"(?:\s+on\s+(?:the|my)\s+(?:(?P<label>[\w'-]+)\s+)?(?:timer|countdown|alarm|reminder))?")
+#: Time left on something running. "How much is left for food per day if the trip is 7 days?" is about his money, and
+#: was answered with the timers that were running (2026-12-09): "how much" alone needs the timer named.
+_LEFT = re.compile(rf"(?i){_ASK}how\s+(?:(?P<time>long|much\s+time)|much)\s+(?:is\s+|has\s+)?(?:left|remaining|to\s+go)"
+                   r"(?:\s+(?P<named>(?:on|for|of)\s+(?:the|my)\s+(?:(?P<label>[\w'-]+)\s+)?(?:timer|countdown|alarm|reminder)))?"
+                   r"(?=\s*(?:[.?!,]|$|\b(?:until|till|before|now|please|hayat)\b))(?(time)|(?(named)|(?!)))")
 _LIST = re.compile(
     rf"(?i){_ASK}(?:(?:what|which|show(?:\s+me)?|list|tell\s+me|read\s+out)\s+(?:are\s+)?(?:all\s+)?(?:my|the|any)?\s*"
     rf"(?:running\s+|active\s+|pending\s+|current\s+|upcoming\s+)?{_kind('kind')}\b"
@@ -86,8 +89,11 @@ _TIMER_START = re.compile(rf"(?i){_ASK}(?:(?:start|set|run|begin|make|create|put
                           rf"count\s+down\s+(?:from\s+)?{DURATION})")
 _ALARM = re.compile(rf"(?i){_ASK}(?:(?:set|create|make|put\s+on|add)\s+(?:me\s+)?(?:an?\s+|my\s+|the\s+)?"
                     r"(?:\w+\s+)?alarm\b|wake\s+me\s+(?:up\s+)?(?:at|in|by|tomorrow|on|every)\b|alarm\s+(?:for|at)\b)")
-_REMIND = re.compile(rf"(?i){_ASK}remind\s+me\b(?!\s+(?:again\s+)?(?:what|who|whom|whose|which|why|how|whether|where|"
-                     r"of\s+(?:what|how))\b)")
+#: "Remind me, what time is the debate?" and "remind me when's the dentist" ask to be told again: they were answered
+#: "When should I remind you to what time is the debate?" (2026-12-09). "Remind me when the cake is done" is a reminder.
+_REMIND = re.compile(rf"(?i){_ASK}remind\s+me\b(?![\s,:;.-]+(?:again[\s,:;.-]+)?(?:(?:what|who|whom|whose|which|why|how|"
+                     r"whether|where|of\s+(?:what|how))\b|(?:what|who|where)['’]s\b|"
+                     r"when(?:['’]s|\s+(?:is|are|was|were|does|do|did|will))\b))")
 _QUESTION = re.compile(r"(?i)^\W*(?:how|what|why|when|where|which|who|whose|is|are|does|do|did|should|explain|"
                        r"tell\s+me\s+(?:about|how|what|why))\b")
 _LABEL_CALLED = re.compile(r"(?i)\b(?:called|named|labell?ed|titled)\s+[\"“']?(?P<label>[^\"”'.!?,]{1,40})")
@@ -296,8 +302,10 @@ def parse(text: str, now: datetime | None = None, *, pending_words: str = "") ->
             at, rest = now + timedelta(seconds=repeat["seconds"]), cleaned
         words = _clean_words(rest)
         if at is None:
+            lead = re.match(r"(?i)\s*(about|that)\s", rest)       # "remind me about the dentist" is not "to the dentist"
+            joined = f" {lead[1].lower() if lead else 'to'} {words}" if words else ""
             return Request("clarify", kind="reminder", words=words,
-                           question=(f"When should I remind you{' to ' + words if words else ''}? For example: in 20 "
+                           question=(f"When should I remind you{joined}? For example: in 20 "
                                      "minutes, at 5pm, or tomorrow at 9."))
         return Request("reminder", kind="reminder", at=at, words=words, repeat=repeat)
     if pending_words:

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.portable import CONTEXT_LENGTH
 from app.context_budget import (
     ANSWERS, MAXIMUM_CONTEXT, MINIMUM_CONTEXT, SHAPES,
     ContextBudget, estimate_tokens, fit_to_budget,
@@ -115,7 +116,12 @@ def test_every_shape_has_both_a_window_and_a_ceiling():
 # ------------------------------------------------------ what the machine says
 
 
-def test_a_busy_gpu_shrinks_the_window_and_says_so():
+def test_a_busy_gpu_shrinks_the_window_and_says_so(monkeypatch):
+    # With little free VRAM the cap is the brain's own window: 32,768 since 2026-12-08, measured to cost this hybrid
+    # brain nothing more than 4,096, which is the deep shape itself. A brain with a smaller window shrinks deep turns.
+    import app.context_budget as context_budget
+
+    monkeypatch.setattr(context_budget, "CONTEXT_LENGTH", 16384)
     budget = ContextBudget(SimpleNamespace(hardware=_hardware(400 * 1024**2), model=None))
     decision = budget.decide("explain how rust lifetimes work")
 
@@ -135,7 +141,7 @@ def test_the_model_resident_case_still_gets_room_for_prompt_and_reply():
         hardware=_hardware(1.3 * 1024**3, 40 * 1024**3), model=None))
     decision = budget.decide("explain everything in detail with all the steps")
     assert decision.context_tokens > 8192
-    assert decision.context_tokens <= 16384
+    assert decision.context_tokens <= CONTEXT_LENGTH  # the brain's own window: the budget plans what Ollama allocates
     # And the reply is actually given room inside that window.
     assert decision.answer_tokens >= 4096
 
@@ -174,9 +180,12 @@ def test_a_machine_it_cannot_read_does_not_stop_it_deciding():
 # --------------------------------------------------------------- explaining
 
 
-def test_every_decision_carries_its_reasons():
+def test_every_decision_carries_its_reasons(monkeypatch):
     """A budget that silently shrinks is indistinguishable from a model that
     has started forgetting."""
+    import app.context_budget as context_budget
+
+    monkeypatch.setattr(context_budget, "CONTEXT_LENGTH", 16384)  # a brain whose window is below the deep shape
     budget = ContextBudget(SimpleNamespace(hardware=_hardware(300 * 1024**2), model=None))
     decision = budget.decide("explain how rust lifetimes work")
 

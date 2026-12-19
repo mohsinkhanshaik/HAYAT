@@ -10,6 +10,7 @@ recent exchange, then by a rule that finds what was named.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any, Callable
 
@@ -203,3 +204,38 @@ def direct_answer_score(question: str, claim: str) -> int:
         if wanted & _stems(match[1]):
             return 1
     return 0
+
+
+_MONTH = r"(?:January|February|March|April|May|June|July|August|September|October|November|December|" \
+         r"Jan\.|Feb\.|Mar\.|Apr\.|Aug\.|Sept?\.|Oct\.|Nov\.|Dec\.)"
+#: The kind of value a question asks for, and what a statement holding one looks like. Only these three: for any
+#: other question nothing is preferred.
+_ASKED_VALUE = (
+    (re.compile(r"(?i)\bwhen\b|\b(?:what|which|the)\s+(?:year|date|day|month|century|decade)\b"),
+     re.compile(rf"\b(?:1\d|20)\d\d\b|\b{_MONTH}\s+\d|\b\d{{1,2}}\s+{_MONTH}")),
+    (re.compile(r"(?i)\bhow\s+(?:many|much|tall|high|deep|long|far|fast|big|large|wide|old|hot|cold|heavy|often)\b|"
+                r"\b(?:height|depth|speed|population|temperature|boiling point|melting point|distance|length|width|"
+                r"weight|mass|density|area|volume|price|cost|rate|percentage|atomic number)\b"),
+     re.compile(r"\d")),
+    (re.compile(r"(?i)\bwho(?:m|se)?\b"),
+     re.compile(r"\b[A-Z][\w'’-]+\s+(?:(?:[A-Z]\.|van|von|de|bin|al)\s+)*[A-Z][\w'’-]+")),
+)
+
+
+def answer_fit(question: str, claims: list[str]) -> list[float]:
+    """How close each claim comes to what the question asks: its rare words first, then the kind of value asked for.
+
+    Asked for "the year Australia's federal parliament first met in Canberra", the brain was given twelve statements
+    about the first parliament of 1901 and answered 1901; the one that says Parliament met in Canberra from 1927 was
+    read too, and ranked below them (benchmark, 2026-12-09). A question's word that few of the claims hold
+    ("Canberra") now counts for more than one they all hold ("parliament"), and a claim holding a date counts for a
+    question that asks when. It ranks source text only; it never states a fact or raises confidence.
+    """
+    wanted = _stems(question)
+    held = [_stems(claim) & wanted for claim in claims]
+    weight = {stem: math.log((1 + len(claims)) / (1 + sum(stem in found for found in held))) + 0.1 for stem in wanted}
+    total = sum(weight.values()) or 1.0
+    values = [value for asked, value in _ASKED_VALUE if asked.search(question)]
+    return [sum(weight[stem] for stem in found) / total
+            + (0.5 * sum(bool(value.search(claim)) for value in values) / len(values) if values else 0.0)
+            for claim, found in zip(claims, held)]

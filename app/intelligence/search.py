@@ -23,7 +23,8 @@ EVENT_WORDS = {"conflict": "conflict", "conflicts": "conflict", "war": "conflict
                "flood": "floods", "floods": "floods", "storm": "severe_weather", "storms": "severe_weather",
                "hurricane": "severe_weather", "hurricanes": "severe_weather", "cyclone": "severe_weather",
                "emergency": "emergency", "emergencies": "emergency", "volcano": "volcanoes", "volcanoes": "volcanoes",
-               "airport": "aviation", "airports": "aviation", "traffic": "traffic", "road": "traffic"}
+               "airport": "aviation", "airports": "aviation", "traffic": "traffic", "road": "traffic",
+               "maritime": "maritime", "piracy": "maritime", "pirates": "maritime", "shipping": "maritime"}
 _HOURS = re.compile(r"(?i)\b(?:last|past|previous)\s+(\d{1,3}|an?|one|two|three|six|twelve|twenty-four)\s*(hours?|hrs?|days?|minutes?)\b")
 _NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "six": 6, "twelve": 12, "twenty-four": 24}
 _RADIUS = re.compile(r"(?i)\bwithin\s+(\d{1,4}(?:\.\d+)?)\s*(miles?|mi|km|kilometres?|kilometers?|nm)\b")
@@ -33,6 +34,8 @@ _HEX = re.compile(r"(?i)\b(?:hex\s+)?([0-9a-f]{6})\b")
 _REGISTRATION = re.compile(r"\b([A-Z]{1,2}-[A-Z0-9]{3,5}|N\d{1,5}[A-Z]{0,2})\b")
 _CALLSIGN = re.compile(r"\b([A-Z]{3}\d{1,4}[A-Z]?)\b")
 _AIRPORT = re.compile(r"\b([A-Z]{4}|[A-Z]{3})\b(?=\s*(?:airport|international)?)")
+#: A UN/LOCODE shipping location ("NLRTM", "SGSIN"): two letters of country, three of place.
+_LOCODE = re.compile(r"\b([A-Z]{2}[A-Z2-9]{3})\b")
 
 
 def parse(query: str) -> dict[str, Any]:
@@ -63,6 +66,8 @@ def parse(query: str) -> dict[str, Any]:
     elif (re.search(r"(?i)\bairport\b", text) or re.fullmatch(r"[A-Z]{3,4}", text)) and (airport := _AIRPORT.search(text)):
         if airport[1] not in ("ADS", "AIS", "UTC", "MMSI", "ICAO"):
             found["place"] = airport[1]
+    if (re.search(r"(?i)\bport\b", text) or re.fullmatch(r"[A-Z]{2}[A-Z2-9]{3}", text)) and (locode := _LOCODE.search(text)):
+        found["port"] = locode[1]
     countries = [name for name in sorted(COUNTRIES, key=len, reverse=True)
                  if len(name) > 3 and re.search(rf"(?i)\b{re.escape(name)}\b", text)]
     if countries:
@@ -98,7 +103,20 @@ def search(manager: Any, query: str, limit: int = 30) -> dict[str, Any]:
         sections["vessel_track"] = history.track(wanted["mmsi"], hours=wanted.get("since_hours") or 24, kind="vessel")[-200:]
     # A place: airports first (exact codes), then the gazetteer and the geocoder.
     point = None
-    if wanted.get("place"):
+    port = None
+    if (wanted.get("port") or wanted.get("place")) and (re.search(r"(?i)\bport\b", wanted["text"])
+                                                         or re.fullmatch(r"[A-Z]{2}[A-Z2-9]{3}", wanted["text"])):
+        # Ports from the shipping-location list (downloaded once, ~5 MB): "port of Rotterdam", "NLRTM".
+        from app.intelligence import maritime
+
+        folder = manager.store.path.parent
+        maritime.ensure_ports(getattr(manager, "fetcher", None), folder)
+        port = maritime.find_port(folder, wanted.get("port") or wanted.get("place"))
+        if port:
+            point = (port["latitude"], port["longitude"], f"{port['name']} ({port['locode']}), {port['country']}")
+            sections["port"] = port
+            wanted.setdefault("place", port["name"])
+    if wanted.get("place") and not port:
         from app.intelligence import airports
 
         airport = airports.find(manager.store.path.parent, wanted["place"]) if len(wanted["place"]) in (3, 4) else None
@@ -165,4 +183,4 @@ def search(manager: Any, query: str, limit: int = 30) -> dict[str, Any]:
     return {"intelligence": True, "search": True, "query": wanted, "sections": sections,
             "basis": "Each part of the query was answered from its own source: aircraft from ADS-B, tracks from "
                      "HAYAT's own position history, events from merged intelligence objects, places from the "
-                     "gazetteer, airport table or geocoder."}
+                     "gazetteer, airport or port table, or geocoder."}

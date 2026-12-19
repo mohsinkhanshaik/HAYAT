@@ -4,34 +4,36 @@
     "app/automation/jobs.py": "7e433c3de82d2f5e6b9eaa29ed849e81c0381c6958d38bb85fffad65953a6738",
     "app/avatar/build.py": "7a55240506ef054324cd4c5900bf800a81e546928ceb622f5b8d8535622766a5",
     "app/brain_history.py": "f6ad0f7f4af92aff067b755a5e619be2d8c784e19695527d6862c8961acdbaec",
-    "app/csi.py": "28bb888ac656214deb776c3051c2c8d87c4570b673694c8a09c16432610160e0",
+    "app/csi.py": "e66d67649944c5bec7f3eb50af5700a5d32c2afa37d96ff46544336b1c17b86d",
     "app/evaluation/certification.py": "920b5c52639073eee981d84508b92f55986eda3a6d833a0e073bc91eb9633254",
     "app/evaluation/championship/families/abstraction.py": "f07940f7255fee9aa005192a18583b4408742098957a7759725d2ff896065748",
     "app/evaluation/championship/families/code.py": "43bf689d74ceeaadfb0b22432399bc0032efb522737f1c6906d3a773bd63ff42",
     "app/evaluation/championship/runner.py": "9acb634a0efe867a841e22078e54db4c8dfc23eedad359fb120fc5170752faa1",
-    "app/failures.py": "a7056797776f6dd6404673b04dd621c4b12019714ab83f7da6f4b78a3218b017",
+    "app/evaluation/exam/coding.py": "8e67d3ffb056c53124d7c5dd86b471ec6421a2edd6f93cab4005df2a07623075",
+    "app/failures.py": "bbd6049cf3f7909397af8cc15745fae6a1ce68f635e432d22fca0b1fccbed433",
     "app/graph_network.py": "3ff4206807320e17f09f36831f4234c2462629b7ee2b691909126b0ac8ee9498",
     "app/intelligence/discovery.py": "be19567639fc8390662c7e81d0851e41890aff27241e8dfb59f74643b0ef8605",
     "app/intelligence/store.py": "05fcf564bdcd455ac401b571f3c9603b03def5bc261aea54649f33910899975b",
     "app/invention_sim.py": "4a638b4d8aeb31c03af724dda6a13732eeb0e48723fea021d5c5d9ee3a2f1e66",
     "app/jobs/store.py": "56140b59e42ce6065e15c4f9a40636a8c88ad621eaca12bac64c3298af918872",
-    "app/launcher.py": "13fd71551a03fdece268f7f76bdc867c8950fcf2c3c0f65dc5f08ca8f7970443",
-    "app/learning/continuous.py": "dcbeac6acff7418525a65db6f9a3ab207ffb1cd585c05f87f0b6e122b93e05d6",
-    "app/market_intelligence.py": "f320244188f7ec93063aff27c55e31dcec9c57952ea6d2daaeb86865eee3dde9",
+    "app/launcher.py": "bb8d9b96ac23ba6713a0ce2e02f0533d8621ac11bd351c258999267ad0f00364",
+    "app/learning/continuous.py": "c601b85702f512aec383fadb96cedb434cf5e51e715dedf81bc5f664fcf381f2",
+    "app/market_intelligence.py": "1553f00a478050a20ce175aaad5c1a9f56cd2da6c01e55ca5e3b1616d0b60537",
     "app/memory/database.py": "72903f917847620bf8d5ec2c6286351582e4f323d2d7b7b95e9f331a461ef41d",
     "app/memory/plasticity.py": "9f301520fa78a328dca7c076ec6b245341e483d75c4b6ee12211299f2dbbc4e6",
-    "app/memory/retention.py": "9dde8eb52eac35509c90a0cdf4b9209d330889c74b670a81471dae8cb3e16eb2",
+    "app/memory/retention.py": "842951c04e5869c82f0c8268a333227395d60b4d6e0195084cf0afdafca59036",
     "app/models/hayat_open.py": "002b5f093bc04704c5d8806c2a83165e5c0c613fb5c06becc2d4ebc6e4c39404",
-    "app/models/local.py": "d5c2f0bb94efdaed193c9fdd1a46ab7d491da02131dd9ba9390db25da0744082",
+    "app/models/local.py": "a7d380a51d1af11de2a3349825d1d5be2f92999c48f80d751bfd2009389cda0f",
     "app/money_desk.py": "f958bb81f07974399f416da0b736f3332167c2bd877babdd64e4c697377895d7",
-    "app/network.py": "67ed032a0f8cb119d0cdba64274094c482f70ec66c614e7328aef069e2706ef3",
+    "app/network.py": "e707528f547192ed7733913003fdad9e527a22a12be12510da2f0a66d8d44179",
     "app/outbound.py": "18f563b4159b10a3b5c7d16171fe3c4695c6d32af69d5b6d6552be93b4d28d64",
     "app/recovery.py": "5aa41957cb9206057cb978cadd746de19401cd89e9ac496f619d859d42aaf2bd",
-    "app/research/knowledge.py": "5dbee23a558a99bad10a9399cfaec5176c59a68aa5c715d64a5f18f13cbea19f",
-    "app/runtime.py": "46ef59ff766ed99cb5234e3972393fc88b0c4caaf5b3c71a40a4325e3ef3bfc5",
+    "app/research/knowledge.py": "17f51630e422b53d21fd3af939553fd133dfc63bc1d4aaf30229d67a21a6815b",
+    "app/runtime.py": "9f95e9df24244122ff42e7bbf6ef2891631bee44c482be64a7e095f22886ff41",
     "app/safety/container_sandbox.py": "af24a9dd1ddabfadaf25bd193a953dae1bac061b326972cfe0c24d46f21d6761",
     "app/tools/terminal.py": "f20996918d38349f11419df67da1f6471e6562c0876d18b6f5e67b81d36fcc00",
-    "app/topics.py": "c31ba441f8ef8520b5008951233a0f12bbe0cc2ee17cce71b414803aa3980482",
+    "app/topic_meaning.py": "41868454c928f57394dced4ed16863409edc5a94f35834c000f50d9931a4b51e",
+    "app/topics.py": "5d36a37c1397d8f52e21346faeabad02431297303d251552927e0adc4a93d873",
     "app/training/pipeline.py": "0fb0aa6f276e9f52465f523509d5f2dc72197b8d54b3bee390bf230e998bfcc4",
     "app/web/server.py": "b6fcd140c461a4e5a42faa86d75a3f9db997f649721533c398b1006fb693d31c",
     "scripts/evaluate_hayat_open.py": "4b6eb5f4254c35c060fde7f5731e6e3dac87631cb5278d4954d0a78dd3e66335",
@@ -46,16 +48,8 @@
       "path": "app/csi.py",
       "rule": "B104"
     },
-    "00ec86cfbeff4dbef881b108a14f3eab0328ac055f2f25baf4f5cf39dd1af607": {
-      "path": "app/research/knowledge.py",
-      "rule": "B608"
-    },
     "0173feabdbc0f66fb2038b752273adc090dd1ef9d3edb467b979f824f5755f38": {
       "path": "app/money_desk.py",
-      "rule": "B608"
-    },
-    "02d34b8a620dff6b2fdeb3694b60063306d0caf6b6eedb18de01028520da904b": {
-      "path": "app/market_intelligence.py",
       "rule": "B608"
     },
     "02fa78ef9e52827df458c139c431c15d4edc8841ca2dd3cb43695a11aa00e3c7": {
@@ -66,10 +60,6 @@
       "path": "app/models/hayat_open.py",
       "rule": "B615"
     },
-    "0506bcaf3ee14ceb4b4bbf8a4355d884ab83756f122a7ab9662adacfd84a86dd": {
-      "path": "app/topics.py",
-      "rule": "B608"
-    },
     "0533c3073c245ae73f80d280ebb3e3345800f6dc69021d807bc80c98947fab6b": {
       "path": "scripts/export_hayat_open_ollama.py",
       "rule": "B615"
@@ -78,16 +68,16 @@
       "path": "app/invention_sim.py",
       "rule": "B307"
     },
-    "06f121393bcf66ed1303885619117b4c7cbbe20ff55bb96e878622242a3661c9": {
-      "path": "app/research/knowledge.py",
-      "rule": "B608"
-    },
-    "08fbaa62dbba2e26975cedfd1c48df7bda9bcc477379af275c30773847a6e6cc": {
-      "path": "app/research/knowledge.py",
+    "0b69daadf02a5ed4f1106ce08f41e8304e255e4aa11bf92b2d1424ea07787deb": {
+      "path": "app/topics.py",
       "rule": "B608"
     },
     "0ba865a7594657830bafe982c242c8a7aa160da01cc41294df6e4e42e6340682": {
       "path": "app/anpr/store.py",
+      "rule": "B608"
+    },
+    "0f6452a5b18fcd5944f39e87b4de3c5b7a8a28373a3908679b102be4b7153827": {
+      "path": "app/memory/retention.py",
       "rule": "B608"
     },
     "118160b5b3ab85ec1d4b3e4bc72e8f43e83ae4c52159b97becc558399dcacdad": {
@@ -114,8 +104,8 @@
       "path": "app/evaluation/championship/runner.py",
       "rule": "B310"
     },
-    "25eb995f9f39729cd28f280544712ce5096dcf50a0fd009bd6e9b80197edfbe6": {
-      "path": "app/learning/continuous.py",
+    "20ad45988d1a52ce53766a12f86298b88fce2a54512070e69d279895c49ff89a": {
+      "path": "app/research/knowledge.py",
       "rule": "B608"
     },
     "26dbab8bae70aadcac28915c7480a44bfa262b578aab2f2586e05aed7c6637e8": {
@@ -126,24 +116,28 @@
       "path": "app/models/hayat_open.py",
       "rule": "B615"
     },
-    "2c191353fcbc9f7883fa68c7b1df6dc33cd37ce5190cc4bc4ad329ee470fee25": {
-      "path": "app/market_intelligence.py",
-      "rule": "B608"
-    },
-    "2fc81f1a4b22234d51dd6602fa216c822b41c77d14dc4439b1e1f31ecaa77896": {
-      "path": "app/memory/retention.py",
-      "rule": "B608"
-    },
     "301bd52832ab625839bbedfd1c5ce02521ef480ff233bd2099516eed095b027d": {
       "path": "app/memory/database.py",
+      "rule": "B608"
+    },
+    "30506b3ddf2ac5ad71e9f5a832d3bc0315c650b3e42d71ecb593f175be8c0b0b": {
+      "path": "app/research/knowledge.py",
       "rule": "B608"
     },
     "32619c4f115c43196999d0c935b90576dcfac50cccc7f1664b865516b7eedc96": {
       "path": "app/memory/database.py",
       "rule": "B608"
     },
+    "3321d38a464d331152a9b77bda28819e39a68cc0a3e7b0239a5f97d4ec2d165e": {
+      "path": "app/research/knowledge.py",
+      "rule": "B608"
+    },
     "336bf42f2ea7f445026200c0ecefa9587b3d4ea3904928c344b4957103e79849": {
       "path": "app/memory/plasticity.py",
+      "rule": "B608"
+    },
+    "4060d7e877f0e0a9cf82e8b016dafaf76d75d79c0f62857ddd4b3cd160cb504a": {
+      "path": "app/market_intelligence.py",
       "rule": "B608"
     },
     "419ff3345d905c555d805a81f00f9fd1ad58744484eb9cdabb862897e4982ba2": {
@@ -153,10 +147,6 @@
     "421eab90cd85cfe8c4bda0bf8d4c8146125f82e71c592c59a85ade87db077f61": {
       "path": "app/evaluation/championship/families/code.py",
       "rule": "B102"
-    },
-    "45f21a5470d956659f91e7a1e0e97cc1f91c3f4d4691739000673f9bd173b53e": {
-      "path": "app/topics.py",
-      "rule": "B608"
     },
     "49e46e2c17f83822369205f9a2d5754864a5a588b9e6b01c3c814b3e271c0044": {
       "path": "app/research/knowledge.py",
@@ -173,6 +163,10 @@
     "50397d58c749153ad1c60303f67ec4825c59be56e24b3f5f7951e7e02d0e258e": {
       "path": "app/memory/database.py",
       "rule": "B608"
+    },
+    "57bb98df79547107d1521c3ce47d37363ea8ce4db78eba87dbd95df5405f7d9b": {
+      "path": "app/models/local.py",
+      "rule": "B104"
     },
     "5dc311be31bd7c9b368edda49e4385f9a766c28321833c9944730c2e28b92a06": {
       "path": "app/network.py",
@@ -194,6 +188,10 @@
       "path": "app/anpr/store.py",
       "rule": "B608"
     },
+    "6bbf8c6c73eaa03edfa9e427a2e4f4f204e88bb62ef2c2bd763fe4403ac538c8": {
+      "path": "app/topics.py",
+      "rule": "B608"
+    },
     "6dd202030baa729a0ab1e4d6ab054bb3aff3ee340e83f804a869596d60346c0d": {
       "path": "app/jobs/store.py",
       "rule": "B608"
@@ -202,8 +200,8 @@
       "path": "app/research/knowledge.py",
       "rule": "B608"
     },
-    "74b5dd8ff2c9f46dda6c2db13dedb7f57d77c479f2d80c1df1813d71c9c13121": {
-      "path": "app/topics.py",
+    "751c8e4f0641e003571e4126815d571e39fcdad161260899aa3921356bf2dfe9": {
+      "path": "app/research/knowledge.py",
       "rule": "B608"
     },
     "76a3667e843c9531649efe124beab7d490f302082a904d10b21aa54928ae3c6d": {
@@ -214,9 +212,21 @@
       "path": "app/avatar/build.py",
       "rule": "B615"
     },
+    "784569772ce48576c93a06cff9965a32f4b1849bd60eced818e5330020767bc8": {
+      "path": "app/research/knowledge.py",
+      "rule": "B608"
+    },
+    "7df0199d9ee11110c79ce7f79976a3bb3f31d376ebbd9f747354ff564cace84e": {
+      "path": "app/topics.py",
+      "rule": "B608"
+    },
     "7ee863a2fbd0a999c400bb013f79b6fe25e2b388f94451702a39e2cfe1054275": {
       "path": "app/csi.py",
       "rule": "B104"
+    },
+    "7f0332eacafb5cc658368f6f0b772c4025400d20c994753ae8761fe251b55973": {
+      "path": "app/research/knowledge.py",
+      "rule": "B608"
     },
     "7f86ddd1aa6e4bfa256521f6f09241fd79897839846d695b4482cb63963a88e4": {
       "path": "scripts/evaluate_hayat_open.py",
@@ -228,6 +238,10 @@
     },
     "8537b1bc19984b8b459e864df71601d475295b519b953c3496c3aeb6402bf381": {
       "path": "app/training/pipeline.py",
+      "rule": "B608"
+    },
+    "86179882750aa2d06c76418716b5664cbd336ee6af5957a2dad5026f78935097": {
+      "path": "app/research/knowledge.py",
       "rule": "B608"
     },
     "869905208686d420674ca700ba3161b7872b8bc707909142f822dc636ec1c90c": {
@@ -254,9 +268,9 @@
       "path": "scripts/evaluate_hayat_open.py",
       "rule": "B615"
     },
-    "919801027deb37be487ebabd5037f1297e3998d2f1769c5adee61c0736ace98e": {
-      "path": "app/failures.py",
-      "rule": "B104"
+    "8f0315c75f9372fabdbb57464cf74f46fc1d53e290c9dd51272d94400a960ded": {
+      "path": "app/topics.py",
+      "rule": "B608"
     },
     "9817409562e8113ad2fd933d82eb8d1ee3a76e358cd138d517997b8d02971975": {
       "path": "app/memory/plasticity.py",
@@ -270,10 +284,6 @@
       "path": "app/intelligence/discovery.py",
       "rule": "B608"
     },
-    "a46e5083d54366dd90fd352f812c5d79389f52327a08a6f60bb458d9a7b37233": {
-      "path": "app/research/knowledge.py",
-      "rule": "B608"
-    },
     "a70d71af0aee24e82379597f8b0743d8a36fbd7947d7c12fd90e7bb3e9231458": {
       "path": "app/evaluation/championship/families/abstraction.py",
       "rule": "B102"
@@ -282,9 +292,9 @@
       "path": "app/safety/container_sandbox.py",
       "rule": "B108"
     },
-    "aab263683695a0b7fddbae8e2f6da8fab136e1939283ebf5bc69a348d9e31d09": {
-      "path": "app/launcher.py",
-      "rule": "B310"
+    "ac0b0121466c1b1356aa3d1030fc9dfc58078d8f7ce1ba03e6542beea8c94e0a": {
+      "path": "app/topics.py",
+      "rule": "B608"
     },
     "adfe05392e0b2c4ec6dbeac056d62b785280b7cbcab6fa25131aae6d51b54e67": {
       "path": "scripts/prepare_hayat_open_corpus.py",
@@ -298,25 +308,13 @@
       "path": "app/research/knowledge.py",
       "rule": "B608"
     },
-    "ba9272c60eb2bdf809596a413ac6434fc40e71fd92858e1b7038e980b2237d6d": {
-      "path": "app/topics.py",
-      "rule": "B608"
-    },
-    "bcef7e0f97b48d596ba3564bb4050176e09e0942950927d85d6562e4c560cffd": {
-      "path": "app/research/knowledge.py",
-      "rule": "B608"
-    },
-    "be47cd726f944292bfd4826dec266190f759ad19fd0b2eac617e7b80a8e9ee13": {
+    "bda1d6be95924515fc164dca6a799e9fbaf0256ca7c959d453d3deb22fc1320f": {
       "path": "app/topics.py",
       "rule": "B608"
     },
     "c0227d3c3e6838de5827a93d29f135247c1490ad3b1d6f2ca074aa3e5d657b11": {
       "path": "app/invention_sim.py",
       "rule": "B307"
-    },
-    "c17f84c25553061e72e18af241511e00ad9fe509fea759f657fdc03caab2bb83": {
-      "path": "app/models/local.py",
-      "rule": "B104"
     },
     "c1f0563c85e28583dc16770ba103aa8a233a2685d7b34a0b741e02b9a503d118": {
       "path": "app/csi.py",
@@ -326,8 +324,20 @@
       "path": "app/money_desk.py",
       "rule": "B608"
     },
-    "c9bca68044c53e1d222f50fbc3e7e1119ace9df7ec62e2028146feb32ccfa332": {
-      "path": "app/topics.py",
+    "c3ffadd034c2e730a9de423d27028b8cb76b2b6cc9e70ac72f7fcf4281b1fff9": {
+      "path": "app/evaluation/exam/coding.py",
+      "rule": "B102"
+    },
+    "d1f80c2b0bea05cfe8d12950924613bb3299bb5c7c45350f3d0d13533486bba4": {
+      "path": "app/learning/continuous.py",
+      "rule": "B608"
+    },
+    "d24abe915151f8f9d77c7ae8ee1b67b9ae42eb925944bc890235ef484940b780": {
+      "path": "app/market_intelligence.py",
+      "rule": "B608"
+    },
+    "d6f568e13a4c01764fab19b575d3f79014eb26a5da755accd539d5d56d4d4fb3": {
+      "path": "app/memory/retention.py",
       "rule": "B608"
     },
     "d94245a60b8ab427b32c12b9416738759e5353abeacb729746d9263a959ff653": {
@@ -338,16 +348,16 @@
       "path": "app/network.py",
       "rule": "B310"
     },
+    "e020b5470a878d95c0704785bc4d049551fec7b12c7403b3d5d0d4be1a097f3b": {
+      "path": "app/launcher.py",
+      "rule": "B310"
+    },
     "e60d54febb171ca81455b466f9c2df9ad25b1c87e8bf60ad51e1a7292c2b52cd": {
       "path": "app/brain_history.py",
       "rule": "B608"
     },
     "e695cf866dcd6b979ced394d756e072df769db2e3369d50993607619769a6539": {
       "path": "app/recovery.py",
-      "rule": "B608"
-    },
-    "e7424b285d0c76a9c48b8104fbf466a737a852cb09ead38125f591a67653a997": {
-      "path": "app/memory/retention.py",
       "rule": "B608"
     },
     "e7632784215a7364e06a792dfdc63a4dd37c0520a021223c8946990800795544": {
@@ -370,10 +380,6 @@
       "path": "app/memory/database.py",
       "rule": "B608"
     },
-    "f225fa648c97e12d39f205a0d4743a5e61266a5a3038b71d20960ce210094bb2": {
-      "path": "app/research/knowledge.py",
-      "rule": "B608"
-    },
     "f2f2d9be16d7ff2fc3b4058511020c4e408b52110d2e7f528cd01f8725a4f71c": {
       "path": "app/graph_network.py",
       "rule": "B608"
@@ -382,9 +388,17 @@
       "path": "scripts/probe_hayat_open_offload.py",
       "rule": "B615"
     },
+    "f4d5104b8eb29e7b1a7ac11d150d6aa7567c7c14b3b77733d4d080b3ae576c87": {
+      "path": "app/topic_meaning.py",
+      "rule": "B608"
+    },
     "fe44b646dd8c785c6ce64a574bb0683e67fb6f4f1c0a8fac38f1d5fbf31ecaf6": {
       "path": "app/tools/terminal.py",
       "rule": "B604"
+    },
+    "fea1b0ab084397b91944b17d8f960b5df486a3e1cd0455ca6b4cb35b3f85e710": {
+      "path": "app/failures.py",
+      "rule": "B104"
     }
   },
   "scope": "Applicability snapshot of the existing November 10 recorded reviews. Not a new review or proof of security.",

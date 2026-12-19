@@ -290,6 +290,11 @@ class WorkerTeam:
         self.deliver = deliver
         self._lock = threading.Lock()
         self._running: dict[str, TeamReport] = {}
+        #: Each running team's stop event, set by cancel() and cancel_all() (which Emergency stop calls). The team's
+        #: work runs inside app.models.streaming.cancel_scope(event), so the model call or the tool under way ends at
+        #: once. Until 2026-12-13 cancelling set only report.cancelled, read between calls, and a worker's model call
+        #: (up to 3,000 tokens) or its research went on to the end.
+        self._stops: dict[str, threading.Event] = {}
         self._recent: list[TeamReport] = []
         self._capacity = None
         # What plan() decided beyond the worker list (groups, a note), per planning thread.
@@ -659,29 +664,42 @@ class WorkerTeam:
                             f"runs at most {limit} at once: they share one brain and would slow each other down. "
                             "Wait for one to finish, or cancel one, then ask again.")
         report = self._new_report(goal)
-        with self._lock:
-            self._running[report.team_id] = report
+        stop = self._register(report)
         from app.execution import current_context, execution_scope
         context = current_context()
         def run_scoped():
-            # Carry causal identity, not the foreground reply's stream/cancel state.
+            # Carry causal identity, not the foreground reply's stream/cancel state: the team stops on its own event.
             with execution_scope(context=context):
-                self._run_and_deliver(report)
+                self._run_and_deliver(report, stop)
         concurrency.thread(target=run_scoped, name=f"hayat-{report.team_id}",
                          daemon=True, context=concurrency.FRESH).start()
         return report
 
     def run(self, goal: str) -> TeamReport:
         """Design and run a team in this thread (used by tests and the /team command when waiting)."""
+        from app.models.streaming import cancel_scope
+
         report = self._new_report(goal)
-        with self._lock:
-            self._running[report.team_id] = report
-        self._execute(report)
+        stop = self._register(report)
+        with cancel_scope(stop):
+            self._execute(report)
         return report
 
-    def _run_and_deliver(self, report: TeamReport) -> None:
+    def _register(self, report: TeamReport) -> threading.Event:
+        """Count the team as running, with the event that stops it."""
+        stop = threading.Event()
+        with self._lock:
+            self._running[report.team_id] = report
+            self._stops[report.team_id] = stop
+        return stop
+
+    def _run_and_deliver(self, report: TeamReport, stop: threading.Event | None = None) -> None:
+        from app.models.streaming import cancel_scope
+
         try:
-            self._execute(report)
+            # Only the work: the report is delivered below, outside the team's stop, so a stopped team still says so.
+            with cancel_scope(stop):
+                self._execute(report)
         except Exception as exc:
             report.answer = f"The team stopped with an error: {type(exc).__name__}: {exc}"
             report.complete = False
@@ -718,6 +736,7 @@ class WorkerTeam:
             report.report_path = str(saved) if saved is not None else ''
             with self._lock:
                 self._running.pop(report.team_id, None)
+                self._stops.pop(report.team_id, None)
                 self._recent = ([report] + self._recent)[:10]
 
     @staticmethod
@@ -810,8 +829,11 @@ class WorkerTeam:
                 data = parse_lead(str(getattr(reply, "content", "") or ""))
                 why = "" if data is not None else "the lead's reply was not a valid condensed report"
             except Exception as exc:
-                why = f"the lead's model call failed: {type(exc).__name__}"
-                log_swallowed(_log, f"condensing team group {group.name}")
+                if report.cancelled:
+                    why = "team stopped"
+                else:
+                    why = f"the lead's model call failed: {type(exc).__name__}"
+                    log_swallowed(_log, f"condensing team group {group.name}")
         condense(group, members, data, budget=budget, why=why)
         group.seconds = round(time.monotonic() - started, 1)
 
@@ -914,7 +936,8 @@ class WorkerTeam:
                 reply = self.model.generate(messages, tools=schemas or None, temperature=0.2,
                                             max_tokens=3000 if spec.deliverable else 1400)
             except Exception as exc:
-                result.note = f"model error: {type(exc).__name__}"
+                # A stopped team's call ends with GenerationCancelled: that is the stop, not a model fault.
+                result.note = 'team stopped' if report.cancelled else f"model error: {type(exc).__name__}"
                 break
             calls = list(getattr(reply, "tool_calls", None) or [])
             if not calls:
@@ -956,8 +979,11 @@ class WorkerTeam:
                             result.note = f'At least one tool failed: {name}'
                     except Exception as exc:
                         observed = f"failed: {type(exc).__name__}"
-                        result.note = f'Tool error: {name} ({type(exc).__name__})'
-                        log_swallowed(_log, f"worker tool {name}")
+                        if report.cancelled:  # the team's stop ended the tool: not a fault of the tool
+                            result.note = 'team stopped'
+                        else:
+                            result.note = f'Tool error: {name} ({type(exc).__name__})'
+                            log_swallowed(_log, f"worker tool {name}")
                 messages.append({"role": "user", "content": f"Result of {name}({json.dumps(arguments)[:300]}):\n"
                                                             f"{observed}"})
         if ((not result.findings or (spec.deliverable and _completion_data(result.findings) is None))
@@ -1241,15 +1267,24 @@ class WorkerTeam:
         return {"running": running, "recent": recent}
 
     def cancel(self, team_id: str) -> bool:
-        """Stop at the next model/tool boundary; an in-flight call may finish first."""
+        """Stop the team now: the model call or tool under way ends at its next check, and nothing new starts.
+
+        A tool that cannot be interrupted (one native call) may finish first; its result is not used."""
         with self._lock:
             report = self._running.get(team_id)
             if report is None:
                 return False
-            report.cancelled = True
-            return True
+            report.cancelled = True     # first, so the call that the event ends is read as the stop, not a fault
+            stop = self._stops.get(team_id)
+        if stop is not None:
+            stop.set()
+        return True
 
     def cancel_all(self) -> None:
+        """Every running team, as cancel() stops one (Emergency stop and closing HAYAT call this)."""
         with self._lock:
             for report in self._running.values():
                 report.cancelled = True
+            stops = list(self._stops.values())
+        for stop in stops:
+            stop.set()

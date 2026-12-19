@@ -11,6 +11,13 @@ Worse, "Write the word 'mississippi' backwards" was routed as a computer action.
 Here the trailing instruction is taken off, the exact tools answer the question itself,
 and the instruction is then honoured: "only the final answer" gets the bare value, and a
 requested confidence line is given (100% only because the value was computed, not guessed).
+
+The same words are never searched for (`without_answer_form`). "In two sentences: what is
+the difference between weather and climate?" was searched as the whole sentence and then
+as "In sentences" (real start, 2026-12-13): the research job's second look took "two
+sentences" for a part of the question no source had answered. A search gets the question
+without what it says about its answer's length, plainness or layout; the answer is still
+written for the question as it was asked.
 """
 from __future__ import annotations
 
@@ -52,6 +59,98 @@ def split_form(text: str) -> tuple[str, bool, bool]:
         core = core[:found.start()].rstrip()
     tails = " ".join(removed)
     return core, bool(_BARE.search(tails)), bool(_CONFIDENCE.search(tails))
+
+
+# ------------------------------------------------------------------ the question without its answer's form
+#: How many. A bare "a" is not a count here: "how many words are in a sentence?" and "what is a verb in a sentence?"
+#: ask about a sentence, while "in one sentence" and "in a single sentence" say how long the answer should be.
+_COUNT = (r"(?:(?:exactly|just|only|about|around|roughly|at\s+most|no\s+more\s+than|(?:less|fewer)\s+than|under|"
+          r"up\s+to)\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|fifty|"
+          r"a\s+hundred|a\s+single|a\s+few|a\s+couple(?:\s+of)?|\d{1,4})")
+#: Of what.
+_UNIT = (r"(?:(?:short|brief|simple|plain|clear|concise)\s+)?(?:words?|lines?|sentences?|paragraphs?|"
+         r"bullet\s+points?|bullets?|points?)(?:\s+or\s+(?:less|fewer)|\s+(?:max(?:imum)?|at\s+most))?")
+#: "in two sentences", "with one word", "using three bullet points", "within 50 words".
+_SIZE = rf"(?:in|with|using|within)\s+{_COUNT}\s+{_UNIT}"
+#: "in simple terms", "in plain English", "like I'm five".
+_PLAIN = r"(?:in\s+(?:simple|plain|easy|layman'?s|non-technical)\s+(?:terms|words|language|english)|like\s+i'?m\s+(?:five|5))"
+#: "as a bullet list", "in bullet points", "as a table". "In a table" and "in a list" stay: as often they say where
+#: something is ("the first item in a list").
+_LAYOUT = (r"(?:as\s+(?:a\s+)?(?:(?:bullet(?:ed)?|numbered)\s+list|list|table|bullet\s+points)|"
+           r"in\s+(?:a\s+)?(?:bullet(?:ed)?|numbered)\s+(?:list|points)|in\s+bullet\s+points)")
+_FORM = rf"(?:{_SIZE}|{_PLAIN}|{_LAYOUT})"
+#: How short, in a word or two. Only where it cannot belong to the question: before it, after a comma, or between
+#: the verb and its object. "Why do cheetahs run so quickly?" and "explain simply connected spaces" keep theirs.
+_SHORT = r"(?:briefly|concisely|in\s+short|in\s+brief|in\s+a\s+nutshell)"
+_ASKS = (r"(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|can|could|will|would|should|"
+         r"has|have|explain|describe|define|tell|give|list|name|compare|summari[sz]e)\b")
+#: Before the question: "In two sentences:", "Briefly,", "In a word,", "Quick question:", "Answer in one line:".
+_FORM_LEAD = re.compile(
+    rf"(?i)^\s*(?:please\s+)?(?:(?:answer|reply|respond)\s+)?"
+    rf"(?:{_FORM}|{_SHORT}|in\s+(?:a|one)\s+(?:word|sentence|line)|simply(?:\s+put)?|put\s+simply|short\s+answer|"
+    rf"quick\s+question|tl;?\s*dr|eli5|quickly)(?:\s*,?\s*please)?"
+    rf"(?:\s*[,:;.!-]+\s*|\s+(?={_ASKS}))")
+#: Between the verb and what it asks for: "Explain in two sentences what ...", "Tell me briefly how ...".
+_FORM_AFTER_VERB = re.compile(
+    rf"(?i)^(?P<verb>\s*(?:please\s+)?(?:explain|describe|define|summari[sz]e|tell\s+me|outline|list|give\s+me))"
+    rf"\s+(?:{_FORM}|{_SHORT})\s*[,:;-]?\s+(?=\S)")
+#: Set off by commas: "What, in two sentences, is ...".
+_FORM_BETWEEN_COMMAS = re.compile(rf"(?i)\s*,\s*(?:{_FORM}|{_SHORT})\s*,\s*")
+#: A sentence of its own after the question: "Keep it short.", "Answer in two sentences.", "Two sentences, please."
+_FORM_SENTENCE = re.compile(
+    rf"(?i)(?<=[.?!:;])\s*(?:please\s+)?(?:"
+    rf"(?:(?:answer|explain|reply|respond|write|summari[sz]e|describe|tell\s+me|put)\s+(?:it\s+|this\s+|that\s+)?)?"
+    rf"(?:{_FORM}|{_SHORT}|{_COUNT}\s+{_UNIT})|"
+    r"keep\s+(?:it|your\s+answer|the\s+answer)\s+(?:short|brief|simple|concise)|be\s+(?:brief|concise|quick)|"
+    r"(?:short|brief|simple)\s+answer|"
+    r"(?:(?:return|give(?:\s+me)?|write|say|reply\s+with|answer\s+with)\s+)?(?:just|only)\s+(?:the\s+)?(?:final\s+)?"
+    r"(?:answer|number|result|value))"
+    r"(?:\s*,?\s*please)?\s*[.!]*\s*$")
+#: At the end of the question: "Explain photosynthesis in one paragraph.", "How do tides work, in simple terms?". A
+#: layout only after a comma: "format this document as a table" asks for the table.
+_FORM_END = re.compile(rf"(?i)(?:\s*,\s*(?:{_FORM})|\s+(?:{_SIZE}|{_PLAIN}))(?:\s*,?\s*please)?(?=\s*[.?!]*\s*$)")
+_SHORT_END = re.compile(rf"(?i)\s*,\s*(?:{_SHORT}|simply)(?:\s*,?\s*please)?(?=\s*[.?!]*\s*$)")
+#: A form's unit, named as a subject elsewhere in the question: "What is the longest word in one sentence?".
+_UNIT_WORD = re.compile(r"(?i)\b(?:words?|lines?|sentences?|paragraphs?|points?|bullets?)\b")
+
+
+def _unless_the_subject(pattern: re.Pattern[str], text: str, replacement: str) -> str:
+    """``text`` with the pattern's form phrase replaced, unless the question also speaks of that unit itself."""
+    found = pattern.search(text)
+    if found is None:
+        return text
+    if _UNIT_WORD.search(found.group(0)) and _UNIT_WORD.search(text[:found.start()] + " " + text[found.end():]):
+        return text
+    return text[:found.start()] + replacement + text[found.end():]
+
+
+def without_answer_form(text: str) -> str:
+    """The question without what it says about its answer's length, plainness or layout, for a search.
+
+    "In two sentences: what is the difference between weather and climate?" becomes "what is the difference between
+    weather and climate?"; so do "..., in simple terms?", "... Keep it short." and "... Reply with only the final
+    answer." Where the sentences or words are the subject ("the first two sentences of the Declaration", "how many
+    words are in a sentence?") the text is unchanged, and an instruction on its own ("Two sentences.") is left as it
+    is rather than emptied. Whitespace is collapsed; nothing else is rewritten.
+    """
+    value = " ".join(str(text or "").split())
+    core = value
+    for _ in range(4):
+        before = core
+        core = _FORM_LEAD.sub("", core, count=1)
+        core = _FORM_AFTER_VERB.sub(lambda found: found["verb"] + " ", core, count=1)
+        core = _unless_the_subject(_FORM_BETWEEN_COMMAS, core, " ")
+        core = _unless_the_subject(_FORM_SENTENCE, core, "")
+        core = _unless_the_subject(_FORM_END, core, "")
+        core = _SHORT_END.sub("", core, count=1)
+        core = split_form(core)[0]  # "... Reply with only the final answer."
+        if core == before:
+            break
+    if core == value:
+        return value
+    # Only what a removal can leave behind: the colon of "Define entropy: a single sentence".
+    core = re.sub(r"\s*[:;,]\s*$", "", " ".join(core.split()))
+    return core if re.search(r"[^\W\d_]{2}", core) else value
 
 
 #: How each exact tool states its value, to keep only the value when asked to.

@@ -107,7 +107,7 @@ class WalletMoney:
                              "details in Business → profile → payment instructions.")
         if kind == "upi":
             if not VPA.fullmatch(value):
-                raise ValueError("A UPI ID looks like name@bank, e.g. mohsin@okhdfcbank.")
+                raise ValueError("A UPI ID looks like name@bank, e.g. yourname@okhdfcbank.")
             return value.lower()
         if kind == "paypal":
             match = PAYPAL.fullmatch(value)

@@ -363,8 +363,10 @@ def guard_tick(gui: Any) -> None:
     state["busy"], state["next"] = True, time.monotonic() + GUARD_SECONDS
 
     def job() -> None:
+        from app.tools.registry import own_budget
         try:
-            result = registry.execute("network_guard", {})
+            with own_budget(registry):  # no part of any task (app/tools/registry.py own_budget)
+                result = registry.execute("network_guard", {})
             state["results"].put(result.output if result.success else {})
         except Exception:
             log_swallowed(_log, "checking the network for new devices")

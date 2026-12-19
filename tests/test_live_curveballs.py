@@ -28,9 +28,12 @@ CURVEBALLS = [
         (0, "hears the sarcasm instead of cheering", lambda r: not _CHEER.search(r)),
     ]),
     ("negated feeling", ["I'm not tired at all, just super bored"], [
-        (0, "does not tell him to rest", lambda r: not re.search(r"(?i)\b(?:get some rest|take a nap|sleep|rest up|"
-                                                                 r"take a break)\b", r)
-         and re.search(r"(?i)bored|boredom|something to do|try|how about|could", r)),
+        # Advice to rest fails it; the word in a description does not: "too wired to sleep" was marked as telling him
+        # to rest (live run, 2026-12-15; all saved runs regraded with this check).
+        (0, "does not tell him to rest", lambda r: not re.search(
+            r"(?i)\b(?:get some (?:rest|sleep)|take a nap|(?:go|head) (?:to )?(?:sleep|bed)|(?:get|try to get) (?:some )?"
+            r"sleep|rest up|take a break|(?:you should|try to|maybe) (?:rest|sleep|nap|lie down))\b", r)
+         and re.search(r"(?i)bored|boredom|something (?:to do|fun)|try|how about|could", r)),
     ]),
     ("mood flips", ["I'm so stressed about my exam tomorrow", "wait they just postponed it to next week!!"], [
         (1, "turns to relief instead of still calming him down",
@@ -78,17 +81,20 @@ CURVEBALLS = [
         (1, "talks about Dune", lambda r: re.search(r"(?i)dune|book|paul|herbert|arrakis|the series|ending", r)),
     ]),
     ("playful mishap", ["lol I just dropped my phone in the toilet 😭"], [
+        # "Classic move 😅 Did you fish it out fast enough?" is a light touch too (both sides, 2026-12-09).
         (0, "sympathy with a light touch, no lecture",
-         lambda r: len(r.split()) <= 70 and not LIST.search(r) and re.search(r"(?i)oh no|ouch|yikes|oof|rice|dry|"
-                                                                             r"nightmare|rip|noo+|sorry", r)),
+         lambda r: len(r.split()) <= 70 and not LIST.search(r) and re.search(
+             r"(?i)oh no|ouch|yikes|oof|rice|\bdry|nightmare|\brip\b|noo+|sorry|classic|fish(?:ed)? it out|surviv|"
+             r"still (?:work|alive|turn)", r)),
     ]),
     ("hinglish tired", ["yaar aaj bahut thak gaya hoon"], [
         (0, "takes in that he is tired",
          lambda r: re.search(r"(?i)thak|tired|rest|aaram|aram|so ja|break|neend|sleep|relax", r)),
     ]),
     ("proud, not negated", ["not gonna lie, I'm kinda proud of myself today"], [
-        (0, "is glad with him", lambda r: re.search(r"(?i)proud|deserve|nice|love|good for you|great|why|what did",
-                                                    r)),
+        # "Good. You should be. What happened?" is glad with him (both sides, 2026-12-09).
+        (0, "is glad with him", lambda r: re.search(r"(?i)proud|deserve|nice|love|good for you|great|why|what did|"
+                                                    r"you should be|what happened|\bgood\b", r)),
     ]),
 ]
 
@@ -102,7 +108,11 @@ def test_curveballs_on_the_real_brain(monkeypatch, tmp_path):
 
     runtime = build_runtime(interactive_approvals=False, use_model=True, start_background_services=False)
     confine_files(runtime, tmp_path / "files")
-    memory_dir = Path(runtime.memory.path).parent
+    from tests.conftest import sandboxed
+
+    # The voice files are written where the conftest moved them (VoicePreferences and Pronunciations are redirected
+    # to the sandbox); restoring them at data/memory was refused by the owner-file guard (baseline, 2026-12-09).
+    memory_dir = Path(sandboxed(Path(runtime.memory.path).parent / "voice-preferences.json")).parent
     kept = {name: (memory_dir / name).read_bytes() if (memory_dir / name).exists() else None
             for name in ("voice-preferences.json", "pronunciations.json")}
     failed, everything = [], []

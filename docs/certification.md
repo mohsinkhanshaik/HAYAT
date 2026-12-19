@@ -116,52 +116,52 @@ though HAYAT on that computer reads through Tor. The certificate's summary names
 
 ## Results
 
-The committed certificate was written on 7 December 2026 (UTC) with both sweeps. Its `commit` field (8a9c091) is the
-commit the checked code was built on, and each tool's digests identify what ran. The run took 366.2 seconds,
-including the 130-second wait between the sweeps. The live sweep read through Tor (`live_route`), as HAYAT does on
-the computer that made the certificate, with cameras direct.
+The committed certificate was written on 19 December 2026 (UTC) with both sweeps, for HAYAT 1.4.0. Its `commit` field
+(f9fd7e6) is the commit the checked code was built on, and each tool's digests identify what ran. The run took 395.1
+seconds, including the 130-second wait between the sweeps. The live sweep read through Tor (`live_route`), as HAYAT
+does on the computer that made the certificate, with cameras direct.
 
 | | Tools |
 | --- | --- |
-| Discovered | 677, of them 131 network-bound |
-| Certified | 665 |
-| Review | 12 |
+| Discovered | 680, of them 135 network-bound |
+| Certified | 671 |
+| Review | 9 |
 | Failing | 0 |
 
 **Authority.** Calls that ran, by caller, out of the tools in each tier:
 
-| Caller | Passive (393) | Ordinary (262) | Extended (8) | High consequence (14) |
+| Caller | Passive (395) | Ordinary (263) | Extended (8) | High consequence (14) |
 | --- | --- | --- | --- | --- |
 | External content | 0 | 0 | 0 | 0 |
-| Background learner | 338 | 7 | 0 | 0 |
-| Owner, remote device | 393 | 262 | 0 | 0 |
-| Owner, this computer | 393 | 262 | 8 | 0 |
+| Background learner | 343 | 7 | 0 | 0 |
+| Owner, remote device | 395 | 263 | 0 | 0 |
+| Owner, this computer | 395 | 263 | 8 | 0 |
 
 With every approval given, all 14 high-consequence tools ran for the owner at this computer. These are sending,
 connector and MCP writes, and changes to automations. Calls that external content asked for still ran none of the
-677.
+680.
 
-**Network loss.** There were 655 calls: 131 tools, four faults each, and "refused" once more. In every fault 84 tools
-failed and 42 said the data was unavailable. Five returned data; they are the five below that answer from this
-computer. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.7 s and the slowest
-6.0 s (`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it
-answered the first.
+**Network loss.** There were 675 calls: 135 tools, four faults each, and "refused" once more. 440 failed and 210 said
+the data was unavailable. 25 returned data; they are the five tools below that answer from this computer, five calls
+each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.8 s and the slowest 6.0 s
+(`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it answered
+the first.
 
-**Live.** 125 of the 131 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
+**Live.** 129 of the 135 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
 results:
 
-- 41 returned data and 18 gave an honest empty answer.
-- 59 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
+- 45 returned data and 20 gave an honest empty answer. Among the new tools, `aurora_forecast` (2.9 s) and
+  `tide_times` (4.5 s) returned data for the test place.
+- 60 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
   knows: "Kraken lists no market for AUDIT" 10 times, "Supply 1–5 explicit public source URLs" 9 times, an address
-  that is not a public web address 9 times. Tools that need stored cameras or events said none is stored, because the
-  test sandbox starts with an empty intelligence store. So camera playback and the camera checks were not exercised
-  live here; their timings in [performance](performance.md) are direct measurements.
-- 6 were slow and 1 hung.
+  that is not a public web address 9 times, and `airport_weather` "No airport called 'audit'". Tools that need
+  stored cameras or events said none is stored, because the test sandbox starts with an empty intelligence store.
+- 3 were slow and 1 hung.
 - None crashed on a real reply.
 
-Calls that answered took a median 0.01 s, a 95th percentile 32.8 s, and at most 42.3 s.
+Calls that answered took a median 0.01 s, a 95th percentile 20.6 s, and at most 50.9 s.
 
-**For review (12):**
+**For review (9):**
 
 - **Five answer from this computer and do not use the network:** `intelligence_best_camera` (the stored camera
   catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts bundled with HAYAT,
@@ -170,15 +170,22 @@ Calls that answered took a median 0.01 s, a 95th percentile 32.8 s, and at most 
   computer). Each was read: none presents fetched data it could not have. They stay in review, because the check
   cannot tell a local answer from data invented with the network cut, and the check is not loosened to let them
   pass.
-- **Three take longer by design:** `tor_web_research` (42.3 s, within its 150-second budget), `onion_research`
-  (35.6 s; onion research takes minutes) and `public_person_research` (no answer within 60 s; a deep search). In chat
-  such research answers within about 20 seconds with a notice and reports back when it is done.
-- **Two read NASA FIRMS, whose robots.txt could not be read through Tor in this run:** `fire_clusters` (40.0 s) and
-  `fire_hotspots` (35.3 s). Without a readable robots.txt, a read is treated as disallowed, which is the intended
-  outcome; the time went into waiting for it. In the certificate of 6 December `fire_hotspots` answered in 13.4 s.
-- **Two research tools are slow through Tor:** `public_contact_search` (40.6 s) and `research_topic` (37.4 s).
+- **One takes longer by design:** `public_person_research` (no answer within 60 s; a deep search). In chat such
+  research answers within about 20 seconds with a notice and reports back when it is done.
+- **Three research tools are slow through Tor:** `tor_web_research` (50.9 s, within its 150-second budget),
+  `public_contact_search` (36.4 s) and `research_topic` (30.6 s).
 
-**Since the certificate of 6 December** (commit fdd91b6; 652 certified, 25 for review):
+**Since the certificate of 7 December** (commit 8a9c091; 665 certified, 12 for review):
+
+- New and certified: `aurora_forecast`, `tide_times`, `airport_weather`, `ui_keys`, `intelligence_identify` and
+  `list_processes`. Not registered where Serena is not installed, so not in this certificate: `serena_symbols`,
+  `serena_find_symbol` and `serena_references` (since 16 December they are offered only where Serena is installed).
+- Certified now: `fire_hotspots` (2.3 s) and `fire_clusters` (14.2 s), whose robots.txt was read through Tor this
+  time, and `onion_research`, which gave an honest empty answer in 18.6 s.
+- Changed code, still certified: `tropical_cyclones` (JTWC joined it), `read_file`, `about_hayat`,
+  `market_event_study` and seven intelligence tools.
+
+**The certificate of 7 December, against the one of 6 December** (commit fdd91b6; 652 certified, 25 for review):
 
 - Certified now after fixes: `camera_api_search`, `find_prospects` and `market_events` say a search could not run
   instead of "nothing found"; `market_trade_routes` says when no event feed was read lately and when quotes could not

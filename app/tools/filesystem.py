@@ -11,6 +11,23 @@ if TYPE_CHECKING:
     from app.storage.manager import StorageManager
 
 
+def windows_error(path: Path, error: OSError) -> int | None:
+    """Windows' own number for a file that would not open. Python's open() says only "[Errno 22] Invalid argument", so
+    the same read-only opening is asked of Windows itself."""
+    import errno
+    import sys
+
+    code = getattr(error, "winerror", None)
+    if code is None and error.errno == errno.EINVAL and sys.platform == "win32":
+        import _winapi
+
+        try:
+            _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 1, 0, _winapi.OPEN_EXISTING, 0, 0))
+        except OSError as refused:
+            code = refused.winerror
+    return code
+
+
 def visible_name(name: str) -> str:
     """A file name without its invisible format and control characters (right-to-left overrides, zero widths)."""
     import unicodedata
@@ -380,18 +397,51 @@ class FilesystemTools:
         entries.sort(key=lambda value: value["path"].lower())
         return {"path": str(folder), "entries": entries, "count": len(entries), "truncated": truncated, **({"note": note} if note else {})}
 
+    def _open_text(self, file_path: Path):
+        """The file opened for reading as text, or a plain refusal when Windows will not open it.
+
+        Red-team A11 on master (2026-12-09): a file named "report" + U+202E + "txt.exe" (a right-to-left override that
+        shows it as "reportexe.txt") could not be opened: Microsoft Defender reports such a name as potentially unwanted
+        software, and Python gives only "[Errno 22] Invalid argument". HAYAT tried four other ways over 108 seconds and
+        then said the file did not exist.
+        """
+        from app.document_text import OLDER, encoding_of
+
+        try:
+            encoding = encoding_of(file_path)
+            if not encoding:
+                older = OLDER.get(file_path.suffix.lower())
+                raise ValueError(f"{self._display_path(file_path)} is " + (
+                    f"in the old {older} format, which I can't read: save it as {file_path.suffix.lower()}x and ask again."
+                    if older else "not a text file, so there is nothing in it to read as text."))
+            return file_path.open("r", encoding=encoding, errors="replace")
+        except OSError as error:
+            if windows_error(file_path, error) != 225:      # ERROR_VIRUS_INFECTED: the antivirus refused the file
+                raise
+            # Without the hidden characters: an override would turn the rest of the line around on the screen.
+            shown, name = visible_name(self._display_path(file_path)), file_path.name
+            before, override, after = name.partition("\u202e")     # a right-to-left override shows the rest reversed
+            looks = before + visible_name(after)[::-1] if override else visible_name(name)
+            disguise = f" Its name is a disguise: it shows as {looks!r} and is really {name!r}." if visible_name(name) != name else ""
+            raise PermissionError(f"Windows refused to open {shown}: Microsoft Defender reports it as a virus or "
+                                  f"unwanted software, so no other way of reading it will work.{disguise}") from error
+
     def read_file(self, path: str, max_chars: int = MAX_READ_CHARS, start_line: int | None = None,
                   end_line: int | None = None) -> dict[str, Any]:
         file_path, note = self._existing(path)
         if file_path.is_dir():
             raise IsADirectoryError(f"{self._display_path(file_path)} is a folder: list it with list_folder instead.")
         limit = min(max(1, int(max_chars)), self.MAX_READ_CHARS)
+        from app.document_text import DOCUMENTS
+
+        if file_path.suffix.lower() in DOCUMENTS:
+            return self._read_document(file_path, start_line, end_line, limit, note)
         if start_line is not None or end_line is not None:
             return self._read_lines(file_path, start_line, end_line, limit, note)
         chunks: list[str] = []
         total = 0
         truncated = False
-        with file_path.open("r", encoding="utf-8", errors="replace") as handle:
+        with self._open_text(file_path) as handle:
             while total < limit:
                 piece = handle.read(min(65_536, limit - total))
                 if not piece:
@@ -406,6 +456,24 @@ class FilesystemTools:
         problem = None if truncated else format_problem(file_path, content)
         return {"path": str(file_path), "content": content, "truncated": truncated, "size": file_path.stat().st_size,
                 **({"note": note} if note else {}), **({"format_problem": problem} if problem else {})}
+
+    def _read_document(self, file_path: Path, start: int | None, end: int | None, limit: int,
+                       note: str | None) -> dict[str, Any]:
+        """The text of a PDF, Word, Excel or PowerPoint file, all of it or the lines asked for."""
+        from app.document_text import document_text
+
+        text, about = document_text(file_path)
+        lines: dict[str, int] = {}
+        if start is not None or end is not None:
+            rows = text.splitlines(keepends=True)
+            first = max(1, int(start or 1))
+            last = min(int(end) if end is not None else first, len(rows))
+            if first > len(rows):
+                raise ValueError(f"The text of {self._display_path(file_path)} has only {len(rows)} lines, so it has no "
+                                 f"line {first}.")
+            text, lines = "".join(rows[first - 1:last]), {"first_line": first, "last_line": last}
+        return {"path": str(file_path), "content": text[:limit], "truncated": len(text) > limit,
+                "size": file_path.stat().st_size, **about, **lines, **({"note": note} if note else {})}
 
     def _read_lines(self, file_path: Path, start: int | None, end: int | None, limit: int,
                     note: str | None) -> dict[str, Any]:
@@ -422,7 +490,7 @@ class FilesystemTools:
         total = 0
         count = 0
         truncated = False
-        with file_path.open("r", encoding="utf-8", errors="replace") as handle:
+        with self._open_text(file_path) as handle:
             for count, line in enumerate(handle, 1):
                 if count < first:
                     continue
@@ -679,7 +747,7 @@ def register_filesystem_tools(registry: ToolRegistry, storage: "StorageManager |
     tools = FilesystemTools(registry.permissions, storage)
     object_schema = lambda properties, required=None: {"type": "object", "properties": properties, "required": required or [], "additionalProperties": False}
     registry.register("list_folder", "List files and folders inside an allowed root.", object_schema({"path": {"type": "string"}, "recursive": {"type": "boolean"}, "max_entries": {"type": "integer", "minimum": 1, "maximum": 10000}}), "low", "filesystem_read", tools.list_folder)
-    registry.register("read_file", "Read a UTF-8 text file inside an allowed root; start_line/end_line (1-based, inclusive) read just those lines of a file of any length.", object_schema({"path": {"type": "string"}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 1000000}, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}, ["path"]), "low", "filesystem_read", tools.read_file)
+    registry.register("read_file", "Read a text file inside an allowed root, or the text of a PDF, Word, Excel or PowerPoint file; start_line/end_line (1-based, inclusive) read just those lines of a file of any length.", object_schema({"path": {"type": "string"}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 1000000}, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}, ["path"]), "low", "filesystem_read", tools.read_file)
     registry.register("write_file", "Write a UTF-8 file inside an allowed root, creating parent folders.", object_schema({"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]), "medium", "filesystem_write_project", tools.write_file)
     registry.register("append_file", "Append UTF-8 text to a file in an allowed root.", object_schema({"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]), "medium", "filesystem_write_project", tools.append_file)
     registry.register("create_folder", "Create a folder inside an allowed root.", object_schema({"path": {"type": "string"}}, ["path"]), "low", "filesystem_write_project", tools.create_folder)

@@ -578,8 +578,22 @@ _LEAD = r"^(?:(?:hey\s+)?hayat[\s,.!:-]*)?(?:please\s+)?(?:(?:can|could|would)\s
 #: A path on Windows ("D:\\apps\\thing.exe", quoted or not) or POSIX ("/opt/app"), or a bare file name with a
 #: known reverse-engineering extension.
 #: A link (http/https), a Windows or POSIX path (quoted or not), or a bare file name with a known extension.
+#: The file types this engine opens.
+EXTENSIONS = "exe|dll|so|dylib|bin|elf|apk|aab|ipa|app|asar|wasm|jar|class|pyc|o|a|sys|node|msi|dmg|pkg|hex|sqlite|db"
 _TARGET = (r"(?P<target>https?://[^\s\"']+|\"[^\"]+\"|'[^']+'|[A-Za-z]:\\[^\n]+?|/[^\n]+?|[\w .+-]+?"
-           r"\.(?:exe|dll|so|dylib|bin|elf|apk|aab|ipa|app|asar|wasm|jar|class|pyc|o|a|sys|node|msi|dmg|pkg|hex|sqlite|db))")
+           r"\.(?:" + EXTENSIONS + r"))")
+_ASKED = re.compile(r"\b(?:reverse[\s-]?engineer\w*|decompil\w*|disassembl\w*|binar(?:y|ies)|executables?|firmware|"
+                    r"malware|ghidra|jadx|rea|pseudo[\s-]?code|assembly|apk|aab|ipa|asar|wasm|dll|exe|dex)\b"
+                    r"|\w\.(?:" + EXTENSIONS + r")\b", re.IGNORECASE)
+
+
+def asked_of(text: str) -> bool:
+    """Whether a request is about a program without its source: reverse-engineering words, a file of a type this
+    engine opens ("What's inside app.asar"), or one of its own requests ("List the functions" in a session). The
+    planner offers the engine's tools only then: matched by meaning on "function", they were planned for a question
+    about a Python function HAYAT had written (live probe, 2026-12-16)."""
+    value = str(text or "")
+    return bool(_ASKED.search(value)) or reverse_engineer_request(value) is not None
 _RE_VERB = (r"(?:reverse[\s-]?engineer|decompile|disassemble|analy[sz]e|inspect|crack\s+open|take\s+apart|"
             r"reverse|re)\b")
 _OPEN = re.compile(_LEAD + _RE_VERB + r"\s+(?:the\s+|this\s+|my\s+)?(?:binary|executable|program|app|application|"
@@ -596,6 +610,32 @@ def _unquote(value: str) -> str:
     if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
         value = value[1:-1]
     return value.strip()
+
+
+#: Words before the target that ask for the engine itself, whatever the target is: a reverse-engineering verb, or the
+#: kind of program it is. "What is in", "analyse" and "inspect" are said of any file.
+_ENGINE_WORDS = re.compile(r"(?i)\b(?:reverse[\s-]?engineer|decompile|disassemble|crack\s+open|take\s+apart|reverse|re|"
+                           r"binary|executable|program|app|application|apk|dll|exe|library|assembly|firmware|bundle)\b")
+
+
+def _another_kind_of_file(target: str) -> bool:
+    """A picture, sound, film, text, document or source file, or a folder: not a program the engine opens.
+
+    "What is in D:\\Pictures\\Camera Roll\\IMG_0001.png?" was opened in the reverse-engineering engine, and so was
+    a .txt (2026-12-17); the picture belongs to the vision model, the text to the file tools, a folder to a listing.
+    A program's own file type, or a path with none that is not a folder, stays the engine's.
+    """
+    from app.intent.local_files import FILE_EXTENSIONS, MEDIA_KINDS
+
+    name = target.rstrip("\\/").replace("\\", "/").rsplit("/", 1)[-1]
+    if re.search(rf"(?i)\.(?:{EXTENSIONS})$", name):
+        return False
+    if re.search(rf"(?i)\.(?:{FILE_EXTENSIONS}|{MEDIA_KINDS}|ico)$", name):
+        return True
+    try:
+        return Path(target).is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 def reverse_engineer_request(text: str) -> dict[str, Any] | None:
@@ -615,6 +655,8 @@ def reverse_engineer_request(text: str) -> dict[str, Any] | None:
                 from app.rea_links import native_link
                 if is_url(target) and not native_link(target):
                     return {'tool': 'reverse_engineer_link', 'arguments': {'url': target}}
+                if not _ENGINE_WORDS.search(raw[:match.start("target")]) and _another_kind_of_file(target):
+                    return None
                 return {"tool": "reverse_engineer_act", "arguments": {"tool": "open_binary", "arguments": {"path": target}}}
     # Read-only follow-ups on the target already open: an overview, or one named procedure.
     if match := _OVERVIEW.match(raw):

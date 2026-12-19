@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from app.research.freshness import classify_freshness, validity_horizon
 from app.research.models import Claim, ClaimStatus, ClaimType, Evidence, SourceDocument, SupportType
+from app.research.sentences import split_sentences
 from app.research.text import extract_entities, overlap, stable_id, tokens
 
 
@@ -121,7 +122,7 @@ def is_complete_assertion(sentence: str) -> bool:
 def contextual_passages(text: str):
     """Keep adjacent referential sentences together before passage ranking."""
     previous = ""
-    for raw in re.split(r"(?<=[.!?])\s+|\n+", text):
+    for raw in split_sentences(text):
         sentence = raw.strip()
         if not sentence:
             continue
@@ -164,7 +165,7 @@ class ClaimExtractor:
         from app.research.subject import direct_answer_score, relevant_to_question
 
         candidates = [value.strip(" \t\r\n-•") for value in (
-            re.split(r"(?<=[.!?])\s+|\n+", excerpt) if passages is None else passages)]
+            split_sentences(excerpt) if passages is None else passages)]
         on_topic = relevance or (lambda statement: relevant_to_question(query, statement))
         ranked: list[tuple[float, str]] = []
         for sentence in candidates:
@@ -175,7 +176,7 @@ class ClaimExtractor:
                 # ranked excerpts as though they were adjacent in the source.
                 position = source.text.find(sentence)
                 if position > 0:
-                    preceding = [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", source.text[max(0, position - 1800):position]) if part.strip()]
+                    preceding = [part.strip() for part in split_sentences(source.text[max(0, position - 1800):position])]
                     if preceding and is_complete_assertion(preceding[-1]) and len(preceding[-1] + sentence) < 1200:
                         sentence = preceding[-1] + " " + sentence
             word_count = len(tokens(sentence, 2))

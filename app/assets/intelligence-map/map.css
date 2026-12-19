@@ -121,3 +121,14 @@ body.map-focused main { flex: 1; min-height: 0; }
   .map-status { max-width: 100%; }
   #activity { bottom: 132px; }
 }
+/* Worldwide military aviation, nearby sensors, and which kinds of events are drawn (map.js EVENT_LAYERS). */
+.live-military svg{fill:#c9a7ff}
+.live-military.grounded svg{fill:#7e939c}
+.live-military.emergency svg{fill:#ff5a5f;animation:alarm .8s steps(2) infinite}
+.live-sensors div{width:14px;height:14px}
+.live-sensors svg{fill:#7fd99a;stroke:#7fd99a}
+#event-layers{border:0;padding:0 0 13px;margin:0;display:grid;gap:7px;grid-template-columns:1fr 1fr}
+#event-layers legend{grid-column:1/-1;font-size:9px;color:var(--muted);padding:6px 0}
+#event-layers .note{grid-column:1/-1;margin:0}
+#event-layers input{margin-top:3px}
+@media(max-width:760px){#event-layers{grid-template-columns:1fr}}

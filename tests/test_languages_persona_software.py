@@ -157,6 +157,10 @@ def test_the_prompt_carries_language_persona_and_incoming_rules():
     assert "entirely in natural, clear Urdu" in _language_rule("ur")
     assert "written in Spanish" in _incoming_rule("es", "en") and "Reply in English" in _incoming_rule("es", "en")
     assert _incoming_rule("es", "es") == ""
+    # Written to in Spanish without a chosen language, the reply is in Spanish; a chosen language wins.
+    assert "this reply is in Spanish" in _incoming_rule("es", "en", "es")
+    assert "Reply in English" not in _incoming_rule("es", "en", "es") and _incoming_rule(None, "ur", "es") == ""
+    assert "this reply is in Spanish" in _incoming_rule(None, "en", "es")          # "y si regalo 3?" stays in it
 
 
 class Voice(TextToSpeechProvider):
@@ -187,7 +191,70 @@ def test_a_reply_in_another_language_is_read_by_its_voice():
     assert log == [("english", "Namaste is"), ("hindi", "नमस्ते"), ("english", "in Hindi")]
 
 
+def test_a_reply_that_followed_his_language_is_read_by_its_voice_or_left_on_the_screen():
+    log: list = []
+    talk, voices = ["es"], {"es": Voice(log, "spanish")}
+    tts = BilingualTTS(Voice(log, "english"), lambda: None, voice_for=voices.get, talk_supplier=lambda: talk[0])
+    reply = "Te quedan treinta y seis lápices después de regalar trece a tu hermana."
+    tts.speak(reply, wait=True)
+    assert log == [("spanish", reply)]
+    log.clear()
+    tts.speak("I set the reminder for five o'clock this afternoon.", wait=True)       # HAYAT's own English messages
+    assert log == [("english", "I set the reminder for five o'clock this afternoon.")]
+    log.clear()
+    voices.clear()
+    tts.speak(reply, wait=True)
+    assert log == [("english", "My answer is on the screen, in Spanish.")]
+    log.clear()
+    talk[0] = ""
+    tts.speak(reply, wait=True)
+    assert log == [("english", reply)]
+
+
 # ------------------------------------------------------------------ the whole turn
+def test_the_conversation_is_in_the_language_he_writes_in_until_he_chooses(monkeypatch):
+    from app.runtime import build_runtime
+
+    runtime = build_runtime(use_model=False, start_background_services=False)
+    try:
+        asked = []
+        def reply(text, modes=None, **kwargs):
+            asked.append(runtime.conversation.talk_language)
+            return "ok"
+        monkeypatch.setattr(runtime.conversation, "reply", reply)
+        say = lambda text: runtime.assistant._conversation_reply(text)
+        say("Ich habe 17 Bleistifte und kaufe 4 Packungen mit je 8 Bleistiften. Wie viele habe ich jetzt?")
+        say("Und wenn ich danach 13 verschenke?")
+        say("super")                                                     # says nothing about the language: German stays
+        say("Thanks, now tell me about the weather on Mars in English words")
+        say("Combien de crayons ai-je maintenant, si j'en achète encore six ?")
+        assert asked == ["de", "de", "de", "", "fr"]
+        # Asked aloud with no French voice: explained in English, as before. With the voice, answered in French.
+        runtime.conversation.spoken_turn = True
+        monkeypatch.setattr(runtime.languages, "voice_file", lambda code: None)
+        say("Combien de crayons ai-je maintenant, si j'en achète encore six ?")
+        monkeypatch.setattr(runtime.languages, "voice_file", lambda code: "fr.onnx")
+        say("Combien de crayons ai-je maintenant, si j'en achète encore six ?")
+        runtime.conversation.spoken_turn = False
+        assert asked[-2:] == ["", "fr"]
+        # Urdu that routing could only place by its English reading: the brain answers his own words, in Urdu.
+        urdu, read = "میرے پاس چھ پنسلیں ہیں، اب کتنی ہیں؟", "I have six pencils, how many are there now?"
+        runtime.assistant._turn_state.own_words = (read, urdu)
+        texts = []
+        monkeypatch.setattr(runtime.conversation, "reply",
+                            lambda text, modes=None, **kwargs: texts.append((text, runtime.conversation.talk_language)) or "ok")
+        say(read)
+        assert texts == [(urdu, "ur")]
+        runtime.assistant._turn_state.own_words = None
+        monkeypatch.setattr(runtime.conversation, "reply", reply)
+        # A language he chose himself wins, English too.
+        runtime.assistant.handle("English please")
+        say("Combien de crayons ai-je maintenant, si j'en achète encore six ?")
+        assert asked[-1] == "" and runtime.session.reply_language_chosen
+    finally:
+        runtime.close()
+
+
 def test_install_persona_and_foreign_messages_through_the_assistant(monkeypatch):
     from app.runtime import build_runtime
 

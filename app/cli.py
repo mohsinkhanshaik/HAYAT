@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import builtins
 import json
 import logging
 import os
+import re
 import traceback
 import sys
 import shlex
 import subprocess
+from contextvars import ContextVar
 from dataclasses import asdict
 
 from app.output import ConsoleReader, enable_unicode_console, get_output
@@ -113,6 +116,39 @@ HELP = """Commands:
   /exit         Exit safely
 """
 
+#: Where a command's lines go: to the terminal, or (command_output) to the window that ran it.
+_COLLECTED: ContextVar[list[str] | None] = ContextVar("command_lines", default=None)
+
+
+def print(*values, sep=" ", end="\n", **options) -> None:
+    lines = _COLLECTED.get()
+    if lines is None:
+        builtins.print(*values, sep=sep, end=end, **options)
+    else:
+        lines.append(sep.join(str(value) for value in values))
+
+
+def is_command(text: str) -> bool:
+    """Whether a message is a command ("/doctor", "/voice test") and not words or a path ("/home/me/a.txt")."""
+    return bool(re.match(r"\s*/[a-z][a-z-]*(?=\s|$)", text or ""))
+
+
+def command_output(runtime: Runtime, text: str) -> str:
+    """Run a command for a window, which has no terminal: what the command prints comes back as text.
+
+    The window read the output coordinator while every command prints, so "/doctor" showed what other tools happened to
+    log in the meantime and never its own report (found in the running app, 2026-12-10).
+    """
+    if text in {"/exit", "/clear", "/newchat"}:
+        return f"{text} is for the terminal. Here, use + New chat, or close the window."
+    lines: list[str] = []
+    token = _COLLECTED.set(lines)
+    try:
+        if not (handle_basic_command(runtime, text) or handle_extended_command(runtime, text)):
+            return f"{text} is not a command I know. /help lists them."
+    finally:
+        _COLLECTED.reset(token)
+    return "\n".join(lines) or f"{text} ran."
 
 
 def _show(result) -> None:
@@ -175,6 +211,33 @@ def _tool_output(runtime: Runtime, name: str, arguments: dict | None = None):
     if not result.success:
         raise PermissionError(result.error)
     return result.output
+
+
+def handle_basic_command(runtime: Runtime, text: str) -> bool:
+    """The commands that only show something."""
+    if text == "/help":
+        print(HELP)
+    elif text == "/status":
+        print_status(runtime)
+    elif text == "/models":
+        _show(runtime.model_capabilities.inventory())
+    elif text == "/tools":
+        _show(runtime.registry.describe())
+    elif text == "/memory":
+        _show(runtime.memory.stats())
+    elif text == "/research-status":
+        _show(runtime.research.knowledge.stats())
+    elif text == "/tasks":
+        _show(runtime.memory.recent_tasks())
+    elif text == "/permissions":
+        _show(runtime.registry.permissions.policies)
+    elif text == "/skills":
+        _show(list(runtime.skills.skills.values()))
+    elif text == "/jobs":
+        _show([job_to_dict(job) for job in runtime.scheduler.repository.list()])
+    else:
+        return False
+    return True
 
 
 def handle_extended_command(runtime: Runtime, text: str) -> bool:
@@ -624,8 +687,11 @@ def handle_extended_command(runtime: Runtime, text: str) -> bool:
         _show(runtime.turns.recent(10))
         return True
     if text == "/doctor":
-        from app.doctor import inspect_runtime
-        _show(inspect_runtime(runtime))
+        from app.doctor import in_words, inspect_runtime
+        report = inspect_runtime(runtime)
+        if not os.environ.get("HAYAT_CLI_JSON"):
+            print(in_words(report) + "\n")
+        _show(report)
         return True
     if text.startswith("/voice"):
         if runtime.voice is None:
@@ -875,27 +941,9 @@ def run_cli(runtime: Runtime | None = None, close_runtime: bool = True) -> int:
                 continue
             if text == "/exit":
                 return 0
-            if text == "/help":
-                print(HELP)
-            elif text == "/status":
-                print_status(runtime)
-            elif text == "/models":
-                _show(runtime.model_capabilities.inventory())
-            elif text == "/tools":
-                _show(runtime.registry.describe())
-            elif text == "/memory":
-                _show(runtime.memory.stats())
-            elif text == "/research-status":
-                _show(runtime.research.knowledge.stats())
-            elif text == "/tasks":
-                _show(runtime.memory.recent_tasks())
-            elif text == "/permissions":
-                _show(runtime.registry.permissions.policies)
-            elif text == "/skills":
-                _show(list(runtime.skills.skills.values()))
-            elif text == "/jobs":
-                _show([job_to_dict(job) for job in runtime.scheduler.repository.list()])
-            elif text == "/clear":
+            if handle_basic_command(runtime, text):
+                continue
+            if text == "/clear":
                 os.system("cls")
             elif text == "/newchat":
                 info = runtime.conversation.summarize_and_reset()

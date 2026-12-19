@@ -17,9 +17,13 @@ TARGET = PROJECT_ROOT / "docs/generated/runtime-reference.md"
 
 
 def render() -> str:
+    from app.integrations.serena import TOOL_NAMES as SERENA_TOOLS
+
     runtime = build_runtime(use_model=False, start_background_services=False)
     try:
-        tools = runtime.registry.describe()
+        # Serena's tools come with an installed Serena, so they are named in the note, not listed: the reference is
+        # the same wherever it is generated.
+        tools = [tool for tool in runtime.registry.describe() if tool["name"] not in SERENA_TOOLS]
     finally:
         runtime.close()
     lines = [
@@ -28,7 +32,7 @@ def render() -> str:
         "", "## Commands", "", "```text", HELP.strip(), "```", "", "## Modes", "",
     ]
     lines.extend(f"- `{mode.value}`" for mode in ExecutionMode)
-    lines.extend(["", f"## Model-independent tools ({len(tools)})", "", "> A configured vision provider adds the conditional `describe_screen` and `describe_image` tools at normal startup.", "", "| Tool | Risk | Permission | Description |", "|---|---|---|---|"])
+    lines.extend(["", f"## Model-independent tools ({len(tools)})", "", "> A configured vision provider adds the conditional `describe_screen` and `describe_image` tools at normal startup, and an installed and registered Serena adds " + ", ".join(f"`{name}`" for name in SERENA_TOOLS) + ".", "", "| Tool | Risk | Permission | Description |", "|---|---|---|---|"])
     for tool in tools:
         description = str(tool["description"]).replace("|", "\\|").replace("\n", " ")
         lines.append(f"| `{tool['name']}` | {tool['risk']} | `{tool['permission']}` | {description} |")

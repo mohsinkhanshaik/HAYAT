@@ -71,7 +71,7 @@ Push-to-talk owns the hotkey while it is active (`push_to_talk_exclusive: true`)
 
 ## Other languages
 
-`voice.stt.detect_other_languages` (default `true`) sends every utterance to the multilingual `small` model with language detection whenever it is installed, keeping the English hotwords and prompt. `BilingualTTS` (alias `MultilingualTTS`) looks up a voice per language through `LanguageSkills.speaker`. In a non-English reply language, that voice reads the whole reply. In English replies, runs in other scripts go to their language's voice, falling back to another installed voice for the same script.
+`voice.stt.detect_other_languages` (default `true`) sends every utterance to the multilingual `small` model with language detection whenever it is installed, keeping the English hotwords and prompt. `BilingualTTS` (alias `MultilingualTTS`) looks up a voice per language through `LanguageSkills.speaker`. In a non-English reply language, that voice reads the whole reply. When the conversation itself is in another language (you wrote in German and never chose a reply language), the reply is read by that language's voice, or, when none is installed, HAYAT says "My answer is on the screen, in German." In English replies, runs in other scripts go to their language's voice, falling back to another installed voice for the same script.
 
 ## Wake phrase
 

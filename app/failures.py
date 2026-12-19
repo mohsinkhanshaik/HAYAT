@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -180,6 +181,60 @@ class FailureRecord:
             lines.append(f"Recovery was attempted: {self.recovery_result or 'result not recorded'}")
         lines.append(f"Recorded at {self.timestamp} (failure {self.failure_id}).")
         return "\n".join(lines)
+
+    def told(self) -> str:
+        """What went wrong, said to a person: what he had asked, what stopped it, what gets it going, then the record.
+
+        "Why did that fail?" was answered "The last failure was in gui_turn: ModelError -- ..., Classification: UNKNOWN,
+        Recorded at 2026-12-09T22:14:03+00:00 (failure fail-3f...)" (2026-12-09). The first lines say it plainly, from
+        the record alone; the record itself follows, for anyone who needs it.
+        """
+        asked = " ".join(self.user_request.split()).rstrip(".")
+        asked = f"“{asked[:120].rstrip()}{'…' if len(asked) > 120 else ''}”" if asked else ""
+        detail = " ".join((self.exception_message or self.verification_failure or "").split())
+        detail = detail if len(detail) <= 300 else detail[:297].rstrip() + "…"
+        part = (f"the “{self.tool.replace('_', ' ')}” step" if self.tool else
+                str(self.service or self.dependency or self.provider or self.stage).replace("_", " "))
+        what = self.dependency or part
+        happened, next_step = {
+            FailureClass.POLICY_DENIED: (f"my own rules stopped {part}", "It needs your go-ahead, or another way to do it."),
+            FailureClass.PERMISSION_DENIED: (f"Windows or the service didn't let me use {part}",
+                                             "It needs the right permission first."),
+            FailureClass.DEPENDENCY_DOWN: (
+                f"{what} {'on this computer ' if self._endpoint_is_local() else ''}didn't accept the connection",
+                "It's a local service, not an internet problem: it has to be running again before I retry."
+                if self._endpoint_is_local() else "It may work again in a little while."),
+            FailureClass.TIMEOUT: (f"{what} took too long and I stopped waiting", "Trying once more may be enough."),
+            FailureClass.RATE_LIMITED: (f"{what} said there were too many requests", "It should work again after a pause."),
+            FailureClass.NOT_FOUND: (f"{part} couldn't find what it needed", "Check the name or the place, and I'll try again."),
+            FailureClass.INVALID_INPUT: (f"{part} couldn't work with what it was given",
+                                         "It needs different details, not another try."),
+            FailureClass.RESOURCE_EXHAUSTED: (f"{part} ran out of room or memory", "A smaller piece at a time would fit."),
+            FailureClass.VERIFICATION_FAILED: (f"{part} ran, but the check afterwards didn't hold",
+                                               "So I can't call it done."),
+            FailureClass.DATA_INTEGRITY: (f"the data {part} read was damaged or didn't add up", ""),
+            FailureClass.TRANSIENT: (f"{what} failed for a moment", "Trying once more may be enough."),
+        }.get(self.failure_class, (
+            "something broke on my side" if not self.tool and re.search(r"turn|chat|assistant|unknown", part)
+            else f"something broke in {part}",
+            "The record doesn't show a cause beyond that." if self.failure_class is FailureClass.UNKNOWN else ""))
+        first = f"When you asked {asked}, {happened}" if asked else happened[:1].upper() + happened[1:]
+        lines = [first + (f": {detail.rstrip('.')}." if detail else ".") + (f" {next_step}" if next_step else "")]
+        if self.recovery_attempted:
+            lines.append(f"I already tried to recover: {self.recovery_result or 'the outcome was not recorded'}.")
+        record = [str(part_) for part_ in (self.service or self.provider or self.tool or self.stage, self.exception_type,
+                                           self.failure_class.value, self.endpoint,
+                                           f"HTTP {self.http_status}" if self.http_status else "") if part_]
+        lines.append(f"From the record: {' · '.join(record)} · {self._when()} ({self.failure_id}).")
+        return "\n\n".join(lines)
+
+    def _when(self) -> str:
+        """The moment in the owner's own time: "9 Dec, 22:14"."""
+        try:
+            moment = datetime.fromisoformat(self.timestamp).astimezone()
+            return f"{moment.day} {moment:%b, %H:%M}"
+        except (TypeError, ValueError):
+            return str(self.timestamp)
 
     def _classification_line(self) -> str:
         """State the classification, and for a downed dependency say which one.

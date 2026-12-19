@@ -46,10 +46,15 @@ class DesktopModels:
             decision = self.runtime.model_resources.can_load(name)
             if not decision.get("allowed"):
                 raise RuntimeError(decision.get("reason") or "The model exceeds the current memory allowance.")
+        payload = {"model": name, "prompt": "", "stream": False, "keep_alive": "5m" if load else 0}
+        if load:
+            # At the window HAYAT's own requests use: a load at Ollama's default window is loaded again (~12 s) by the
+            # next reply that asks for HAYAT's.
+            from app.portable import CONTEXT_LENGTH
+
+            payload["options"] = {"num_ctx": int(getattr(provider, "num_ctx", 0) or CONTEXT_LENGTH)}
         with ACTIVITY.track("service", "Load model" if load else "Unload model", name):
-            response = httpx.post(provider.base_url.rstrip("/") + "/api/generate",
-                                  json={"model": name, "prompt": "", "stream": False,
-                                        "keep_alive": "5m" if load else 0}, timeout=120)
+            response = httpx.post(provider.base_url.rstrip("/") + "/api/generate", json=payload, timeout=120)
             response.raise_for_status()
         after = self.inventory()
         actual = next((row["loaded"] for row in after if row["name"] == name), None)

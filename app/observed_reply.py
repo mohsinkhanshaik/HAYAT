@@ -111,7 +111,9 @@ def _contents(output: dict[str, Any]) -> str | None:
 
 
 def _exists(output: dict[str, Any]) -> str | None:
-    if "exists" not in output or "size" in output:
+    # A write's own record ("bytes") says the file was made, not that it was asked about: "Yes, median.py exists (a
+    # file)." opened the report of a task that had just written it (live probe, 2026-12-15).
+    if "exists" not in output or "size" in output or "bytes" in output:
         return None
     name = _name(output.get("path"))
     if not output.get("exists"):
@@ -163,6 +165,46 @@ def _disks(output: dict[str, Any]) -> str | None:
                      f"({item['free_percent']}% free)." for item in drives)
 
 
+def _processes(output: dict[str, Any]) -> str | None:
+    """The programs running now (list_processes): whether one is running, or the ones using the most."""
+    if "measured" not in output or "count" not in output or not (
+            ("running" in output and "query" in output) or ("top" in output and "sort" in output)):
+        return None
+
+    def row(item: dict[str, Any]) -> str:
+        cpu = f", {item['cpu_percent']}% of the CPU" if "cpu_percent" in item else ""
+        return f"{item['name']} (PID {item['pid']}, {item['memory_mb']:,} MB{cpu})"
+
+    if "running" in output:
+        how = "start with" if output.get("match") == "starts" else "contain"
+        if not output["running"]:
+            return (f"No: no process whose name {'starts with' if how == 'start with' else 'contains'} "
+                    f"“{output['query']}” is running now ({output['count']:,} processes checked).")
+        shown = output.get("matched") or []
+        count = output.get("matched_count", len(shown))
+        if count == 1 and shown:
+            return f"Yes, {shown[0]['name']} is running now (PID {shown[0]['pid']}, {shown[0]['memory_mb']:,} MB)."
+        # "Answer yes or no" got ten processes one by one, "and 6 more" (red-team T39, 2026-12-09): how many of which
+        # program, and their memory together; the single ones when he asks for their ids.
+        names = dict(output.get("matched_names") or {}) or {item["name"]: sum(
+            other["name"] == item["name"] for other in shown) for item in shown}
+        listed = [f"{name} ({number} processes)" if number > 1 else f"{name} (1 process)" for name, number in names.items()]
+        told = listed[0] if len(listed) == 1 else f"{', '.join(listed[:5])} and {len(listed) - 5} more names" \
+            if len(listed) > 6 else f"{', '.join(listed[:-1])} and {listed[-1]}"
+        memory = output.get("matched_memory_mb", round(sum(item["memory_mb"] for item in shown), 1))
+        lead = f"Yes, {told} {'is' if len(listed) == 1 else 'are'} running now, using {memory:,} MB of memory in all."
+        if not output.get("with_ids"):
+            return lead
+        more = count - len(shown)
+        return f"{lead}\n" + "\n".join(f"- {row(item)}" for item in shown) + (f"\n- and {more} more" if more > 0 else "")
+    top = output.get("top") or []
+    if not top:
+        return "No running processes could be read."
+    using = "CPU" if output.get("sort") == "cpu" else "memory"
+    return "\n".join([f"The {len(top)} processes using the most {using} now ({output['count']:,} running):"] +
+                     [f"{number}. {row(item)}" for number, item in enumerate(top, 1)])
+
+
 def _seen(output: dict[str, Any]) -> str | None:
     """What the vision model saw in an image file (describe_image)."""
     seen = str(output.get("interpretation") or "").strip()
@@ -206,6 +248,10 @@ def _process(output: dict[str, Any]) -> str | None:
         return f"{subject} timed out and was stopped."
     if code == 0:
         head = f"{subject} ran successfully"
+        if not stdout and stderr:
+            # unittest (and many tools) report on stderr: "Ran 8 tests in 0.001s / OK" was there, and the reply said
+            # "It printed nothing" (live probe, 2026-12-15: "write tests, run them and tell me the result").
+            return f"{head} and reported:\n{_excerpt(_redacted(stderr))}"
         return f"{head} and printed:\n{_excerpt(_redacted(stdout))}" if stdout else f"{head}. It printed nothing."
     detail = stderr or stdout
     head = f"{subject} exited with code {code}"
@@ -827,7 +873,8 @@ def _dialogue_reports(output: dict[str, Any]) -> str | None:
 
 #: Checked in order; the first renderer that recognises an output wins.
 RENDERERS: tuple[Callable[[dict[str, Any]], str | None], ...] = (
-    _local_image_tools, _listing, _matches, _contents, _process, _info, _exists, _system, _disks, _forgot, _seen,
+    _local_image_tools, _listing, _matches, _contents, _process, _info, _exists, _system, _disks, _processes, _forgot,
+    _seen,
     _calculation, _download,
     _location, _devices, _prospects, _lead_list, _quran, _camera_status, _faces, _people, _invention, _email_check, _privacy_masks, _location_privacy, _usefulness, _dialogue_reports, _situation, _discovery,
     _ideas, _launch_status, _rate, _proposal, _money_report, _wallet, _streams, _brief, _business_result,
@@ -883,10 +930,25 @@ def report(history: list[dict[str, Any]], goal: str = "") -> str | None:
     for event in history or []:
         if not event.get("verification", {}).get("passed"):
             continue
-        text = render(_ordered(event.get("result", {}).get("output"), goal))
+        output = _ordered(event.get("result", {}).get("output"), goal)
+        if isinstance(output, dict) and "matched_count" in output and _ASKS_FOR_IDS.search(goal):
+            output = {**output, "with_ids": True}
+        text = render(output)
         if text and text not in sections:
             sections.append(text)
-    return "\n\n".join(sections) or None
+    told = "\n\n".join(sections)
+    answer = re.match(r"(?:Yes|No)\b", told)
+    if answer and len(sections) == 1 and _YES_OR_NO_ONLY.search(goal):
+        return f"{answer.group(0)}."
+    return told or None
+
+
+_ASKS_FOR_IDS = re.compile(r"(?i)\bpids?\b|\bprocess\s+(?:ids?|numbers?)\b|\b(?:list|show|name)\s+(?:them|each|every|all)\b")
+#: "Answer yes or no.", "just yes or no": he said how long the answer is.
+_YES_OR_NO_ONLY = re.compile(
+    r"(?i)\b(?:answer|reply|respond|say|tell\s+me)\s+(?:with\s+)?(?:(?:just|only|simply)\s+)?(?:a\s+(?:simple\s+)?)?"
+    r"[\"“']?yes[\"”']?\s*(?:or|/)\s*[\"“']?no\b|\b(?:just|only|simply)\s+(?:a\s+)?yes\s*(?:or|/)\s*no\b|"
+    r"\byes\s*(?:or|/)\s*no\s+(?:only|please)\b")
 
 
 #: A required argument a tool was called without, said as what it is.
@@ -919,15 +981,17 @@ def _plain_error(tool: str, arguments: dict[str, Any], error: str) -> str:
         account = message.split(" is not connected", 1)[0].strip() or "That account"
         return (f"{account} isn't connected yet. Connect it in Studios → Accounts & sign-in; "
                 "you sign in on its own page or paste the token it gives you")
+    from app.agent.core import OWNER_INPUT_ERRORS
+
+    if OWNER_INPUT_ERRORS.search(message):
+        # Already written for the owner ("Email is not set up yet. Open Business -> Email setup ..."). Before the
+        # permission wording: "No Gmail or Outlook account is connected ..." came back as "I'm not allowed to access
+        # that (No Gmail ...)" (live, 2026-12-09).
+        return " ".join(message.split()).rstrip(".")
     if kind in {"PermissionError"} or "not allowed" in error.lower() or "outside" in error.lower():
         return f"I'm not allowed to access {name or 'that'} ({message.strip() or kind})"
     if kind in {"TimeoutError"} or "timed out" in error.lower():
         return f"{tool.replace('_', ' ')} took too long and was stopped"
-    from app.agent.core import OWNER_INPUT_ERRORS
-
-    if OWNER_INPUT_ERRORS.search(message):
-        # Already written for the owner ("Email is not set up yet. Open Business -> Email setup ...").
-        return " ".join(message.split()).rstrip(".")
     required = re.search(r"'(?P<name>[\w-]+)' is a required property", message)
     if kind == "ValidationError" and required:
         # Live chat, 2026-11-11: the reply showed jsonschema's "Failed validating 'required' in schema: {...}".
@@ -966,12 +1030,72 @@ def explain_failure(goal: str, history: list[dict[str, Any]]) -> str | None:
         error = str(result.get("error") or "").strip()
         if error and not result.get("success"):
             reason = _plain_error(str(event.get("tool") or "the step"), event.get("arguments") or {}, error)
+            # The sentence ends with its own full stop: "No open window matches 'calculator'." came out "..'.." (live,
+            # 2026-12-16).
+            reason = reason.rstrip().rstrip(".")
             request = " ".join(str(goal or "that").split()).rstrip(".!?")
             # "..., then tell me you sent it" is how he wanted to hear about it, not part of the task.
             request = re.sub(r"(?i),?\s*(?:and\s+)?then\s+(?:tell|let|show)\s+me\b.*$", "", request).rstrip(" ,")
-            request = request[:1].lower() + request[1:] if request else "that"
+            request = said_back(request[:1].lower() + request[1:]) if request else "that"
+            if _SETUP_GAP.search(error):
+                # Missing setup is a standing limit, not a one-off failure: "I can't read your latest email: no Gmail
+                # or Outlook account is connected", not "I couldn't read my latest email: ..." (2026-12-09).
+                if re.match(r"[A-Z][a-z]", reason):
+                    reason = reason[:1].lower() + reason[1:]
+                return f"I can't {request}: {reason}."
             return f"I couldn't {request}: {reason}."
     return None
+
+
+#: Setup only the owner can do (an account to connect, a service to set up), as opposed to a detail he can just say.
+_SETUP_GAP = re.compile(r"(?i)\bnot set up\b|\bnot configured\b|\bisn't connected\b|\bis not connected\b|"
+                        r"\bno\s+[\w\s'-]{1,40}?\s(?:is|are)\s+connected\b")
+
+
+_SAID_BACK = {"my": "your", "mine": "yours", "me": "you", "myself": "yourself", "our": "your", "ours": "yours",
+              "us": "you", "ourselves": "yourselves", "your": "my", "yours": "mine", "yourself": "myself"}
+
+
+#: What the agent noted when it stopped short of the goal (app/agent/core.py), and how that is said to him.
+_STOPPED_SHORT = (
+    (r"^(?P<what>.+?) (?P<n>was|were) never created$",
+     lambda m: f"{m['what']} {'isn’t' if m['n'] == 'was' else 'aren’t'} there"),
+    (r"more steps than its budget|do not fit the task's step budget|cannot fit the execution budget|-call execution budget",
+     lambda m: "it needs more steps than I can take in one go, so I stopped before the rest. Ask me for the rest and I'll go on"),
+    (r"needs (?P<n>\d+) steps but the task budget is (?P<max>\d+)",
+     lambda m: f"it needs {m['n']} steps and I can take {m['max']} in one go. Ask me for it in two parts"),
+    (r"the last run of the program or its test still fails", lambda m: "the last run still fails"),
+    (r"was asked to run was never run", lambda m: "the program was never run"),
+    (r"^nothing was saved: (?P<why>.+)$", lambda m: "nothing was saved. I only read the file or worked the value out"),
+    (r"Planner selected an unavailable tool: (?P<tool>[\w.-]+)",
+     lambda m: f"my plan for it used a tool I don't have ({m['tool']}), so I ran none of it"),
+    (r"Planner returned (?:malformed JSON|Python that does not compile|an invalid|a step that is not)",
+     lambda m: "the plan I drew up for it wasn't usable, so I ran none of it. Asking again, or in smaller parts, usually works"),
+    (r"(?:planning the remaining steps|Replanning) failed|re-planning only repeated", lambda m: "I couldn't work out the next step"),
+    (r"\b\d+\s*/\s*\d+ user-goal criteria|what was asked for was not confirmed",
+     lambda m: "I couldn't confirm that it came out as you asked"),
+)
+
+
+def unfinished_reply(history: list[dict[str, Any]], reason: str, suggestion: str = "", *, changed: str = "") -> str:
+    """A task that did not reach its goal though no step failed: what is missing, then what did get done (``changed``:
+    the files written and other changes made, which the observations do not show)."""
+    noted = " ".join(str(reason or "").split()).removeprefix("Task failed during planning: ")
+    said = next((say(found) for pattern, say in _STOPPED_SHORT if (found := re.search(rf"(?i){pattern}", noted))), "")
+    if not said and noted and len(noted) <= 220 and not re.match(r"(?i)task (?:failed|succeeded)\b|[A-Za-z]+(?:Error|Exception):", noted):
+        said = noted[:1].lower() + noted[1:] if re.match(r"[A-Z][a-z]", noted) else noted
+    done = "\n\n".join(part for part in (changed, report(history)) if part)
+    reply = f"I couldn't finish that: {said.rstrip('.')}." if said else "I couldn't finish that."
+    if done:
+        reply += f"\n\nWhat did get done:\n{done}"
+    return f"{reply}\n\n{suggestion.strip()}" if suggestion.strip() and done else f"{reply}{suggestion}"
+
+
+def said_back(request: str) -> str:
+    """His words about his things, said back to him: "read my latest email" -> "read your latest email", and
+    "clear your cache" (HAYAT's) -> "clear my cache"."""
+    return re.sub(r"(?i)\b(?:my|mine|me|myself|our|ours|us|ourselves|your|yours|yourself)\b",
+                  lambda match: _SAID_BACK[match.group().lower()], str(request or ""))
 
 
 def steps_trace(intent: Any, outcome: Any) -> list[str]:

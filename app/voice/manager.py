@@ -217,6 +217,7 @@ class VoiceManager:
                 self.tts, lambda: getattr(self._tutor(), "voice", None),
                 voice_for=lambda code: languages().speaker(code) if languages() is not None else None,
                 language_supplier=lambda: getattr(getattr(self.runtime, "session", None), "reply_language", "en"),
+                talk_supplier=lambda: getattr(getattr(self.runtime, "session", None), "talk_language", ""),
             )
         shared_session = getattr(getattr(runtime, "session", None), "session_id", None)
         self.session = VoiceSession.create(runtime.memory, shared_session)

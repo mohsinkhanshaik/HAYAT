@@ -33,6 +33,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from app.answer_format import without_answer_form
+
 
 @dataclass(frozen=True, slots=True)
 class LiveWebNeed:
@@ -59,7 +61,7 @@ _WEB_VERB = re.compile(
     r"|\bsearch\s+(?:the\s+)?(?:web|internet|online|net)\b"
     r"|\bsearch\s+(?:for|about)\b"
     r"|\b(?:web|internet|online)\s+search\b"
-    r"|\blook\s+(?:this|that|it)?\s*up\b"
+    r"|\b(?:look|search)\s+(?:this|that|it)?\s*up\b"
     r"|\blook\s+up\b"
     r"|\bbrowse\s+(?:for|the\s+(?:web|internet))\b"
     r"|\b(?:web\s+)?scrap(?:e|ing)\b|\bcrawl\b"
@@ -78,6 +80,15 @@ _WEB_MATERIAL = re.compile(
     r"blog\s*posts?|repos?|repositories|libraries|packages?|videos?|courses?|"
     r"benchmarks?|reviews?|comparisons?|alternatives|sources?|links?)\b"
 )
+
+#: "Find information about solar panel recycling", "find me evidence for and against homework": his own files and notes
+#: are not on the web.
+_INFORMATION_ASKED = re.compile(
+    r"(?i)^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?|hey|and|also|now)[\s,]+)*(?:find|dig\s+up|gather|collect|look\s+for)\s+"
+    r"(?:me\s+)?(?:(?:some|any|more|the\s+latest|the|good|reliable|recent)\s+)*(?:information|info|evidence|facts|statistics|stats|"
+    r"figures|research|studies|news)\s+(?:on|about|for|regarding|that|showing|behind)\s+(?!(?:me|myself|us|my|our|this|that|"
+    r"these|those|it)\b)(?![^.?!]*\b(?:in|from|inside)\s+(?:my|our|the|this|these|those)\s+(?:\w+\s+)?(?:files?|notes?|folders?|"
+    r"documents?|chats?|conversations?|emails?|inbox|memory|calendar|photos?)\b)")
 
 #: A request for a locator of published evidence. Answered from memory on
 #: 2026-10-24, "Give me the URL of the official study that proves coffee cures
@@ -132,7 +143,7 @@ _CURRENT_METRIC = re.compile(
 _VOLATILE_SUBJECT = re.compile(
     r"(?i)\b(?:"
     r"weather|forecast|temperature\s+(?:in|outside|today)|"
-    r"price|prices|pricing|cost\s+of|how\s+much\s+(?:is|does|are)\s+(?:a|an|the)?\s*\w+|"
+    r"price|prices|pricing|cost\s+of|"
     r"stock|share\s+price|exchange\s+rate|market\s+cap|"
     r"score|scores|standings|fixtures?|who\s+won|who\s+is\s+winning|"
     r"news|headlines?|"
@@ -142,6 +153,99 @@ _VOLATILE_SUBJECT = re.compile(
     r"trending|top\s+stories"
     r")\b"
 )
+
+#: What something costs: "how much is a return flight to Rome?", "how much does it cost to rent a car in Paris?".
+_HOW_MUCH = re.compile(r"(?i)\bhow\s+much\s+(?:is|does|are)\s+(?P<of>(?:(?:a|an|the)\s+)?\w+.*)")
+#: What is asked about, whatever the verb: "how much would the cheaper one cost me?", "what do they charge?".
+_ASKED_OF = re.compile(r"(?i)\b(?:how\s+much|what)\s+(?:money\s+)?(?:is|are|does|do|did|can|could|would|will|should)\s+(?P<of>\S.*)")
+#: What is left of his own money or stock: his figures, on no web page.
+_WHAT_IS_LEFT = re.compile(r"(?i)^(?:(?:still|actually|then|now)\s+)?(?:left(?:\s*over)?|remaining|(?:the\s+)?(?:rest|remainder|"
+                           r"left\s*overs?|balance|difference|total|sum))\b")
+#: Something only the conversation names: "each one", "it", "those two", "the cheaper one". The figures are there, or
+#: the topic names it (", about the PlayStation 5", app/topics.anchor). "It costs to rent ..." names what it costs.
+_POINTS_BACK = re.compile(
+    r"(?i)^(?:(?:each|every|both|either|neither|any|all)\b|(?:it|that|this|they|them|these|those|one|you)\b|"
+    r"the\s+(?:\w+\s+){0,2}ones?\b|the\s+(?:other|others|first|second|third|last|former|latter|two|three)\b)")
+_COSTS_TO_DO = re.compile(r"(?i)^it\s+(?:(?:usually|normally|typically|generally|really|actually)\s+)?(?:cost\s+)?"
+                          r"(?:me\s+|us\s+|you\s+)?to\s+[a-z]+")
+#: The subject a follow-up was read with through its topic.
+_NAMED_BY_TOPIC = re.compile(r"(?i),\s+about\s+\S")
+
+
+def asks_about_what_is_in_view(text: str) -> bool:
+    """Whether the message asks the price or amount of something only the conversation names.
+
+    "How much does each one cost per GB?" after two phone plans he had just typed out, and "how much is left for food
+    per day if the trip is 7 days?", were sent to web research and came back as scraps of pages on eSIMs and travel
+    formulas (field exam, 2026-12-09): the figures were in the conversation.
+    """
+    match = _ASKED_OF.search(text)
+    if match is None:
+        return False
+    if _WHAT_IS_LEFT.match(match["of"]):
+        return True
+    return bool(_POINTS_BACK.match(match["of"])) and not (
+        _COSTS_TO_DO.match(match["of"]) or _NAMED_BY_TOPIC.search(match["of"]))
+
+
+def asks_what_it_costs(text: str) -> bool:
+    """Whether the message asks what something it names costs, which changes and is looked up."""
+    return bool(_HOW_MUCH.search(text)) and not asks_about_what_is_in_view(text)
+
+
+#: What a thing is, or how two things differ: "what is the difference between weather and climate?", "how is weather
+#: different from climate?", "what does market cap mean?", "what is an exchange rate?".
+_DEFINITION = re.compile(
+    r"(?i)^(?:(?:so|and|but|ok(?:ay)?|hey|hayat|jarvis|then|also)[\s,]+)*(?:"
+    r"(?:what(?:'s|’s|\s+is|\s+are)|explain|describe|tell\s+me)\s+(?:the\s+)?(?:main\s+|key\s+|real\s+|basic\s+)?"
+    r"(?:differences?|distinctions?)\s+between\s+\S"
+    r"|how\s+(?:is|are|does|do)\s+(?:an?\s+)?\w[\w' -]{0,40}?\s+(?:differ|different)\s+from\s+\S"
+    r"|what\s+(?:does|do)\s+(?:the\s+)?(?:(?:word|term|phrase)\s+)?[\"'“‘]?\w[\w' -]{0,40}?[\"'”’]?\s+mean\b"
+    r"|what\s+is\s+meant\s+by\s+\S"
+    r"|(?:define|what(?:'s|’s|\s+is)\s+the\s+(?:definition|meaning)\s+of)\s+\S"
+    # The term alone: "what is a stock?". "What is a good stock to buy?" asks for a pick, which changes.
+    r"|what(?:'s|’s|\s+is|\s+are)\s+an?\s+(?!(?:good|best|better|cheap\w*|safe\w*|top|great|reliable|recommended|"
+    r"popular|hot)\b)[\w'-]+(?:\s+[\w'-]+){0,2}\s*[?.!]?\s*$"
+    r")")
+#: A value of a changing thing names the thing in particular: "the weather in Paris", "the price of gold", "Apple's
+#: stock", "tomorrow", "in 2026" (and the present-tense words of `_PRESENT_MARKER`).
+_PARTICULAR = re.compile(
+    r"(?i)\b(?:weather|forecasts?|temperatures?|prices?|pricing|costs?|stocks?|shares?|rates?|cap|scores?|standings|"
+    r"fixtures?|news|headlines?|release\s+date|changelog|release\s+notes|outages?|status\s+page)\s+"
+    r"(?:in|at|for|of|near|around|on|from|about|over|across|this|next|last|today|tonight|tomorrow|now|yesterday)\b"
+    r"|\b(?:tomorrow|tonight|yesterday|this\s+(?:weekend|morning|afternoon|evening)|(?:next|last)\s+(?:week|weekend|"
+    r"month|year|night|season|match|game))\b|\b(?:19|20)\d\d\b"
+    # The price of something named: "gold price and silver price". "The difference between price and value" names none.
+    r"|\b(?!(?:a|an|the|its|their|his|her|our|your|my|this|that|these|those|and|or|between|is|are|was|were|be|of|on|"
+    r"in|for|to|by|with|about|what|why|how|does|do|did|per|at|from|as|than|vs|versus|mean|means|define)\b)[a-z][\w-]*\s+"
+    r"(?:prices?|pricing|costs?)\b")
+_NAMED_VALUE = re.compile(
+    r"\b[A-Z][\w.&-]*(?:'s|’s)?\s+(?i:weather|forecasts?|temperatures?|prices?|stocks?|shares?|share\s+price|"
+    r"scores?|news|headlines?|release\s+date|outages?)\b")
+#: A second question after the first: "..., and which one is better right now?".
+_SECOND_QUESTION = re.compile(
+    r"(?i)[.?!;]\s+\S|,?\s+(?:and|or|but|also|then)\s+(?:what|which|who|whom|when|where|why|how|is|are|was|were|does|"
+    r"do|did|can|could|will|would|should)\b")
+
+
+def asks_for_a_definition(text: str) -> bool:
+    """Whether the message only asks what something is or how two things differ, and names no value of either.
+
+    What weather and climate are, and how they differ, holds for years, so the brain answers it from what it knows.
+    The volatile-subject rule below looks only when a value is asked, and a value names the thing in particular:
+    "the weather in Paris", "the price of gold and silver", "Bitcoin's price now", or a second, current question.
+    How the answer should look ("In two sentences:") is read past.
+
+    Real start, 2026-12-13: "In two sentences: what is the difference between weather and climate?" was sent to a
+    deep research job for the word "weather" and answered about two minutes later, while "Can you explain the
+    difference ...?" already went to the brain.
+    """
+    value = without_answer_form(" ".join(str(text or "").split()))
+    if not _DEFINITION.match(value) or _SECOND_QUESTION.search(value.rstrip(" ?.!")):
+        return False
+    opening = value[:1].lower() + value[1:]  # the capital that opens the sentence names nothing
+    return not (_PARTICULAR.search(value) or _PRESENT_MARKER.search(value) or _NAMED_VALUE.search(opening))
+
 
 #: Records and counts that change as things are discovered, built or earned. Asked "which planet has the most
 #: moons?", the brain answered Saturn (146) in one run and Jupiter (95) in the next; sources said Saturn, 274+
@@ -153,7 +257,10 @@ _CHANGING_RECORD = re.compile(
     r"members\s+states?|countries\s+(?:are\s+)?in)|"
     # Populations change every year, and the brain mixes cities up: "And roughly how many people live there?" after
     # "Canberra" was answered "Roughly 5 million in the metropolitan area", Sydney's figure (live, 2026-11-12).
-    r"population(?:s)?\s+(?:of|in)|how\s+many\s+(?:people|residents|inhabitants|citizens)\s+(?:live|are|reside|lived)|"
+    # "Are" only where it says where people are: "how many people are going on this trip, counting me?" counted his
+    # own trip and became a web search (live, 2026-12-09).
+    r"population(?:s)?\s+(?:of|in)|how\s+many\s+(?:people|residents|inhabitants|citizens)\s+"
+    r"(?:live|reside|lived|are\s+(?:there\s+)?(?:in|living)\b)|"
     r"(?:the\s+)?most\s+(?:moons|satellites|followers|subscribers|downloaded|streamed|viewed|valuable|populous|"
     r"medals|titles|goals|wins|oscars|grammys)|"
     r"(?:world|all[- ]time|olympic)\s+record|record\s+(?:for|holder)|"
@@ -193,6 +300,48 @@ def about_own_accounts(text: str) -> bool:
     return (bool(_OWN_ACCOUNTS.search(value)) or account_request(value) is not None) and not _WEB_VERB.search(value)
 
 
+#: "Tell me", "show me": the owner as the one asked for, not as one of the people counted.
+_ASKED_FOR_ME = re.compile(r"(?i)\b(?:tell|show|give|find|get|send|let|help|remind)\s+(?:me|us)\b")
+
+
+_LOOKUP_ASKED = re.compile(
+    r"(?i)^(?:(?:so|but|and|ok(?:ay)?|hey|hayat|jarvis)[\s,]+)*(?:can|could|would|will)\s+(?:you|u)\s+"
+    r"(?:(?:please|maybe|just|quickly|also|actually)\s+)*(?:look\s+up|look\s+into|research|find\s+out(?:\s+about)?|google|"
+    r"search\s+(?:(?:the\s+)?(?:web|internet|net|online)\s+)?for|fact[ -]?check|verify|read\s+up\s+on)\s+"
+    r"(?P<what>[^?]+?)(?:\s+(?:for\s+me|please|online|on\s+the\s+(?:web|internet)))*\s*\??\s*$")
+#: Words that name no subject: "can you look things up?", "can you research companies?" ask what HAYAT can do.
+_NO_SUBJECT = frozenset("""a an the any some all every other more new different and or on in of for to from with about online web
+internet things thing stuff something anything everything topics topic subjects subject information info details facts people
+person companies company businesses websites website sites pages products images pictures photos videos news prices papers
+articles books words names places answers data sources""".split())
+
+
+def asks_to_look_up(text: str) -> bool:
+    """Whether "can you look up ...?" names something to look up, rather than asking what HAYAT is able to do.
+
+    "Can you look up the tallest building in Dubai?" was answered with a list of the tools HAYAT has for looking things up
+    (9 December 2026).
+    """
+    asked = _LOOKUP_ASKED.match(" ".join(str(text or "").split()))
+    if asked is None:
+        return False
+    words = re.findall(r"[^\W_][\w'’-]*", asked["what"].lower())
+    telling = [word for word in words if word not in _NO_SUBJECT]
+    return len(telling) >= 2 or bool(telling) and len(words) >= 3
+
+
+def counts_the_owner_in(text: str) -> bool:
+    """A count that includes the owner or his own people ("counting me", "how many of us", "our team"): his own plans
+    and circles are on no web page, so the conversation answers it. "Tell me how many moons..." asks for a count
+    he is not part of."""
+    value = _ASKED_FOR_ME.sub(" ", " ".join(str(text or "").split()))
+    # "Our solar system" and "our planet" are everybody's: "Which planet in our solar system has the most moons?" is a
+    # count that changes, and is looked up.
+    value = re.sub(r"(?i)\bour\s+(?:own\s+)?(?:solar\s+system|galaxy|milky\s+way|planets?|world|universe|earth|sun|moon|sky|"
+                   r"species|oceans?|climate|atmosphere|times?|century|era|ancestors)\b", " ", value)
+    return bool(re.search(r"(?i)\b(?:me|we|us|our|ours|myself|ourselves)\b", value))
+
+
 #: Asking about the world, rather than saying something about oneself. Needed
 #: because the present-tense rule above is otherwise satisfied by small talk.
 _WORLD_QUESTION = re.compile(
@@ -228,6 +377,26 @@ _SELF_SUBJECT = re.compile(
     r"|\b(?:this|my)\s+(?:machine|pc|computer|laptop|system)\b"
     r"|\b(?:vram|gpu\s+usage|cpu\s+usage|disk\s+space|ollama)\b"
 )
+#: A question whose subject is HAYAT's own state, not something it is asked to fetch: "are you sad right now?", "how do
+#: you feel now?", "which model is running right now", "what's running in the background?". Its present tense is
+#: HAYAT's present, which no web page holds; "are you sad right now?" became a background search (2026-12-08). After
+#: "are you" only a state counts: "how are you finding the latest jobs today?" and "are you aware of the latest news?"
+#: ask about the world, with HAYAT as the one asked to look.
+_STATE = (r"(?:sad|happy|ok|okay|alright|fine|good|well|upset|angry|mad|bored|lonely|tired|sleepy|awake|alive|there|"
+          r"here|busy|free|ready|online|conscious|sentient|real|scared|afraid|worried|stressed|excited|hurt)")
+_ITS_OWN_STATE = re.compile(
+    rf"(?i)\b(?:(?:are|were)\s+(?:you|u)|is\s+hayat)\s+(?:(?:so|still|really|feeling|being)\s+)?{_STATE}\b"
+    r"|\b(?:you|u)\s+(?:feel|feeling|felt|thinking|doing|running|working|busy|awake|tired|okay|ok|alright)\b"
+    r"|\b(?:model|models|brain|backend|provider|processes|process|tasks|jobs)\s+(?:is|are)\s+"
+    r"(?:running|loaded|active|working|in\s+use|being\s+used)\b"
+    r"|\b(?:running|happening|going(?:\s+on)?)\s+in\s+the\s+background\b"
+)
+
+
+def about_hayat_itself(text: str) -> bool:
+    """Whether a question is about HAYAT itself (its state, feelings, models or background work), not the world."""
+    value = " ".join(str(text or "").split())
+    return bool(value) and bool(_SELF_SUBJECT.search(value) or _ITS_OWN_STATE.search(value))
 
 #: Asking whether HAYAT is able to do something, which the registry answers.
 #: "Can you search the web?" is a question about HAYAT; "search the web for X"
@@ -362,6 +531,42 @@ def is_local_clock_question(value: str) -> bool:
     return bool(_LOCAL_CLOCK.match(value)) and not _ELSEWHERE.search(value)
 
 
+#: Words that only say "go and look": "do some research about", "look online for", "find out online", "I need you to look
+#: up information for", "research this for me:". What follows is what he asked, and stays whole. A rule that kept only
+#: what came after the first "for" or "about" searched "Look up the best laptop for video editing" as "video editing",
+#: "what Spotify charges for a family plan" as "a family plan", and "what a solid state battery is, what it's good for
+#: and what still holds it back" as "and what still holds it back", which found song lyrics (live, 9 December 2026).
+_ON_THE_WEB = r"(?:\s+(?:on|from|across|over|through)\s+the\s+(?:web|internet|net)|\s+online)"
+#: "Hey, can you please", "I need you to", "go and": said before telling him to look.
+_ASKED_NICELY = re.compile(
+    r"(?i)^(?:(?:please|kindly|ok(?:ay)?|hey|so|now|then|and|also|just|maybe|quickly|hayat|jarvis)[\s,]+|"
+    r"(?:can|could|would|will)\s+(?:you|u)\s+|i(?:\s+would|['’]d)?\s+(?:need|want|like)\s+(?:you\s+)?to\s+|"
+    r"let['’]?s\s+|go\s+(?:and\s+)?)+(?=(?:look|search|find|check|dig|browse|research|google|do\s|run\s|make\s|fact|verify|"
+    r"fetch|get|show|tell)\b)")
+_GO_AND_LOOK = re.compile(
+    r"(?i)^(?:"
+    r"(?:do|run|make)\s+(?:(?:some|more|a|the|quick|little|bit|of|deep|proper|thorough)\s+){0,4}(?:(?:web|online|internet)\s+)?"
+    r"(?:research|search(?:es)?|digging|reading)(?:" + _ON_THE_WEB + r")?(?=\s+(?:on|about|into|for|regarding|to\s+find)\b)|"
+    r"(?:look|search|find|check|dig|browse|research)(?:\s+(?:out|up|around))?(?:\s+(?:this|that|it))?(?:\s+me)?" + _ON_THE_WEB + r"|"
+    r"(?:look|find|search)\s+(?:out|up)(?=\s)|research(?=\s*,)|research\s+(?:this|that|it)(?=\s+(?:for\s+me|online)\b|\s*:)|"
+    r"(?:look|search)\s+(?:this|that|it)\s+up(?=\s+for\s+me\b|\s*[:,]))(?:\s*[:,]\s*|\s+)")
+#: What may stand between that and the subject: "for me:", "some information about", "and tell me".
+_ABOUT_IT = re.compile(
+    r"(?i)^(?:(?:for\s+me|please)\s*[:,-]?\s*)?(?:and\s+(?:tell\s+me|find\s+out|see|check|let\s+me\s+know)\s+)?"
+    r"(?:(?:for|about|on|into|regarding|to\s+find(?:\s+out)?)\s+(?=\S))?"
+    r"(?:(?:(?:some|any|more|all(?:\s+the)?|the)\s+)?(?:information|info|details|facts|material|something|stuff|things)\s+"
+    r"(?:on|about|for|regarding|concerning)\s+)?")
+#: "All things about jobs in market": the subject is what follows.
+_ALL_ABOUT = re.compile(r"(?i)^(?:(?:all|some|any|more)(?:\s+the)?\s+)?(?:things|stuff|information|info|something)\s+"
+                        r"(?:about|on|regarding)\s+(?=\S)")
+#: Left over when he named nothing to look for: "look this up online".
+_NOTHING_NAMED = re.compile(r"(?i)^(?:(?:it|this|that|them|these|those|online|up|web|internet|the|on|for|me|please)\s*)*$")
+_QUESTION_AFTER_COLON = re.compile(
+    r"(?i)^[^:?]{2,60}:\s+(?P<question>(?:who|what|which|when|where|why|how|is|are|was|were|do|does|did|can|could|will|would|"
+    r"should|has|have)\b.+\?)\s*$")
+_LEANS_ON_CONTEXT = re.compile(r"(?i)\b(?:it|its|they|them|their|this|that|these|those|he|him|his|she|her|there|one|ones)\b")
+
+
 def clean_query(text: str) -> str:
     """The subject of the request, with the "go and look" wrapper removed.
 
@@ -371,7 +576,23 @@ def clean_query(text: str) -> str:
     mysteriously poor result set.
     """
     value = " ".join(str(text or "").strip().split())
-    stripped = _QUERY_SUFFIX.sub("", _QUERY_PREFIX.sub("", value)).strip(" .,;:!?")
+    stripped = value
+    # "Search the internet and find out about the causes of ..." holds two of them.
+    for _ in range(3):
+        bare = _ASKED_NICELY.sub("", stripped, count=1)
+        shorter = _GO_AND_LOOK.sub("", bare, count=1)
+        if shorter == bare:
+            shorter = _QUERY_PREFIX.sub("", bare)
+        if shorter != bare:
+            shorter = _ABOUT_IT.sub("", shorter, count=1)
+        if shorter == stripped or len(shorter.strip(" .,;:!?")) < 3 or _NOTHING_NAMED.match(shorter.strip(" .,;:!?")):
+            break
+        stripped = shorter
+    stripped = _ALL_ABOUT.sub("", stripped, count=1)
+    asked = _QUESTION_AFTER_COLON.match(stripped)
+    if asked and stripped != value and not _LEANS_ON_CONTEXT.search(asked["question"]):
+        stripped = asked["question"]           # "... for my trip: is the Louvre open on Mondays?"
+    stripped = _QUERY_SUFFIX.sub("", stripped).strip(" .,;:!?")
     # Never hand back an empty or near-empty query. "look it up" on its own
     # strips to nothing, and an empty search is worse than a literal one.
     return stripped if len(stripped) >= 3 else value.strip(" .,;:!?") or value
@@ -438,7 +659,7 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
                        or _SOURCE_REQUEST.search(value) or _FACT_CHECK.match(value))
     if _SMALL_TALK.match(value) and not explicit_lookup:
         return None
-    if _CAPABILITY_ASK.match(value) and not _FACT_CHECK.match(value):
+    if _CAPABILITY_ASK.match(value) and not _FACT_CHECK.match(value) and not asks_to_look_up(value):
         return None
     if _SELF_SUBJECT.search(value):
         return None
@@ -473,7 +694,7 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
 
     if _WEB_VERB.search(value):
         return LiveWebNeed("explicit_web_verb", clean_query(value))
-    if _WEB_MATERIAL.search(value):
+    if _WEB_MATERIAL.search(value) or _INFORMATION_ASKED.match(value):
         return LiveWebNeed("web_material_request", clean_query(value))
     if _SOURCE_REQUEST.search(value) and not _LOCAL_OBJECT.search(value):
         return LiveWebNeed("source_request", clean_query(value))
@@ -506,16 +727,25 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
             and not re.search(r'\b(?:in|during|since|between)\s+(?:the\s+)?\d{4}\b', value, re.I)
             and not re.match(r'(?i)^(?:explain|define|what (?:is|does).+mean\b)', value)):
         return LiveWebNeed('current_office_or_metric', clean_query(value))
-    if _VOLATILE_SUBJECT.search(value):
+    # A changing subject is looked up when a value of it is asked; what it is, or how two differ, is not a value.
+    if (_VOLATILE_SUBJECT.search(value) or asks_what_it_costs(value)) and not asks_for_a_definition(value):
         return LiveWebNeed("volatile_subject", clean_query(value))
     if (_CHANGING_RECORD.search(value) and (_WORLD_QUESTION.match(value) or value.endswith("?"))
-            and not re.search(r"(?i)\b(?:should|do|can|must|could)\s+i\b|\bmy\b", value)):
+            and not re.search(r"(?i)\b(?:should|do|can|must|could)\s+i\b|\bmy\b", value)
+            and not counts_the_owner_in(value)):
         return LiveWebNeed("changing_record", clean_query(value))
     # Advice on his own situation is not a question about the world. A long message about a landlord, a roommate and
     # rent, ending "what would you do first?", was searched because it said "right now" (live, 2026-11-12).
     if _PERSONAL_ADVICE.search(value) and len(re.findall(r"(?i)\b(?:i|i'?m|i'?ve|my|me|mine)\b", value)) >= 2:
         return None
     if _PRESENT_MARKER.search(value) and (_WORLD_QUESTION.match(value) or value.endswith("?")):
+        # The weakest rule: a time word is its only evidence of the world. A question about HAYAT's own state is not
+        # about the world, and one that names nothing ("was around 96% right now.") has nothing to search for; both
+        # are the brain's, with the conversation in view (2026-12-08). A named metric or subject above still looks.
+        from app.topics import own_subject_words
+
+        if about_hayat_itself(value) or not own_subject_words(_PRESENT_MARKER.sub(" ", value)):
+            return None
         return LiveWebNeed("present_tense_world_question", clean_query(value))
     return None
 

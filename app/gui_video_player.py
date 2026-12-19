@@ -378,8 +378,11 @@ class NativeVideoPreview(tk.Frame):
 
     def _fetch_still(self, generation):
         """The publisher's latest still, through the frame tool and its cooldowns (worker thread)."""
-        frame = self.gui.runtime.registry.execute('intelligence_camera_frame', {
-            'event_id': self.camera['event_id'], **({'fresh': True} if generation == self._retry_generation else {})})
+        from app.tools.registry import own_budget
+        registry = self.gui.runtime.registry
+        with own_budget(registry):  # a player refreshing its picture is no part of any task: 60 refreshes stopped it
+            frame = registry.execute('intelligence_camera_frame', {
+                'event_id': self.camera['event_id'], **({'fresh': True} if generation == self._retry_generation else {})})
         if not frame.success:
             raise ValueError(frame.error)
         if frame.output.get('publisher_card'):

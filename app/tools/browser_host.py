@@ -22,19 +22,36 @@ and performs every operation on it, and all other threads hand work across
 and wait for the result. Exceptions come back to the caller with their
 traceback intact, so a real browser failure still looks like a browser
 failure -- what disappears is the failure caused purely by which thread asked.
+
+Handing work across must not change what the work is, either (2026-12-12,
+`tests/test_browser_host_races.py`). Each action runs in a copy of its
+caller's context, so Stop, budgets, the explicit request and the turn's record
+go with it, and what one action sets never reaches the next caller. A caller
+that stops waiting -- its timeout, or Stop, which it now notices within 50 ms
+-- drops an action that has not started, and that action never runs; before,
+it ran later anyway, after the owner had been told it failed. An action that
+had started cannot be interrupted from here, and the error says it may still
+complete.
 """
 from __future__ import annotations
 
+import logging
 import queue
 import threading
+import time
 from typing import Any, Callable
 from app import concurrency
 
+_log = logging.getLogger(__name__)
 
 #: A browser action that has not returned within this long is not going to.
 #: Playwright's own timeouts are 30s; this sits above them so a real timeout
 #: surfaces as Playwright's clear message rather than as this one.
 DEFAULT_TIMEOUT = 180.0
+
+#: How often a waiting caller looks at its Stop events. Short enough that Stop
+#: feels immediate, long enough to cost nothing.
+_STOP_POLL = 0.05
 
 
 class HostStopped(RuntimeError):
@@ -42,13 +59,48 @@ class HostStopped(RuntimeError):
 
 
 class _Work:
-    __slots__ = ("fn", "args", "kwargs", "done", "value", "error")
+    """One borrowed call: what to run, in whose context, and what became of it.
+
+    The state decides, under one lock, between the owner thread starting the
+    work and its caller giving up on it. Without that, a caller could be told
+    "timed out" while its action still sat in the queue -- and the action ran
+    later anyway, unseen: a click or a form sent after the owner had been told
+    it failed.
+    """
+
+    __slots__ = ("fn", "args", "kwargs", "done", "value", "error", "state", "_lock")
+
+    QUEUED, RUNNING, FINISHED, DROPPED = "queued", "running", "finished", "dropped"
 
     def __init__(self, fn: Callable[..., Any], args: tuple, kwargs: dict) -> None:
         self.fn, self.args, self.kwargs = fn, args, kwargs
         self.done = threading.Event()
         self.value: Any = None
         self.error: BaseException | None = None
+        self.state = _Work.QUEUED
+        self._lock = threading.Lock()
+
+    def claim(self) -> bool:
+        """The owner thread takes the work. False: its caller already gave up, so it must not run."""
+        with self._lock:
+            if self.state != _Work.QUEUED:
+                return False
+            self.state = _Work.RUNNING
+            return True
+
+    def drop(self) -> bool:
+        """The caller gives up. True: the work had not started, and now never will."""
+        with self._lock:
+            if self.state != _Work.QUEUED:
+                return False
+            self.state = _Work.DROPPED
+            return True
+
+    def finish(self) -> None:
+        with self._lock:
+            if self.state == _Work.RUNNING:
+                self.state = _Work.FINISHED
+        self.done.set()
 
 
 class PlaywrightHost:
@@ -88,13 +140,39 @@ class PlaywrightHost:
         while True:
             work = self._queue.get()
             if work is None:
+                self._refuse_what_is_left()
                 return
+            if self._stopped:
+                self._refuse(work)
+                continue
+            if not work.claim():
+                # Its caller stopped waiting (a timeout or Stop) before its
+                # turn came, and was told the action will not run. Keep that.
+                _log.info("a browser action was dropped unrun: its caller had stopped waiting")
+                work.done.set()
+                continue
             try:
                 work.value = work.fn(*work.args, **work.kwargs)
             except BaseException as exc:  # noqa: BLE001 -- relayed to the caller
                 work.error = exc
             finally:
-                work.done.set()
+                work.finish()
+
+    def _refuse_what_is_left(self) -> None:
+        """At shutdown: every action still queued is refused, so no caller waits out its timeout for nothing."""
+        while True:
+            try:
+                work = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            if work is not None:
+                self._refuse(work)
+
+    @staticmethod
+    def _refuse(work: _Work) -> None:
+        if work.claim():
+            work.error = HostStopped("the browser host was shut down before this action ran")
+            work.finish()
 
     def run(self, fn: Callable[..., Any], *args: Any, timeout: float = DEFAULT_TIMEOUT,
             **kwargs: Any) -> Any:
@@ -102,20 +180,50 @@ class PlaywrightHost:
 
         An exception raised over there is re-raised here, unchanged. The
         caller should not be able to tell that the work happened elsewhere --
-        that is the whole point.
+        that is the whole point. So the work also runs in a copy of the
+        caller's context (``concurrency.CALLER``): its Stop events, budgets,
+        explicit request and turn record travel with it, and nothing it sets
+        reaches the next caller.
+
+        The caller waits at most `timeout` seconds and stops waiting at once
+        when one of its Stop events is set. Work that had not started by then
+        is dropped and never runs; work that had started cannot be interrupted
+        from here, and the error says so.
         """
         if self.on_owner_thread:
             # Already home. Going through the queue would mean waiting for a
             # thread that is busy waiting for us.
             return fn(*args, **kwargs)
 
+        from app.models import streaming  # here, not at the top: the model layer is heavier than this module
+
+        stops = streaming.cancel_events()
+        if streaming.cancelled(stops):
+            raise streaming.GenerationCancelled("Response cancelled")
         self._ensure_thread()
-        work = _Work(fn, args, kwargs)
+        work = _Work(concurrency.bind(fn, context=concurrency.CALLER), args, kwargs)
         self._queue.put(work)
-        if not work.done.wait(timeout):
+        deadline = time.monotonic() + timeout
+        while not work.done.wait(max(0.0, min(_STOP_POLL, deadline - time.monotonic()))):
+            stopped = streaming.cancelled(stops)
+            if not stopped and time.monotonic() < deadline:
+                continue
+            if work.drop():
+                if stopped:
+                    raise streaming.GenerationCancelled("Response cancelled")
+                raise TimeoutError(
+                    f"the browser did not start {getattr(fn, '__name__', 'an action')} within {timeout:.0f}s "
+                    "(it was waiting behind another browser action); it was dropped and will not run"
+                )
+            if work.done.is_set():
+                break  # it finished in the same instant: its result is real, so it is returned
+            if stopped:
+                _log.info("Stop reached a caller whose browser action %s had already started",
+                          getattr(fn, "__name__", "an action"))
+                raise streaming.GenerationCancelled("Response cancelled")
             raise TimeoutError(
-                f"the browser did not finish {getattr(fn, '__name__', 'an action')} "
-                f"within {timeout:.0f}s"
+                f"the browser started {getattr(fn, '__name__', 'an action')} but did not finish within "
+                f"{timeout:.0f}s; it may still complete in the background"
             )
         if work.error is not None:
             raise work.error

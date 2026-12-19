@@ -55,6 +55,16 @@ class Planner:
         normalized = " ".join(goal.lower().split())
         names = self.registry.names()
         from app.avatar.chat import direct_plan as avatar_plan
+        saving = getattr(intent, "entities", {}).get("save_reply")
+        if isinstance(saving, dict) and {"write_file", "read_file"} <= set(names):
+            # The text he was shown and said yes to, word for word (app/save_reply.py).
+            path, content = str(saving["path"]), str(saving["content"])
+            steps = [PlanStep("Save the text he was shown.", "write_file", {"path": path, "content": content},
+                              {"type": "file_exists", "path": path})]
+            if not re.search(r"(?i)\.(?:pdf|docx)$", path):
+                steps.append(PlanStep("Read it back.", "read_file", {"path": path},
+                                      {"type": "content_contains", "value": content}))
+            return steps
         command = getattr(intent, "entities", {}).get("avatar_command")
         if command and command["tool"] in {"avatar_status", "avatar_expression"} and command["tool"] in names:
             return [PlanStep("Direct the live face", command["tool"], command["arguments"], max_retries=0)]
@@ -65,6 +75,10 @@ class Planner:
         drive = (getattr(intent, "entities", None) or {}).get("disk_space")
         if drive is not None and "disk_space" in names:
             return [PlanStep("Measure free and used space now.", "disk_space", {"drive": drive} if drive else {},
+                             {"type": "tool_success"}, 0)]
+        running = (getattr(intent, "entities", None) or {}).get("list_processes")
+        if running and "list_processes" in names:
+            return [PlanStep("Read the programs running on this computer now.", "list_processes", dict(running),
                              {"type": "tool_success"}, 0)]
         arithmetic = (getattr(intent, "entities", None) or {}).get("file_arithmetic")
         if arithmetic and "python_execute_code" in names:
@@ -288,6 +302,11 @@ class Planner:
                 "powershell", {"command": command}, {"type": "exit_code_zero"}, 0,
             )]
         operation = entities.get("file_operation")
+        if entities.get("local_work") and entities.get("read_only") and "read_file" in names:
+            from app.intent.local_files import files_to_read
+
+            if named := files_to_read(goal, entities):
+                return [PlanStep(f"Read {path}.", "read_file", {"path": path}, {"type": "tool_success"}) for path in named]
         if entities.get("review_project_changes") and "code_scan" in names:
             return [PlanStep(
                 "Scan registered project source for changed files and syntax errors.",
@@ -820,12 +839,46 @@ class Planner:
         if "calculate" in candidates and not derives:
             prompt["rules"].append("Work out every total, average, percentage or conversion with the calculate tool, "
                                    "never in your head; plan it as its own step and continue_after it.")
+        from app.code_completion import code_task
+        from app.intent.local_files import local_work_request
+
+        if "write_file" in candidates and code_task(goal) and not local_work_request(goal):
+            # "... fix it, write tests, run them" wrote median_fix.py into HAYAT's own top folder (live, 2026-12-16),
+            # where a program named like a module ("random.py") would be imported in place of the real one.
+            prompt["rules"].append("Save a new program and its tests that the request does not place under "
+                                   "output/code/ (for example output/code/median_fix.py), never in HAYAT's own top "
+                                   "folder or in app/, tests/ or scripts/.")
+        if {"write_file", "python_execute_code"} & candidates and code_task(goal) and self._TESTS_ASKED.search(goal):
+            # Live probe, 2026-12-16: the tests written for longest_palindrome expected "aca" where "cabac" is longer,
+            # and one of two equally long palindromes where either is right, so right code was reported as failing.
+            prompt["rules"].append(self._TEST_RULE)
+        if {"computer_type", "ui_type", "ui_click"} & candidates and "ui_read" in candidates:
+            prompt["rules"].append("When the request asks for work inside a program it names (\"open the calculator and "
+                                   "work out ...\"), do the work in that program: type the input with computer_type "
+                                   "(or ui_type into a named box) or press its buttons with ui_click, then read the "
+                                   "program's result with ui_read. A calculate step may check that result; it never "
+                                   "replaces doing the work in the program.")
+        # Master's SWE benchmark (2026-12-09): two fixes passed the visible test and failed hidden ones on inputs the
+        # requirement covers: an empty matrix ("breaks on matrices that are not square" -> indexed matrix[0]) and
+        # "Don't" (punctuation ignored, apostrophes in words kept).
+        if {"edit_file", "save_edited_file"} & candidates and re.search(
+                r"(?i)\b(?:fix|bug|broken|breaks?|crash\w*|fail\w*|error|wrong|test)\b", goal) and re.search(
+                r"(?i)\.(?:py|js|ts|java|go|rs|rb|cs|cpp|c|php)\b", goal):
+            prompt["rules"].append("When you edit code to fix it, fix the cause for every input the stated requirement "
+                                   "covers, not only the case the visible test checks: empty and single-element "
+                                   "inputs, edge values, and each form the requirement names. Keep the function's "
+                                   "name, arguments and return type, change nothing the test file checks, and run "
+                                   "the test again after the edit.")
         if continuing:
             prompt["rules"].append("task_history_untrusted lists the steps that already ran and what each returned. Do "
                                    "not plan any of them again. Plan only what is still missing to reach the goal, "
                                    "using the returned values exactly; return no steps when nothing is missing. "
                                    "observation_untrusted.named_paths_not_on_disk_yet lists files the goal names "
                                    "that do not exist: an output the goal asks for among them is not done yet.")
+            if code_task(goal) and self._TESTS_ASKED.search(goal):
+                # Live probes, 2026-12-16: tests the brain had just written expected "bcdf" from "abcdef", and the
+                # continuation returned no steps because the tests had run; right code was reported as failing.
+                prompt["rules"].append(self._FAILED_TEST_RULE)
         if any(name.startswith('computer_') for name in candidates):
             prompt['rules'].extend([
                 'Prefer named application or browser operations with readback over coordinate guesses. Observe the target before desktop input and observe the application after it.',
@@ -1156,6 +1209,40 @@ class Planner:
                         "business_ideas", {"skills": skills} if skills else {})
         return None
 
+    @staticmethod
+    def _work_in_a_program(lowered: str) -> bool:
+        """Whether the request asks for a sum to be worked out inside the Calculator program.
+
+        Notepad keeps its own tool (notepad_edit), and the browsers theirs; the calculator had none, so its work went to
+        the calculate tool and the window stayed at 0."""
+        return bool(re.search(r"\bcalculator\b", lowered)
+                    and re.search(r"\b(?:work\s+out|calculate|compute|type|enter|press|click|add\s+up|multiply|divide|"
+                                  r"subtract|times|plus|minus)\b", lowered))
+
+    _TESTS_ASKED = re.compile(r"(?i)\b(?:tests?|unit\s*tests?|test\s+cases?|asserts?|assertions?)\b")
+    _TEST_RULE = ("When you write tests, every expected value must be right: work it out by hand from the requirement, "
+                  "or compute it with a simple, obviously correct reference written in the test (a brute force over "
+                  "small inputs). When an input can have more than one right answer (ties, several results of the same "
+                  "length, several valid pairs, any order), accept every right answer: never compare the result with "
+                  "one particular answer, not even one the reference gives, but check the properties the requirement "
+                  "states (a longest palindromic substring is a palindrome, occurs in the input and is as long as the "
+                  "reference's; two indices meant to add up to a target are different and their numbers add up to it).")
+
+    _FAILED_TEST_RULE = ("When a test run in task_history_untrusted failed, the goal is not reached yet. For each "
+                         "failing test, first work out whether its expected value is right for its input (check it "
+                         "with python_execute_code when that helps, for example whether one string occurs in another). "
+                         "Fix the test when its expected value is wrong, or the code when the code is wrong, then run "
+                         "the tests again. Keep every test: never delete or weaken one to make the run pass, and correct "
+                         "only an expected value you have checked. Return no steps only when the last run passed, or "
+                         "when no change can settle which one is wrong.")
+
+    @staticmethod
+    def _reverse_engineering_asked(lowered: str) -> bool:
+        """Whether the request is about a program without its source (app/reverse_engineer.asked_of)."""
+        from app.reverse_engineer import asked_of
+
+        return asked_of(lowered)
+
     def _candidate_tools(self, goal: str) -> list[str]:
         lowered = goal.lower()
         def mentions(*terms: str) -> bool:
@@ -1234,11 +1321,21 @@ class Planner:
             explicit.update({"code_monitor_status", "code_scan", "code_explain_error"})
         if mentions("serena", "refactor", "symbol", "function", "method", "class", "code"):
             prefixes.add("serena_")
-            explicit.update({"mcp_servers", "mcp_tools", "mcp_read_tool"})
+            # The MCP tools are offered here to reach Serena through its gateway: with it, never in its place. Where
+            # Serena is not installed, "does it handle an empty string?" about a function HAYAT had written was planned
+            # as mcp_read_tool on a made-up "filesystem" server (live probe, 2026-12-16).
+            if any(name.startswith("serena_") for name in self.registry.names()):
+                explicit.update({"mcp_servers", "mcp_tools", "mcp_read_tool"})
         if mentions("python", "script", "code", "execute", "run", "test"):
             prefixes.add("python_")
             writes_wanted = True
             explicit.update({"read_file", "write_file", "search_files", "file_exists", "terminal", "powershell"})
+        elif mentions("function", "method"):
+            # A question about a function can be answered by reading it and running it: "does it handle an empty
+            # string?" about the palindrome function HAYAT had just written was offered none of that, and planned
+            # Serena, MCP and reverse-engineering tools in its place (live probe, 2026-12-16).
+            prefixes.add("python_")
+            explicit.update({"read_file", "search_files", "file_exists"})
         if mentions("browser", "website", "web", "url", "page", "internet") or re.search(r"\b[a-z0-9-]+(?:\.[a-z]{2,})+(?:/\S*)?", lowered):
             prefixes.add("browser_")
         if mentions("connector", "integration", "account", "marketplace", "github", "notion"):
@@ -1284,6 +1381,11 @@ class Planner:
             explicit.add("incident_snapshot")
         if mentions("open", "launch", "bring up", "chrome", "edge", "notepad", "calculator", "explorer", "vscode"):
             explicit.update({"discover_applications", "launch_application", "open_project_folder"})
+            if self._work_in_a_program(lowered):
+                # Work asked for inside the program: "open the calculator and work out 1234 times 5678" was planned as
+                # launch, then the calculate tool, and ended "Result incomplete" with the calculator showing 0 (live,
+                # 2026-12-15). The program's own controls are offered; typing and pressing still ask the owner.
+                explicit.update({"ui_elements", "ui_read", "ui_click", "ui_type", "computer_type"})
         if mentions("powershell", "pwsh", "terminal", "command", "shell", "cmd"):
             explicit.update({"terminal", "powershell"})
         # The capability catalog speaks the owner's words for every area, so a
@@ -1348,8 +1450,16 @@ class Planner:
         selected = [name for name in selected if name not in revenue_names or name in relevant_revenue]
         # The named-control tools ride in with the desktop area ("where am I", "what's plugged in"); they stay only when
         # the request is about a window and what is in it.
-        if not re.search(r"\b(?:click|press|tap|button|menu|tab|window|dialog|box|field|control|type\s+\S+\s+into)\b", lowered):
+        # Work asked for inside a named program keeps them too: removed here, they never reached the plan of "open the
+        # calculator and work out 1234 times 5678", and neither did the rule to do the work there (live, 2026-12-16).
+        if not re.search(r"\b(?:click|press|tap|button|menu|tab|window|dialog|box|field|control|type\s+\S+\s+into)\b", lowered) \
+                and not self._work_in_a_program(lowered):
             selected = [name for name in selected if not name.startswith("ui_")]
+        # The reverse-engineering engine is for programs without their source. Matched by meaning on "function", it was
+        # planned for "does it handle an empty string?" about a Python function HAYAT had written (live probe,
+        # 2026-12-16). It stays for requests about a binary, an app's file or decompiling (its direct plans come first).
+        if not self._reverse_engineering_asked(lowered):
+            selected = [name for name in selected if not name.startswith("reverse_engineer_")]
         selected = selected or [name for name in names if name not in revenue_names]
         # The tool index and the capability areas match "write" too: "Write a one-line slogan for a bakery" was offered
         # write_file through them and the slogan became slogan.txt. Without a destination, file writes are not offered.

@@ -68,7 +68,32 @@ def _build_window():
     runtime.draft_store = DraftStore(Path(tempfile.mkdtemp(prefix="hayat-gui-test-")) / "workspace.db")
     window = HayatGUI(runtime)
     window.root.withdraw()
+    try:
+        _finish_startup_radar_read(window)
+    except BaseException:
+        _release(window)  # a window that never reached its test must not stay open for the next ones
+        raise
     return window
+
+
+def _finish_startup_radar_read(window, timeout: float = 30.0) -> None:
+    """Let the hazard-radar read that building the window started end before a test gets the window.
+
+    HayatGUI.__init__ calls _tick() at its end, and the tick starts the radar's first read off the Tk thread
+    (app/gui_radar.RadarReader: device_location, then intelligence_radar). Tests that count tool calls patch
+    runtime.registry.execute as their first step, and counted the radar's intelligence_radar call whenever the read
+    was still running. In D:\\AI the local GeoNames lookup inside device_location takes about 0.6 s, so the research
+    links audit failed there every time, in check_main.py and alone (2026-12-17); in a checkout without the place
+    list the radar's last tool call started about 20 ms before the patch. The next read is due PANEL_SECONDS (10
+    minutes) later.
+    """
+    reader = getattr(window, "_radar_reader", None)
+    deadline = time.monotonic() + timeout
+    # busy until the window's next tick takes the result; results stays empty until the read is over.
+    while reader is not None and reader.busy and reader.results.empty():
+        if time.monotonic() > deadline:
+            pytest.fail(f"the window's startup hazard-radar read was still running after {timeout:.0f} s")
+        time.sleep(0.01)
 
 
 def _release(window) -> None:
@@ -109,6 +134,7 @@ def gui(_window):
         _window.chat.delete("1.0", "end")
         _window.chat.configure(state="disabled")
         _window._unread_messages = 0
+        _window._following_turn = False
         _window.latest_button.configure(text='Latest ↓')
         _window._transcript.seek(0)
         _window._transcript.truncate()
@@ -143,6 +169,29 @@ def _pump(window, times: int = 10) -> None:
     for _ in range(times):
         window.root.update()
         time.sleep(0.01)
+
+
+def test_a_window_reaches_its_test_after_its_startup_radar_read(shared_tk, monkeypatch):
+    """The radar read that building a window starts has delivered before a test gets the window.
+
+    In D:\\AI the GeoNames place list makes device_location take about 0.6 s (1 s here, on any checkout). A read
+    still running then landed in the tool-call count of the research-links audit, in every run there (2026-12-17).
+    """
+    from app.tools import devices
+
+    lookup = devices.DeviceInspector._reverse_geocode
+
+    def slow_lookup(self, latitude, longitude):
+        time.sleep(1.0)
+        return lookup(self, latitude, longitude)
+
+    monkeypatch.setattr(devices.DeviceInspector, "_reverse_geocode", slow_lookup)
+    window = _build_window()
+    try:
+        reader = window._radar_reader
+        assert reader.busy and not reader.results.empty()
+    finally:
+        _release(window)
 
 
 def test_status_paint_never_probes_context_hardware(gui, monkeypatch):
@@ -1622,6 +1671,34 @@ def test_a_command_typed_in_the_console_reaches_the_same_handler(gui, monkeypatc
     assert "/doctor" in gui.console.text.get("1.0", "end")
 
 
+def test_a_command_typed_in_the_chat_box_runs_too(gui, monkeypatch):
+    """It went to the brain, which wrote a health report of its own without checking anything (live, 2026-12-10)."""
+    ran: list[str] = []
+    monkeypatch.setattr(gui, "_background", lambda title, work, then=None: ran.append(title))
+
+    gui.input.insert("1.0", "/doctor")
+    gui.send()
+    assert ran == ["/doctor"]
+    assert gui.input.get("1.0", "end").strip() == "" and gui._working_since is None
+
+
+def test_the_window_shows_what_a_command_prints(gui, monkeypatch):
+    """Commands print, and a window has no terminal: "/doctor" showed only "using network_guard" (live, 2026-12-10)."""
+    from app import doctor
+    from app.output import get_output
+
+    report = {"ready": False, "summary": {"ready": 1, "degraded": 1, "error": 0}, "attention": ["voice"], "checks": {
+        "memory": {"status": "ready", "detail": {"rows": 3}}, "voice": {"status": "degraded", "detail": {"available": False, "why": "no microphone"}}}}
+    shown: list[str] = []
+    monkeypatch.setattr(gui, "_background", lambda title, work, then=None: shown.append(work()))
+    monkeypatch.setattr(doctor, "inspect_runtime", lambda runtime: get_output().emit("another tool is running") or report)
+
+    gui.command_var.set("/doctor")
+    gui.run_command()
+    assert "I checked 2 of my parts just now. 1 is ready; 1 needs a look:\n- voice: no microphone" in shown[0]
+    assert "another tool" not in shown[0]
+
+
 def test_plain_text_in_the_console_is_treated_as_something_said(gui, monkeypatch):
     """Typing a sentence into a box and having nothing happen is the worse
     surprise."""
@@ -2147,6 +2224,51 @@ def test_a_data_reply_is_shown_as_a_block_and_its_steps_open_on_demand(gui):
     toggle = gui.chat.tag_ranges(key)
     assert gui.chat.get(toggle[0], toggle[1]).startswith("▸")
     assert steps_trace(None, SimpleNamespace(history=[])) == []
+
+
+def test_a_plan_under_a_heading_is_formatted_not_shown_as_a_data_block(gui):
+    # Live, 2026-12-15: "A solid one-month plan looks like this:" and four paragraphs were drawn as one monospaced
+    # block, with "`cargo`" in raw backticks.
+    gui._append("assistant", "HAYAT\nA solid one-month plan looks like this:\n\n"
+                "Week 1 — Foundations: Work through The Rust Programming Language (the official book, free online). "
+                "Do every exercise and focus on ownership.\n\n"
+                "Week 2 — Practice by building: Build small CLI tools and use `cargo` to scaffold each one.")
+    blocks = gui.chat.tag_ranges("block")
+    assert not any("Week 1" in gui.chat.get(blocks[i], blocks[i + 1]) for i in range(0, len(blocks), 2))
+    code = gui.chat.tag_ranges("md_code")
+    assert any(gui.chat.get(code[i], code[i + 1]) == "cargo" for i in range(0, len(code), 2))
+
+
+def test_the_reply_is_followed_while_the_owner_has_not_scrolled_since_asking(gui, monkeypatch):
+    from app import gui_motion
+
+    seen = []
+    gui._append("user", "You\nwhat's a good way to learn Rust in a month?")
+    assert gui._unmoved_since_send()
+    # The panels that open under the chat while the reply is worked on shrink it, so its end is no longer near the
+    # bottom of the view though the owner did not scroll (live, 2026-12-15: every reply had to be scrolled to).
+    monkeypatch.setattr(gui_motion, "near_bottom", lambda widget: False)
+    monkeypatch.setattr(gui.chat, "see", seen.append)
+    gui._append("assistant", "HAYAT\nA solid one-month plan looks like this.")
+    assert seen == ["end"] and gui._unread_messages == 0
+
+
+def test_the_owner_scrolling_himself_stops_the_chat_following_the_reply(gui):
+    # Events reach only a mapped window: map it off screen, as the reading-position test does.
+    gui.root.geometry("1540x920-4000-4000")
+    gui.root.deiconify()
+    gui.root.update()
+    gui._append("user", "You\nand for python?")
+    assert gui._unmoved_since_send()
+    gui.chat.event_generate("<MouseWheel>", delta=120, when="now")
+    assert not gui._unmoved_since_send()
+    gui._append("user", "You\nanother question")
+    assert gui._unmoved_since_send()
+    gui.chat.focus_force()
+    gui.root.update()
+    gui.chat.event_generate("<Prior>", when="now")
+    assert not gui._unmoved_since_send()
+    gui.root.withdraw()
 
 
 def test_the_window_opens_where_it_was_left_or_sized_to_the_screen():

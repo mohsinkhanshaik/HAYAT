@@ -77,7 +77,7 @@ escalation_model:
   model: qwen4-35b-a3b-abliterated:ud-q4_k_xl
   use_for: [deep_mode]
   timeout_seconds: 300
-  num_ctx: 16384
+  num_ctx: 32768
   think: false
   compute: true
   max_advice_tokens: 4000

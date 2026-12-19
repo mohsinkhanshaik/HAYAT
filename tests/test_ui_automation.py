@@ -67,8 +67,10 @@ def notepad():
                                            Control("Text editor", "Document", value="line one\r\nline two")])
 
 
-def automation(*windows):
-    return UIAutomation(lambda: Desktop(*windows))
+def automation(*windows, **options):
+    ui = UIAutomation(lambda: Desktop(*windows), **options)
+    ui.CONTROL_SECONDS = 0.0  # a missing control is reported at once here; the wait has its own test
+    return ui
 
 
 def test_the_window_is_found_by_app_or_title_and_hayat_itself_is_never_the_target(notepad):
@@ -148,7 +150,8 @@ def test_the_tools_keep_the_existing_permissions():
     registry = Registry()
     register_ui_automation_tools(registry, automation())
     assert registry.tools == {"ui_read": ("low", "computer_observe"), "ui_elements": ("low", "computer_observe"),
-                              "ui_click": ("high", "computer_input"), "ui_type": ("high", "computer_input")}
+                              "ui_click": ("high", "computer_input"), "ui_type": ("high", "computer_input"),
+                              "ui_keys": ("high", "computer_input")}  # added 2026-12-19, with the same permission
 
 
 @pytest.mark.parametrize("words,tool,arguments", [
@@ -195,3 +198,88 @@ def test_the_planner_offers_the_named_control_tools_only_for_a_window_and_its_co
         assert not any(name.startswith("ui_") for name in planner._candidate_tools("what's plugged into this pc"))
     finally:
         runtime.close()
+
+
+# ------------------------------------------------------------------ 2026-12-19: shortcuts in a named window, and waiting
+class Focusable(Window):
+    def __init__(self, title, controls, comes_to_front=True):
+        super().__init__(title, controls)
+        self.focused, self.comes_to_front = 0, comes_to_front
+
+    def set_focus(self):
+        self.focused += 1
+
+
+def test_keys_go_only_to_the_named_window_once_it_is_in_front():
+    sent = []
+    editor = Focusable("notes.txt - Notepad", [])
+    ui = automation(Window("Report - Word", []), editor, send_keys=sent.append, in_front=lambda target: target.comes_to_front)
+    result = ui.keys(["ctrl", "s"], "notepad")
+    assert sent == ["^s"] and editor.focused == 1 and result["window"] == "notes.txt - Notepad" and result["in_front_checked"]
+    stuck = Focusable("notes.txt - Notepad", [], comes_to_front=False)
+    ui = automation(stuck, send_keys=sent.append, in_front=lambda target: target.comes_to_front)
+    with pytest.raises(RuntimeError, match="did not come to the front, so no keys were sent"):
+        ui.keys(["ctrl", "s"], "notepad")
+    assert sent == ["^s"]  # nothing more went out
+    with pytest.raises(ValueError, match="Name the window"):
+        ui.keys(["ctrl", "s"], "")
+
+
+def test_shortcuts_are_spelled_for_the_window_and_system_wide_keys_are_refused():
+    from app.tools.ui_automation import key_sequence
+
+    assert key_sequence(["ctrl", "shift", "s"]) == "^+s" and key_sequence(["Ctrl", "Enter"]) == "^{ENTER}"
+    assert key_sequence(["f5"]) == "{F5}" and key_sequence(["alt", "f"]) == "%f" and key_sequence(["ctrl", "]"]) == "^{]}"
+    assert key_sequence(["page down"]) == "{PGDN}" and key_sequence(["control", "control", "z"]) == "^z"
+    for refused, match in ((["win", "r"], "Windows key"), (["alt", "f4"], "close_application"), (["ctrl", "s", "x"], "exactly one"),
+                           (["ctrl", "banana"], "Unknown key"), ([], "1-4 key names")):
+        with pytest.raises((PermissionError, ValueError), match=match):
+            key_sequence(refused)
+
+
+def test_a_control_still_appearing_is_waited_for_before_it_is_called_missing():
+    dialog = Window("Save as", [Control("Cancel", "Button")])
+    ui = UIAutomation(lambda: Desktop(dialog))
+    ui.CONTROL_SECONDS = 2.0
+    calls = [0]
+    original = ui._elements
+
+    def filling(target, kinds):
+        calls[0] += 1
+        if calls[0] == 3:
+            dialog.controls.append(Control("Save", "Button"))  # the dialog finishes filling in
+        return original(target, kinds)
+    ui._elements = filling
+    assert ui.click("Save", window="save as")["clicked"] == "Save" and calls[0] >= 3
+
+
+@pytest.mark.parametrize("words,keys,window", [
+    ("press ctrl+s in notepad", ["ctrl", "s"], "notepad"),
+    ("press Ctrl + Shift + T in the chrome window", ["ctrl", "shift", "t"], "chrome"),
+    ("hit F5 in excel", ["f5"], "excel"),
+    ("press enter in the calculator app", ["enter"], "calculator"),
+])
+def test_a_shortcut_for_a_named_window_goes_to_ui_keys(words, keys, window):
+    assert ui_plan(words)[0] == ("Press the shortcut in that window, once it is checked to be in front.", "ui_keys",
+                                 {"keys": keys, "window": window})
+
+
+def test_a_single_letter_or_a_shortcut_for_no_window_is_not_a_window_shortcut():
+    for words in ("press a in notepad", "press ctrl+s", "press the Save button in notepad"):
+        plan = ui_plan(words)
+        assert not plan or plan[0][1] != "ui_keys", words
+
+
+def test_ui_keys_runs_through_the_tool_registry(tmp_path):
+    # Through ToolRegistry.execute, as the planner calls it: the permission gate, the schema and the handler.
+    from app.safety.permissions import PermissionManager
+    from app.tools.registry import ToolRegistry
+
+    sent = []
+    editor = Focusable("notes.txt - Notepad", [])
+    registry = ToolRegistry(PermissionManager({"default": "ALLOW"}, tmp_path))
+    register_ui_automation_tools(registry, automation(editor, send_keys=sent.append, in_front=lambda target: target.comes_to_front))
+    result = registry.execute("ui_keys", {"keys": ["ctrl", "s"], "window": "notepad"})
+    assert result.success and sent == ["^s"] and result.output["in_front_checked"], result.error
+    refused = registry.execute("ui_keys", {"keys": ["alt", "f4"], "window": "notepad"})
+    assert not refused.success and sent == ["^s"]

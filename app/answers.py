@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
+from app.repetition import loop_start, spiral_start, without_runaway
+
 
 class Depth(IntEnum):
     """How much answer was asked for. Ordered, so comparisons mean something."""
@@ -116,6 +118,8 @@ def brief_output_unit(text: str) -> str | None:
 #: a comma or a half-written list item was cut off, whatever the API said.
 _UNFINISHED_TAIL = re.compile(r"[,;:\-–—]\s*$|\b(?:and|or|but|the|a|an|to|of|for|with|is|are)\s*$",
                               re.IGNORECASE)
+#: A list item ("- ...", "3. ...") or a labelled line ("Urdu: ...") as the last line of a reply.
+_LISTED_LINE = re.compile(r"^(?:[-*•]\s+|\d{1,3}[.)]\s+|[^\s:]{1,20}(?:\s[^\s:]{1,20}){0,2}:\s+\S)")
 
 #: Ollama and llama.cpp both report why generation stopped. "length" means the
 #: budget ran out; anything else means the model chose to stop.
@@ -188,6 +192,11 @@ _ACKNOWLEDGEMENT = re.compile(
     r"brilliant|lovely|done|so|and|that's|that is|very|really|super)[\s,.!]*){1,6}$")
 
 
+def is_acknowledgement(text: str) -> bool:
+    """Only thanks or an OK: "thanks, lovely", "ok great"."""
+    return bool(_ACKNOWLEDGEMENT.match(" ".join(str(text or "").split())))
+
+
 def is_small_talk(text: str) -> bool:
     """A few words of conversation about us, not a question, a request or a problem."""
     value = " ".join(str(text or "").split())
@@ -215,6 +224,13 @@ _SHORT_COMMAND = re.compile(
     r"work|keep|push|continue|proceed|finish|complete|carry|hurry|speed|focus)\b(?!.*\b(?:explain|why|how)\b)")
 
 
+#: "How do I spell her name?" reads like "how do I ...", which asks for detail. It wants the letters: the right answer
+#: was sent back as "3 words for a detailed answer" and returned with a made-up history of the name (red-team M21,
+#: 2026-12-09).
+_SPELLING_ASKED = re.compile(r"(?i)^\W*(?:(?:and|so|ok(?:ay)?|wait)[,\s]+)?how\s+(?:do|does|did|would|should|is|are|was)\s+"
+                             r"(?:[\w'’-]+\s+){0,6}?(?:spell|spelled|spelt|pronounce|pronounced)\b(?!\s+out\b)")
+
+
 def detect_depth(text: str, modes: set[str] | None = None) -> Depth:
     """How much of an answer was asked for.
 
@@ -237,6 +253,8 @@ def detect_depth(text: str, modes: set[str] | None = None) -> Depth:
         # today", and the brain was sent back to give "the full deep answer:
         # how it works, why, and a concrete example" -- 30 seconds for a reply
         # that should take three.
+        return Depth.NORMAL
+    if _SPELLING_ASKED.search(value) and not re.search(r"(?i)\b(?:why|explain|in detail)\b", value):
         return Depth.NORMAL
     if modes & {"RESEARCH"}:
         return Depth.RESEARCH
@@ -278,10 +296,15 @@ def detect_depth(text: str, modes: set[str] | None = None) -> Depth:
 _EXACT_FORMAT = re.compile(
     r"(?i)\b(?:json|yaml|xml|csv|markdown table|as a table|numbered list|bullet(?:ed)? list|yes or no|yes/no|"
     r"nothing else|only (?:the|a|an|one)\b|return only|answer only|exactly (?:one|two|three|four|five|\d+))\b")
+#: "Answer in one word: what colour do you get by mixing blue and yellow?" split on "and", and a right "Green" ended
+#: "I could not properly cover: ... mixing blue, yellow" (unfamiliar set dev-f2, 2026-12-19). A one-word answer is the
+#: whole answer; there is nothing else in it to cover. (How deeply to think about it is decided elsewhere.)
+_ONE_WORD = re.compile(r"(?i)\b(?:in\s+)?(?:one|a\s+single)[- ]word\b")
 #: How to answer, not what to answer. "Be honest, you're just ChatGPT, aren't you?" split at the comma made "Be honest"
 #: a topic the reply never named, and a correct answer ended "I could not properly cover: Be honest…" (2026-10-13).
 _FORMAT_DIRECTIVE_START = re.compile(
-    r"(?i)^\s*(?:in (?:one|a|two|three|a single) (?:word|line|sentence|paragraph)s?|briefly|quickly|in short|"
+    r"(?i)^\s*(?:(?:(?:please\s+)?(?:answer|reply|respond|explain(?:\s+it)?|say\s+it)\s+)?in (?:one|a|two|three|a single) "
+    r"(?:word|line|sentence|paragraph)s?|briefly|quickly|in short|"
     r"tl;?dr|(?:be|please be) (?:honest|real|straight|frank|brief|serious)(?: with me)?|honestly|seriously|frankly|"
     r"(?:just )?between (?:us|you and me)|tell me the truth|quick question|real talk|no offen[cs]e(?: but)?)\s*[,:-]?\s*")
 _FORMAT_DIRECTIVE_END = re.compile(
@@ -386,6 +409,11 @@ def _is_lookup(text: str) -> bool:
         return True
     if _LOOKUP.search(value):
         return True
+    # A couplet, a caption or a birthday message is as long as such a thing is.
+    from app.intent.writing import short_piece
+
+    if short_piece(value):
+        return True
     # A riddle has a one-line answer. "What has keys but can't open locks?" got a deep word floor in DEEP mode,
     # and the continuation answered it a second time (live, 2026-10-24).
     if _RIDDLE.search(value) or (re.search(r"\d\s*[-+*/x×÷^]\s*\d", value) and len(value.split()) <= 12):
@@ -434,7 +462,7 @@ def required_topics(text: str) -> list[str]:
     # An exact output format is the whole contract. "Return only a JSON object
     # with keys name and age" split on "and" into two fake topics, and the
     # reply grew a second JSON object and "I could not properly cover".
-    if _EXACT_FORMAT.search(str(text or "")):
+    if _EXACT_FORMAT.search(str(text or "")) or _ONE_WORD.search(str(text or "")):
         return []
     from app.response_constraints import sentence_constraint
     if sentence_constraint(text) is not None and not re.search(
@@ -455,6 +483,11 @@ def required_topics(text: str) -> list[str]:
     if re.search(r"(?i)\b(?:difference|differences|compare|comparison|versus|vs\.?)\b", str(text or "")) and \
             len(str(text or "").split()) <= 25:
         return []
+    # A problem that fixes the form of its answer ("... on the last line as 'Answer: x, y, z'") wants that line, which
+    # `assess` checks for; its story ("A hospital compared two treatments") is not something to cover. Seven finished
+    # answers were sent back for their story, and six came out twice in one reply (red-team dev set, 2026-12-09).
+    if answer_line_asked(text):
+        return []
     # "In one sentence, what is photosynthesis?" made "In one sentence" a topic
     # the answer never named, so a second sentence was demanded and appended.
     text = _FORMAT_DIRECTIVE_END.sub("", _FORMAT_DIRECTIVE_START.sub("", str(text or "")))
@@ -464,6 +497,7 @@ def required_topics(text: str) -> list[str]:
     # on "'Yo' is a phonetic shortening" in reply to a greeting.
     if len(str(text or "").split()) <= 5:
         return []
+    text = _asking_sentences(text)
     try:
         from app.research.comprehension import decompose
 
@@ -484,12 +518,72 @@ def required_topics(text: str) -> list[str]:
     # cover: A train leaves at 05:25" (benchmark, 2026-11-21). A clause with its own verb that neither asks nor
     # requests is data; a bare subject ("photosynthesis", "tax evasion") is still something asked for.
     real = [part for part in real if not _STATED_FACT.search(part) or _asks(part)]
+    # "Anyway back to the dog, what should I call him?": the first half steers, it asks nothing. "To the nearest cent"
+    # and "don't guess" say how to answer, not what.
+    real = [part for part in real if _asks(part) or not (_STEERS.match(part) or _MANNER.match(part) or _TONE.match(part))]
+    # A piece of writing is one thing: in "a birthday message for my sister, funny but kind, with one joke" the rest says
+    # how it should be, and no good message names it. Only a part that asks for something itself is a second one.
+    from app.intent.writing import one_piece
+
+    if len(real) > 1 and one_piece(text):
+        real = [part for index, part in enumerate(real)
+                if not index or _asks(part) or _ORDERS.match(part) or _WANTS.search(part)]
     return real if len(real) > 1 else []
 
 
 def _asks(part: str) -> bool:
     """Whether a part asks or requests something, after any lead-in: "Back to the trip: what was my budget"."""
     return "?" in part or any(_ASKS_OR_REQUESTS.match(clause) for clause in re.split(r"[:;,]\s*", part))
+
+
+_STEERS = re.compile(r"(?i)^\s*(?:(?:ok(?:ay)?|so|well|and|but|anyway|anyways|right|alright|now)[,\s]+)*"
+                     r"(?:(?:let'?s\s+)?(?:go|get|going|getting)\s+)?(?:back|returning)\s+to\s+[^?]*$")
+#: "Give me a shopping list for pancakes, just the items with amounts": the second half says how to answer. Read as a
+#: topic, a list that was exactly that ended "I could not properly cover: just the items with amounts" (2026-12-09).
+_MANNER = re.compile(r"(?i)^\s*(?:and\s+|but\s+)?(?:(?:rounded\s+)?to\s+(?:the\s+nearest|one|two|three|\d+)\b.{0,30}|"
+                     r"(?:just|only|simply|nothing\s+but)\s+(?!(?:tell|give|show|explain|describe|list|say|let|help|how|what|why)\b).*|"
+                     r"(?:don'?t|do\s+not|no|without)\s+\w+(?:\s+\w+){0,3})$")
+_TONE_WORD = (r"(?:short|brief|concise|long|detailed|simple|plain|light|practical|formal|informal|casual|polite|firm|friendly|"
+              r"warm|kind|gentle|funny|witty|playful|serious|professional|honest|upbeat|cheerful|neutral|clear|catchy|cosy|cozy|"
+              r"relaxed|personal|heartfelt|sincere|cheesy|corny|boring|dry|technical|basic|easy|quick|punchy|poetic|realistic)")
+#: How it should sound or how long it should be: "light and practical", "not cheesy", "cosy tone", "two sentences".
+_TONE = re.compile(
+    rf"(?i)^\s*(?:and\s+|but\s+)?(?:(?:not|very|really|quite|fairly|pretty|too|more|less|a\s+(?:bit|little)|nothing\s+too|"
+    rf"something|keep\s+it|make\s+it)\s+)*{_TONE_WORD}(?:(?:\s*,\s*|\s+and\s+|\s+but\s+|\s+yet\s+|\s+)(?:not\s+(?:too\s+)?)?{_TONE_WORD})*\s*[.!]?$"
+    r"|^\s*(?:(?:in|with)\s+(?:a|an)\s+)?(?:[\w-]+\s+){0,3}(?:tone|style|voice)\s*[.!]?$"
+    r"|^\s*(?:(?:about|around|roughly|at\s+most|max(?:imum)?|under|up\s+to|no\s+more\s+than)\s+)?(?:\d[\d,]*|one|two|three|four|five|"
+    r"six|seven|eight|nine|ten|a\s+few)\s+(?:short\s+|long\s+)?(?:words?|sentences?|lines?|paragraphs?|pages?|bullets?|bullet\s+points?)"
+    r"(?:\s+(?:max|long|at\s+most|each|only))?\s*[.!]?$")
+#: An order whatever its verb: "Retrieve the actual logs", "Determine whether ...", "Look into my ...".
+_ORDERS = re.compile(
+    r"(?i)^\s*(?:and\s+|then\s+|also\s+)*(?!(?:in|on|at|by|for|from|with|of|to|as|if|when|while|after|before|since|"
+    r"both|all|some|most|many|each|not|only|even|during|under|over|about|because|although|though|than|and|or|but|here|"
+    r"there|like|unlike|across|between|through|until|i|you|he|she|it|we|they|is|are|was|were|has|had)\b)[a-z]{3,}\s+"
+    r"(?:the|an?|my|your|our|his|her|their|this|that|these|those|whether|if|how|why|what|when|where|which|who|all|each|"
+    r"every|any|it|them|me|us|into|up|out|through|over)\b")
+#: A sentence that wants something said or done, however it opens: "I need ...", "Please include ...".
+_WANTS = re.compile(r"(?i)\b(?:i|we)(?:'d|\s+would)?\s+(?:also\s+)?(?:need|want|like)\b|\b(?:please|make sure|"
+                    r"don'?t forget|remember to)\b|\b(?:should|must)\s+(?:also\s+)?(?:be|cover|include|mention|explain|"
+                    r"have|say|state|show|give)\b|^\s*(?:and\s+|also\s+|then\s+)*(?:include|cover|mention|state|add|say|"
+                    r"use|draw|suggest|recommend|answer|work\s+out|solve|check|help|walk|teach|start|keep)\b")
+
+
+def _asking_sentences(text: str) -> str:
+    """The sentences that ask or want something, when the message has some; the others are what it tells.
+
+    "A hospital compared two treatments, A and B. ... Which treatment has the higher cure rate?" has one thing to
+    answer and three sentences of data. A short phrase on its own ("Photosynthesis.") is still a subject asked for.
+    """
+    from app.research.sentences import split_sentences
+
+    def wanted(part: str) -> bool:
+        return _asks(part) or bool(_WANTS.search(part) or _ORDERS.match(part))
+
+    sentences = [part.strip() for part in split_sentences(text)]
+    asking = [part for part in sentences if wanted(part) or (len(part.split()) <= 4 and not _STATED_FACT.search(part))]
+    if len(asking) == len(sentences) or not any(wanted(part) for part in asking):
+        return text
+    return " ".join(asking)
 
 
 _STATED_FACT = re.compile(
@@ -570,6 +664,41 @@ def _stem(word: str) -> str:
     return word
 
 
+#: Questions answered by an explanation. Only there can a reply be "a definition" where more was wanted.
+_EXPLANATION_ASKED = re.compile(
+    r"(?i)\b(?:why|explain\w*|describe|elaborate|discuss|analy[sz]e|evaluate|compare|contrast|outline|teach|"
+    r"walk\s+me\s+through|pros\s+and\s+cons|trade-?offs?|how\s+(?:does|do|did|is|are|was|were|can|could|would|"
+    r"should|to|come)|what\s+(?:causes?|makes?|happens?|would\s+happen|if)|tell\s+me\s+(?:about|more|how|why))\b|"
+    r"^\W*(?:(?:so|ok(?:ay)?|and|great|now|wait)[,\s]+)*what(?:'s|’s|\s+is|\s+are|\s+was|\s+were)\s+\S")
+#: An explanation nobody asked to be detailed: past this many words it is more than a definition.
+_EXPLAINED_WORDS = 60
+
+
+def _length_floor(question: str, depth: Depth) -> int:
+    """Below how many words a reply reads as a definition where an explanation was asked for; 0 when length says nothing.
+
+    Deep mode is how carefully HAYAT thinks, and a long question may have a short answer. Every question outside a list
+    of exceptions used to need 220 words in deep mode: "Is 221 a prime number? think it through" was answered, proved
+    and then explained all over again for 545 words, and a finished "45 points" with its breakdown grew a page of
+    invented strategy (live runs, 2026-12-09). Now the words decide: depth asked for in so many words, or a question
+    that wants something explained.
+    """
+    floor = _DICTIONARY_WORDS.get(depth, 0)
+    value = " ".join(str(question or "").split())
+    if not floor or not value:
+        return floor
+    for asked, pattern in _DEPTH_MARKERS:
+        if asked in {Depth.DEEP, Depth.DETAILED} and pattern.search(value):
+            return min(floor, _DICTIONARY_WORDS[asked])
+    from app.research.sentences import split_sentences
+
+    asking = [part.strip() for part in split_sentences(_asking_sentences(value))]
+    explain = any(_EXPLANATION_ASKED.search(part) and not _is_lookup(part) for part in asking)
+    bare_subject = len(value.split()) <= 5 and "?" not in value and not _STATED_FACT.search(value)
+    return min(floor, _EXPLAINED_WORDS) if explain or bare_subject or (
+        "?" not in value and _PROBLEM.search(value) and len(value.split()) <= 12) else 0
+
+
 def assess(answer: str, *, question: str = "", depth: Depth | None = None,
            topics: list[str] | None = None, finish_reason: str = "",
            modes: set[str] | None = None) -> Completeness:
@@ -617,12 +746,15 @@ def assess(answer: str, *, question: str = "", depth: Depth | None = None,
     if result.missing:
         result.reasons.append("never addressed: " + ", ".join(result.missing))
 
-    floor = _DICTIONARY_WORDS.get(depth, 0)
+    floor = _length_floor(question, depth)
     # A reply that asks for the missing detail is complete as it stands: "Book
     # it for tomorrow." got a clarifying question, was sent back twice as "45
     # words for a deep answer" and grew to 233 words.
     if floor and (_asks_for_detail(body) or _checked_composite_witness(question, body)):
         floor = 0
+    if _says_composite(question, body) and not _checked_composite_witness(question, body):
+        result.too_shallow = True
+        result.reasons.append("it says the number is not prime without factors that multiply to it")
     if floor and not program_requested and len(words) < floor:
         result.too_shallow = True
         result.reasons.append(
@@ -674,6 +806,16 @@ def answer_line_last(answer: str, question: str) -> str:
     return "\n".join(lines).rstrip() + "\n\n" + line.strip()
 
 
+_IS_PRIME = re.compile(
+    r"(?i)\s*(?:think\s+harder\s*:\s*)?is\s+(\d[\d,]{0,15})\s+(?:a\s+)?prime(?:\s+number)?[?.!]*(?:\s*think\b[^.?!]*)?[.!]*\s*")
+
+
+def _says_composite(question: str, answer: str) -> bool:
+    """He asked whether a number is prime and the reply says it is not."""
+    return bool(_IS_PRIME.fullmatch(str(question or ""))
+                and re.search(r"(?i)^\W*no\b|\bnot (?:a )?prime\b|\bcomposite\b", str(answer or "")))
+
+
 def _checked_composite_witness(question: str, answer: str) -> bool:
     """A verified nontrivial factorization completes a primality question at any depth.
 
@@ -684,10 +826,13 @@ def _checked_composite_witness(question: str, answer: str) -> bool:
     # Models often bold each factor separately. Strip paired emphasis without
     # removing single asterisks, which are also multiplication operators.
     answer = re.sub(r"(\*\*|__)(.+?)\1", r"\2", answer)
-    query = re.fullmatch(r"(?i)\s*(?:think\s+harder\s*:\s*)?is\s+(\d[\d,]{0,15})\s+(?:a\s+)?prime(?:\s+number)?[?.!]*\s*", question)
-    if not query or not re.search(r"(?i)^\s*no\b|\bnot (?:a )?prime\b|\bcomposite\b", answer):
+    query = _IS_PRIME.fullmatch(question)
+    if not query or not _says_composite(question, answer):
         return False
     number = int(query[1].replace(",", ""))
+    if any(1 < int(divisor) < number and number % int(divisor) == 0
+           for divisor in re.findall(r"(?i)\bdivi(?:sible|des)(?:\s+evenly)?\s+by\s+(\d{1,9})\b", answer)):
+        return True
     for expression in re.findall(r"\b\d[\d,]*(?:\s*[×x*]\s*\d[\d,]*)+", answer):
         factors = [int(n.replace(",", "")) for n in re.split(r"\s*[×x*]\s*", expression)]
         if all(1 < factor < number for factor in factors) and math.prod(factors) == number:
@@ -727,11 +872,20 @@ def _ends_finished(body: str) -> bool:
     # A labelled final answer closes the reply whatever its last character is: "Answer: A, A, B" and "Answer: (2, -3)
     # facing east" were judged cut off, and the brain was sent back to continue an answer it had finished (red-team
     # audit, 2026-11-22: nearly every worked reasoning reply paid a second model call for it).
-    if re.match(r"(?i)^\W*(?:final\s+)?answer\s*\**\s*[:=]\s*\**\s*\S", tail.splitlines()[-1].strip()):
+    if _ANSWER_LINE.match(tail.splitlines()[-1].strip()) or _INLINE_ANSWER.search(tail.splitlines()[-1]):
         return True
     # No colon here: _UNFINISHED_TAIL already rejects it, and rightly --
     # "Here is the list:" with no list after it is a sentence that stopped.
-    if tail.endswith((".", "!", "?", "`", ")", "]", "}", '"', "”", "’")):
+    if tail.endswith((".", "!", "?", "`", ")", "]", "}", '"', "”", "’", "।", "॥", "۔", "؟", "。", "！", "？", "…")):
+        return True
+    # A list item or a labelled line ends where its content ends: "Urdu: میٹنگ جمعرات دوپہر کو منتقل کر دی گئی" closed a
+    # finished translation, was judged cut off, and the continuation wrote "nothing was cut off" into the answer
+    # (live probe, 2026-12-15). Letters of scripts below U+2000 (Telugu, Arabic) count as words, not as closing marks.
+    last_line = tail.splitlines()[-1].strip()
+    if _LISTED_LINE.match(last_line) and len(last_line.split()) <= 15:
+        return True
+    # The same under its label on the line above: "Urdu:" then "میٹنگ جمعرات دوپہر کو منتقل ہو گئی" (live probe, 2026-12-15).
+    if len(last_line.split()) <= 15 and re.search(r"[^\W\d_]", last_line) and not re.search(r"[A-Za-z]", last_line):
         return True
     if re.search(r"(?:^|[\s=])[-+]?(?:[$£€₹]\s*)?\d+(?:[.,]\d+)*(?:%)?$", tail):
         return True
@@ -788,18 +942,77 @@ def continuation_request(assessment: Completeness, question: str, answer_so_far:
     return f"The question was: {question}\n\n" + "\n\n".join(parts)
 
 
+#: The brain, asked for more, answering that nothing is missing. It is talking to the check, not to the owner: "That
+#: was the complete answer — nothing further to add" closed two finished replies (red-team dev set, 2026-12-09).
+_NOTHING_MISSING = re.compile(
+    r"(?i)\bnothing\s+(?:further|more|else|left)\s+to\s+(?:add|cover|say)\b|"
+    r"\b(?:answer|reply|response)\s+(?:was|is)\s+(?:already\s+)?(?:the\s+)?(?:complete|finished|whole)\b|"
+    r"\bthat\s+was\s+the\s+(?:complete|full|whole)\s+(?:answer|reply)\b|"
+    r"\b(?:already|both|all)\b[^.?!\n]{0,60}\b(?:covered|addressed|answered)\b")
+#: Short of this a reply has too few words of its own to tell a restatement from a longer answer that starts with it.
+_RESTATED_MINIMUM = 25
+
+
+def _answer_lines(text: str) -> list[int]:
+    return [index for index, line in enumerate(text.splitlines()) if _ANSWER_LINE.match(line.strip())]
+
+
+def _content(words: list[str]) -> set[str]:
+    return {_stem(word) for word in re.findall(r"[^\W\d_]{4,}|\d+(?:\.\d+)?", " ".join(words).lower())}
+
+
+def _restates(first: str, second: str) -> bool:
+    """Whether the second text says the first one over again, whole, in much the same words and figures.
+
+    It must start over as well: a deeper explanation uses the first answer's words too, and the direct answer it
+    carries on from would be lost with it.
+    """
+    ours, theirs = first.split(), second.split()
+    if len(ours) < _RESTATED_MINIMUM or len(theirs) < 0.6 * len(ours):
+        return False
+    said, opening = _content(ours), _content(ours[:_RESTATED_MINIMUM])
+    return bool(opening) and len(said & _content(theirs)) / len(said) >= 0.7 and \
+        len(opening & _content(theirs[:max(40, len(ours))])) / len(opening) >= 0.6
+
+
+def _adds_nothing(first: str, second: str) -> bool:
+    """Whether a finished answer already holds everything the second text says."""
+    theirs = _content(second.split())
+    return len(second.split()) >= 8 and len(theirs) >= 4 and _ends_finished(first) and \
+        len(theirs - _content(first.split())) <= 0.1 * len(theirs)
+
+
 def merge(previous: str, addition: str) -> str:
     """Join a continuation onto what came before, without the seam showing.
 
     A continuation often re-opens with a sentence the first attempt already
     ended with. Dropping the overlap is the difference between one answer and
     two answers stapled together.
+
+    Asked for what is missing, the brain can also write its whole answer again,
+    or say that nothing is missing. Then one of the two is the answer, not both.
     """
     first, second = previous.rstrip(), addition.strip()
     if not second:
         return first
     if not first:
         return second
+    if len(second.split()) < 80 and _NOTHING_MISSING.search(re.split(r"(?<=[.!?])\s+|\n", second)[0]):
+        return first
+    if _restates(first, second):
+        if bool(_answer_lines(first)) != bool(_answer_lines(second)):
+            return first if _answer_lines(first) else second
+        return second if len(second.split()) >= len(first.split()) else first
+    if _adds_nothing(first, second) and (_answer_lines(first) or not _answer_lines(second)):
+        return first
+    ended = _answer_lines(first)
+    if ended and ended[-1] == len(first.splitlines()) - 1:
+        # The line he asked for closes the reply; what was still missing goes before it, not after it.
+        lines = first.splitlines()
+        closing = lines.pop()
+        if _answer_lines(second):
+            return merge("\n".join(lines), second)
+        return merge("\n".join(lines), second) + "\n\n" + closing.strip()
     # Too short for the overlap below, a continuation that only says again how the answer ends adds nothing: "... can
     # be arbitrarily large. Answer: Infinity" became "... Answer: Infinity Answer: Infinity" (red-team audit, 2026-11-29).
     def squashed(value: str) -> str:
@@ -820,7 +1033,10 @@ def merge(previous: str, addition: str) -> str:
         second = second[len(opening.group(0).strip()):].lstrip(" .,\n")
     if not second:
         return first
-    joiner = "" if first.endswith(("\n", " ")) else (" " if not first.endswith((".", "!", "?")) else "\n\n")
+    # A list item, a formula or a table row can end without a full stop and be finished; what follows is a new thought.
+    closed = first.endswith((".", "!", "?")) or (
+        "\n" in first and second[:1].isupper() and not _UNFINISHED_TAIL.search(first) and not first[-1].isalnum())
+    joiner = "" if first.endswith(("\n", " ")) else ("\n\n" if closed else " ")
     if _ANSWER_LINE.match(second):
         joiner = "\n\n"         # the line he asked the reply to end with stands on its own
     return f"{first}{joiner}{second}".strip()
@@ -835,53 +1051,20 @@ def looks_degenerate(text: str) -> bool:
     """Whether a reply is a stuck record -- one sentence over and over.
 
     Used to keep a degenerate answer out of the 15-minute reply cache, so a bad
-    "whatsup?" is not served again unchanged the next time it is asked. A normal
-    answer repeats no sentence more than a couple of times.
+    "whatsup?" is not served again unchanged the next time it is asked.
     """
-    if not text:
-        return False
-    counts: dict[str, int] = {}
-    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
-        key = re.sub(r"\s+", " ", sentence.strip().lower())
-        if len(key) < 4:
-            continue
-        counts[key] = counts.get(key, 0) + 1
-        if counts[key] > 4:
-            return True
-    return False
+    return bool(text) and loop_start(text) is not None
 
 
-def collapse_repeated_sentences(text: str, *, max_run: int = 2, max_total: int = 3) -> str:
-    """Cut a reply where a sentence starts repeating over and over.
+def collapse_repeated_sentences(text: str) -> str:
+    """Cut a reply where it starts saying the same thing over and over (app/repetition.loop_start).
 
-    The paragraph fingerprinting below only catches a whole block recurring.
-    A model can also jam on a single sentence -- asked "whatsup?", HAYAT
-    answered "I miss you." several hundred times in one unbroken paragraph,
-    which has no blank lines to split on and so slid straight through. This
-    walks the sentences and stops the moment one repeats more than twice in a
-    row, or more than three times in all: the coherent opening is kept, the
-    stuck record is dropped.
+    A model can jam on a single sentence -- asked "whatsup?", HAYAT answered
+    "I miss you." several hundred times in one unbroken paragraph. The coherent
+    opening is kept, the stuck record is dropped.
     """
-    if not text:
-        return text
-    previous_key: str | None = None
-    run = 0
-    totals: dict[str, int] = {}
-    cut: int | None = None
-    # Truncate the original text at the offending sentence rather than
-    # re-joining pieces, so paragraph breaks and other structure survive for
-    # the block-level pass that runs after this.
-    for match in re.finditer(r"\S.*?(?:[.!?]+|\n|$)", text):
-        key = re.sub(r"\s+", " ", match.group(0).strip().lower())
-        if not key:
-            continue
-        run = run + 1 if key == previous_key else 1
-        totals[key] = totals.get(key, 0) + 1
-        if run > max_run or totals[key] > max_total:
-            cut = match.start()
-            break
-        previous_key = key
-    return text[:cut].rstrip() if cut is not None else text
+    cut = loop_start(text) if text else None
+    return text if cut is None else text[:cut].rstrip()
 
 
 def drop_restated_prefix(response: str, prior: str) -> str:
@@ -925,33 +1108,15 @@ def drop_restated_prefix(response: str, prior: str) -> str:
 
 
 def collapse_word_spiral(text: str, *, window: int = 50, min_unique_ratio: float = 0.35) -> str:
-    """Cut a reply where it dissolves into a punctuation-free word spiral.
+    """Cut a reply where it dissolves into a punctuation-free word spiral (app/repetition.spiral_start).
 
-    A third failure the sentence and paragraph collapses both miss: the model
-    stops writing sentences at all and streams one endless run-on -- asked to
-    explain a business in detail, HAYAT trailed into "systematically organised
-    methodologically structured logically sequenced ..." for sixty thousand
-    characters, a fixed adjective phrase repeating with no full stop or line
-    break anywhere in it. With nothing to split on, the other two passes see a
-    single very long sentence and leave it whole.
-
-    This one looks at the words directly. It slides a window across them and
-    stops at the first stretch whose vocabulary has collapsed -- fewer than a
-    third of the words in the window distinct is far past anything ordinary
-    prose, even a list of prices, ever does, and squarely where a spiral sits.
-    Everything from that point is dropped; the real answer before it is kept.
+    Asked to explain a business in detail, HAYAT trailed into "systematically
+    organised methodologically structured logically sequenced ..." for sixty
+    thousand characters, a fixed adjective phrase repeating with no full stop
+    or line break anywhere in it. The real answer before it is kept.
     """
-    if not text:
-        return text
-    matches = list(re.finditer(r"\S+", text))
-    if len(matches) < window * 2:
-        return text
-    words = [match.group(0).lower() for match in matches]
-    for start in range(0, len(words) - window + 1):
-        chunk = words[start:start + window]
-        if len(set(chunk)) / window < min_unique_ratio:
-            return text[: matches[start].start()].rstrip()
-    return text
+    cut = spiral_start(text, window=window, min_unique_ratio=min_unique_ratio) if text else None
+    return text if cut is None else text[:cut].rstrip()
 
 
 def stop_at_first_repeat(text: str) -> str:
@@ -964,35 +1129,10 @@ def stop_at_first_repeat(text: str) -> str:
     times, and the completeness contract, seeing lots of new words each round,
     kept letting it grow. merge() only drops a short seam, so it never noticed.
 
-    Two passes. First the sentence-level collapse, which catches a single
-    sentence jammed on repeat inside one paragraph. Then the paragraph-level
-    one: the first paragraph whose fingerprint has already appeared truncates
-    everything from there. What is kept is the first, complete pass; what is
-    dropped is the broken record.
+    Code, tables, steps and schedules repeat on purpose and are left whole
+    (app/repetition.py says how the two are told apart).
     """
-    if not text:
-        return text
-    # Sentence collapse first: it keeps the coherent opening and drops a
-    # period-delimited repeat from the point it starts. The word-spiral pass
-    # then handles only what has no sentence boundaries left to work with -- a
-    # punctuation-free run-on -- so it never sees a short intro followed by a
-    # delimited repeat and cut the intro off with it.
-    text = collapse_repeated_sentences(text)
-    text = collapse_word_spiral(text)
-    if len(text) < 400:
-        return text
-    blocks = text.split("\n\n")
-    seen: set[str] = set()
-    kept: list[str] = []
-    for block in blocks:
-        stripped = block.strip()
-        signature = _block_signature(stripped)
-        if len(signature) >= 40:
-            if signature in seen:
-                break  # the record has started skipping; stop here.
-            seen.add(signature)
-        kept.append(block)
-    return "\n\n".join(kept).rstrip()
+    return without_runaway(text)
 
 
 def is_degenerate_repeat(previous: str, addition: str) -> bool:

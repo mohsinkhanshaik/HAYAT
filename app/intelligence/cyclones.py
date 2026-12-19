@@ -13,19 +13,23 @@ listed active storms (feeds.py storms_nhc); this adds the official forecast itse
 | Areas being watched for formation (7 days) | same | 3 |
 
 All NOAA/NWS public data under the NWS disclaimer (weather.gov/disclaimer); no endorsement implied.
-Coverage is the Atlantic and the eastern and central North Pacific only. The cone shows where the
-storm's *centre* is likely to go, not how big the storm is or where its hazards end.
+The cone shows where the storm's *centre* is likely to go, not how big the storm is or where its hazards end.
+
+Since 2026-12-19 (fourth gods-eye-view wave) the rest of the world is covered too, from the Joint Typhoon Warning
+Center (jtwc.py): the western North Pacific, the North Indian Ocean and the Southern Hemisphere. JTWC's warnings are
+U.S. military forecasts, not the official regional warnings, and JTWC draws a 34-knot danger swath, not a cone.
 """
 from __future__ import annotations
 
 import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
 from app.intelligence.airspace import contains, edge_km
 from app.intelligence.explore import bearing_deg, compass, distance_km
+from app.intelligence.jtwc import Jtwc
 
 STATUS = "https://www.nhc.noaa.gov/CurrentStorms.json"
 GIS = "https://mapservices.weather.noaa.gov/tropical/rest/services/tropical/NHC_tropical_weather_summary/MapServer"
@@ -34,7 +38,9 @@ CLASSES = {"TD": "tropical depression", "TS": "tropical storm", "HU": "hurricane
            "STD": "subtropical depression", "STS": "subtropical storm", "PTC": "potential tropical cyclone",
            "PC": "post-tropical cyclone", "TY": "typhoon", "DB": "disturbance"}
 WARNINGS = {"HWR": "hurricane warning", "HWA": "hurricane watch", "TWR": "tropical storm warning", "TWA": "tropical storm watch"}
-COVERAGE = "Atlantic and eastern/central North Pacific (NHC and CPHC); not the western Pacific, Indian Ocean or southern hemisphere."
+COVERAGE = ("Atlantic and eastern/central North Pacific: NHC and CPHC, the official forecasters. Western North Pacific, "
+            "North Indian Ocean and Southern Hemisphere: JTWC, U.S. military forecasts, not the official regional warnings "
+            "(JMA, IMD, BoM and others issue those).")
 #: A place this far from every storm, cone and watch area is not near any of them.
 NEAR_KM = 1500.0
 
@@ -101,6 +107,7 @@ def _vertices(geometry: Any) -> list[tuple[float, float]]:
 class TropicalCyclones:
     def __init__(self, explore: Any) -> None:
         self.explore = explore
+        self.jtwc = Jtwc(explore)
 
     def _layer(self, name: str) -> list[dict[str, Any]]:
         url = f"{GIS}/{LAYERS[name]}/query?" + urlencode({"where": "1=1", "outFields": "*", "outSR": "4326", "geometryPrecision": "3",
@@ -110,7 +117,22 @@ class TropicalCyclones:
             raise ValueError(f"NOAA's tropical map service sent no {name} layer.")
         return [feature for feature in data["features"] if isinstance(feature, dict)]
 
-    def forecast(self, place: str = "", name: str = "") -> dict[str, Any]:
+    def map_layer(self) -> dict[str, Any]:
+        """The atlas layer: every active storm's position, forecast track and the area its agency draws.
+
+        NHC's cone is where the centre is likely to go; JTWC's danger swath is the 34-knot wind area widened by
+        forecast error. Both are the agencies' own shapes, sent as drawn.
+        """
+        value = self.forecast(areas=True)
+        storms = [{key: storm.get(key) for key in (
+            "name", "id", "designation", "agency", "basin", "kind", "category", "wind_kt", "wind_kmh", "pressure_mb",
+            "latitude", "longitude", "moving", "speed_kt", "advisory", "issued", "advisory_url", "forecast", "area",
+            "area_kind", "warnings")} for storm in value["storms"]]
+        return {"storms": storms, "count": len(storms), "outlook": value.get("outlook") or [],
+                "outlook_jtwc": value.get("outlook_jtwc") or [], "unavailable": value["unavailable"],
+                "jtwc_notes": value["jtwc_notes"], "source": value["source"], "basis": value["basis"]}
+
+    def forecast(self, place: str = "", name: str = "", areas: bool = False) -> dict[str, Any]:
         status = self.explore._json("nhc-current-storms", STATUS, 300, 512 * 1024)
         rows = status.get("activeStorms") if isinstance(status, dict) else None
         if not isinstance(rows, list):
@@ -133,26 +155,83 @@ class TropicalCyclones:
             storm_name = str(row.get("name") or "").strip()
             if wanted and wanted not in storm_name.lower() and wanted != str(row.get("id") or "").lower():
                 continue
-            storms.append(self._storm(row, layers, where))
+            storms.append(self._storm(row, layers, where, areas))
+        try:  # the rest of the world: one source down must not hide the other
+            jtwc = self.jtwc.storms()
+        except Exception as exc:
+            unavailable["jtwc"] = str(exc)[:160] or type(exc).__name__
+            jtwc = {"storms": [], "outlook": [], "notes": []}
+        for record in jtwc["storms"]:
+            if wanted and wanted not in record["name"].lower() and wanted not in (record["id"].lower(), record["designation"].lower()):
+                continue
+            storms.append(self._jtwc_storm(record, where, areas))
         if wanted and not storms:
-            names = ", ".join(str(row.get("name")) for row in rows if isinstance(row, dict)) or "none"
-            raise ValueError(f"No active NHC/CPHC storm is named {name}. Active now: {names}.")
+            names = ", ".join([str(row.get("name")) for row in rows if isinstance(row, dict)]
+                              + [record["name"] for record in jtwc["storms"]]) or "none"
+            raise ValueError(f"No active tropical cyclone is named {name}. Active now: {names}.")
         storms.sort(key=lambda item: item.get("distance_km") if item.get("distance_km") is not None else 0)
         value: dict[str, Any] = {"intelligence": True, "explore": "cyclones", "count": len(storms), "storms": storms,
                                  "place": where["name"] if where else None, "coverage": COVERAGE, "unavailable": unavailable,
-                                 "source": "NOAA National Hurricane Center / Central Pacific Hurricane Center (U.S. public data)",
-                                 "basis": "Official advisories as last issued (every 6 hours, more often near land). The cone "
-                                          "is where the storm's centre is likely to go (about two times in three), not the "
-                                          "storm's size or where its wind, rain and surge end. Follow local officials, not this "
-                                          "summary."}
+                                 "jtwc_read": "jtwc" not in unavailable, "jtwc_notes": jtwc["notes"],
+                                 "source": "NOAA National Hurricane Center / Central Pacific Hurricane Center (U.S. public data); "
+                                           "Joint Typhoon Warning Center (U.S. government work)",
+                                 "basis": "Advisories and warnings as last issued (every 6 hours, more often near land). NHC's "
+                                          "cone is where the storm's centre is likely to go (about two times in three), not the "
+                                          "storm's size or where its wind, rain and surge end; JTWC's danger swath is the area "
+                                          "of 34-knot winds widened by forecast error. Follow local officials, not this summary."}
         if "outlook" in layers:
-            value["outlook"] = self._outlook(layers["outlook"], where)
+            value["outlook"] = self._outlook(layers["outlook"], where, areas)
+        value["outlook_jtwc"] = [{**area, **({"distance_km": round(distance_km(where["latitude"], where["longitude"],
+                                                                                  area["latitude"], area["longitude"]))}
+                                             if where else {})} for area in jtwc["outlook"]]
         if where and "wind34" in layers:
             value["wind_chance"] = self._wind_chance(layers["wind34"], where)
         return value
 
+    @staticmethod
+    def _jtwc_storm(record: dict[str, Any], where: dict[str, Any] | None, areas: bool = False) -> dict[str, Any]:
+        """A JTWC warning in the same shape as an NHC storm, so one reply covers both."""
+        wind = record.get("wind_kt")
+        speed_kt, heading = record.get("speed_kt"), record.get("moving_deg")
+        synoptic = datetime.fromisoformat(record["synoptic"])
+        forecast = [{"hours": point["hours"], "latitude": round(point["latitude"], 2), "longitude": round(point["longitude"], 2),
+                     "valid": (synoptic + timedelta(hours=point["hours"])).isoformat(timespec="minutes"),
+                     "wind_kt": point["wind_kt"], "gust_kt": point["gust_kt"], "category": category(point["wind_kt"]), "kind": None}
+                    for point in record["forecast"]]
+        storm: dict[str, Any] = {
+            "name": record["name"], "id": record["id"], "designation": record.get("designation"), "kind": record["kind"],
+            "agency": "JTWC", "basin": record.get("basin"),
+            "wind_kt": wind, "wind_mph": round(wind * 1.15078) if wind is not None else None,
+            "wind_kmh": round(wind * 1.852) if wind is not None else None, "category": category(wind),
+            "pressure_mb": record.get("pressure_mb"), "latitude": record["latitude"], "longitude": record["longitude"],
+            "moving": compass(heading) if heading is not None and speed_kt else ("stationary" if speed_kt == 0 else None),
+            "moving_deg": heading, "speed_kt": speed_kt, "speed_mph": round(speed_kt * 1.15078) if speed_kt is not None else None,
+            "advisory": record["advisory"], "issued": record["issued"], "advisory_url": record.get("advisory_url"),
+            "forecast": forecast, "has_cone": False, "warnings": [], "map_matches": True,
+            "has_danger_area": record.get("danger_area") is not None, "danger_area_status": record.get("danger_area_status")}
+        if areas:  # the atlas draws the swath itself (map_layer)
+            storm["area"] = record.get("danger_area")
+            storm["area_kind"] = "34-knot danger swath" if storm["area"] is not None else None
+        if forecast:
+            peak = max(forecast, key=lambda item: item["wind_kt"] or 0)
+            storm["peak"] = {"wind_kt": peak["wind_kt"], "hours": peak["hours"], "category": peak["category"], "kind": None}
+        if where and storm["latitude"] is not None and storm["longitude"] is not None:
+            lat, lon = where["latitude"], where["longitude"]
+            storm["distance_km"] = round(distance_km(lat, lon, storm["latitude"], storm["longitude"]))
+            storm["direction"] = compass(bearing_deg(lat, lon, storm["latitude"], storm["longitude"]))
+            if forecast:
+                closest = min(forecast, key=lambda item: distance_km(lat, lon, item["latitude"], item["longitude"]))
+                storm["closest"] = {**closest, "distance_km": round(distance_km(lat, lon, closest["latitude"], closest["longitude"]))}
+            area = record.get("danger_area")
+            if area is not None:
+                storm["in_danger_area"] = _contains(area, lat, lon)
+                edge = _edge(area, lat, lon)
+                storm["danger_edge_km"] = round(edge) if edge is not None and edge < NEAR_KM and not storm["in_danger_area"] else None
+        return storm
+
     # ----------------------------------------------------------------- one storm
-    def _storm(self, row: dict[str, Any], layers: dict[str, list[dict[str, Any]]], where: dict[str, Any] | None) -> dict[str, Any]:
+    def _storm(self, row: dict[str, Any], layers: dict[str, list[dict[str, Any]]], where: dict[str, Any] | None,
+               areas: bool = False) -> dict[str, Any]:
         latitude, longitude = _number(row.get("latitudeNumeric")), _number(row.get("longitudeNumeric"))
         wind = _number(row.get("intensity"))
         speed_mph = _number(row.get("movementSpeed"))
@@ -205,6 +284,8 @@ class TropicalCyclones:
             storm["peak"] = {"wind_kt": peak["wind_kt"], "hours": peak["hours"], "category": peak["category"], "kind": peak["kind"]}
         cone = next((feature.get("geometry") for feature in layers.get("cone", []) if mine(feature) and feature.get("geometry")), None)
         storm["has_cone"] = cone is not None
+        if areas:  # the atlas draws the cone itself (map_layer)
+            storm["area"], storm["area_kind"] = cone, ("forecast cone" if cone is not None else None)
         warnings = [feature for feature in layers.get("warnings", []) if mine(feature) and feature.get("geometry")]
         storm["warnings"] = sorted({WARNINGS.get(str((feature.get("properties") or {}).get("tcww") or "").upper(),
                                                  str((feature.get("properties") or {}).get("tcww") or "watch or warning"))
@@ -245,13 +326,15 @@ class TropicalCyclones:
                            "from every active storm together."}
 
     @staticmethod
-    def _outlook(features: list[dict[str, Any]], where: dict[str, Any] | None) -> list[dict[str, Any]]:
+    def _outlook(features: list[dict[str, Any]], where: dict[str, Any] | None, areas_too: bool = False) -> list[dict[str, Any]]:
         areas = []
         for feature in features:
             properties = feature.get("properties") or {}
             item = {"basin": properties.get("basin"), "chance_2_days": properties.get("prob2day"),
                     "chance_7_days": properties.get("prob7day"), "risk_7_days": properties.get("risk7day")}
             geometry = feature.get("geometry")
+            if areas_too:
+                item["area"] = geometry
             if where and geometry:
                 item["covers_place"] = _contains(geometry, where["latitude"], where["longitude"])
                 points = _vertices(geometry)
@@ -267,10 +350,11 @@ CYCLONE_TOOLS = ("tropical_cyclones",)
 
 
 def register_cyclone_tools(registry: Any, cyclones: TropicalCyclones) -> None:
-    registry.register("tropical_cyclones", "Official hurricane and tropical storm forecasts (NHC/CPHC; Atlantic and eastern/central "
-                      "Pacific): each storm's strength, motion, 5-day forecast track and cone, watches and warnings, areas being "
-                      "watched for formation, and for a place: whether it is in a cone, how close the storm comes, and the chance "
-                      "of tropical-storm-force winds there.",
+    registry.register("tropical_cyclones", "Hurricane, typhoon and tropical cyclone forecasts worldwide: NHC/CPHC for the Atlantic "
+                      "and eastern/central Pacific (official), JTWC for the western Pacific, Indian Ocean and Southern Hemisphere "
+                      "(U.S. military warnings): each storm's strength, motion, forecast track, cone or 34-knot danger swath, "
+                      "watches and warnings, areas being watched for formation, and for a place: whether it is in the cone or "
+                      "swath, how close the storm comes, and the chance of tropical-storm-force winds there (NHC areas).",
                       {"type": "object", "properties": {"place": {"type": "string", "maxLength": 200},
                                                         "name": {"type": "string", "maxLength": 40}},
                        "required": [], "additionalProperties": False},
@@ -283,13 +367,19 @@ def _wind(knots: float | None) -> str:
 
 def report_lines(value: dict[str, Any]) -> list[str]:
     place = value.get("place")
+    jtwc_read = value.get("jtwc_read", False)
     lines: list[str] = []
     if not value["storms"]:
-        lines.append("No active tropical cyclones in the NHC/CPHC areas right now.")
+        lines.append("No active tropical cyclones right now from NHC/CPHC" + (" or JTWC (anywhere in the world)." if jtwc_read
+                                                                              else "; JTWC's warnings could not be read."))
     else:
-        lines.append(f"{value['count']} active tropical cyclone{'s' if value['count'] != 1 else ''} (NHC/CPHC):")
+        agencies = sorted({storm.get("agency") or "NHC/CPHC" for storm in value["storms"]})
+        lines.append(f"{value['count']} active tropical cyclone{'s' if value['count'] != 1 else ''} ({', '.join(agencies)}):")
     for storm in value["storms"][:6]:
-        head = (f"• {storm['kind'].title()} {storm['name']}" + (f" ({storm['category']})" if storm.get("category") else "")
+        jtwc = storm.get("agency") == "JTWC"
+        head = (f"• {storm['kind'].title()} {storm['name']}" + (f" [{storm['designation']}]" if jtwc and storm.get("designation")
+                                                                 and storm["designation"] != storm["name"] else "")
+                + (f" ({storm['category']}{' equivalent' if jtwc else ''})" if storm.get("category") else "")
                 + f": {_wind(storm.get('wind_kt'))}")
         if storm.get("pressure_mb"):
             head += f", {storm['pressure_mb']:.0f} mb"
@@ -297,7 +387,8 @@ def report_lines(value: dict[str, Any]) -> list[str]:
             head += f", at {abs(storm['latitude']):.1f}°{'N' if storm['latitude'] >= 0 else 'S'} {abs(storm['longitude']):.1f}°{'W' if storm['longitude'] < 0 else 'E'}"
         if storm.get("moving") and storm.get("speed_mph"):
             head += f", moving {storm['moving']} at {storm['speed_mph']:.0f} mph"
-        lines.append(head + f" (advisory {storm.get('advisory') or '?'})")
+        lines.append(head + (f" (JTWC warning {storm.get('advisory') or '?'}, {storm.get('basin')})" if jtwc
+                             else f" (advisory {storm.get('advisory') or '?'})"))
         if storm.get("peak") and storm.get("forecast"):
             last = storm["forecast"][-1]
             lines.append(f"  Forecast: peaks at {_wind(storm['peak']['wind_kt'])}"
@@ -315,6 +406,13 @@ def report_lines(value: dict[str, Any]) -> list[str]:
             elif storm.get("has_cone"):
                 parts.append(f"{place} is outside the cone" + (f" ({storm['cone_edge_km']:,} km from its edge)"
                                                                  if storm.get("cone_edge_km") is not None else ""))
+            if storm.get("in_danger_area"):
+                parts.append(f"{place} is INSIDE JTWC's 34-knot danger swath")
+            elif storm.get("has_danger_area"):
+                parts.append(f"{place} is outside JTWC's 34-knot danger swath" + (
+                    f" ({storm['danger_edge_km']:,} km from its edge)" if storm.get("danger_edge_km") is not None else ""))
+            elif jtwc:
+                parts.append(f"JTWC's danger swath for this warning: {storm.get('danger_area_status') or 'not read'}")
             if storm.get("nearest_warning_km") is not None:
                 parts.append(f"nearest coastal watch/warning {storm['nearest_warning_km']:,} km away")
             lines.append("  " + "; ".join(parts) + ".")
@@ -331,6 +429,17 @@ def report_lines(value: dict[str, Any]) -> list[str]:
             f"{area.get('basin') or '?'} {area['chance_7_days']} in 7 days ({area.get('chance_2_days')} in 2)"
             + (" — covers " + place if area.get("covers_place") else f", {area['distance_km']:,} km away" if place and area.get("distance_km") is not None else "")
             for area in watched[:4]) + ".")
+    jtwc_areas = value.get("outlook_jtwc") or []
+    if jtwc_areas:
+        lines.append("Areas JTWC is watching: " + "; ".join(
+            f"{area['name']} ({area['region']}) near {abs(area['latitude']):.1f}°{'N' if area['latitude'] >= 0 else 'S'} "
+            f"{abs(area['longitude']):.1f}°{'W' if area['longitude'] < 0 else 'E'}"
+            + (f", chance of becoming a significant tropical cyclone within 24 h: {area['chance_24_hours']}"
+               if area.get("chance_24_hours") else "")
+            + (f", {area['distance_km']:,} km from {place}" if place and area.get("distance_km") is not None else "")
+            for area in jtwc_areas[:4]) + ".")
+    for note in (value.get("jtwc_notes") or [])[:3]:
+        lines.append(f"JTWC: {note}.")
     if value.get("unavailable"):
         lines.append("Not loaded: " + ", ".join(sorted(value["unavailable"])) + ".")
     lines.append("Coverage: " + value["coverage"])

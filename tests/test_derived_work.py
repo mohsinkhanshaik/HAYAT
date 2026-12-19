@@ -370,3 +370,22 @@ def test_nothing_changed_and_nothing_ran_leaves_the_reply_to_the_rest():
 
     reads = SimpleNamespace(history=[_event("read_file", {"path": "a.txt"}, {"path": "a.txt", "content": "hi"})])
     assert AssistantService._changes_reply(reads) is None
+
+
+def test_a_new_program_written_with_its_tests_is_checked_and_fixed_when_they_fail(tmp_path):
+    # Live probes, 2026-12-16: "Write a Python function ..., add tests and run them" stopped at its first failing run,
+    # and tests that expected "bcdf" from "abcdef" reported right code as failing.
+    from app.agent.core import Agent
+    from app.agent.executor import Executor
+    from app.agent.planner import PlanStep
+    from app.agent.verifier import Verifier
+    from app.memory.database import MemoryDatabase
+
+    memory = MemoryDatabase(tmp_path / "agent.db")
+    memory.initialize()
+    agent = Agent(_planner(tmp_path), Executor(None), Verifier(), memory)
+    ran = SimpleNamespace(success=True)
+    run = PlanStep("run the tests", "python_execute_file", {})
+    assert agent._ran_and_failed(run, ran, "Write a Python function longest_common_substring(a, b) that returns a "
+                                           "longest substring common to both strings, add tests and run them")
+    assert not agent._ran_and_failed(run, ran, "Write a Python function that reverses a string"), "no tests asked for"

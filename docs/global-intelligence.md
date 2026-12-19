@@ -528,6 +528,33 @@ Seven more feeds were added, and all seven were checked live on a temporary data
 
 Checked and not used: Italy's INGV and ReliefWeb (robots.txt), Turkey's AFAD (server errors), Copernicus EMS and the old Canadian feed (gone), and the Philippines' PHIVOLCS and Chile's CSN (heavy web pages only, with no data feed).
 
+### Maritime security warnings, identification and recorded positions (2026-12-12)
+
+The feed `maritime_marad` adds official US Maritime Administration warnings to shipping, placed at the centre of the named waters, and merged as CONFIRMED. It keeps only the advisories in force. "Identify what is on the camera near Dover" (`intelligence_identify`) names the public, technical things in one picture and checks each against independent data; it never identifies people. Military aircraft, emergency squawks and the aircraft around watched places are recorded every five minutes. The atlas gains Military aviation, Sensors and per-kind event layers. Details, statuses and the live check: OSINT completion.
+
+### Fourth gods-eye-view wave: typhoons worldwide, aurora, tides, airport weather (2026-12-19)
+
+`tropical_cyclones` now covers the whole world. NHC/CPHC still cover the Atlantic and the eastern and central Pacific. The Joint Typhoon Warning Center now adds the western North Pacific, the North Indian Ocean and the Southern Hemisphere:
+
+- each storm's warning and forecast points;
+- its 34-knot danger swath: "is Manila inside it?";
+- the areas JTWC is watching for development.
+
+JTWC's warnings are U.S. military forecasts, not the official regional warnings, and every answer says so.
+
+Three new tools:
+
+- `aurora_forecast`: the chance of seeing the northern or southern lights from a place. It combines NOAA's OVATION model (overhead and low on the horizon), the Kp forecast for 3 days, and whether it is dark there.
+- `tide_times`: the next high and low tides at the nearest NOAA station. It covers the coasts of the United States and its territories.
+- `airport_weather`: an airport's METAR and TAF in plain words, with the flight category.
+
+Fifteen more live transit networks, from Cairns to Bordeaux, Sendai and Johor Bahru, bring the count to 30.
+
+The browser atlas has two new layers under **Storms and sky**: **Tropical cyclones** (each storm's track with NHC's
+cone or JTWC's danger swath, and the areas watched for formation) and **Aurora** (the chance overhead in 1° cells).
+
+Details, limits, the live check and the sources checked and not used: Fourth gods-eye-view wave.
+
 ### Official hazard warnings (2026-10-14)
 
 The nine feeds above come from the agencies that issue the warnings, so they count as official sources when events are merged and verified. JMA and GeoNet quakes also merge with the USGS and EMSC reports of the same quake, which gives independent confirmation. Severity follows each publisher's own scale, and the reason is shown:
@@ -692,6 +719,27 @@ words ("current", "out of date", "not read yet", "needs a free key"). On the bro
 camera whose last check failed is drawn dim and sorted last. Code:
 [camera_health.py](../app/intelligence/camera_health.py).
 
+**What counts as working (since 2026-12-12).** A camera counts as working only on a decoded
+picture from a recent check. An answer from the server, or a valid playlist, is not enough:
+
+- A still must decode completely. A truncated or corrupt file is recorded as *picture cannot
+  be decoded*. Earlier, only the file's structure was checked, so a half-delivered JPEG
+  counted as a working camera.
+- A live stream counts only when FFmpeg decoded a frame and it shows a scene. A playlist that
+  answers without a decoded frame is counted apart as *unconfirmed*. It can still be played,
+  but it is not called working. A recorded clip is judged by its first frame, decoded from
+  the downloaded bytes.
+- A picture that has not changed for three hours is *frozen*. A picture whose publisher dates
+  it more than a day old is *out of date*. Both are still shown, marked as old.
+- A check reports only what it saw itself. A camera seen working more than six hours ago is
+  not listed as working now. When the check of one camera fails before writing a verdict, an
+  older record is not counted in its place.
+- A fault in HAYAT's own checking code is reported as such. It does not end the check, and it
+  is not recorded against the camera. The full check saves its results even when it stops
+  early.
+
+Tests: [test_camera_truth.py](../tests/test_camera_truth.py).
+
 ### Turning on keyed camera networks
 
 Nineteen more networks are built in and switch on as soon as you add a free
@@ -760,6 +808,10 @@ Ordinary phrasings reach the same tools
 | What happened near Karachi in the last week? | `intelligence_region_changes` |
 | Give me a world brief · What are the latest alerts? · What is happening in the world today? · Show me the map of current events | brief, alerts, assessment, map |
 | Watch Istanbul for earthquakes · Stop watching Istanbul · List my watches | `intelligence_watch` (a bounded area and that hazard's feeds) |
+| Can I see the northern lights in Tromsø tonight? · Aurora forecast for Edinburgh · Northern lights tonight | `aurora_forecast` (NOAA SWPC OVATION and Kp) |
+| When is high tide in Boston? · Tide times for San Diego · Is the tide coming in at Cape May? | `tide_times` (NOAA CO-OPS predictions) |
+| METAR for KJFK · What's the TAF for Heathrow? · What's the weather at Denver airport? · Is KDEN IFR right now? | `airport_weather` (NOAA Aviation Weather Center) |
+| Where is the typhoon heading? · Will the typhoon hit Manila? | `tropical_cyclones` (NHC/CPHC and JTWC) |
 
 A hazard question first refreshes the feeds it depends on (cooldowns apply),
 so "0 reports" means none were reported, not that the feed was never fetched.

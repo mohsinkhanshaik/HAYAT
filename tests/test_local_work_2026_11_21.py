@@ -69,7 +69,9 @@ def test_words_inside_a_path_are_not_what_is_asked(tmp_path):
     assert request_words("In the folder swe/t01, fix chunker.py and run test_chunker.py") == (
         "In the folder fix and run")
     assert local_work_request(f'Inspect local image "{folder}\\photo.png".') is None
-    assert local_work_request(f"Describe {folder}\\notes.txt in a sentence") is None
+    # A named text file is read to describe it (2026-12-10); its folder's name still asks for no test.
+    described = local_work_request(f"Describe {folder}\\notes.txt in a sentence")
+    assert described["read_only"] and not described["coding"]
     work = local_work_request(f"Summarise {folder}\\notes.txt into {folder}\\summary.txt")
     assert work and not work["coding"]
     assert local_work_request("In the folder swe/t01, fix chunker.py")["coding"]      # a code file still makes it code

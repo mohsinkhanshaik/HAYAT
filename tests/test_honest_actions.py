@@ -429,6 +429,10 @@ def test_directory_and_contact_helpers():
     assert is_directory("https://www.energysage.com/x", "Solar")
     assert is_directory("https://acme.example/", "Top 10 roofers in Dallas")
     assert not is_directory("https://acme-roofing.example/", "Acme Roofing | Dallas")
+    # "1. DuckDuckGo -- https://duckduckgo.com/" in a list of solar installers (live, 2026-12-09).
+    for url in ("https://duckduckgo.com/", "https://html.duckduckgo.com/html/?q=solar", "https://search.brave.com/x",
+                "https://www.startpage.com/", "https://search.yahoo.com/search?p=solar"):
+        assert is_directory(url, "DuckDuckGo"), url
     emails, phones = published_contacts("info@acme.example sales@other.example noreply@acme.example", "acme.example")
     assert emails == ["info@acme.example", "sales@other.example"] and phones == []
 
@@ -480,6 +484,13 @@ def test_contact_details_must_come_from_the_record():
     # Placeholders in a draft, prices, dates and long numbers are not contact details.
     decoys = "Write to you@yourcompany.com or name@example.com. $1,250 on 2026-10-24; order 1,000,003."
     assert unrecorded_contacts(decoys, LEAD_RECORD) == []
+    # An address shown as what to look out for is an illustration, not a contact (unfamiliar set dev-s3, 2026-12-19):
+    # "(email not on record)" in place of both made the phishing advice meaningless.
+    phishing = ("- Check the sender's actual address. Is it really from `support@paypal.com` or is it "
+                "`support@paypa1-secure.com`?\n- A scam text may come from +1 415-555-0199 pretending to be your bank.")
+    assert unrecorded_contacts(phishing, LEAD_RECORD) == []
+    # A business listed with a number is still checked, on the same reply's other lines.
+    assert unrecorded_contacts(phishing + "\n- Texas Solar Power Company: (866) 459-9494", LEAD_RECORD) == ["(866) 459-9494"]
 
 
 class _ContactModel(ModelProvider):

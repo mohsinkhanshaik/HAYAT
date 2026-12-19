@@ -72,6 +72,8 @@ def feed_types(key: str, kind_counts: dict[str, int] | None = None) -> list[str]
         return ["EVENT"]
     if key in ("space_weather", "aviation_sigmet"):
         return ["EVENT", "WEATHER"]
+    if key == "maritime_marad":
+        return ["EVENT", "VESSEL"]
     if key == "cyber":
         return ["EVENT"]
     return ["EVENT"]

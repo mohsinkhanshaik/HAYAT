@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from pathlib import Path
 
 from app.config import PROJECT_ROOT
 
 SERVER_ID = "serena"
+#: Registered only where Serena is installed and registered (see register_tools).
+TOOL_NAMES = ("serena_symbols", "serena_find_symbol", "serena_references")
 SOURCE_REVISION = "6e5c3776d4e67befaab7c290bc29b0279c98d1ed"
 READ_ONLY_TOOLS = frozenset({
     "initial_instructions", "get_current_config", "check_onboarding_performed",
@@ -42,8 +45,25 @@ def register(gateway):
     return gateway.register(manifest(), enable=True)
 
 
-def register_tools(registry, gateway):
-    """Expose bounded code lookups directly so the planner can select them for coding tasks."""
+def installed(gateway) -> bool:
+    """Whether this computer's HAYAT has its project-local Serena: registered with the MCP gateway, enabled, and the
+    installed server the gateway admits (``is_local_manifest``: its own executable present, read-only tools only)."""
+    try:
+        item = gateway.get(SERVER_ID)
+    except (KeyError, AttributeError, OSError, ValueError, sqlite3.Error):
+        return False
+    return bool(getattr(item, "enabled", False)) and is_local_manifest(item)
+
+
+def register_tools(registry, gateway) -> bool:
+    """Expose bounded code lookups directly so the planner can select them for coding tasks, where Serena is there.
+
+    Registered without it (live probe, 2026-12-16), "does it handle an empty string?" about a function HAYAT had just
+    written was planned as ``serena_symbols`` and answered "serena symbols failed: 'Unknown MCP server: serena'". An
+    install that has not set Serena up is not offered its tools; once it is registered they come with the next start.
+    Returns whether they were registered."""
+    if not installed(gateway):
+        return False
     path = {"type": "string", "description": "Source path relative to the HAYAT project root."}
     registry.register(
         "serena_symbols", "Use local Serena to inspect the classes and functions in a HAYAT source file.",
@@ -66,3 +86,4 @@ def register_tools(registry, gateway):
         lambda name_path, relative_path: gateway.call(SERVER_ID, "find_referencing_symbols",
             {"name_path": name_path, "relative_path": relative_path, "max_answer_chars": 16000}),
     )
+    return True

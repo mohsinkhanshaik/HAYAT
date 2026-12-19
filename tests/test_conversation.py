@@ -533,6 +533,27 @@ def test_internal_review_talk_never_reaches_the_owner():
         "Average speed is 120 km / 1.5 h = 80 km/h.")
 
 
+def test_a_first_reply_does_not_speak_of_a_version_he_never_saw():
+    """"My earlier analytical calculation had an error in the combinatorial decomposition" stood in the first reply to a
+    counting puzzle (live, 2026-12-09): the only earlier calculation was a draft HAYAT had thrown away."""
+    from app.agent.conversation import _UNSEEN, without_internal_talk
+
+    asked = "How many strings of length 6 over {A,B,C,D} hold at least two B's?"
+    drafted = ("Total valid strings: 1,278.\n\nMy earlier analytical calculation had an error in the decomposition. "
+               "The program's direct enumeration avoids it.\n\nANSWER: 1278")
+    told = without_internal_talk(drafted, asked, first_reply=True)
+    assert "earlier" not in told and "1,278" in told and told.endswith("ANSWER: 1278")
+    # Later in a conversation it may be a reply he did see, and a correction has to say so.
+    assert without_internal_talk(drafted, asked) == drafted
+    # What others did earlier, and earlier versions of what he asks about, are not HAYAT's drafts.
+    for said in ("Python's first version came out in 1991.", "Her earlier answer still stands.",
+                 "The previous count was taken in 2011."):
+        assert without_internal_talk(said, "When was the last census?", first_reply=True) == said
+    letter = "Dear Ana, my earlier estimate was too low."
+    assert without_internal_talk(letter, "Write a letter correcting my quote", first_reply=True) == letter
+    assert "has not seen" in _UNSEEN and "without mentioning that version" in _UNSEEN
+
+
 def test_the_planning_note_is_never_presented_as_the_owners_own_data():
     from types import SimpleNamespace
 
@@ -607,6 +628,47 @@ def test_mentions_of_a_draft_never_reach_the_owner():
 
     assert without_internal_talk("There are four of you. (Note: The draft previously assumed two kids.)",
                                  "How many of us now?") == "There are four of you."
+
+
+def test_the_draft_of_what_he_asked_for_is_not_internal_talk():
+    from app.agent.conversation import without_internal_talk
+
+    saved = "The draft is in your Drafts folder. Nothing was sent."
+    assert without_internal_talk(saved, "Email Priya that I'm running late") == saved
+    letter = "I cut the draft to four lines.\n\nSubject: Rent\n\nDear Mr Okafor,\nthe rent goes out on Friday."
+    assert without_internal_talk(letter, "Too long.") == letter
+    assert without_internal_talk("Four. The draft said three.", "How many of us now?") == "Four."
+
+
+def test_dropping_a_mention_of_the_review_never_breaks_the_sentence_around_it():
+    """Field exam, 2026-12-09: a reply about two lab reports reached the owner starting in the middle of a bracket,
+    without the figure it opened with."""
+    from app.agent.conversation import without_internal_talk
+
+    asked = "What do the two reports say the total is?"
+    assert without_internal_talk("The total is 386 (the draft said 380). Both reports agree.", asked) == (
+        "The total is 386. Both reports agree.")
+    assert without_internal_talk("Both figures (12 units, as in the draft — and 14) add up to 386.", asked) == (
+        "Both figures add up to 386.")
+    # The dash stands inside a bracket that opened a sentence earlier: half of it makes no sense, so the mention stays.
+    whole = "Both reports (the first is dated 3 May. The draft said 380 — it was wrong) give 386."
+    assert without_internal_talk(whole, asked) == whole
+    # What is left of a sentence starts like one.
+    assert without_internal_talk("The advisor confirmed it — both reports give 386.", asked) == (
+        "Both reports give 386.")
+
+
+def test_the_other_model_he_never_saw_is_not_argued_with():
+    """Live, 2026-12-09: "The advisor's error is in Step 3" opened the reply to a counting question."""
+    from app.agent.conversation import without_internal_talk
+
+    asked = "A 7-litre and a 3-litre jug: how few steps to get 5 litres?"
+    reply = "The advisor's 12-step solution works but isn't minimal. A shorter path fills the 3-litre jug twice."
+    assert without_internal_talk(reply, asked, consulted=True) == "A shorter path fills the 3-litre jug twice."
+    # Nobody was asked this turn, or the reply is about an adviser of his own: the words mean what they say.
+    assert without_internal_talk(reply, asked) == reply
+    money = "Talk to a tax adviser first. The adviser will want last year's return."
+    assert without_internal_talk(money, "How do I sort out my taxes?", consulted=True) == money
 
 
 def test_a_link_from_an_advisor_still_counts_as_unchecked():
@@ -762,3 +824,40 @@ def test_what_is_said_aloud_and_shown_in_chat_reads_like_talk_not_a_log():
     assert speakable(report) == "The median startup takes 7 years."
     assert plain_math(r"That's $126$. And $18 \times 7 = 126$. Price $5 and $10.") == \
         "That's 126. And 18 × 7 = 126. Price $5 and $10."
+
+
+def test_a_request_for_recommendations_is_answered_with_picks_not_a_question_back(tmp_path):
+    """Live 2026-12-09: "lol same. any good songs 2 listen 2?" got "Depends on your vibe ... I can suggest something
+    that fits." though the quick-talk rules ask for picks first."""
+    from app.agent.conversation import asks_for_picks, names_picks
+
+    assert asks_for_picks("lol same. any good songs 2 listen 2?") == "songs"
+    assert asks_for_picks("recommend me a book for the flight") == "books"
+    assert asks_for_picks("Can you suggest some good movies for tonight?") == "movies"
+    assert asks_for_picks("what should I watch tonight?") == "movies or shows"
+    assert asks_for_picks("got any good podcasts?") == "podcasts"
+    for text in ("I recommend you rest", "the song was good", "any good news?", "I read a book yesterday"):
+        assert asks_for_picks(text) == "", text
+    vibe = ("Depends on your vibe - what are you feeling right now? Chill lo-fi, something upbeat, or maybe some "
+            "classic hits? I can suggest something that fits.")
+    picks = "Try “Holocene” by Bon Iver, or Redbone by Childish Gambino if you want something warmer."
+    assert not names_picks(vibe) and names_picks(picks) and names_picks("Blinding Lights is still great.")
+    seen = []
+
+    class AsksBackFirst(CountingAnswer):
+        def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None):
+            seen.append(list(messages))
+            self.calls += 1
+            return ModelResponse(vibe if self.calls == 1 else picks, self.name, self.name)
+
+    memory = MemoryDatabase(tmp_path / "conversation.db"); memory.initialize()
+    chat = ConversationService(AsksBackFirst(), memory, "chat")
+    answer = chat.reply("lol same. any good songs 2 listen 2?", modes=["FAST"])
+    assert "Holocene" in answer and len(seen) == 2
+    assert any("He is asking for songs. Name two or three specific songs" in item.content for item in seen[0])
+    assert seen[1][-1].content.startswith("That reply named no songs.")
+    seen.clear()
+    assert "Holocene" in chat.reply("any good songs for a long drive?", modes=["FAST"]) and len(seen) == 1
+    seen.clear()
+    chat.reply("I'm so tired today", modes=["FAST"])
+    assert not any("He is asking for" in item.content for item in seen[0])

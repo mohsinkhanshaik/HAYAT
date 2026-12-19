@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.config import PROJECT_ROOT
+from app.identity import RESOLVED_OWNER_SHORT
 from app.logging import log_swallowed
 from app import concurrency
 
@@ -1537,8 +1538,8 @@ _ASKING_NOISE = frozenset({
     "should", "could", "would", "about", "because", "which", "there",
     "where", "when", "what", "why", "how", "does", "doing", "done", "with",
     "from", "into", "that", "this", "then", "than", "they", "them", "your",
-    "hayat", "mohsin",
-})
+    "hayat",
+}) | {RESOLVED_OWNER_SHORT.casefold()}  # the owner's own name, whoever owns this copy (app/identity.py)
 
 
 def follow_up_topics(memory: Any, limit: int = 3) -> list[str]:

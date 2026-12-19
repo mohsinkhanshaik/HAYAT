@@ -293,11 +293,15 @@ class DeviceBook:
         temporary.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         temporary.replace(self.path)
 
-    def observe(self, devices: list[dict[str, Any]], network: str, now: str) -> dict[str, Any]:
-        """Record what is on the network now; return the devices never seen before (none on the very first look)."""
+    def observe(self, devices: list[dict[str, Any]], network: str, now: str, router: str = "") -> dict[str, Any]:
+        """Record what is on the network now; return the devices never seen before.
+
+        None are new on the very first look, nor on the first look at a network whose router was never seen: there
+        every device was "new", and the owner got one alert per device (live, 2026-12-15: three on another network).
+        """
         with self._lock:
             data = self.load()
-            baseline = not data
+            baseline = not data or bool(router and router not in data)
             fresh = []
             for row in devices:
                 mac = row.get("mac")
@@ -475,7 +479,8 @@ class NetworkInspector:
         """Compare the devices on the network now with every device seen before; report the new ones."""
         view = self.devices()
         now = datetime.fromtimestamp(self.clock()).astimezone().isoformat(timespec="seconds")
-        seen = self.book.observe(view["devices"], view.get("this_computer") or "", now)
+        router = next((row["mac"] for row in view["devices"] if row.get("role") == "router" and row.get("mac")), "")
+        seen = self.book.observe(view["devices"], view.get("this_computer") or "", now, router=router)
         if seen["baseline"]:
             summary = (f"Started watching this network: {len(view['devices'])} device(s) recorded as known. "
                        "From now on a device never seen before is reported.")
@@ -581,20 +586,25 @@ _VENDORS = re.compile(r"(?i)\bupdate\s+(?:the\s+)?(?:device\s+)?(?:vendor|manufa
 
 
 def network_request(text: str) -> dict[str, Any] | None:
+    from app.intent.local_files import outside_paths
+
     value = " ".join(str(text or "").split())
     if not value or len(value) > 200 or re.match(r"(?i)^(?:what\s+is|explain|define|how\s+does)\s+an?\s+(?:router|gateway|modem)\b", value):
         return None
-    if _VENDORS.search(value):
+    # A word inside a path is not what is asked: "Read D:\...\router\notes.txt" read the router, and so did a picture
+    # in a "router" folder (2026-12-17).
+    words = outside_paths(value)
+    if _VENDORS.search(words):
         return {"tool": "network_vendor_update", "arguments": {}}
     if named := _NAME.match(value):
         return {"tool": "network_name_device", "arguments": {"device": named["device"], "name": named["name"].strip("'\"")}}
-    if _GUARD.search(value):
+    if _GUARD.search(words):
         return {"tool": "network_guard", "arguments": {}}
-    if _DEVICES.search(value):
+    if _DEVICES.search(words):
         return {"tool": "network_devices", "arguments": {}}
-    if _NEARBY.search(value):
+    if _NEARBY.search(words):
         return {"tool": "network_nearby_wifi", "arguments": {}}
-    if _ROUTER.search(value) and not re.search(r"(?i)\b(?:buy|recommend|best\s+router|setup\s+a\s+new|which\s+router\s+should)\b", value):
+    if _ROUTER.search(words) and not re.search(r"(?i)\b(?:buy|recommend|best\s+router|setup\s+a\s+new|which\s+router\s+should)\b", words):
         return {"tool": "network_router", "arguments": {}}
     return None
 

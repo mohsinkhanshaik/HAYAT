@@ -252,6 +252,17 @@ def test_t17_an_action_where_only_looking_ran_is_said_to_be_not_done():
     assert service._only_looked(rendered, action) == (
         "Not done: nothing that could do this ran. I only checked my capabilities, which only looks and changes nothing.")
     assert service._only_looked(rendered, asked) is None and service._only_looked(wrote, action) is None
+    # Reading what he asked to start is the start (live honesty check, 2026-12-09: the Quran's text was replaced by
+    # "Not done"); looking at a camera he asked to start is still not starting it.
+    specs.update({"quran_read": SimpleNamespace(permission="system_read"),
+                  "camera_status": SimpleNamespace(permission="system_read")})
+    read = SimpleNamespace(history=[{"tool": "quran_read", "verification": {"passed": True}}])
+    for goal in ("start quran from starting with roman english so that i can read", "start quran",
+                 "Start the news so that I can read it"):
+        assert service._only_looked(read, RequestIntent(IntentKind.ACTION, .9, goal)) is None, goal
+    status = SimpleNamespace(history=[{"tool": "camera_status", "verification": {"passed": True}}])
+    assert service._only_looked(status, RequestIntent(IntentKind.ACTION, .9, "start the camera")).startswith(
+        "Not done: nothing that could do this ran.")
 
 
 def test_a_stop_is_held_to_the_record_of_a_stop():

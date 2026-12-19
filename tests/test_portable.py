@@ -73,6 +73,44 @@ def test_hayat_uses_its_own_port_and_store(tmp_path):
     assert env[portable.SWITCH] == "1"
 
 
+def _move_to_newer_layout(store: Path, name: str) -> Path:
+    """Move a model's manifest where Ollama 0.40 keeps it (manifests-v2/), as it does when it rewrites one."""
+    old, new = portable.manifest_candidates(store, name)[-1], portable.manifest_candidates(store, name)[0]
+    new.parent.mkdir(parents=True, exist_ok=True)
+    old.replace(new)
+    return new
+
+
+# 2026-12-05: Ollama 0.40 moved the brain's manifests to manifests-v2/. The check knew only manifests/, called the folder
+# incomplete, and no launch path started HAYAT's own Ollama: every reply was "main model unavailable" (found 2026-12-08).
+def test_manifests_in_ollamas_newer_layout_are_found(tmp_path):
+    root = _complete_root(tmp_path)
+    store = portable.models_dir(root)
+    for name in portable.MODELS[:2]:
+        _move_to_newer_layout(store, name)
+    assert portable.missing(root) == []
+    assert portable.manifest_path(store, "hayat:latest") == (
+        store / "manifests-v2" / "ollama.com" / "library" / "hayat" / "latest")
+
+
+def test_model_names_map_to_their_manifest_folders(tmp_path):
+    name = "hf.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF:Q4_K_M"
+    folder = Path("hf.co") / "JonathanColetti" / "Qwen3.8-27B-Uncensored-GGUF" / "Q4_K_M"
+    assert portable.manifest_candidates(tmp_path, name) == [tmp_path / "manifests-v2" / folder,
+                                                            tmp_path / "manifests" / folder]
+    assert portable.manifest_candidates(tmp_path, "nomic-embed-text")[-1] == (
+        tmp_path / "manifests" / "registry.ollama.ai" / "library" / "nomic-embed-text" / "latest")
+
+
+def test_hayats_ollama_gets_the_brains_window_and_one_answer_at_a_time(tmp_path, monkeypatch):
+    """Measured 2026-12-08: 4,096 to 32,768 tokens cost the same here; Ollama 0.40 would choose 4,096 by itself."""
+    monkeypatch.delenv("OLLAMA_CONTEXT_LENGTH", raising=False)
+    monkeypatch.delenv("OLLAMA_NUM_PARALLEL", raising=False)
+    env = portable.environment(tmp_path)
+    assert env["OLLAMA_CONTEXT_LENGTH"] == str(portable.CONTEXT_LENGTH) == "32768"
+    assert env["OLLAMA_NUM_PARALLEL"] == "1"
+
+
 def test_the_venv_is_repointed_at_the_folder_python_keeping_everything_else(tmp_path):
     _complete_root(tmp_path)
     config = tmp_path / ".venv" / "pyvenv.cfg"
@@ -115,6 +153,20 @@ def test_only_hayats_models_are_copied_and_shared_layers_once(tmp_path):
     assert first == len(b"weights") + sum(len(b"cfg") + portable.manifest_path(source, n).stat().st_size
                                           for n in portable.MODELS)
     assert make_portable.copy_models(source, target) == 0           # a re-run resumes, copies nothing
+
+
+def test_the_copy_keeps_each_manifests_layout(tmp_path):
+    from scripts import make_portable
+
+    source, target = tmp_path / "machine", tmp_path / "copy"
+    for index, name in enumerate(portable.MODELS):
+        _model(source, name, {f"sha256:{index}c": b"cfg", "sha256:shared": b"weights"})
+    moved = portable.MODELS[0]
+    _move_to_newer_layout(source, moved)
+    make_portable.copy_models(source, target)
+    assert portable.manifest_candidates(target, moved)[0].is_file()
+    assert not portable.manifest_candidates(target, moved)[-1].exists()
+    assert all(not portable.model_gap(target, name) for name in portable.MODELS)
 
 
 def test_a_model_missing_from_the_machine_stops_the_copy_with_a_reason(tmp_path):

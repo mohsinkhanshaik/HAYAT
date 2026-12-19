@@ -247,6 +247,8 @@ reasoning and at least three supported claims survived validation.
 
 `QUICK`, `NORMAL`, `DEEP`, `PRIMARY_ONLY`, `LOCAL_KNOWLEDGE_ONLY`, and `ADVERSARIAL` are supported. Budgets cap searches, pages, elapsed time, bytes, and concurrency. Query planning creates a small set of primary, freshness, implementation, comparison, or counter-evidence searches and removes near-duplicates. Technical queries include detected installed package versions when available.
 
+No search carries what the question says about its answer's form ("in two sentences", "briefly", "in simple terms", "as a bullet list", "reply with only the number"): the planner, the book-catalogue lookup and the second look all start from the question without it (`without_answer_form` in [app/answer_format.py](../app/answer_format.py)). The question itself keeps those words, so the explained answer still follows them. The second look also sends no fragment: a capital that only opens the sentence ("In", "Define") is not a name to anchor follow-ups on, and a modifier the sources use ("Earth-orbiting") is a term only with its noun ("Earth-orbiting satellites"). Real start, 13 December 2026: the seven searches for "In two sentences: what is the difference between weather and climate?" included the whole sentence with "In two sentences:" in it, "In sentences" and "In Earth-orbiting". Report.
+
 Research stops when validated evidence is sufficient, information gain falls, the budget expires, local-only knowledge is missing, or retrieval fails. It cannot browse indefinitely.
 
 ## Retrieval and extraction

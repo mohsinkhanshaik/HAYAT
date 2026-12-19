@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -31,10 +31,27 @@ from app import portable
 ROOT = portable.ROOT
 LOGS = ROOT / "data" / "logs"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+#: Size at which the model server's log is kept as ``.1`` and started anew.
+SERVER_LOG_LIMIT = 20 * 1024 * 1024
 
 
 def venv_python(root: Path = ROOT) -> Path:
     return root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def server_log_path(root: Path = ROOT) -> Path:
+    """Where HAYAT's Ollama writes what it says, whoever started it: this launcher, the desktop or the supervisor."""
+    return root / "data" / "logs" / "ollama-hayat.log"
+
+
+def open_server_log(root: Path = ROOT) -> Any:
+    """The model server's log, opened for appending. Past :data:`SERVER_LOG_LIMIT` it is kept as ``.1`` first."""
+    path = server_log_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with suppress(OSError):  # missing, or held open by a running server: keep appending
+        if path.stat().st_size > SERVER_LOG_LIMIT:
+            path.replace(path.with_name(path.name + ".1"))
+    return open(path, "ab")
 
 
 def ollama_answers(url: str, timeout: float = 1.5) -> bool:
@@ -226,9 +243,8 @@ def folder_runtime(say: Callable[[str], None] = lambda message: None, root: Path
         env['HAYAT_BOOT_OLLAMA'] = '1'
         yield env
         return
-    (root / "data" / "logs").mkdir(parents=True, exist_ok=True)
     job = Job()
-    with open(root / "data" / "logs" / "ollama-hayat.log", "ab") as server_log:
+    with open_server_log(root) as server_log:
         ollama = OwnOllama(root, job=job, log=server_log)
         ollama.start()
         say(ollama.detail)

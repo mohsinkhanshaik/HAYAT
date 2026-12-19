@@ -519,3 +519,81 @@ def test_the_machines_own_ollama_on_another_port_is_still_not_managed(monkeypatc
     service.record.ownership = ProcessOwnership.EXTERNAL
     recovered, detail = RuntimeSupervisor(service).recover()
     assert not recovered and "will not manage" in detail and service.record.restart_count == 0
+
+
+# 2026-12-08: the launcher had wrongly found HAYAT's folder incomplete and set HAYAT_PORTABLE=0 while the configured
+# endpoint stayed HAYAT's port. Recovery then started the machine's Ollama on its default port, without HAYAT's models,
+# and waited a minute on HAYAT's port, five times. HAYAT's port is now served only by the Ollama in HAYAT's folder.
+def test_hayats_port_is_hayats_own_service_however_it_was_launched(tmp_path, monkeypatch):
+    from app import portable
+
+    exe = tmp_path / "ollama.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(portable, "ollama_executable", lambda root=None: exe)
+    monkeypatch.setenv("HAYAT_PORTABLE", "0")
+    service = OllamaService("http://127.0.0.1:11435", "hayat:latest", http_client=FakeHttp())
+    assert service.private_port()
+    assert service.record.executable == str(exe)
+    assert service._extra_env["OLLAMA_HOST"] == "127.0.0.1:11435"
+    assert service._extra_env["OLLAMA_MODELS"].endswith("ollama-models")
+    assert not OllamaService("http://192.168.1.20:11435", "hayat:latest", http_client=FakeHttp()).private_port()
+
+
+def test_the_machines_ollama_never_serves_hayats_port(tmp_path, monkeypatch):
+    from app import portable
+
+    monkeypatch.setattr(portable, "ollama_executable", lambda root=None: tmp_path / "missing" / "ollama.exe")
+    monkeypatch.setattr("shutil.which", lambda name: "C:/machine/ollama.exe")
+    service = OllamaService("http://localhost:11435", "hayat:latest", http_client=FakeHttp(up=False))
+    assert service.record.executable is None
+    started, detail = service.start()
+    assert not started and "missing from its folder" in detail
+    assert "setup.py" in service.explain()
+
+
+def test_readiness_is_a_real_reply_asked_like_hayats_own_requests():
+    from app.supervisor import READINESS_PROMPT
+
+    http = FakeHttp(models=["hayat:latest"])
+    posted, real_post = [], http.post
+
+    def post(url, **kwargs):
+        posted.append(kwargs["json"])
+        return real_post(url, **kwargs)
+
+    http.post = post
+    service = OllamaService("http://localhost:11434", "hayat:latest", executable="C:/fake/ollama.exe",
+                            http_client=http, request_options=lambda: {"num_ctx": 32768, "keep_alive": "10m"})
+    health = service.probe(verify_generation=True)
+    assert health.generation_verified and "'ok'" in health.detail
+    body = posted[0]
+    assert body["model"] == "hayat:latest" and body["think"] is False and body["keep_alive"] == "10m"
+    assert body["options"]["num_ctx"] == 32768 and body["messages"][0]["content"] == READINESS_PROMPT
+
+
+def test_an_empty_reply_is_not_readiness():
+    http = FakeHttp(models=["hayat:latest"])
+    http.post = lambda url, **kwargs: FakeResponse({"message": {"content": "  "}})
+    health = _service(http, "hayat:latest").probe(verify_generation=True)
+    assert not health.generation_verified and "no text" in health.detail
+
+
+def test_a_down_service_is_explained_with_what_to_do():
+    supervisor = RuntimeSupervisor(_service(FakeHttp(up=False), "hayat:latest"))
+    supervisor.inspect()
+    text = supervisor.service.explain()
+    assert "not answering" in text and "10061" in text and "ollama-hayat.log" in text
+
+
+def test_the_runtime_checks_readiness_with_the_brain_not_the_default_model(monkeypatch):
+    """OLLAMA_MODEL named qwen3.5 on 2026-12-08: restarts were "verified" against a model HAYAT never answers with."""
+    from app.runtime import build_runtime
+
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen3.5:latest")
+    runtime = build_runtime(use_model=False, interactive_approvals=False, start_background_services=False)
+    try:
+        assert runtime.supervisor.service.model == "hayat:latest"
+        options = runtime.supervisor.service._request_options()
+        assert options.get("num_ctx") == runtime.router.providers["ollama"].num_ctx
+    finally:
+        runtime.close()

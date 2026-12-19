@@ -30,8 +30,11 @@ gets a standalone reading built from the topic's own subject ("latest GDP growth
 which is what gets routed and searched. Only the owner's words are ever recorded as what he said.
 
 Decisions are lexical and deterministic (word stems plus a small concept thesaurus), so they cost about a
-millisecond and never wait on a model. They are also checkable: the owner can say a message was a separate topic,
-or the same one, and each such override is kept as a measured routing error (``stats()``), not hidden.
+millisecond. They are also checkable: the owner can say a message was a separate topic, or the same one, and each
+such override is kept as a measured routing error (``stats()``), not hidden. Going back to an earlier topic also
+takes the meaning, when the local embedding model is there (``app/topic_meaning.py``): words that only say what kind
+of request it is ("write a Python function ... tests") no longer send a new request back to an older one, and "back
+to the bread thing" finds the sourdough starter its words do not name. Only those decisions ask the model.
 """
 from __future__ import annotations
 
@@ -63,6 +66,13 @@ RETURN_HORIZON = timedelta(days=45)
 CONTINUE_THRESHOLD = 0.25
 RETURN_THRESHOLD = 0.5
 MAX_TERMS = 48
+#: The exchanges just before a message always stay in its history, whatever topic the record filed them under
+#: (2026-12-08). Filed by word overlap alone, "i know linux python and ubuntu even" (the answer to "do you already use
+#: Linux, write Python?") and "yes and i want to crack the job" each became a new topic; their history lost the SRE
+#: plan they answered, and the brain asked again what he was aiming for and whether he knew Linux. A person reads a
+#: conversation in order and so does the brain: it decides what in the recent exchanges bears on the message. Older
+#: exchanges of other topics are still set aside, and all of them when the owner says the subject has changed.
+RECENT_EXCHANGES = 4
 
 # --------------------------------------------------------------------------------------------- words
 
@@ -79,6 +89,7 @@ SHORTHAND = {
 }
 
 _STOP = frozenset("""
+around almost nearly roughly approximately
 a an the and or but if so of to in on at by for from with about into onto over under than then there here this that
 these those it its it's is are was were be been being am do does did doing done have has had having will would shall
 should can could may might must i me my mine we us our you your yours he him his she her they them their what which
@@ -204,6 +215,25 @@ def own_subject_words(text: str) -> list[str]:
     return [word for word in content_words(text) if word not in _SLICE_WORDS and not _YEAR.fullmatch(word)]
 
 
+#: Words about an answer's size, shape or part rather than a subject. "too long, give me just the first week as 3
+#: bullet points" names nothing new: it asks for the last answer again, in another form. Filed as a new topic by its
+#: own words (live, 2026-12-15), it set the subject aside, and "and for python?" after it was read against that
+#: "topic" and answered with a Python program instead of a week of learning Python.
+_FORM_WORDS = frozenset(
+    "long longer short shorter shortest brief briefer briefly concise concisely detail details detailed simple "
+    "simpler simply easy easier plain bullet bullets point points list lists table tables step steps line lines "
+    "sentence sentences word words paragraph paragraphs summary summaries summarise summarize summarised summarized "
+    "outline version versions example examples first second third fourth last top only just more less fewer part "
+    "parts section sections half rest again instead format formatted numbered explain rewrite redo".split())
+
+
+def reshapes_answer(text: str) -> bool:
+    """A message that asks for the last answer in another size, shape or part, and names no subject of its own."""
+    words = own_subject_words(text)
+    return (bool(words) and len(text.split()) <= 20 and not _NEW_TOPIC.search(text)
+            and all(word in _FORM_WORDS for word in words))
+
+
 # --------------------------------------------------------------------------------------------- cues
 
 _SMALL_TALK = re.compile(
@@ -284,6 +314,13 @@ _CARRIES_ON = re.compile(
     r"(?i)^\s*(?:and|but|so|also|plus|anyway|idk|i\s+dunno|nah|yeah|ya|honestly|tbh|ugh+|lol|man|bro|well|"
     r"i\s+mean|maybe\s+i|i'?m\s+(?:so|just|kinda|really|not)|that'?s\s+(?:so|just|really|kinda|not)|"
     r"it'?s\s+(?:so|just|really|kinda|not))\b")
+#: How an answer to a question opens: "yes and i want to crack the job", "no, not yet", "not really".
+_ANSWER_OPENING = re.compile(r"(?i)^\s*(?:yes|yeah|yep|yup|no|nope|nah|not\s+really|kind\s+of|sort\s+of)\b")
+#: A statement about himself: "am in sample city, i have a car", "but i dont have that much time", "my budget is 500".
+_ABOUT_HIMSELF = re.compile(r"(?i)^\s*(?:(?:and|but|so|well|ok(?:ay)?|yes|yeah|no|nah)[,\s]+)*"
+                            r"(?:i|i'?m|im|i'?ve|ive|i'?d|am|my|me|we|we'?re|our)\b")
+#: A sentence of a reply that asks the owner something: it ends in a question mark and says "you".
+_TO_THE_OWNER = re.compile(r"(?i)\b(?:you|your|you'?re|you'?ve|u)\b")
 #: A message that carries its own calendar or arithmetic subject never leans on a topic: "What date will it be 45
 #: days from today?" was read as pointing at "it", and "What day of the week was 1 January 2000?" as asking about a
 #: year of the subject; both were re-read as "…, about the exactly five words describing the ocean" and searched.
@@ -301,6 +338,7 @@ _LEANING_START = re.compile(
     r"versus|vs\.?|(?:and|but|also|so|plus|aur|phir)\b|(?:for|in)\s+(?:19|20)\d\d\b)")
 _POINTER = re.compile(
     r"(?i)\b(?:it|its|it's|that|this|they|them|their|those|these|there|same|such|one|he|she|him|her|his|hers)\b")
+_PERSONAL_SUBJECT = re.compile(r"(?i)\b(?:you|u|ya|i|i'?m|im|we|we'?re|you'?re|yourself|myself)\b")
 _SLICE = re.compile(
     r"(?i)\b(?:latest|newest|recent(?:ly)?|current(?:ly)?|now|update[sd]?|predict(?:ion|ions|ed)?|forecast(?:s|ing)?|"
     r"projection|outlook|trend|estimate|next|last|previous|coming|(?:19|20)\d\d|compare|versus|vs)\b")
@@ -324,6 +362,12 @@ _LEADING_QUESTION = re.compile(
 
 def is_small_talk(text: str) -> bool:
     return bool(_SMALL_TALK.match(" ".join(str(text or "").split())))
+
+
+def about_the_owner(subject: str) -> bool:
+    """A topic whose subject is the owner telling about himself: his day, plans or circumstances ("I have 3 meetings
+    today: ...", "I'm planning a trip to Lisbon with my two kids"). No web page knows those."""
+    return bool(_ABOUT_HIMSELF.match(" ".join(str(subject or "").split())))
 
 
 #: What he says he is doing names the subject inside it: "I'm reading Dune right now" is about Dune. Kept whole, the
@@ -353,6 +397,10 @@ def subject_phrase(text: str) -> str:
         if len(doing) >= 2 and len(doing.split()) <= 8:
             return doing[:160]
     stripped = _LEADING_QUESTION.sub("", value, count=1).strip(" ,;:?!.")
+    if stripped != value:
+        # "Check that all your systems work" lost its verb and kept "that": the topic was titled "That all your
+        # systems work" (live, 2026-12-15). The clause after the verb is the subject.
+        stripped = re.sub(r"(?i)^(?:that|whether)\s+", "", stripped)
     return (stripped if len(stripped) >= 3 else value)[:160]
 
 
@@ -379,6 +427,28 @@ def _about_the_last_answer(text: str) -> bool:
         return False
 
 
+def asked_of_owner(reply: str) -> str:
+    """The questions a reply put to the owner: its last three sentences that end in a question mark and say "you"."""
+    sentences = (sentence.strip(" *_`>#-") for sentence in re.split(r"(?<=[.!?])\s+|\n+", str(reply or "")))
+    return " ".join([sentence for sentence in sentences if sentence.endswith("?") and _TO_THE_OWNER.search(sentence)][-3:])
+
+
+def answers(text: str, asked: str) -> bool:
+    """Whether the owner's message reads as his answer to `asked`, the questions HAYAT just put to him.
+
+    It names something the questions named ("i know linux python" to "Do you use Linux or Python?"), opens as an
+    answer does ("yes and ...", "no, ..."), or tells about himself without asking anything ("am in sample city, i
+    have a car" to "Where are you based?"). A message that says it is another subject never gets here.
+    """
+    value = " ".join(str(text or "").split())
+    if not value or not asked:
+        return False
+    named = {key for key in terms(value) if not key.startswith("#")}
+    if named & {key for key in terms(asked) if not key.startswith("#")}:
+        return True
+    return bool(_ANSWER_OPENING.match(value) or (_ABOUT_HIMSELF.match(value) and not _QUESTION.search(value)))
+
+
 def leans_on_topic(text: str) -> str:
     """Why a message cannot be read on its own ('' when it names its own subject or is a command)."""
     value = " ".join(expand(text).split())
@@ -392,7 +462,9 @@ def leans_on_topic(text: str) -> str:
             and (_QUESTION.search(value) or re.match(r"(?i)^\s*(?:(?:and|but|so|ok(?:ay)?)[,\s]+)?(?:(?:what|how)\s+about|"
                                                        r"(?:and|same)\s+(?:for|in|with)|for\s+(?:19|20)\d\d)\b", value))):
         return "starts from the previous subject"
-    if _SLICE.search(value) and len(own) <= 1:
+    # "are you sad right now?", "i'm so tired now": a person is the subject and "now" says when, not which view of the
+    # topic's subject. Read as "..., about the everything going in the background", the first was searched (2026-12-08).
+    if _SLICE.search(value) and len(own) <= 1 and not _PERSONAL_SUBJECT.search(value):
         return "asks for a time or view of the subject without naming it"
     if _QUESTION.search(value) and _POINTER.search(value) and len(own) <= 2:
         return "points at the subject with a pronoun"
@@ -424,6 +496,8 @@ class TopicDecision:
     topic_subject: str = ""
     #: What the message says about the last answer (app/answer_feedback.py): kinds, what he denied, what he restated.
     feedback: dict[str, Any] = field(default_factory=dict)
+    #: The owner said the subject changed ("by the way", "different question"), not just used new words.
+    said_new_subject: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -433,10 +507,13 @@ class TopicDecision:
     def note(self) -> str:
         """What the reply writer must know about this message's place in the conversation ('' when nothing)."""
         parts: list[str] = []
-        if self.relation == "new_topic" and self.set_aside:
-            parts.append("The owner started a new topic. Earlier messages about other topics ("
-                         + "; ".join(f"“{title}”" for title in self.set_aside[:4])
-                         + ") were set aside: do not bring them into this answer unless he connects them.")
+        titles = "; ".join(f"“{title}”" for title in self.set_aside[:4])
+        if self.relation == "new_topic" and self.set_aside and self.said_new_subject:
+            parts.append(f"The owner said this is a new subject. Earlier messages about other topics ({titles}) were "
+                         "set aside: do not bring them into this answer unless the owner connects them.")
+        elif self.relation == "new_topic" and self.set_aside:
+            # Only new words, not the owner's say-so: the recent exchanges are kept and the brain judges them.
+            parts.append(f"Older messages about other subjects ({titles}) are not shown; the recent exchanges are.")
         elif self.relation == "return":
             parts.append(f"The owner went back to an earlier topic, “{self.title}”. "
                          + ("Its earlier exchange is restored below; continue from it, without repeating it."
@@ -469,6 +546,17 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def recent_start(history: list[dict[str, Any]], exchanges: int = RECENT_EXCHANGES) -> int:
+    """Where the last `exchanges` exchanges before the newest message begin in `history` (0 when it is shorter)."""
+    seen = 0
+    for index in range(len(history) - 2, -1, -1):
+        if history[index].get("role") == "user":
+            seen += 1
+            if seen >= exchanges:
+                return index
+    return 0
+
+
 def _hash(text: str) -> str:
     return hashlib.sha1(" ".join(str(text or "").split()).lower().encode("utf-8"), usedforsecurity=False).hexdigest()
 
@@ -490,8 +578,12 @@ class ConversationTopics:
         self.path = Path(path)
         self._lock = threading.RLock()
         self._ready = False
+        #: Per session: the topic of HAYAT's last reply and the questions it put to the owner (asked_of_owner).
+        self._asked: dict[str, tuple[str, str]] = {}
         #: Set by the runtime: the event bus.
         self.events: Any = None
+        #: Set by the runtime: app/topic_meaning.TopicMeaning, so a return takes the meaning too (None: words alone).
+        self.meaning: Any = None
 
     def _emit(self, event_type: str, payload: dict[str, Any], **scope: Any) -> None:
         """Report activity on the event bus (ids and counts only, never text), so the Brain view shows it."""
@@ -543,6 +635,9 @@ class ConversationTopics:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, action TEXT NOT NULL,
                     from_topic TEXT NOT NULL DEFAULT '', to_topic TEXT NOT NULL DEFAULT '',
                     decided_relation TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS topic_vectors(
+                    content_hash TEXT NOT NULL, model TEXT NOT NULL, vector BLOB NOT NULL,
+                    PRIMARY KEY(content_hash, model));
             """)
             self._ready = True
         return db
@@ -598,6 +693,32 @@ class ConversationTopics:
                today: date | None = None) -> TopicDecision:
         """Place the owner's message in a conversation and topic, record it, and say how it relates."""
         now = now or _now()
+        meaning = self.meaning
+        if meaning is None:
+            return self._decide(session_id, text, now, intent, today, None)
+        from app.topic_meaning import NeedsMeaning
+
+        for _attempt in range(4):
+            try:
+                return self._decide(session_id, text, now, intent, today, meaning)
+            except NeedsMeaning as needed:
+                # Nothing was written. The model is asked outside the lock, so the window's topic chip and the Mind
+                # view never wait on it (loading it takes about 3 s), and the message is decided again with them.
+                if not self._learn_meaning(meaning, needed.pairs):
+                    break
+        return self._decide(session_id, text, now, intent, today, None)
+
+    def _learn_meaning(self, meaning: Any, pairs: list[tuple[str, str]]) -> bool:
+        """Embed what a decision was missing, outside the lock, and keep it; False when the model cannot."""
+        rows = meaning.learn(pairs)
+        if not rows:
+            return False
+        with self._lock, closing(self._db()) as db, db:
+            meaning.keep(db, rows)
+        return True
+
+    def _decide(self, session_id: str, text: str, now: datetime, intent: str, today: date | None,
+                meaning: Any) -> TopicDecision:
         value = " ".join(str(text or "").split())
         with self._lock, closing(self._db()) as db, db:
             conversation = self._conversation(db, session_id)
@@ -610,6 +731,7 @@ class ConversationTopics:
                           if active is None or row["topic_id"] != active["topic_id"]]
             message_terms = terms(value)
             relation, topic, confidence = "", None, 0.5
+            said_new = False
             person_match = _PERSON.search(value)
             person = ""
             if person_match:
@@ -628,6 +750,71 @@ class ConversationTopics:
                 return sum(1 for key in words if not key.startswith("#") and known.get(key, 0.0) >= 0.3)
 
             active_score = similarity(message_terms, json.loads(active["terms_json"] or "{}")) if active is not None else 0.0
+            near: dict[str, float] = {}
+
+            def closeness(rows: list[sqlite3.Row]) -> dict[str, float] | None:
+                """How close the message is in meaning to each topic: to the nearest of the owner's last messages
+                there (app/topic_meaning.py). None without the embedding model: words decide alone, as before."""
+                if meaning is None:
+                    return None
+                from app.topic_meaning import MESSAGES_PER_TOPIC
+
+                needed = [row for row in rows if row["topic_id"] not in near]
+                if needed:
+                    pairs: list[tuple[str, str]] = [(_hash(value), value)]
+                    said: dict[str, list[str]] = {}
+                    for row in needed:
+                        messages = db.execute("SELECT content_hash, text FROM topic_messages WHERE topic_id=? AND "
+                                              "role='user' ORDER BY id DESC LIMIT ?",
+                                              (row["topic_id"], MESSAGES_PER_TOPIC)).fetchall()
+                        said[row["topic_id"]] = [item["content_hash"] for item in messages]
+                        pairs += [(item["content_hash"], item["text"]) for item in messages]
+                    vectors = meaning.vectors(db, pairs)
+                    mine = vectors.get(_hash(value)) if vectors is not None else None
+                    if mine is None:
+                        return None
+                    for topic_id, hashes in said.items():
+                        near[topic_id] = max((float(mine @ vectors[item]) for item in hashes if item in vectors),
+                                             default=0.0)
+                return {row["topic_id"]: near[row["topic_id"]] for row in rows}
+
+            def keeps_meaning(target: sqlite3.Row | None, *, said_so: bool = False) -> bool:
+                """Whether going back to `target` keeps the message's meaning: nearly the same as something the owner
+                said there, and nearer to it than to the topic he is in. True without the embedding model.
+
+                `said_so`: he says he is going back, or updating something said there, and his words found `target`:
+                then the meaning need only not point elsewhere (nearer to it than to the current topic)."""
+                if target is None or meaning is None:
+                    return True
+                current = active if active is not None and active["topic_id"] != target["topic_id"] else None
+                scores = closeness([target] + ([current] if current is not None else []))
+                if scores is None:
+                    return True
+                there = scores[target["topic_id"]]
+                here = scores[current["topic_id"]] if current is not None else 0.0
+                if there > here and (said_so or there >= meaning.calibration.same):
+                    return True
+                reasons.append(f"shares words with “{target['title']}”, not its meaning (closeness {there:.2f})")
+                return False
+
+            def nearest_in_meaning() -> tuple[sqlite3.Row, float] | None:
+                """The earlier topic a "back to ..." means when its words name none ("let's go back to the bread
+                thing" for a sourdough starter): the closest of the recent topics, close enough and nearer than the
+                topic he is in."""
+                if meaning is None or not candidates:
+                    return None
+                from app.topic_meaning import CUE_TOPICS
+
+                pool = candidates[:CUE_TOPICS]
+                scores = closeness(pool + ([active] if active is not None else []))
+                if not scores:
+                    return None
+                best = max(pool, key=lambda row: scores[row["topic_id"]])
+                there = scores[best["topic_id"]]
+                here = scores[active["topic_id"]] if active is not None else 0.0
+                calibration = meaning.calibration
+                return (best, there) if there >= calibration.found and there >= here + calibration.margin else None
+
             # "this is same reply ... look again but deeper", "i didn't ask about X, i was asking you to Y": a message
             # about the last answer belongs to the topic of that answer. Filed as a new topic (as it was on
             # 2026-11-11), the very exchange it complains about is set aside and the reply comes from somewhere else.
@@ -655,9 +842,13 @@ class ConversationTopics:
                             if key.lstrip("#") not in {_stem(word) for word in _RETURN_FILLER}}
                 other, score = best_other(cue_free)
                 own_score = similarity(cue_free, json.loads(active["terms_json"] or "{}")) if active is not None else 0.0
-                if other is not None and score >= 0.2 and score >= own_score:
+                if other is not None and score >= 0.2 and score >= own_score and keeps_meaning(other, said_so=True):
                     relation, topic, confidence = "return", other, min(0.95, 0.55 + score / 2)
                     reasons.append(f"goes back to an earlier topic (match {score:.2f})")
+                elif (meant := nearest_in_meaning()) is not None:
+                    relation, topic, confidence = "return", meant[0], round(min(0.9, meant[1]), 2)
+                    reasons.append(f"goes back to the earlier topic it means, “{meant[0]['title']}” "
+                                   f"(closeness {meant[1]:.2f})")
                 elif active is not None and not fresh:
                     relation, topic, confidence = "reference", active, 0.6
                     reasons.append("refers to something said earlier in this topic")
@@ -685,7 +876,7 @@ class ConversationTopics:
                     relation, confidence = "small_talk", 0.9
                 reasons.append("a few words of conversation")
             if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
-                    and _REFINES.match(value)):
+                    and (_REFINES.match(value) or reshapes_answer(value))):
                 relation, topic, confidence = "continue", active, 0.8
                 reasons.append("refines the last answer")
             if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
@@ -696,7 +887,8 @@ class ConversationTopics:
                 reasons.append("updates something the owner said in this topic")
             if not relation and not fresh and _CHANGES_FACT.match(value):
                 other, score = best_other(message_terms)
-                if other is not None and score > active_score and shared(message_terms, other) >= 1:
+                if (other is not None and score > active_score and shared(message_terms, other) >= 1
+                        and keeps_meaning(other, said_so=True)):
                     relation, topic, confidence = "return", other, 0.75
                     reasons.append(f"updates something said in “{other['title']}” (match {score:.2f})")
             if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
@@ -712,12 +904,24 @@ class ConversationTopics:
             if not relation and lean and active is not None and gap is not None and gap <= ANCHOR_WINDOW:
                 relation, topic, confidence = "continue", active, 0.8
                 reasons.append(lean)
+            asked = self._asked.get(session_id)
+            if (not relation and asked and active is not None and asked[0] == active["topic_id"] and not fresh
+                    and gap is not None and gap <= ANCHOR_WINDOW and not _NEW_TOPIC.search(value)
+                    and answers(value, asked[1])):
+                # 2026-12-08: HAYAT asked "Do you already use Linux, write Python, or is that all new?" and "i know
+                # linux python and ubuntu even" was filed as a new topic by its own words. An answer to what HAYAT
+                # just asked carries on the conversation it was asked in. After the leaning rule, so "yes, and for
+                # 2028?" is still read through its topic.
+                relation, topic, confidence = "continue", active, 0.8
+                reasons.append("answers what HAYAT just asked")
             if not relation and _NEW_TOPIC.search(value):
+                said_new = True
                 other, score = best_other(message_terms)
                 # Two shared words, as every other return needs: on "python" alone, "Let's talk about Python lists"
                 # went back to another session's "kill a stuck Python process", and the list questions after it were
                 # answered with process-killing code (live stress test, 2026-11-15).
-                if other is not None and score >= RETURN_THRESHOLD and shared(message_terms, other) >= 2:
+                if (other is not None and score >= RETURN_THRESHOLD and shared(message_terms, other) >= 2
+                        and keeps_meaning(other)):
                     relation, topic, confidence = "return", other, 0.7
                     reasons.append(f"says it is another subject, and it matches an earlier topic (match {score:.2f})")
                 else:
@@ -736,11 +940,16 @@ class ConversationTopics:
                 reasons.append("the first subject of this conversation")
             if not relation and active is not None and not fresh:
                 other, score = best_other(message_terms)
-                if active_score >= CONTINUE_THRESHOLD and not (other is not None and score >= active_score + 0.35):
+                words_return = (other is not None and score >= RETURN_THRESHOLD and score > active_score + 0.2
+                                and shared(message_terms, other) >= 2)
+                # Asked only when the words would go back: a topic that shares the words but not the meaning neither
+                # takes the message nor pulls it out of the current topic.
+                refused = words_return and not keeps_meaning(other)
+                if active_score >= CONTINUE_THRESHOLD and not (other is not None and score >= active_score + 0.35
+                                                               and not refused):
                     relation, topic, confidence = "continue", active, min(0.95, 0.5 + active_score / 2)
                     reasons.append(f"shares its subject with the current topic (match {active_score:.2f})")
-                elif (other is not None and score >= RETURN_THRESHOLD and score > active_score + 0.2
-                      and shared(message_terms, other) >= 2):
+                elif words_return and not refused:
                     relation, topic, confidence = "return", other, min(0.9, 0.4 + score / 2)
                     reasons.append(f"matches an earlier topic, “{other['title']}” (match {score:.2f})")
                 # Two words of its own subject, none shared: a new topic. One new word is kept in the current topic,
@@ -754,7 +963,7 @@ class ConversationTopics:
             if not relation:
                 other, score = best_other(message_terms)
                 if (other is not None and score >= RETURN_THRESHOLD and fresh and conversation is not None
-                        and shared(message_terms, other) >= 2):
+                        and shared(message_terms, other) >= 2 and keeps_meaning(other)):
                     relation, topic, confidence = "return", other, min(0.85, 0.35 + score / 2)
                     reasons.append(f"after a break, matches an earlier topic, “{other['title']}” (match {score:.2f})")
                 else:
@@ -796,7 +1005,7 @@ class ConversationTopics:
             decision = TopicDecision(
                 relation=relation, topic_id=topic["topic_id"], title=topic["title"], conversation_id=conversation_id,
                 previous_topic_id=previous_topic_id, confidence=round(float(confidence), 2), reasons=reasons,
-                person=person, original=value, topic_subject=topic["subject"])
+                person=person, original=value, topic_subject=topic["subject"], said_new_subject=said_new)
             if feedback is not None and relation == "correction":
                 decision.feedback = {**feedback.to_dict(), "said": feedback.describe()}
             if relation == "connect":
@@ -826,7 +1035,16 @@ class ConversationTopics:
         if decision is None or not str(reply or "").strip():
             return
         now = now or _now()
-        value = " ".join(str(reply).split())
+        # Its lines kept: a restored exchange goes back to the brain, and a reply stored as one line came back as one.
+        # "What's a good way to learn Rust in a month?" asked again the next day was answered with the earlier plan
+        # copied from the restored exchange, its four weeks run into one paragraph (live, 2026-12-16).
+        value = re.sub(r"\n{3,}", "\n\n", "\n".join(" ".join(line.split()) for line in str(reply).splitlines()).strip())
+        with self._lock:
+            questions = asked_of_owner(str(reply))
+            if questions:
+                self._asked[session_id or ""] = (decision.topic_id, questions)
+            else:
+                self._asked.pop(session_id or "", None)
         with self._lock, closing(self._db()) as db, db:
             db.execute(
                 "INSERT INTO topic_messages(conversation_id,session_id,topic_id,role,text,content_hash,relation,at) "
@@ -904,13 +1122,15 @@ class ConversationTopics:
         kept: list[dict[str, Any]] = []
         set_aside: list[str] = []
         current: str | None = None
+        recent_from = len(history) if decision.said_new_subject else recent_start(history, RECENT_EXCHANGES)
         for index, item in enumerate(history):
             last = index == len(history) - 1
             if item.get("role") == "user":
                 current = owner_of.get(_hash(item.get("content", "")))
                 while current in merged:
                     current = merged[current]
-            if last or item.get("role") == "system" or current is None or current in allowed:
+            if (last or index >= recent_from or item.get("role") == "system" or current is None
+                    or current in allowed):
                 kept.append(item)
             else:
                 title = titles.get(current or "", "")

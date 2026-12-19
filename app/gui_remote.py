@@ -134,7 +134,7 @@ class RemoteAccessMixin:
             self._append("error", f"Phone login could not be prepared: {type(exc).__name__}: {exc}")
 
     def _pair_remote_device(self) -> None:
-        name = simpledialog.askstring("Pair device", "Device name (for example: Mohsin phone):",
+        name = simpledialog.askstring("Pair device", "Device name (for example: my phone):",
                                       parent=self.root)
         if not name:
             return

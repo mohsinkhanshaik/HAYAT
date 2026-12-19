@@ -748,13 +748,15 @@ class BilingualTTS(TextToSpeechProvider):
     """
 
     def __init__(self, primary: TextToSpeechProvider, arabic_supplier, *, voice_for=None,
-                 language_supplier=None) -> None:
+                 language_supplier=None, talk_supplier=None) -> None:
         self.primary = primary
         self.arabic_supplier = arabic_supplier
         #: code -> a voice for that language (None when none is installed).
         self.voice_for = voice_for or (lambda code: None)
         #: The reply language: in another language the whole reply uses its voice.
         self.language_supplier = language_supplier or (lambda: "en")
+        #: The language he is writing in, when replies follow it ("" for none).
+        self.talk_supplier = talk_supplier or (lambda: "")
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -796,12 +798,36 @@ class BilingualTTS(TextToSpeechProvider):
             return None
         return voice if voice is not None and getattr(voice, "available", False) else None
 
+    def _talk_of(self, text: str) -> str:
+        """The language of a reply that followed his (typed German answered in German), or ""."""
+        try:
+            talk = str(self.talk_supplier() or "")
+            if not talk or talk == "en":
+                return ""
+            from app.languages import detect, script_of
+
+            found = detect(text)
+            # Another script already goes to its own voices, run by run.
+            return talk if found is not None and found.code == talk and script_of(text) is None else ""
+        except Exception:
+            log_swallowed(_log, "reading the language of a reply")
+            return ""
+
     def speak(self, text: str, wait: bool = False) -> None:
         try:
             language = str(self.language_supplier() or "en")
         except Exception:
             language = "en"
         whole = self._voice(language) if language != "en" else None
+        if whole is None and (talk := self._talk_of(text)):
+            # A reply in the language he wrote in: its own voice, and without one the reply stays on the screen. An
+            # English voice reading German is noise.
+            whole = self._voice(talk)
+            if whole is None:
+                from app.languages import language_name
+
+                self.primary.speak(f"My answer is on the screen, in {language_name(talk)}.", wait=wait)
+                return
         if whole is not None:
             # Replying in another language: that voice reads the whole reply.
             plan = [(whole, text)]
@@ -850,10 +876,10 @@ class BilingualTTS(TextToSpeechProvider):
         if arabic is not None:
             arabic.stop()
         try:
-            language = str(self.language_supplier() or "en")
-            other = self.voice_for(language) if language not in {"en", "ar"} else None
-            if other is not None:
-                other.stop()
+            for language in {str(self.language_supplier() or "en"), str(self.talk_supplier() or "en")} - {"en", "ar"}:
+                other = self.voice_for(language)
+                if other is not None:
+                    other.stop()
         except Exception:
             log_swallowed(_log, "stopping a language voice")
         thread, self._thread = self._thread, None

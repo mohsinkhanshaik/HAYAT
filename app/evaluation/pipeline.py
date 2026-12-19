@@ -33,6 +33,12 @@ def confine_files(runtime: Any, folder: Any) -> Any:
     root.mkdir(parents=True, exist_ok=True)
     permissions.project_root = root
     permissions.config = {**permissions.config, "allowed_roots": ["."]}
+    # A finished task can become a skill candidate, kept as a file beside the skills: not in the owner's folder here.
+    # The test guard refused that write, and the turn ended in "hit a problem" (field exam, 2026-12-09).
+    promoter = getattr(runtime, "promoter", None)
+    if getattr(promoter, "candidate_dir", None) is not None:
+        promoter.candidate_dir = root.parent / f"{root.name}-skill-candidates"
+        promoter.candidate_dir.mkdir(parents=True, exist_ok=True)
     return root
 
 

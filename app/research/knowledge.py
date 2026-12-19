@@ -998,6 +998,55 @@ class KnowledgeStore:
                 db.execute("UPDATE claims SET retrieval_count=retrieval_count+1,last_used=? WHERE id=?", (now_iso(), item["id"]))
         return ranked
 
+    #: Read for named examples: what research found to be so, the excerpts that back it, the answers given from it,
+    #: and the pages it read with their titles ("Merkle Mountain Ranges | Herodotus Docs"; a reference pack's pages
+    #: among them).
+    _NAMED_SOURCES = (
+        ("claims", "claim_text", "status IN ('SUPPORTED','PARTIALLY_SUPPORTED')"),
+        ("evidence", "excerpt", "stance='supporting' AND support_type='DIRECT'"),
+        ("knowledge", "content", "status IN ('active','stale')"),
+        ("sources", "title || '. ' || excerpt", "1=1"),
+    )
+
+    def names_near(self, names: Any, terms: Any, *, limit: int = 120) -> set[str]:
+        """Which of ``names`` something stored here puts in one sentence with one of ``terms``.
+
+        The support for a project, product or company an explanation gives as a user of its subject
+        (app/named_examples.py): "Grin" is supported for "merkle mountain range" when a stored claim, excerpt, answer
+        or page says them together, and not as a contrast ("unlike Monero, ..."). Each table is narrowed in SQL to the
+        rows that hold a term and a name: on the owner's 176 MB store one lookup took 60-104 ms. Nothing is written.
+        """
+        from app.named_examples import together
+
+        names = [name for name in dict.fromkeys(str(name).strip() for name in names or ()) if name]
+        terms = [term for term in dict.fromkeys(str(term).strip().lower() for term in terms or ()) if len(term) >= 2]
+        found: set[str] = set()
+        if not names or not terms:
+            return found
+
+        def any_of(column: str, values: list[str]) -> tuple[str, list[str]]:
+            patterns = ["%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                        for value in values]
+            return "(" + " OR ".join(f"({column}) LIKE ? ESCAPE '\\'" for _ in patterns) + ")", patterns
+
+        with self.connect() as db:
+            for table, column, condition in self._NAMED_SOURCES:
+                wanted = [name for name in names if name not in found]
+                if not wanted:
+                    break
+                # A name of several words is looked for by its longest one; the sentence check below wants them all.
+                words = list(dict.fromkeys(max(name.split(), key=len) for name in wanted))
+                term_sql, term_args = any_of(column, terms)
+                name_sql, name_args = any_of(column, words)
+                try:
+                    rows = db.execute(f"SELECT {column} FROM {table} WHERE {condition} AND {term_sql} AND {name_sql} "
+                                      "LIMIT ?", [*term_args, *name_args, int(limit)]).fetchall()
+                except sqlite3.OperationalError:
+                    continue                     # a store from before this table: nothing in it to read
+                for row in rows:
+                    found |= together(str(row[0] or ""), wanted, terms)
+        return found
+
     @staticmethod
     def _conflicts_for_claim(db: sqlite3.Connection, claim_id: str) -> list[dict[str, Any]]:
         rows = db.execute(

@@ -206,6 +206,16 @@ def detect(text: str) -> Detection | None:
     return Detection(code, language_name(code), probability, reliable or code == "en")
 
 
+def clearly_english(text: str) -> bool:
+    """A message that is plainly English again, so a conversation in another language goes back to it.
+
+    "ok", "super" or a name says nothing about the language, and stays in the one the conversation is in."""
+    found = detect(text)
+    words = len(re.findall(r"[^\W\d_]+", str(text)))
+    return (found is not None and found.code == "en"
+            and (words >= 3 and found.confidence >= 0.9 or words == 2 and found.confidence >= 0.99))
+
+
 class LanguageVoice:
     """One installed Piper voice for a language, in its own process."""
 

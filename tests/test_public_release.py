@@ -169,7 +169,26 @@ def test_no_published_source_holds_this_computers_user_folder_or_a_private_term(
             continue  # deleted in the working tree
         text = path.read_bytes().decode("utf-8", errors="ignore")
         if name.endswith(".Modelfile"):
-            text = MODEL_FILE_PATH.sub(r"FROM ./\1", text)
+            # The build reads a Modelfile as text (universal newlines) before this rewrite, so a CRLF checkout is
+            # rewritten too (test_the_release_rewrites_a_modelfile_with_windows_line_endings). Read as raw bytes,
+            # the CRLF copy in a worktree kept its FROM paths, and this reported a user folder the build never
+            # publishes (2026-12-12). The terms checked, and the content they are checked in, are the build's.
+            text = MODEL_FILE_PATH.sub(r"FROM ./\1", text.replace("\r\n", "\n"))
         text = text.casefold()
         found += [f"{name}: {label}" for label, term in terms if term in text]
     assert not found, found
+
+
+def test_the_release_rewrites_a_modelfile_with_windows_line_endings(tmp_path):
+    """A Windows checkout writes CRLF; the public Modelfile must still read its weights from beside itself."""
+    from scripts.make_public_release import privacy_findings, relative_model_files
+
+    folder = tmp_path / "models" / "foundations"
+    folder.mkdir(parents=True)
+    owner_path = "C:\\Users\\Some Owner\\.ollama\\models\\brain.gguf"
+    (folder / "brain.Modelfile").write_bytes(
+        f"# a foundation\r\nFROM {owner_path}\r\nFROM D:\\HAYAT\\runtime\\mmproj.gguf\r\nPARAMETER num_ctx 8192\r\n".encode())
+    assert relative_model_files(tmp_path) == 1
+    text = (folder / "brain.Modelfile").read_text(encoding="utf-8")
+    assert "FROM ./brain.gguf" in text and "FROM ./mmproj.gguf" in text and "PARAMETER num_ctx 8192" in text
+    assert privacy_findings(tmp_path, [("the owner's user folder", "C:\\Users\\Some Owner")]) == []

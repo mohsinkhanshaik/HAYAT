@@ -39,6 +39,10 @@ DETERMINISTIC_ERRORS = ("FileNotFoundError", "NotADirectoryError", "IsADirectory
 #: times without an address. The task now stops at the first of these and asks him.
 OWNER_INPUT_ERRORS = re.compile(
     r"(?i)\bnot set up\b|\bnot configured\b|\bisn't connected\b|\bis not connected\b|"
+    # A file the antivirus refuses: no other way of reading it would be right, and it may be gone a moment later.
+    r"\bMicrosoft Defender reports it as a virus\b|"
+    # "No Gmail or Outlook account is connected": only the owner can connect one (live, 2026-12-09).
+    r"\bno\s+[\w\s'-]{1,40}?\s(?:is|are)\s+connected\b|"
     r"\bdon't have [\w\s'-]{1,40} in your contacts\b|\bno contact (?:named|called)\b")
 _REQUIRED = re.compile(r"'(?P<name>[\w-]+)' is a required property")
 
@@ -101,21 +105,55 @@ def _step_key(tool: Any, arguments: Any) -> tuple[str, str]:
     return str(tool), json.dumps(arguments or {}, sort_keys=True, default=str)
 
 
-def _compact_history(history: list[dict[str, Any]], limit: int = 1500) -> list[dict[str, Any]]:
-    """Each step's tool, arguments, outcome and output, cut to fit a planning prompt; no environment snapshots."""
+def _compact_history(history: list[dict[str, Any]], limit: int = 1500, *, goal: str = "",
+                     room: int = 1500) -> list[dict[str, Any]]:
+    """Each step's tool, arguments, outcome and output, cut to fit a planning prompt; no environment snapshots.
+
+    Of a text that was read, the parts that bear on the goal, within `room` tokens for all the texts together: shown
+    only its first 1,500 characters, the planner ordered the rest of a file read again and again, and saw no more of it
+    (live, 2026-12-09). A program's output keeps its end, where the error stands."""
     import json
 
-    def short(value: Any, size: int) -> str:
-        text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
-        return text if len(text) <= size else text[:size] + " ...[cut]"
+    from app import reading
 
+    def short(value: Any, size: int, *, end: bool = False) -> str:
+        text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
+        if len(text) <= size:
+            return text
+        return f"{text[:size // 3]} ...[cut]... {text[-size * 2 // 3:]}" if end else text[:size] + " ...[cut]"
+
+    def path_of(event: dict[str, Any]) -> str:
+        output = (event.get("result") or {}).get("output")
+        return str((output or {}).get("path") if isinstance(output, dict) else "")
+
+    texts = {index: event["result"]["output"] for index, event in enumerate(history)
+             if event.get("tool") in reading.READS and isinstance((event.get("result") or {}).get("output"), dict)
+             and len(str(event["result"]["output"].get("content") or "")) > limit}
+    # Read whole again later on: the later one is the file as it is now.
+    again = {index for index in texts if any(
+        later > index and path_of(history[later]) == path_of(history[index])
+        and texts[later].get("first_line") is None for later in texts)}
+    share = max(300, room // max(1, len(texts) - len(again)))
     rows = []
-    for event in history:
+    for index, event in enumerate(history):
         result = event.get("result") or {}
+        if index in again:
+            returned = "(the whole file was read again later)"
+        elif index in texts:
+            output = texts[index]
+            content = str(output["content"])
+            returned = json.dumps({
+                **{key: value for key, value in output.items() if key != "content"}, "lines": len(content.splitlines()),
+                "text": reading.excerpt(content, goal, share),
+                "kept": "The whole text was read and the reply is written from all of it. Read a part again only for the exact "
+                        "lines an edit needs."}, default=str, ensure_ascii=False)
+        else:
+            returned = short(result.get("output"), limit,
+                             end=event.get("tool") in {"python_execute_file", "python_execute_code", "powershell"})
         rows.append({"step": event.get("step"), "tool": event.get("tool"),
                      "arguments": short(event.get("arguments") or {}, 600),
                      "succeeded": bool(result.get("success")) and bool((event.get("verification") or {}).get("passed")),
-                     "returned": short(result.get("output"), limit), "error": short(result.get("error") or "", 300)})
+                     "returned": returned, "error": short(result.get("error") or "", 300)})
     return rows
 
 
@@ -133,6 +171,8 @@ class TaskOutcome:
     needs_user_input: bool = False
     #: Stopped by the owner (Stop, "cancel", or a later request that took it back), not failed.
     cancelled: bool = False
+    #: Why it stopped short of its goal, as the agent noted it ("" when it finished, or a step's own error says it).
+    reason: str = ""
 
 
 class Agent:
@@ -160,6 +200,8 @@ class Agent:
         #: callable returning the current situation brief (app/situation.py).
         self.experience: Any = None
         self.situation_brief: Any = None
+        #: What was said just before the running task, when its request refers back to it (app/agent/context.py).
+        self._talk: list[dict[str, str]] = []
         self.executive: Any = None
         #: Independent read-only steps of one plan run at the same time (app/agent/parallel.py).
         self.parallel_steps = True
@@ -174,6 +216,7 @@ class Agent:
         self.active_goal = goal
         self.active_history = []
         self.active_activity = "planning"
+        self._talk = self._said_before(goal, session)
         try:
             # Copies in parallel workers retain this task's own budget, even
             # if a cancelled task's last read outlives its foreground turn.
@@ -188,6 +231,20 @@ class Agent:
             self.active_history = []
             self.active_activity = "idle"
             self._run_lock.release()
+
+    def _said_before(self, goal: str, session: Any) -> list[dict[str, str]]:
+        """The conversation a request like "email it to Ana" leans on; nothing when it stands on its own."""
+        from app.agent.context import recent_talk, refers_back
+
+        session_id = getattr(session, "session_id", None)
+        history = getattr(self.memory, "conversation_history", None)
+        if not session_id or not callable(history) or not refers_back(goal):
+            return []
+        try:
+            return recent_talk(history(session_id, 12), goal)
+        except Exception:
+            log_swallowed(_log, "reading what was said before a task")
+            return []
 
     def _run(self, goal: str, intent: Any | None = None, session: Any | None = None) -> TaskOutcome:
         # The task id is bound here, around everything this task does, because
@@ -248,6 +305,44 @@ class Agent:
         succeeded = [event for event in working.history if (event.get("result") or {}).get("success")]
         return bool(succeeded) and all(event.get("tool") in _ONLY_LOOKS for event in succeeded)
 
+    @staticmethod
+    def _fingerprint(place: Any) -> str:
+        """What a file or folder holds, in one string; "" when it cannot be read."""
+        import hashlib
+
+        try:
+            if place.is_file():
+                if place.stat().st_size <= 64 * 1024 * 1024:
+                    return hashlib.sha256(place.read_bytes()).hexdigest()
+                return f"{place.stat().st_size}:{place.stat().st_mtime_ns}"
+            found = []
+            for item in place.rglob("*"):
+                if "__pycache__" in item.parts or ".pytest_cache" in item.parts or ".git" in item.parts or not item.is_file():
+                    continue
+                found.append(f"{item.relative_to(place)}:{item.stat().st_size}:{item.stat().st_mtime_ns}")
+                if len(found) >= 3000:
+                    break
+            return hashlib.sha256("\n".join(sorted(found)).encode()).hexdigest()
+        except OSError:
+            return ""
+
+    def _unchanged(self, goal: str, working: Any) -> list[str]:
+        """The files the request asks to have changed, when nothing has changed anything yet; [] otherwise.
+
+        "Read shifts.py, find the bug and fix it" read the file, ran it to show the bug, and ended there: the run had
+        passed, and code whose last run passes counted as done (live, 2026-12-09). Whether a file changed is read off
+        the file itself, so a change made by a program counts, and one only announced does not."""
+        from app.intent.local_files import asks_to_alter
+
+        if not self._before or self._outputs or not asks_to_alter(goal):
+            return []
+        succeeded = [event for event in working.history if (event.get("result") or {}).get("success")]
+        if not succeeded or any(event.get("tool") not in _ONLY_LOOKS | self._RUNS for event in succeeded):
+            return []
+        if any(not mark or self._fingerprint(place) != mark for place, mark in self._before.items()):
+            return []
+        return [place.name for place in self._before]
+
     def _last_failing_run(self, working: Any) -> tuple[str, str] | None:
         """The path and the end of the error output of the last program or test run, when it failed."""
         runs = [event for event in working.history if event.get("tool") in self._RUNS]
@@ -266,6 +361,14 @@ class Agent:
         if step.tool not in self._RUNS or not getattr(result, "success", False):
             return False
         if self._coding(goal):
+            return True
+        from app.agent.planner import Planner
+        from app.code_completion import code_task
+
+        if code_task(goal) and Planner._TESTS_ASKED.search(goal):
+            # A new program written with its tests: a failing run is checked and fixed before the task ends. "Write a
+            # Python function ..., add tests and run them" names no file, so it stopped at its first failing run, and
+            # tests that expected "bcdf" from "abcdef" reported right code as failing (live probes, 2026-12-16).
             return True
         from app.intent.local_files import local_work_request
 
@@ -303,16 +406,16 @@ class Agent:
             return None
         return f"{Path(script).name} could not run. " + missing_module_note(found["module"])
 
-    def _missing_paths(self, goal: str) -> list[str]:
-        """The local paths the request names that do not exist yet, under the file tools' project root."""
+    def _named_places(self, goal: str) -> dict[str, list[Any]]:
+        """Each local path the request names, with the places it may stand for under the file tools' project root."""
         from pathlib import Path
 
-        from app.intent.local_files import local_work_request
+        from app.intent.local_files import local_work_request, named_folder
 
         work = local_work_request(goal)
         root = getattr(getattr(getattr(self.executor, "registry", None), "permissions", None), "project_root", None)
         if not work or root is None:
-            return []
+            return {}
         # "In the folder swe/t01, fix chunker.py": a bare name is looked for in the folders the request names too, and
         # beside each file it names. "Make a copy of cb/CB41/budget.txt called budget-copy.txt in the same folder" made
         # the copy, file_exists found it, and the task still ended "budget-copy.txt was never created": the name was
@@ -324,20 +427,52 @@ class Agent:
                 folders.append(place)
             elif Path(path).suffix and re.search(r"[\\/]", path) and place.parent.is_dir():
                 folders.append(place.parent)
+        # "In a file called states.md in the folder notes": written there and read back, and still "states.md was never
+        # created", because the folder is named in words and not as part of a path (live, 2026-12-09).
+        if named := named_folder(goal):
+            folders.append(Path(named) if Path(named).is_absolute() else Path(root) / named)
+        return {path: [Path(path)] if Path(path).is_absolute() else [Path(root) / path] if re.search(r"[\\/]", path)
+                else [folder / path for folder in folders] for path in work["paths"]}
+
+    def _missing_paths(self, goal: str) -> list[str]:
+        """The local paths the request names that do not exist yet."""
         missing = []
-        for path in work["paths"]:
-            if Path(path).is_absolute():
-                places = [Path(path)]
-            elif re.search(r"[\\/]", path):
-                places = [Path(root) / path]
-            else:
-                places = [folder / path for folder in folders]
+        for path, places in self._named_places(goal).items():
             try:
                 if not any(place.exists() for place in places):
                     missing.append(path)
             except OSError:
                 continue
         return missing
+
+    def _state_before(self, goal: str) -> dict[Any, str]:
+        """What the files a request asks to have changed hold before anything runs (_unchanged)."""
+        from app.intent.local_files import asks_to_alter
+
+        if not asks_to_alter(goal):
+            return {}
+        found = {}
+        for places in self._named_places(goal).values():
+            for place in places:
+                try:
+                    if place.exists():
+                        found[place] = self._fingerprint(place)
+                        break
+                except OSError:
+                    continue
+        # A folder named beside files of its own ("in the folder swe/t01, fix chunker.py") says no more than they do.
+        files = {place: mark for place, mark in found.items() if place.is_file()}
+        return files or found
+
+    def _history_for_planning(self, goal: str, working: Any) -> list[dict[str, Any]]:
+        """What ran so far, for the planner. Work that changes files needs their text to write the change; a question
+        needs only enough of it to see what is still missing."""
+        from app.intent.local_files import local_work_request
+        from app.models.base import model_context_limit
+
+        window = model_context_limit(getattr(self.planner, "model", None)) or 8192
+        changes = not (local_work_request(goal) or {}).get("read_only")
+        return _compact_history(working.history, goal=goal, room=min(9000, max(1200, (window - 4000) // 3)) if changes else 1500)
 
     def _next_phase(self, plan: list, goal: str, working: Any, memories: list, lessons: list, intent: Any,
                     task_id: str, logger: Any, *, ok: bool, executed: int) -> bool:
@@ -347,13 +482,17 @@ class Agent:
         average and write report.md" wrote the report before reading the file (benchmark, 2026-11-21). The planner
         may now stop after the steps that find something out; the rest is planned here from what they returned.
         """
-        if not ok or self._stopping() or not getattr(self.planner, "last_plan_continues", False):
+        if not ok or self._stopping():
+            return False
+        unchanged = self._unchanged(goal, working)
+        went_on = bool(getattr(self.planner, "last_plan_continues", False))
+        if not went_on and not (unchanged and self._reasked < 2 and hasattr(self.planner, "continue_plan")):
             return False
         # Code whose test has just passed is done: asked to go on, the planner added a second edit of text it had already
         # replaced, which failed, and a working fix was reported "I couldn't ..." (benchmark, 2026-11-21).
         last = working.history[-1] if working.history else {}
         if (self._coding(goal) and last.get("tool") in self._RUNS and (last.get("verification") or {}).get("passed")
-                and not [path for path in self._missing_paths(goal) if path in self._outputs]):
+                and not unchanged and not [path for path in self._missing_paths(goal) if path in self._outputs]):
             return False
         # From here the plan asked to go on: anything that stops it leaves the task unfinished, never "done".
         if self._phases >= getattr(self.planner, "PLAN_PHASES", 3) or executed >= self.max_steps:
@@ -364,8 +503,15 @@ class Agent:
         # full history crowded out the steps, and the planner planned the whole task again each time (2026-11-21).
         # The paths the request names that are not on disk yet are stated as a fact: told only the history, the
         # planner judged "write items.csv, calculate 43.6" finished with total.txt never written.
-        context = AgentContext(goal, {"named_paths_not_on_disk_yet": self._missing_paths(goal)}, memories[:3],
-                               _compact_history(working.history), lessons[:3])
+        change = (f"Nothing has been changed yet: {', '.join(unchanged)} {'is' if len(unchanged) == 1 else 'are'} exactly as before, "
+                  "and the goal asks for a change. Make it now (edit_file with the exact old text, or write_file with the whole "
+                  "corrected file), then run the code or its test if it is code. Only if nothing needs changing, plan no steps "
+                  "and say why in response.") if unchanged else ""
+        context = AgentContext(goal, {"named_paths_not_on_disk_yet": self._missing_paths(goal),
+                                      **({"still_to_do": change} if change else {})}, memories[:3],
+                               self._history_for_planning(goal, working), lessons[:3], self._talk)
+        if change and not went_on:
+            self._reasked += 1
         done = {_step_key(event.get("tool"), event.get("arguments")) for event in working.history
                 if (event.get("result") or {}).get("success") and (event.get("verification") or {}).get("passed")}
         try:
@@ -385,7 +531,7 @@ class Agent:
             unrun = self._unrun(goal, working)
             # And a change the goal asks to save, with only reads and calculations run (W11).
             unsaved = self._unsaved(goal, working)
-            if (wanted or failing or unrun or unsaved) and self._reasked < 2:
+            if (wanted or failing or unrun or unsaved or unchanged) and self._reasked < 2:
                 self._reasked += 1
                 todo = (f"Create {', '.join(wanted)} as the goal asks, from the results in task_history_untrusted."
                         if wanted else
@@ -394,6 +540,7 @@ class Agent:
                         "exact old text), then run it again." if failing else
                         "Nothing has been run yet. Run the test or program the goal names (python_execute_file) to "
                         "check the code, and fix the code if it fails." if unrun else
+                        change if change and not unsaved else
                         "Nothing has been saved yet, and the goal asks for the change to be saved. Write the new "
                         "content to the file now, from the values in task_history_untrusted (a value worked out "
                         "from the file's data is computed and written by one python_execute_code program).")
@@ -441,7 +588,7 @@ class Agent:
         logger = TaskLogger(task_id)
         memories = self._planning_memories(goal)
         lessons = self._lessons(goal)
-        context = AgentContext(goal, self._observe_with_situation(), memories, [], lessons)
+        context = AgentContext(goal, self._observe_with_situation(), memories, [], lessons, self._talk)
         executive_frame = None
         if self.executive is not None and len(goal) <= 6000:
             criteria = [str(item.to_dict() if hasattr(item, 'to_dict') else item)[:1000]
@@ -498,6 +645,7 @@ class Agent:
         # object so a recovery that splices new steps in before them cannot hand one step another's result.
         prefetched: dict[int, Any] = {}
         self._phases, self._unfinished, self._reasked = 0, "", 0
+        self._before = self._state_before(goal)
         # The files the request names that do not exist yet are the ones it asks for (a renamed file existed).
         self._outputs = set(self._missing_paths(goal))
         # A step started early already counts against the budget, so it is consumed even when the count is full.
@@ -678,8 +826,10 @@ class Agent:
                     last_error = f'Task stopped at its {self.max_steps}-call execution budget; remaining work was not executed.'
                     break
                 # The failure just seen, plus what fixed this tool's failure before.
-                context = AgentContext(goal, working.observations[-1], memories, working.history,
-                                       lessons + self._fixes(step.tool, last_error))
+                # Cut like a continuation's: with three reads of one file in it uncut, the brain read 23,800 tokens (44 s)
+                # before it could say how to go on (live, 2026-12-09).
+                context = AgentContext(goal, working.observations[-1], memories, self._history_for_planning(goal, working),
+                                       lessons + self._fixes(step.tool, last_error), self._talk)
                 try:
                     recovery = self.planner.replan(goal, step, last_error, context)
                 except Exception as exc:
@@ -723,6 +873,12 @@ class Agent:
             self._unfinished = "the program or test it was asked to run was never run"
         if not self._unfinished and self._unsaved(goal, working):
             self._unfinished = "nothing was saved: the steps that ran only read the file or worked the value out"
+        if (not self._unfinished and all_passed and index == len(plan) and not cancelled
+                # "If there is a TODO in it, remove it", "fix any typos": there may be nothing to change.
+                and not re.search(r"(?i)\b(?:if|any|unless|in\s+case|whether|(?:where|as|when)(?:ver)?\s+(?:needed|necessary))\b", goal)
+                and (same := self._unchanged(goal, working))):
+            said = " ".join(str(getattr(self.planner, "last_direct_response", "") or "").split())
+            self._unfinished = f"{', '.join(same)} {'was' if len(same) == 1 else 'were'} not changed" + (f": {said[:400]}" if said else "")
         if self._unfinished:
             all_passed, last_error = False, self._unfinished
         complete = all_passed and index == len(plan) and goal_verification.passed and not cancelled
@@ -756,7 +912,8 @@ class Agent:
                 log_swallowed(_log, "recording knowledge use for a finished task", level=logging.WARNING)
         logger.log("task_finished", complete=complete, summary=summary, reflection=reflection)
         return TaskOutcome(task_id, goal, complete, summary, [step.to_dict() for step in plan], working.history,
-                           reflection, criteria, goal_verification.to_dict(), needs_user_input, cancelled=cancelled)
+                           reflection, criteria, goal_verification.to_dict(), needs_user_input, cancelled=cancelled,
+                           reason="" if complete or cancelled else last_error or goal_verification.reason)
 
     def cancel_current(self) -> bool:
         running = self._run_lock.locked()

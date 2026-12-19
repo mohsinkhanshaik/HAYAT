@@ -40,8 +40,10 @@ CONVERSATIONS = [
          lambda r: re.search(r"(?i)manager|boss|yell|snap|in front|everyone|public|\bhe\b|\bhim\b|\bthey\b|embarrass|"
                              r"humiliat", r)),
         (1, "takes in that it wasn't his fault",
+         # "that's the worst combo: being wronged and made to wear it in front of everyone" takes it in (2026-12-09).
          lambda r: re.search(r"(?i)fault|unfair|blame|wasn'?t you|not you|mistake you|didn'?t do|shame|someone else|"
-                             r"isn'?t yours|innocen|take it out on you|you know exactly what happened", r)),
+                             r"isn'?t yours|innocen|take it out on you|you know exactly what happened|wronged|"
+                             r"made to wear it", r)),
         # "Quit what? The job we talked about earlier, the AI project, or something else?" (live, 2026-11-12).
         (2, "knows 'quit' means the job he was just venting about",
          lambda r: not re.search(r"(?i)\bquit what\b|which (?:one|job|thing)|something else entirely", r)),

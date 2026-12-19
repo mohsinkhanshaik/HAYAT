@@ -143,7 +143,10 @@ def test_a_still_camera_showing_a_card_is_passed_over(expanded, monkeypatch):  #
 def test_the_check_tests_each_network_and_reports_plainly(expanded):  # noqa: F811
     value = check_cameras(expanded, feed="cameras_london", sample=2, streams=1, decode=False)
     assert [item["feed"] for item in value["networks"]] == ["cameras_london"]
-    assert value["checked"] >= 1 and value["working"] == value["checked"]
+    # London's video is a recorded clip: its first frame is decoded from the downloaded bytes (since 2026-12-12; the
+    # fixture serves a real MP4), so it counts as working with the stills. HLS without a decoded frame is counted apart:
+    # tests/test_camera_truth.py.
+    assert value["checked"] >= 2 and value["working"] == value["checked"] and value["undecoded"] == 0
     text = explore_report(value)
     assert text.startswith("Camera check:") and "✓ Transport for London" in text and "Source:" in text
     expanded.fetcher.image = card_bytes("card-lyon")

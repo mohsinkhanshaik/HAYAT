@@ -50,7 +50,7 @@ For release v1.3.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 | --- | --- |
 | Automated tests in this repository | **11,836** (11,655 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
 | Full offline suite on a fresh public build, with no private data or runtime folder | **11,655 passed, 0 failed**, 181 skipped, in about 26 minutes |
-| Tool certification: all 677 tools against admission and approvals; the 131 network-bound tools also with the network cut (655 calls), and 125 of them once on the real network through Tor | **665 certified** for what was checked, 12 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Tool certification: all 680 tools against admission and approvals; the 135 network-bound tools also with the network cut (675 calls), and 129 of them once on the real network through Tor | **671 certified** for what was checked, 9 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
 | Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
 | Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
 | GitHub automatic checks on every change | Passing: lint and the core tests on a clean Windows machine |

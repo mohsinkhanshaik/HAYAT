@@ -295,5 +295,8 @@ def remember_research_job(session, job) -> None:
         audit.update({key: getattr(job, key, None) for key in ('onion', 'tor_web', 'person', 'public_data')})
         if status != 'done':
             audit['status'] = status
-            audit['errors'] = [*audit.get('errors', []), {'error': getattr(job, 'error', '') or status}]
+            entry = {'error': getattr(job, 'error', '') or status}
+            errors = list(audit.get('errors', []))
+            # Once: a cancelled job is reported when it is cancelled and again when its own thread ends.
+            audit['errors'] = errors if entry in errors else [*errors, entry]
         session.research_audit = audit

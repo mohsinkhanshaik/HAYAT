@@ -1,6 +1,7 @@
 """Animated startup over the reserved STA/Tk root; runtime work stays off Tk."""
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import queue
@@ -172,18 +173,29 @@ def run_desktop(*, use_model=True, safe_mode=False):
         configure_gui_sta()
         from app import portable
         if use_model and (os.environ.get('HAYAT_BOOT_OLLAMA') == '1' or portable.active()):
-            from app.launcher import Job, OwnOllama
+            from app.launcher import Job, OwnOllama, open_server_log
+            # However this window was started (the shortcut, run.py, main.py), HAYAT talks to the Ollama started or
+            # reused here: its own, on its own port with its own models, never the machine's on the default port.
+            os.environ.update(portable.environment())
             boot.updates.put(('notice', 'Starting the configured local model service. The workspace remains responsive.'))
             job = Job()
             resources.callback(job.close)
-            server = OwnOllama(job=job)
+            server_log = None
+            with contextlib.suppress(OSError):
+                server_log = open_server_log()
+            server = OwnOllama(job=job, log=server_log)
             resources.callback(server.stop)
             try:
                 answered = server.start()
             except OSError:
                 answered = False
+            finally:
+                if server_log is not None:
+                    server_log.close()  # the server keeps its own handle
             if not answered:
-                boot.updates.put(('notice', 'The local model service did not answer. Starting available tools; review model readiness.'))
+                boot.updates.put(('notice', "HAYAT's model service did not answer on its port. Starting available "
+                                            'tools; HAYAT keeps trying to bring it back (details in '
+                                            r'data\logs\ollama-hayat.log).'))
         from app.runtime import build_runtime
         from app.startup import readiness
         runtime = build_runtime(interactive_approvals=False, use_model=use_model,

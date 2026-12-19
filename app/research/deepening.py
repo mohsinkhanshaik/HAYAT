@@ -21,6 +21,11 @@ that the question did not.
 Follow-ups that repeat a query already searched are dropped. The manager runs them only with at least 30% of the
 time budget left, fetches only pages it has not read, and puts every new page through the same poisoning check,
 claim extraction, relevance filter and citation validation as the first pass. Nothing here writes an answer.
+
+No follow-up is a fragment. How the answer should look ("in two sentences") is not a part of the question, a capital
+that only opens the sentence ("In", "Define") is not a name, and a modifier ("Earth-orbiting") is not a term without
+its noun. Real start, 2026-12-13: "In two sentences: what is the difference between weather and climate?" was
+followed up with "In sentences" and "In Earth-orbiting".
 """
 from __future__ import annotations
 
@@ -29,9 +34,11 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 from urllib.parse import urlsplit
 
+from app.answer_format import without_answer_form
 from app.research.text import STOPWORDS, jaccard
 
-#: Words that shape a question but are not something to find out about.
+#: Words that shape a question but are not something to find out about. The short ones matter for names only:
+#: "In 1969" and "If Widget 2" open with them.
 _FRAME = STOPWORDS | {
     "how", "why", "who", "whom", "whose", "much", "many", "some", "any", "all", "can", "will", "has", "had", "are",
     "is", "be", "been", "for", "not", "but", "you", "our", "out", "now", "today", "please", "tell", "explain",
@@ -39,6 +46,9 @@ _FRAME = STOPWORDS | {
     "detail", "detailed", "information", "info", "answer", "question", "online", "internet", "web", "per", "each",
     "versus", "difference", "between", "work", "works", "mean", "means", "use", "used", "uses", "get", "make",
     "made", "like", "just", "also", "very", "really", "thing", "things", "way", "ways", "kind", "type", "types",
+    "define", "definition", "meaning", "summarise", "summarize", "outline",
+    "a", "an", "as", "at", "by", "do", "if", "in", "it", "me", "my", "no", "of", "on", "or", "so", "to", "up", "us",
+    "we", "i", "vs",
 }
 
 _NAME = re.compile(r"\b[A-Z][A-Za-z0-9.+-]*(?:\s+[A-Z][A-Za-z0-9.+-]*){0,3}\b")
@@ -77,10 +87,13 @@ def _stem(word: str) -> str:
 
 
 def facets(question: str) -> list[str]:
-    """The parts of a question that have to be answered: its content words and names, in order."""
+    """The parts of a question that have to be answered: its content words and names, in order.
+
+    Not the words that say how the answer should look: "two sentences" is never a part no source answered.
+    """
     found: list[str] = []
     seen: set[str] = set()
-    for word in _WORD.findall(question):
+    for word in _WORD.findall(without_answer_form(question)):
         lower = word.lower().strip(".+-")
         if len(lower) < 3 and not lower.isdigit():
             continue
@@ -115,12 +128,30 @@ def coverage(question: str, claims: Iterable[Any]) -> tuple[list[str], list[str]
     return covered, uncovered
 
 
+#: A name made into a modifier: "Earth-orbiting", "Sun-like", "US-based". With its noun it is a term ("Earth-orbiting
+#: satellites"); without one it is a fragment, and was searched as one ("In Earth-orbiting", 2026-12-13).
+_MODIFIER = re.compile(r"[A-Z][A-Za-z0-9.+]+-[a-z]+")
+_NOUN_AFTER = re.compile(r"\s+([a-z][a-z-]{2,})\b")
+
+
+def _named_terms(text: str) -> Iterable[str]:
+    """The names and terms a claim uses, each once, a modifier with the noun it belongs to."""
+    for match in _NAME.finditer(text):
+        name = match.group(0).strip()
+        if _MODIFIER.fullmatch(name.split()[-1]):
+            noun = _NOUN_AFTER.match(text, match.end())
+            if noun is None or noun.group(1) in _FRAME:
+                continue
+            name = f"{name} {noun.group(1)}"
+        yield name
+
+
 def _learned_terms(question: str, claims: Iterable[Any], limit: int = 2) -> list[str]:
     asked = {_stem(word) for word in _WORD.findall(question)}
     counts: dict[str, int] = {}
     shown: dict[str, str] = {}
     for text in _usable(claims):
-        for raw in dict.fromkeys(match.group(0).strip() for match in _NAME.finditer(text)):
+        for raw in dict.fromkeys(_named_terms(text)):
             # "The Solar Wind" at the start of a sentence is the term "Solar Wind".
             parts = raw.split()
             while parts and parts[0].lower() in _FRAME:
@@ -141,13 +172,19 @@ def _anchor(question: str, covered: list[str]) -> str:
 
     Live, 2026-11-08: "boiling point of water at the top of Mount Everest" followed up as "boiling point top",
     without Everest, and found a company called BP Group. Names carry the subject; ordinary words only narrow it.
+
+    A capital that only opens the sentence names nothing ("Define inflation", "In two sentences: ..." made "Define
+    Define causes" and "In sentences"), and neither does a number left once a frame word goes ("In 1969").
     """
     names = []
     for match in _SUBJECT_NAME.finditer(question):
         parts = match.group(0).split()
+        opening = not question[:match.start()].strip() or question[:match.start()].rstrip()[-1:] in ".?!:;\"'(“‘"
+        if len(parts) == 1 and opening:
+            continue
         while parts and parts[0].lower() in _FRAME:
             parts = parts[1:]
-        if parts:
+        if parts and parts[0][:1].isupper():
             names.append(" ".join(parts))
     if names:
         return " ".join(names[:2])
@@ -170,6 +207,7 @@ def plan_second_look(question: str, subject: str, claims: list[Any], sources: li
     limit = FOLLOWUP_SEARCHES.get(mode, 0)
     if not limit:
         return plan
+    question = without_answer_form(question)
     used = [str(item) for item in used_queries]
     plan.covered, plan.uncovered = coverage(question, claims)
     anchor = _anchor(question, plan.covered)

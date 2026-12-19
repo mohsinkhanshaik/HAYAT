@@ -372,3 +372,20 @@ def test_a_standing_instruction_is_confirmed_applied_and_counted_down(tmp_path):
     assert rt.session.standing_instruction["remaining"] is None
     assert rt.assistant.handle("back to normal").display_response == "Okay, back to normal answers."
     assert rt.session.standing_instruction == {}
+
+
+@pytest.mark.parametrize("text", ["/doctor", "/voice test", "  /cost"])
+def test_a_command_that_reaches_the_brains_side_is_never_answered_as_if_it_had_run(tmp_path, text):
+    """"/doctor" in the chat box: "Running diagnostics now... All 680 tools, zero broken". Nothing had run (live, 2026-12-10)."""
+    rt = runtime(tmp_path)
+    rt.conversation = SimpleNamespace(session_id="shared-session", reply=lambda *a, **k: pytest.fail("the brain answered a command"))
+    reply = rt.assistant.handle(text, source="web")
+    assert "I have not run it" in reply.display_response and text.split()[0] in reply.display_response
+    assert rt.manager.calls == []
+
+
+def test_a_path_or_a_fraction_is_not_a_command():
+    from app.cli import is_command
+
+    assert is_command("/doctor") and is_command(" /tools benchmark deep")
+    assert not any(is_command(text) for text in ("/home/me/a.txt is empty", "1/2 cup", "and/or", "/", "//", "/5", "C:/a b", "", "doctor"))

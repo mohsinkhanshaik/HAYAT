@@ -120,3 +120,28 @@ def eligible_conversation_context(row: dict, *, session_id: str | None) -> bool:
             return False
         return True
     return not excluded_from_conversation(row, session_id=session_id)
+
+
+def conversation_context(candidates: list[dict], *, session_id: str | None, limit: int) -> list[dict]:
+    """The best of what memory and the index found, each text once, still knowing who it came from.
+
+    The index keeps a copy of a memory with its source as the title and without its conversation or time. When that copy
+    ranked higher it replaced the memory, and a task's record reached the prompt as if he had said it (2026-12-09).
+    """
+    unique: dict[str, dict] = {}
+    for item in candidates:
+        if not eligible_conversation_context(item, session_id=session_id):
+            continue
+        key = str(item.get("content", "")).strip().lower()
+        if not key:
+            continue
+        if str(item.get("object_type") or "").startswith("memory:") and not item.get("source"):
+            item = {**item, "source": item.get("title")}
+        held = unique.get(key)
+        if held is None:
+            unique[key] = item
+        elif float(item.get("relevance") or 0) > float(held.get("relevance") or 0):
+            unique[key] = {**held, **{name: value for name, value in item.items() if value is not None}}
+        else:
+            unique[key] = {**item, **{name: value for name, value in held.items() if value is not None}}
+    return sorted(unique.values(), key=lambda item: float(item.get("relevance") or 0), reverse=True)[:limit]

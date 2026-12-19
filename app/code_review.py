@@ -44,7 +44,7 @@ REVIEWS: tuple[Review, ...] = (
                     "app/jobs/store.py", "app/learning/continuous.py", "app/market_intelligence.py",
                     "app/memory/database.py", "app/memory/plasticity.py", "app/memory/retention.py",
                     "app/money_desk.py", "app/recovery.py", "app/research/knowledge.py", "app/runtime.py",
-                    "app/topics.py", "app/training/pipeline.py", "app/graph_network.py"),
+                    "app/topics.py", "app/topic_meaning.py", "app/training/pipeline.py", "app/graph_network.py"),
            "safe by construction", _SQL_PLACEHOLDERS),
     Review("B608", ("app/intelligence/discovery.py",), "safe by construction",
            "The status filter is fixed text. The UPDATE's column list comes from keyword names, which since this "
@@ -81,6 +81,10 @@ REVIEWS: tuple[Review, ...] = (
            "words from fixed lists, reference solutions written in the generator, and one-token mutants of HAYAT's own "
            "small modules, under a line-count limit. A model's code is never exec'd here; it goes to "
            "app/compute_sandbox.py, a separate isolated interpreter. Read 2026-12-05."),
+    Review("B102", ("app/evaluation/exam/coding.py",), "safe by construction",
+           "exec loads only the exam's own small packages, written in the generator, and their one-token mutants, to work "
+           "out the true answer while a task is made. What HAYAT writes for a task is never exec'd here: it is run by its "
+           "tests in a separate Python process. Read 2026-12-10."),
     Review("B310", ("scripts/setup_kokoro_voice.py",), "safe by construction",
            "The address is a fixed https GitHub release URL joined with a file name from the script's own pinned "
            "table; nothing from outside reaches it, and a download is kept only when its SHA-256 matches the pin."),

@@ -38,6 +38,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.logging import log_swallowed
+from app.prediction_records import guard
 
 _log = logging.getLogger(__name__)
 DAY = 86400
@@ -104,6 +105,10 @@ class ForecastLedger:
                    "asset TEXT, model TEXT, horizon_days INTEGER, price REAL, p_up REAL, base_up REAL, low REAL, high REAL, "
                    "nominal REAL, due_at REAL, resolved_at REAL, outcome REAL, up INTEGER, inside INTEGER, "
                    "UNIQUE(symbol, model, horizon_days, day))")
+        # A forecast keeps its odds and range as issued, and its score once scored (prediction_records.py).
+        guard(db, "forecasts", made=("issued_at", "day", "symbol", "asset", "model", "horizon_days", "price", "p_up",
+                                     "base_up", "low", "high", "nominal", "due_at"),
+              scored=("resolved_at", "outcome", "up", "inside"), scored_flag="resolved_at")
         return db
 
     def record(self, symbol: str, asset: str, model: str, horizon_days: int, price: float, p_up: float | None,
@@ -160,9 +165,10 @@ class ForecastLedger:
             outcome = float(later[0]["close"])
             inside = None if low is None or high is None else int(low <= outcome <= high)
             with self._lock, self._connect() as db:
-                db.execute("UPDATE forecasts SET resolved_at=?, outcome=?, up=?, inside=? WHERE id=?",
-                           (now, outcome, int(outcome > price), inside, row_id))
-            done += 1
+                # Only a forecast still open is scored: one scored meanwhile (a second resolve) keeps its score.
+                done += db.execute("UPDATE forecasts SET resolved_at=?, outcome=?, up=?, inside=? "
+                                   "WHERE id=? AND resolved_at IS NULL",
+                                   (now, outcome, int(outcome > price), inside, row_id)).rowcount
         return done
 
     def record_card(self, symbol: str = "") -> dict[str, Any]:
@@ -182,17 +188,41 @@ class ForecastLedger:
             base = statistics.fmean(((b if b is not None else .5) - up) ** 2 for _s, _m, _h, _p, b, up, _i, _n in items)
             ranged = [inside for *_rest, inside, _nominal in items if inside is not None]
             skill = 1 - brier / base if base else 0.0
+            calibration = self._calibration([(p, up) for _s, _m, _h, p, _b, up, _i, _n in items])
             cards.append({"model": model, "horizon_days": horizon, "scored": len(items), "brier": round(brier, 4),
                           "usual_rate_brier": round(base, 4), "skill": round(skill, 3),
                           "range_hits_pct": round(sum(ranged) / len(ranged) * 100, 1) if ranged else None,
                           "range_nominal_pct": 80 if ranged else None,
+                          "calibration": calibration["buckets"], "calibration_gap_pts": calibration["gap_pts"],
                           "trusted": len(items) < MIN_SCORED or skill >= 0,
-                          "verdict": self._verdict(len(items), skill, ranged)})
+                          "verdict": self._verdict(len(items), skill, ranged, calibration["gap_pts"])})
         return {"symbol": symbol or "all markets", "cards": cards, "pending": pending,
                 "summary": self._summary(cards, pending)}
 
     @staticmethod
-    def _verdict(scored: int, skill: float, ranged: list[int]) -> str:
+    def _calibration(pairs: list[tuple[float | None, int | None]]) -> dict[str, Any]:
+        """How often the market went up when HAYAT gave a chance in each tenth, and the average gap between the two.
+
+        The gap is the expected calibration error in percentage points: 0 means its "60 % up" went up 60 % of the
+        time. Brier and skill say whether the odds beat the usual rate; this says whether the numbers mean what they
+        say."""
+        groups: dict[int, list[tuple[float, int]]] = {}
+        for chance, up in pairs:
+            if chance is not None and up is not None:
+                groups.setdefault(min(int(float(chance) * 10), 9), []).append((float(chance), int(up)))
+        total = sum(len(group) for group in groups.values())
+        buckets, gap = [], 0.0
+        for tenth in sorted(groups):
+            group = groups[tenth]
+            said = statistics.fmean(chance for chance, _up in group)
+            went = statistics.fmean(up for _chance, up in group)
+            gap += len(group) / total * abs(said - went)
+            buckets.append({"said_up": f"{tenth * 10}-{tenth * 10 + 10} %", "forecasts": len(group),
+                            "said_up_pct": round(said * 100, 1), "went_up_pct": round(went * 100, 1)})
+        return {"buckets": buckets, "gap_pts": round(gap * 100, 1) if total else None}
+
+    @staticmethod
+    def _verdict(scored: int, skill: float, ranged: list[int], gap_pts: float | None = None) -> str:
         if scored < MIN_SCORED:
             return f"Only {scored} scored so far; {MIN_SCORED} are needed before the record can judge it."
         text = (f"Beat simply quoting the usual rate (skill {skill:+.0%})." if skill > .02 else
@@ -202,6 +232,8 @@ class ForecastLedger:
             hit = sum(ranged) / len(ranged) * 100
             text += f" Its 80 % range held {hit:.0f} % of the time" + (" (too narrow)." if hit < 70 else
                                                                        " (too wide)." if hit > 90 else ".")
+        if gap_pts is not None:
+            text += f" Its stated chances were {gap_pts:.0f} points from what happened, on average."
         return text
 
     @staticmethod

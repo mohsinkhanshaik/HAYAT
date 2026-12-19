@@ -191,15 +191,19 @@ class Fusion:
         results: dict[str, Any] = {}
         gaps: dict[str, str] = {}
         late: list[str] = []
+        from app.models.streaming import cancel_events, result_or_stop
+
+        stops = cancel_events()
         pool = concurrency.Pool(max_workers=6, thread_name_prefix="hayat-around", context=concurrency.CALLER)
         try:
             # Each part in a copy of the caller's context, as if read in turn on the caller's thread: the owner's
-            # robots.txt choice and Stop both come from it.
+            # robots.txt choice and Stop both come from it. Stop also ends this wait at once (GenerationCancelled):
+            # until 2026-12-13 a part slow to answer held it for the whole AROUND_SECONDS after Stop.
             futures = {part: pool.submit(safe, jobs[part], part) for part in parts}
             deadline = time.monotonic() + AROUND_SECONDS
             for part, future in futures.items():
                 try:
-                    value, problem = future.result(timeout=max(0.0, deadline - time.monotonic()))
+                    value, problem = result_or_stop(future, max(0.0, deadline - time.monotonic()), events=stops)
                 except FutureTimeout:
                     value, problem = None, f"{part}: no answer within {AROUND_SECONDS:g} s"
                     late.append(part)

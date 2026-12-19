@@ -6,6 +6,12 @@ fetcher (robots.txt honoured) on that day. Two of that registry's feeds are left
 Barrie Transit and York Region Transit ask for a licence to be accepted before use, and
 accepting a licence is the owner's decision, not HAYAT's.
 
+The fourth wave (2026-12-19, registry at commit 9b80995) added 15 more feeds by the same rule: Cairns, Szczecin, Gdańsk,
+Bordeaux, Rouen, Toulon, Le Havre, Tours, Montpellier, Halifax, Sendai, two Toyama trams and two Malaysian bus
+networks. Feeds that state no licence (Rome, Turin, Kraków, Atlanta and others) or ask for an agreement (Edmonton,
+SEPTA, King County, Denver) are left to the owner; Prague, Victoria BC and Waterloo's ION were dropped because their
+robots.txt disallows the feed. Toulon and Montpellier send speeds in km/h.
+
 GTFS-realtime is protobuf. The decoder below reads only the VehiclePosition fields HAYAT
 shows, straight from the wire format, so no generated bindings are needed. Licence plates,
 which the format allows, are never read.
@@ -46,6 +52,8 @@ class TransitFeed:
     headers: tuple[tuple[str, str], ...] = ()
     #: Seconds a snapshot is reused. OVapi asks to be read at most once a minute without conditional requests.
     ttl: int = 20
+    #: GTFS-realtime speeds are m/s, but some operators send km/h (measured against movement by gods-eye-view).
+    speed_unit: str = "m/s"
 
 
 FEEDS = (
@@ -94,6 +102,54 @@ FEEDS = (
     TransitFeed("rio_brt", "Mobi-Rio BRT", "SMTR, Prefeitura do Rio de Janeiro", "Rio de Janeiro, Brazil", -22.92, -43.42, 45,
                 "https://dados.mobilidade.rio/gtfs/realtime/brt/vehicle-positions", "CC BY 4.0",
                 "SMTR / Prefeitura da Cidade do Rio de Janeiro (BRT, Mobi-Rio)"),
+    # Fourth wave (2026-12-19), from the same registry at commit 9b80995: only feeds under an open licence or open terms
+    # of the kind already used above (CC0, CC BY, ODbL, Licence Ouverte, OGL, municipal open-data terms). Feeds that
+    # state no licence, or ask for an agreement to be signed or clicked through, are left to the owner.
+    TransitFeed("translink_cairns", "TransLink Cairns", "TransLink (Queensland Government)", "Cairns, Australia", -16.9186, 145.7781,
+                60, "https://gtfsrt.api.translink.com.au/api/realtime/CNS/VehiclePositions", "CC BY 4.0",
+                "Translink, Department of Transport and Main Roads (Queensland Government)"),
+    TransitFeed("zditm_szczecin", "Szczecin buses and trams", "ZDiTM Szczecin", "Szczecin, Poland", 53.44, 14.56, 25,
+                "https://www.zditm.szczecin.pl/storage/gtfs/gtfs-rt-vehicles.pb", "CC0 1.0",
+                "Zarząd Dróg i Transportu Miejskiego w Szczecinie (ZDiTM Szczecin)"),
+    TransitFeed("ztm_gdansk", "Gdańsk buses and trams", "ZTM Gdańsk", "Gdańsk, Poland", 54.35, 18.6, 20,
+                "https://ckan2.multimediagdansk.pl/gtfs-rt?feed=vehiclePositions", "CC BY 4.0",
+                "Zarząd Transportu Miejskiego w Gdańsku"),
+    # The apiKey is not a credential: the open-data listing prints the same fixed string for everyone.
+    TransitFeed("tbm_bordeaux", "Bordeaux TBM", "Transports Bordeaux Métropole (TBM)", "Bordeaux, France", 44.85, -0.65, 20,
+                "https://bdx.mecatran.com/utw/ws/gtfsfeed/vehicles/bordeaux?apiKey=opendata-bordeaux-metropole-flux-gtfs-rt",
+                "Licence Ouverte / Etalab 2.0", "Bordeaux Métropole (TBM)"),
+    TransitFeed("astuce_rouen", "Rouen Astuce", "Métropole Rouen Normandie (Astuce), réseau TCAR", "Rouen, France", 49.44, 1.1, 20,
+                "https://api.mrn.cityway.fr/dataflow/vehicle-tc-tr/download?provider=TCAR&dataFormat=gtfs-rt",
+                "Licence Ouverte 2.0", "Métropole Rouen Normandie (Astuce)"),
+    TransitFeed("mistral_toulon", "Toulon Mistral", "Métropole Toulon Provence Méditerranée (réseau Mistral)", "Toulon, France",
+                43.12, 5.94, 18, "https://feed-rdtpm-toulon.ratpdev.com/VehiclePosition/GTFS-RT", "Licence Ouverte 2.0",
+                "Métropole Toulon Provence Méditerranée (Mistral)", speed_unit="km/h"),
+    TransitFeed("lia_le_havre", "Le Havre LiA", "Le Havre Seine Métropole (LiA)", "Le Havre, France", 49.49, 0.11, 18,
+                "https://opendata.transports-lia.fr/gtfs-rt/VehiclePosition.pb", "ODbL", "Le Havre Seine Métropole (LiA)"),
+    TransitFeed("filbleu_tours", "Tours Fil Bleu", "Syndicat des Mobilités de Touraine (Fil Bleu)", "Tours, France", 47.39, 0.69, 18,
+                "https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/vehicle-positions", "Licence Ouverte 2.0",
+                "Fil Bleu – Syndicat des Mobilités de Touraine"),
+    TransitFeed("tam_montpellier", "Montpellier TaM", "Montpellier Méditerranée Métropole (TaM)", "Montpellier, France", 43.61, 3.87,
+                20, "https://gtfsproxy.e-tam.fr/COMMON/VehiclePosition.pb", "ODbL", "Montpellier Méditerranée Métropole (TaM)",
+                speed_unit="km/h"),
+    TransitFeed("halifax", "Halifax Transit", "Halifax Regional Municipality (Halifax Transit)", "Halifax, NS", 44.7, -63.6, 22,
+                "https://gtfs.halifax.ca/realtime/Vehicle/VehiclePositions.pb", "Open Government Licence – Halifax",
+                "Contains information licenced under the Open Government Licence – Halifax"),
+    TransitFeed("sendai_bus", "Sendai City Bus", "Sendai City Transportation Bureau (仙台市交通局), via ODPT", "Sendai, Japan", 38.27,
+                140.82, 22, "https://api-public.odpt.org/api/v4/gtfs/realtime/odpt_SendaiMunicipal_bus_realtime_information_vehicle",
+                "CC BY 4.0", "仙台市交通局 (Sendai City Transportation Bureau) / ODPT"),
+    TransitFeed("manyosen", "Manyōsen tram", "万葉線 Manyōsen (Takaoka–Kōshinokata)", "Takaoka, Toyama, Japan", 36.77, 137.06, 25,
+                "https://gtfs-rt-files.buscatch.jp/toyama/manyo_line/VehiclePositions.pb", "CC0 1.0",
+                "万葉線株式会社, via the GTFS Data Repository (gtfs-data.jp)", ttl=30),
+    TransitFeed("toyama_tram", "Toyama tram", "富山地方鉄道 Toyama Chihō Railway city tram", "Toyama, Japan", 36.72, 137.21, 25,
+                "https://gtfs-rt-files.buscatch.jp/toyama/chitetsu_tram/VehiclePositions.pb", "CC0 1.0",
+                "富山地方鉄道株式会社, via the GTFS Data Repository (gtfs-data.jp)", ttl=30),
+    # data.gov.my caps GTFS Realtime at 4 requests a minute and refreshes positions every 30 seconds.
+    TransitFeed("mybas_johor", "BAS.MY Johor Bahru", "BAS.MY, via data.gov.my", "Johor Bahru, Malaysia", 1.51, 103.75, 35,
+                "https://api.data.gov.my/gtfs-realtime/vehicle-position/mybas-johor/", "CC BY 4.0", "BAS.MY / data.gov.my", ttl=30),
+    TransitFeed("mybas_kota_bharu", "BAS.MY Kota Bharu", "BAS.MY, via data.gov.my", "Kota Bharu, Malaysia", 6.06, 102.22, 60,
+                "https://api.data.gov.my/gtfs-realtime/vehicle-position/mybas-kota-bharu/", "CC BY 4.0", "BAS.MY / data.gov.my",
+                ttl=30),
 )
 BY_KEY = {feed.key: feed for feed in FEEDS}
 #: Hamilton, Guelph, Burlington and Rio publish internal route keys; these are the numbers riders know, from each
@@ -255,6 +311,10 @@ class WorldTransit:
             self._calls[feed.key] = [*calls, now]
         try:
             value = decode_vehicle_positions(self.fetch(feed.url, dict(feed.headers) or None))
+            if feed.speed_unit == "km/h":  # the decoder read m/s and multiplied by 3.6
+                for vehicle in value["vehicles"]:
+                    if vehicle["speed_kmh"] is not None:
+                        vehicle["speed_kmh"] = round(vehicle["speed_kmh"] / 3.6, 1)
         except Exception as exc:
             with self._lock:
                 self.health[feed.key] = {"ok": False, "checked_at": now, "error": f"{type(exc).__name__}: {exc}"[:200]}
@@ -299,8 +359,10 @@ def coverage() -> list[str]:
 
 
 #: The same areas in a few words, for notes that sit among other findings.
-COVERAGE_SHORT = ("Boston, Austin, Minneapolis–St Paul, Toronto and nearby Ontario cities, Helsinki and Finland's trains, "
-                  "the Netherlands, Norway, South East Queensland and Rio de Janeiro")
+COVERAGE_SHORT = ("Boston, Austin, Minneapolis–St Paul, Toronto and nearby Ontario cities, Halifax, "
+                  "Helsinki and Finland's trains, the Netherlands, Norway, Szczecin, Gdańsk, Bordeaux, Rouen, Le Havre, "
+                  "Tours, Montpellier, Toulon, South East Queensland, Cairns, Rio de Janeiro, Sendai, Toyama, Johor Bahru and "
+                  "Kota Bharu")
 
 
 # ---------------------------------------------------------------------- the tool

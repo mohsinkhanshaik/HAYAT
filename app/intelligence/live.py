@@ -402,6 +402,55 @@ class LiveData:
             site["distance_km"] = round(distance_km(lat, lon, site["latitude"], site["longitude"]), 1)
         return sorted([site for site in found if site['distance_km'] <= radius_km], key=lambda item: item["distance_km"])[:5]
 
+    def sensors(self, lat: float, lon: float, radius_km: float = 30) -> dict[str, Any]:
+        """Individual sensors around a place, each with its position and reading, for the atlas's Sensors layer:
+        USGS river gauges (US only) and Sensor.Community citizen air sensors (anywhere; uncalibrated).
+
+        Both are slow at times (28 s and 18 s measured on 2026-12-12): a source that fails or times out is named in
+        `unavailable` and the other's sensors are still returned; only when every source fails is it an error."""
+        found: list[dict[str, Any]] = []
+        unavailable: list[str] = []
+        tried = 0
+        if 18 <= lat <= 72 and -170 <= lon <= -60:  # USGS answers for the United States and its territories only
+            tried += 1
+            try:
+                for site in self.gauges(lat, lon, min(radius_km, 40)):
+                    reading = (f"river {site['gauge_height_ft']} ft" if site.get("gauge_height_ft") is not None
+                               else f"flow {site.get('discharge_cfs')} cfs")
+                    found.append({"id": f"gauge:{site['site']}", "kind": "river gauge", "label": site["site"],
+                                  "latitude": site["latitude"], "longitude": site["longitude"], "reading": reading,
+                                  "observed_at": site.get("observed_at"), "distance_km": site["distance_km"],
+                                  "source": "USGS Water Services"})
+            except Exception as exc:
+                unavailable.append(f"USGS river gauges ({type(exc).__name__})")
+        tried += 1
+        try:
+            rows = self._fetch("air", f"https://data.sensor.community/airrohr/v1/filter/area={lat:.3f},{lon:.3f},{max(1, min(radius_km, 50)):.0f}")
+        except Exception as exc:
+            rows = []
+            unavailable.append(f"Sensor.Community air sensors ({type(exc).__name__})")
+        if len(unavailable) == tried:
+            raise ValueError("No sensor source answered: " + "; ".join(unavailable) + ".")
+        latest: dict[str, dict[str, Any]] = {}
+        for row in rows or []:
+            location = row.get("location") or {}
+            latitude, longitude = _number(location.get("latitude")), _number(location.get("longitude"))
+            sensor = str((row.get("sensor") or {}).get("id") or "")
+            values = {value.get("value_type"): _number(value.get("value")) for value in row.get("sensordatavalues") or []}
+            if latitude is None or longitude is None or not sensor or values.get("P2") is None:
+                continue
+            if not 0 <= values["P2"] < 1000:
+                continue
+            if sensor in latest and str(latest[sensor]["observed_at"]) >= str(row.get("timestamp") or ""):
+                continue
+            latest[sensor] = {"id": f"air:{sensor}", "kind": "air sensor", "label": f"Air sensor {sensor}",
+                              "latitude": latitude, "longitude": longitude, "pm2_5": values["P2"],
+                              "reading": f"PM2.5 {values['P2']:.1f} µg/m³", "observed_at": row.get("timestamp"),
+                              "distance_km": round(distance_km(lat, lon, latitude, longitude), 1),
+                              "source": "Sensor.Community (citizen sensor, uncalibrated)"}
+        found.extend(latest.values())
+        return {"items": sorted(found, key=lambda item: item["distance_km"])[:400], "unavailable": unavailable}
+
     def elevation(self, lat: float, lon: float) -> float | None:
         data = self._fetch("elevation", f"https://epqs.nationalmap.gov/v1/json?x={lon:.5f}&y={lat:.5f}&units=Meters&wkid=4326")
         value = _number((data or {}).get("value"))

@@ -20,8 +20,23 @@ _CODE_IN_REPLY = re.compile(
     r"(?:\w+\s+)?(?:code|module|function|script)\b")
 
 
+#: Code pasted into the message, and a request about it. "This has a bug: def median(xs): ... -- fix it for even
+#: lengths and empty lists, write tests, run them" names no language, so it was read as conversation: the reply
+#: promised "Let me write the fixed function and tests, then run them" and stopped there (live probe, 2026-12-15).
+_PASTED_CODE = re.compile(r"```|\bdef\s+\w+\s*\(|\bclass\s+\w+\s*[(:]|\bfunction\s+\w+\s*\(|\bfn\s+\w+\s*\(|"
+                          r"#include\s*<|\bpublic\s+static\s+\w+")
+_ABOUT_CODE = re.compile(r"(?i)\b(?:fix|debug|repair|correct|bug|broken|wrong|error|refactor|optimi[sz]e|improve|"
+                         r"rewrite|tests?|run)\b")
+
+
+_FENCED = re.compile(r"```.*?(?:```|$)", re.S)
+
+
 def code_task(question: str) -> bool:
-    return bool(_CODE_TASK.search(question or "") or _CODE_IN_REPLY.search(question or ""))
+    question = question or ""
+    # The request is in the words around the code: "run" inside pasted code ("subprocess.run(...)") asks for nothing.
+    return bool(_CODE_TASK.search(question) or _CODE_IN_REPLY.search(question)
+                or (_PASTED_CODE.search(question) and _ABOUT_CODE.search(_FENCED.sub(" ", question))))
 
 
 def _prints_output(name: str, tree: ast.AST, owners: set[str]) -> bool:
@@ -114,6 +129,10 @@ def _subprocess_issue(tree: ast.AST, question: str) -> tuple[str, str]:
     return "", ""
 
 
+#: The program is whole and parses; it differs from what was asked in form or in the names it uses.
+UNMET_WISHES = frozenset({"renamed_input", "too_many_lines", "one_liner_length", "extra_text", "block_count"})
+
+
 def code_issue(answer: str, question: str = "") -> tuple[str, str]:
     """Return a structural issue and its reason, or two empty strings."""
     body = str(answer or "")
@@ -161,8 +180,24 @@ def code_issue(answer: str, question: str = "") -> tuple[str, str]:
             names = given_names(question)
             if names and not all(_uses_name(tree, name) for name in names):
                 listed = ", ".join(names)
+                if _takes_input(tree):
+                    return "renamed_input", f"the code calls its input something other than {listed}"
                 return "ignored_names", f"the code never uses {listed} from the request"
     return "", ""
+
+
+def unfinished_program(draft: str) -> str:
+    """A draft's program so far, its block closed, when there is enough of it to be of use; else ""."""
+    body = str(draft or "").strip()
+    fences = list(_FENCE.finditer(body))
+    if not fences:
+        return ""
+    if len(fences) % 2:
+        body = body.rstrip() + "\n```"
+        fences = list(_FENCE.finditer(body))
+    lines = sum(1 for opening, closing in zip(fences[::2], fences[1::2])
+                for line in body[opening.end():closing.start()].splitlines() if line.strip())
+    return body if lines >= 5 else ""
 
 
 def merge_code_continuation(previous: str, addition: str) -> str:
@@ -183,16 +218,41 @@ def merge_code_continuation(previous: str, addition: str) -> str:
 
 _GIVEN_NAME = re.compile(
     r"(?i)\b(?:string|str|list|array|number|integer|int|float|dict(?:ionary)?|set|tuple|variable|value|text|word|"
-    r"sentence|path|file\s+name|filename|dataframe|df|matrix|n)\s+(?:called\s+|named\s+)?`?([a-z_][a-z0-9_]{0,15})`?"
-    r"(?=\s*(?:$|[,.;:?!)]|\s+(?:and|or|to|into|in|of|with|from|that|which)\b))")
+    r"sentence|path|file\s+name|filename|dataframe|df|matrix)\s+(called\s+|named\s+)?(?:`([a-z_][a-z0-9_]{0,15})`|"
+    r"([a-z_][a-z0-9_]{0,15})(?=\s*(?:$|[,.;:?!)]|\s+(?:and|or|to|into|in|of|with|from|that|which)\b)))")
 _NOT_NAMES = {"a", "an", "the", "it", "this", "that", "of", "in", "to", "is", "and", "or", "with", "from", "for",
-              "into", "which", "python", "numbers", "strings", "values", "words", "items"}
+              "into", "which", "python", "numbers", "strings", "values", "words", "items", "as", "at", "by", "on", "if",
+              "so", "no", "be", "we", "us", "up", "i", "me", "my", "he", "do", "go"}
+#: Names programmers give a list or a string that are no English words.
+_CODE_WORDS = {"nums", "num", "arr", "lst", "txt", "val", "vals", "dct", "mat", "seq", "strs", "elems", "df", "mapping"}
 
 
 def given_names(question: str) -> list[str]:
-    """Names the request gives its inputs: "a string s", "a list called scores"."""
-    return list(dict.fromkeys(name for name in _GIVEN_NAME.findall(question or "")
-                              if name.lower() not in _NOT_NAMES))
+    """Names the request gives its inputs: "a string s", "a list called scores".
+
+    An English word after "the list" is mostly no name ("return the list reversed", "the number once"), so a longer
+    one counts only when it is introduced as a name, quoted as code, or can only be one ("nums", "max_len").
+    """
+    def is_name(called: str, name: str) -> bool:
+        return bool(called or re.search(r"[_\d]", name) or name.lower() in _CODE_WORDS
+                    or len(name) <= 2 and name.lower() not in _NOT_NAMES)
+
+    return list(dict.fromkeys(quoted or name for called, quoted, name in _GIVEN_NAME.findall(question or "")
+                              if quoted or is_name(called, name)))
+
+
+def _takes_input(tree: ast.AST) -> bool:
+    """Whether the program is handed its input -- a parameter, typed in, read from a file -- whatever it calls it."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            given = node.args
+            if given.args or given.posonlyargs or given.kwonlyargs or given.vararg or given.kwarg:
+                return True
+        elif isinstance(node, ast.Name) and node.id in {"input", "open"}:
+            return True
+        elif isinstance(node, ast.Attribute) and node.attr in {"argv", "stdin", "parse_args", "read_text"}:
+            return True
+    return False
 
 
 def _uses_name(tree: ast.AST, name: str) -> bool:
@@ -216,7 +276,7 @@ def _uses_name(tree: ast.AST, name: str) -> bool:
 
 def repair_guidance(issue: str, reason: str) -> str:
     """Turn deterministic verification evidence into one bounded repair cue."""
-    if issue == "ignored_names":
+    if issue in {"ignored_names", "renamed_input"}:
         return (f"Previous answer failed: {reason}. Write the code in terms of the names the user gave, "
                 "as an expression or function over them, without replacing them with sample values.")
     if issue == "one_liner_length":

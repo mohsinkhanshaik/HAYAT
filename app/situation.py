@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app.prediction_records import guard
 
 _log = logging.getLogger(__name__)
 
@@ -103,6 +104,9 @@ class SituationModel:
                     id INTEGER PRIMARY KEY, at TEXT NOT NULL, areas TEXT NOT NULL, basis TEXT NOT NULL,
                     resolved INTEGER NOT NULL DEFAULT 0, hit INTEGER, actual TEXT);
             """)
+            # A guess is kept as made and scored once, by the request that followed it (prediction_records.py).
+            guard(db, "situation_predictions", made=("at", "areas", "basis"), scored=("resolved", "hit", "actual"),
+                  scored_flag="resolved")
             self._ready = True
         return db
 
@@ -124,7 +128,7 @@ class SituationModel:
             hit = None
             if open_prediction is not None:
                 hit = area in json.loads(open_prediction["areas"])
-                db.execute("UPDATE situation_predictions SET resolved=1, hit=?, actual=? WHERE id=?",
+                db.execute("UPDATE situation_predictions SET resolved=1, hit=?, actual=? WHERE id=? AND resolved=0",
                            (int(hit), area, open_prediction["id"]))
             db.execute("INSERT INTO situation_turns (at, part, area, text, ok) VALUES (?,?,?,?,?)",
                        (moment.isoformat(), part_of_day(moment), area, value[:200], None if ok is None else int(ok)))

@@ -18,6 +18,21 @@ from app import concurrency
 PAGE_SIZE = 30
 
 
+def local_time(value) -> str:
+    """A stored UTC time as the owner reads a clock: "Dec 15, 5:39 PM". Anything unreadable is shown as it is.
+
+    The Tasks list showed "2026-12-16T01:39:00.902438+00:00" under a "Source" heading for a task run at 5:39 PM
+    (live, 2026-12-15)."""
+    from datetime import datetime
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return str(value or "")
+    if moment.tzinfo is not None:
+        moment = moment.astimezone()
+    return f"{moment:%b} {moment.day}, {moment:%I:%M %p}".replace(" 0", " ")
+
+
 def workspace_page(runtime, kind: str, query: str = "", page: int = 1):
     page = max(1, min(int(page), 1000))
     query = query.strip()[:500]
@@ -52,7 +67,7 @@ def workspace_page(runtime, kind: str, query: str = "", page: int = 1):
                     "SELECT id,goal,status,outcome,updated_at FROM tasks WHERE goal LIKE ? ESCAPE '\\' "
                     "ORDER BY updated_at DESC LIMIT ? OFFSET ?", (f"%{escaped}%", PAGE_SIZE + 1, offset)).fetchall()
                 for row in records[:PAGE_SIZE]:
-                    rows.append({"title": row["goal"][:110], "state": row["status"], "source": row["updated_at"],
+                    rows.append({"title": row["goal"][:110], "state": row["status"], "source": local_time(row["updated_at"]),
                                  "detail": f"Task {row['id']}\nStatus: {row['status']}\nUpdated: {row['updated_at']}\n\n"
                                            f"{row['goal']}\n\n{row['outcome'] or 'No final outcome recorded.'}"})
             else:
@@ -62,7 +77,7 @@ def workspace_page(runtime, kind: str, query: str = "", page: int = 1):
                     (f"%{escaped}%", PAGE_SIZE + 1, offset)).fetchall()
                 for row in records[:PAGE_SIZE]:
                     rows.append({"title": row["content"].replace("\n", " ")[:110], "state": row["role"],
-                        "source": row["timestamp"], "detail": f"Conversation: {row['session_id']}\n"
+                        "source": local_time(row["timestamp"]), "detail": f"Conversation: {row['session_id']}\n"
                         f"{row['role']} · {row['timestamp']}\nModel: {row['model'] or 'none'}\n\n{row['content']}"})
         more = len(records) > PAGE_SIZE
     elif kind == "models":
@@ -185,8 +200,9 @@ class WorkspaceExplorer(tk.Frame):
         table = ttk.Frame(split, style="Workspace.TFrame")
         self.tree = ttk.Treeview(table, columns=("title", "state", "source"), show="headings", height=8,
                                  style="Workspace.Treeview")
+        third = {"tasks": "Updated", "history": "When"}.get(self.kind, "Source")
         for name, width in (("title", 330), ("state", 100), ("source", 130)):
-            self.tree.heading(name, text=name.title())
+            self.tree.heading(name, text=third if name == "source" else name.title())
             self.tree.column(name, width=width, minwidth=70)
         scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)

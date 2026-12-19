@@ -47,6 +47,9 @@ def unfinished(text: str) -> bool:
     value = str(text or "").strip()
     if not value or re.search(r"[\"“”`]", value):
         return False  # quoted content is reproduced as written
+    if value.endswith(("?", "!")):
+        # "okay and?" asks "and then?": a sentence with its question mark is finished (asked "…and what?", 2026-12-08).
+        return False
     tokens = _tokens(value)
     if len(tokens) < 2:
         return False  # "and?" on its own means "go on", not half a request

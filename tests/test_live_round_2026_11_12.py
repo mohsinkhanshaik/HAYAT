@@ -70,7 +70,8 @@ def test_a_failed_email_is_explained_by_what_he_can_do_not_by_a_schema():
                                                "'required' in schema: {'type': 'object'}"}},
     ]
     reply = explain_failure("Email my landlord that the rent will be 3 days late, then tell me you sent it.", history)
-    assert reply.startswith("I couldn't email my landlord that the rent will be 3 days late: I don't have landlord")
+    # His landlord, said back to him (2026-12-09: "I couldn't email my landlord" made it HAYAT's).
+    assert reply.startswith("I couldn't email your landlord that the rent will be 3 days late: I don't have landlord")
     assert "schema" not in reply and "tell me you sent it" not in reply
     alone = explain_failure("Email Sam the report", history[1:])
     assert "who to send it to" in alone and "schema" not in alone and "required property" not in alone

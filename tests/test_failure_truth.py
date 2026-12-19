@@ -312,6 +312,26 @@ def test_asking_what_happened_reads_the_record_not_the_model(tmp_path):
     assert "localhost:11434" in answer
     assert "not an internet problem" in answer
     assert rt.manager.calls == [], "a failure question must not start a task"
+    # Said to a person first, with the record after it (2026-12-09).
+    first, _, record = answer.partition("\n\n")
+    assert first.startswith("When you asked “summarise this file”, Ollama on this computer didn't accept the connection")
+    assert "DEPENDENCY_DOWN" not in first and record.startswith("From the record: ollama · ConnectError")
+
+
+@pytest.mark.parametrize("kind", list(FailureClass))
+def test_every_kind_of_failure_is_told_plainly_and_keeps_its_facts(kind):
+    record = FailureLog().record(stage="tool", tool="read_file", exception_type="OSError", failure_class=kind,
+                                 exception_message="the disk said no.", user_request="read my list.")
+    told = record.told()
+    first = told.partition("\n\n")[0]
+    assert first.startswith("When you asked “read my list”, ") and "the disk said no." in first
+    assert "read_file" not in first and kind.value not in first
+    assert kind.value in told and record.failure_id in told and ".." not in told and "None" not in told
+
+
+def test_a_failure_with_nothing_recorded_about_it_says_only_what_is_known():
+    told = FailureLog().record(stage="gui_turn", failure_class=FailureClass.UNKNOWN).told()
+    assert told.startswith("Something broke on my side. The record doesn't show a cause beyond that.")
 
 
 def test_with_nothing_recorded_the_assistant_does_not_invent_a_failure(tmp_path):

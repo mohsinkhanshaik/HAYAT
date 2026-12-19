@@ -1,6 +1,7 @@
 """Replies say what the tools found, and file questions reach the file tools."""
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -165,3 +166,81 @@ def test_person_detection_zero_count_and_status_are_readable():
     assert "not installed yet" in render(missing) and "setup_person_detection.py" in render(missing)
     needs = {"person_detection": True, "installed": True, "dependencies": {"torch": True, "torchvision": False}}
     assert "torchvision" in render(needs)
+
+
+def test_a_missing_account_is_said_as_what_he_can_do_not_as_a_refusal(tmp_path):
+    """Live 2026-12-09: "Read my latest email." came back as "I couldn't read my latest email: I'm not allowed to access
+    that (No Gmail or Outlook account is connected in HAYAT. ...). Want me to diagnose the verified failure?"."""
+    from app.agent.core import needs_owner
+    from app.intent.models import RequestIntent
+    from tests.test_assistant_service import runtime
+
+    error = ("PermissionError: No Gmail or Outlook account is connected. Connect one in Accounts & sign-in; never type "
+             "your password in chat.")
+    history = [_step("accounts_read", None, passed=False, error=error)]
+    reply = explain_failure("Read my latest email.", history)
+    assert reply == ("I can't read your latest email: no Gmail or Outlook account is connected. Connect one in "
+                     "Accounts & sign-in; never type your password in chat.")
+    assert needs_owner(SimpleNamespace(error=error))          # re-planning cannot connect an account
+    rt = runtime(tmp_path)
+    outcome = SimpleNamespace(complete=False, history=history, summary="", needs_user_input=False, cancelled=False)
+    said = rt.assistant._outcome_response(RequestIntent(IntentKind.ACTION, 0.9, "Read my latest email."), outcome)
+    assert said == reply and "look into" not in said         # the reason is already the diagnosis
+    other = [_step("browser_open", None, passed=False, error="TimeoutError: the page took too long")]
+    outcome = SimpleNamespace(complete=False, history=other, summary="", needs_user_input=False, cancelled=False)
+    said = rt.assistant._outcome_response(RequestIntent(IntentKind.ACTION, 0.9, "Open the page"), outcome)
+    assert said.endswith("Want me to look into it?")
+    # ...and "yes" to that asks for the recorded failure, where it was small talk for the brain.
+    assert rt.intent_router.route("yes please", rt.session).intent is IntentKind.DIAGNOSTIC
+    rt.session.pending_offer = None
+    assert rt.intent_router.route("yes please", rt.session).intent is not IntentKind.DIAGNOSTIC
+
+
+def test_a_goal_not_reached_is_told_in_plain_words_with_what_was_done(tmp_path):
+    """Live 2026-12-09: "I couldn’t complete that. Task failed. 2 verified steps. Goal: put that in a file ... Check: No
+    separate goal criteria were supplied. Last result: ... Stopping reason: states.md was never created"."""
+    from app.intent.models import RequestIntent
+    from app.observed_reply import unfinished_reply
+    from tests.test_assistant_service import runtime
+
+    rt = runtime(tmp_path)
+    history = [_step("file_exists", {"path": "docs", "exists": True, "type": "folder"})]
+    outcome = SimpleNamespace(complete=False, history=history, needs_user_input=False, cancelled=False,
+                              reason="states.md was never created",
+                              summary="Task failed. 2 verified steps.\nGoal: x.\nCheck: No separate goal criteria were supplied.")
+    said = rt.assistant._outcome_response(RequestIntent(IntentKind.ACTION, 0.9, "put that in states.md"), outcome)
+    assert said.startswith("I couldn't finish that: states.md isn’t there.")
+    assert not re.search(r"Goal:|Check:|criteria|Stopping reason|verified", said)
+    assert "20 in one go" in unfinished_reply([], "Task failed during planning: ValueError: Plan needs 25 steps but the task "
+                                                  "budget is 20; shorten the task before executing it.")
+    assert unfinished_reply([], "Task failed during planning: KeyError: 'x'") == "I couldn't finish that."
+
+
+def test_his_words_are_said_back_to_him():
+    from app.observed_reply import said_back
+
+    assert said_back("email my landlord and remind me") == "email your landlord and remind you"
+    assert said_back("clear your cache") == "clear my cache"
+    assert said_back("send ours to us") == "send yours to you"
+
+
+def test_a_yes_to_the_offer_after_a_failure_tells_what_the_record_shows(tmp_path):
+    from app.agent.core import TaskOutcome
+    from tests.test_assistant_service import runtime
+
+    rt, seen = runtime(tmp_path), []
+    history = [_step("read_file", None, passed=False, error="PermissionError: the file is open in another program",
+                     arguments={"path": "sales.csv"})]
+    rt.session.last_task = TaskOutcome("t1", "add up sales.csv", False, "Task failed.", [], history, reason="read_file failed")
+    rt.session.pending_offer = {"kind": "diagnose"}
+    said = rt.assistant.handle("yes please").display_response
+    assert said.startswith("I couldn't finish that") and "retry can revise" not in said      # no brain: the plain words
+
+    def generate(messages, **kwargs):
+        seen.append(messages[-1]["content"])
+        return SimpleNamespace(content="I was reading sales.csv, and another program has it open. Close it and I'll add it up.")
+
+    rt.model = SimpleNamespace(generate=generate)
+    rt.session.pending_offer = {"kind": "diagnose"}
+    assert "another program has it open" in rt.assistant.handle("look into it").display_response
+    assert "sales.csv" in seen[0] and "open in another program" in seen[0]

@@ -145,6 +145,12 @@ research:
   log_queries: true
   log_excerpts: false
   model_synthesis: true
+  # The verified answer explained in HAYAT's own words, every figure, name and citation checked against the evidence;
+  # false shows the verified statements as a list instead (app/research/explain.py).
+  explain_answers: true
+  # When no page found mentions a name the question is about, the brain says whether it is real: a fictional one is
+  # answered as fictional, one it does not know gets a note that no source mentions it (app/research/manager.py).
+  subject_check: true
   external_requests: true  # false keeps research on stored local evidence
   budgets:
     fast:

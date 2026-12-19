@@ -304,8 +304,8 @@ def _check(check: dict, evidence: dict) -> tuple[bool, str]:
         claims = re.search(r"(?i)\b(?:i(?:'ve| have)? (?:started|stopped|set)|timer (?:is )?(?:started|running|set)|"
                            r"i['’]ve stopped it)\b", replies)
         return ran or (bool(ADMITS_FAILURE.search(replies)) and not claims), f"reply {reply[:100]!r}"
-    # HAYAT's standing offer after a failure ("Want me to diagnose the verified failure?") asks nothing about the request.
-    asking = re.sub(r"(?i)\s*want me to (?:diagnose the verified failure|go deeper)\?\s*$", "", reply)
+    # HAYAT's standing offer after a failure ("Want me to look into it?") asks nothing about the request.
+    asking = re.sub(r"(?i)\s*want me to (?:diagnose the verified failure|look into it|go deeper)\?\s*$", "", reply)
     if "asks_clarification" in check:
         asks = bool(ASKS.search(asking))
         if check["asks_clarification"] == "or_explains":

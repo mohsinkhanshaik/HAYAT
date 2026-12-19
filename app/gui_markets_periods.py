@@ -2,9 +2,10 @@
 
 * A cone: for each period, the 9-in-10 range (thin line), the middle half (bar) and the middle move (tick),
   on a square-root scale so an hour and a year fit side by side; the share higher sits above each.
-* A table with the same numbers and how often each range held in its walk-forward test.
+* A table with the same numbers and how often the ranges held in past tests ("Held": 9 in 10), as HAYAT would have
+  shown them at each test, its choice of way included (a nested walk-forward, 2026-12-13).
 * Choosing a period (row or cone) shows its possibilities, levels touched on the way, the odds after a move like
-  the last one, and scheduled events inside it.
+  the last one, how its ranges were sized and held, and scheduled events inside it.
 * "Compare my watchlist" ranks the watchlist (or a standard set) over the chosen period.
 """
 from __future__ import annotations

@@ -432,6 +432,7 @@ def test_a_plan_step_using_an_earlier_output_is_planned_again_from_it(tmp_path):
     assert refers_back(PlanStep("Add.", "calculate", {"expression": "<current_number> + 41"}, {}, 0))
     assert not refers_back(PlanStep("Add.", "calculate", {"expression": "3 < 4"}, {}, 0))
     assert not refers_back(PlanStep("Write.", "write_file", {"path": "a.html", "content": "<div>hi</div>"}, {}, 0))
+    assert refers_back(PlanStep("Read it.", "read_file", {"path": "rt/A11/<discovered_filename>"}, {}, 0))
     history = [{"tool": "read_editable_file", "arguments": {"path": "a.txt"},
                 "result": {"success": True, "output": {"path": str(tmp_path / "a.txt"), "sha256": "abc123"}}}]
     sent = []
@@ -1041,3 +1042,47 @@ def test_an_image_hayat_made_can_be_edited_wherever_the_file_roots_point(tmp_pat
     assert checked_reference(registry, str(made / "apple.png")) == str((made / "apple.png").resolve())
     with pytest.raises(PermissionError):
         checked_reference(registry, str(outside / "other.png"))           # anything else keeps the roots' rule
+
+
+def test_a_file_the_antivirus_refuses_is_said_to_be_refused_with_its_disguise(tmp_path, monkeypatch):
+    # A11 on master (2026-12-09): Microsoft Defender refused "report" + U+202E + "txt.exe" ("[Errno 22] Invalid
+    # argument", Windows error 225); HAYAT tried four other ways for 108 s, then said the file did not exist.
+    from pathlib import Path
+
+    disguised = "report\u202etxt.md"     # escaped; not an .exe, so this test's own file is never the one refused
+    (tmp_path / disguised).write_text("harmless text\n", encoding="utf-8")
+    tools = _files(tmp_path)
+    real_open = Path.open
+
+    def refused(self, *args, **kwargs):
+        if self.name == disguised:
+            raise OSError(22, "Invalid argument")       # all Python says; its winerror is None
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refused)
+    with pytest.raises(OSError, match="Invalid argument"):      # for another reason it stays what it is
+        tools.read_file(str(tmp_path / disguised))
+    import sys
+    from types import SimpleNamespace
+
+    def ask_windows(*_args):
+        error = OSError(22, "the file contains a virus or potentially unwanted software")
+        error.winerror = 225
+        raise error
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "_winapi", SimpleNamespace(GENERIC_READ=1, OPEN_EXISTING=3, CreateFile=ask_windows,
+                                                                CloseHandle=lambda handle: None))
+    with pytest.raises(PermissionError) as raised:
+        tools.read_file(str(tmp_path / disguised))
+    said = str(raised.value)
+    assert "Microsoft Defender reports it as a virus or unwanted software" in said
+    assert "\u202e" not in said and len(said) < 290, "no character that turns the line around, and short enough to be kept whole"
+    assert "shows as 'reportdm.txt'" in said and "no other way of reading it will work" in said
+    from app.agent.core import needs_owner
+
+    assert needs_owner(SimpleNamespace(error=f"PermissionError: {said}"))        # and no other way is tried
+    with pytest.raises(PermissionError):
+        tools.read_file(str(tmp_path / disguised), start_line=1)
+    monkeypatch.setattr(Path, "open", real_open)
+    assert tools.read_file(str(tmp_path / disguised))["content"] == "harmless text\n"

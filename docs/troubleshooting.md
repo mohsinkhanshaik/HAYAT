@@ -37,7 +37,7 @@ Update to the current version: the noise floor now adapts to steady background n
 
 ## HAYAT answers in Arabic, or reads Arabic letter by letter
 
-Say **English please**. Replies are English unless you asked for Arabic, and Arabic text is spoken by the Arabic voice (`python -m scripts.setup_arabic`), never spelled out by the English one.
+Say **English please**: that keeps replies in English whatever you write in. Until you choose a language, HAYAT answers in the one you write in. Arabic text is spoken by the Arabic voice (`python -m scripts.setup_arabic`), never spelled out by the English one.
 
 ## Something failed without an error message
 
@@ -70,7 +70,17 @@ Start Ollama, then use `/models`. Do not enable paid fallback. If a model is mis
 
 ## "HAYAT's main model is currently unavailable"
 
-Fixed on 2026-11-07. Three causes were found, and each is now handled without you doing anything:
+**Fixed again on 2026-12-08, at the root.** From 2026-12-05 the message appeared after almost every start. Ollama 0.40 keeps the manifests it rewrites under `manifests-v2/ollama.com/...`; HAYAT's folder check looked only under `manifests/registry.ollama.ai/...`, judged its own models missing and turned its own runtime off. The desktop then never started HAYAT's Ollama, while `.env` still sent every question to port 11435, where nothing listened. The recovery started the machine's Ollama instead (another program, no model store, readiness checked against `.env`'s default model) and gave up after five 60-second waits; the server's own output was discarded. Now:
+
+- Both manifest layouts are read, and `make_portable.py` copies each manifest in the layout it has.
+- Port 11435 is HAYAT's own service whatever started HAYAT, and it only ever runs `runtime\ollama\ollama.exe` with HAYAT's store, window (32,768) and one answer at a time. If that file is missing the message says so and asks you to run `setup.py`.
+- Ready means a real one-word reply from `hayat:latest`, asked with the same window and keep-alive as every question (a different window would reload the brain), not a version check.
+- A preload that finds the service down brings it back, and a question that finds the brain missing tries the same before answering. If that fails, the reply says what failed and what to do.
+- The server writes to `data\logs\ollama-hayat.log` (rotated at 20 MB) from every start path.
+
+Measured on 2026-12-08: three cold starts answered 19.5-22 s after launch; two killed servers came back by themselves and answered within 27.4 s; the machine's Ollama on port 11434 was never touched.
+
+**Earlier fix, 2026-11-07.** Three causes were found, and each is now handled without you doing anything:
 
 - **The model service was not running yet, or had stopped.** HAYAT's own Ollama (port 11435) starts with HAYAT. If a
   question finds nothing listening (connection refused, WinError 10061), HAYAT now starts that service, waits for

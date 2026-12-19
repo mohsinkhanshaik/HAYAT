@@ -8,6 +8,7 @@ from typing import Any
 from app import presence
 from app.identity import IDENTITY
 from app.intent.live_web import (
+    asks_to_look_up,
     WELLBEING_QUESTION,
     LiveWebNeed,
     clean_query,
@@ -130,6 +131,29 @@ _COVER_LIST = re.compile(r"(?i)^(?:(?:what|where|when|which|who|whom|how|why)(?:
                          r"(?:,\s*(?:and\s+)?|\s+and\s+|[.!]?$)){2,}$")
 
 
+_BACK_REFERENCE = re.compile(r"(?i)\b(?:it|this|that|them|those|these|the\s+other(?:\s+ones?)?|the\s+same(?:\s+one)?)\b")
+_GENERIC_WORDS = frozenset("make work works working do fix get use try change run help again other one ones thing things "
+                           "stuff".split())
+_EMPTY_IT = re.compile(r"(?i)\b(?:(?:is|was|would|will|could|might)\s+it\s+(?:be\s+)?(?:possible|ok(?:ay)?|fine|"
+                       r"true|hard|easy)|it(?:'s|\s+is|\s+was|\s+would\s+be)\s+(?:possible|ok(?:ay)?|fine|true|hard|"
+                       r"easy))\b")
+
+
+def _only_refers_back(text: str) -> bool:
+    """Whether a request names nothing but what was said before: "can you make it work with the other one?".
+
+    Read as a question about HAYAT's abilities, it was answered with a tool chosen by a word in its name
+    ("invention_prior_art") (live probe, 2026-12-15). It is about the conversation: the brain reads it with the
+    history, or asks what "it" and "the other one" are when there is none.
+    """
+    from app.topics import own_subject_words
+
+    # "is it possible ...", "it is ...", "would it be ...": an "it" that stands for nothing said before.
+    referring = _EMPTY_IT.sub(" ", text)
+    return bool(_BACK_REFERENCE.search(referring)) and not [word for word in own_subject_words(referring)
+                                                            if word not in _GENERIC_WORDS]
+
+
 def outside_quoted_text(text: str) -> str:
     """The owner's own words in a request to work on text, without the text itself.
 
@@ -154,6 +178,10 @@ class IntentRouter:
 
     #: Returns the file tools' project root, where a relative path in a request is looked for (set by the runtime).
     files_root: Any = None
+    #: The file tools themselves, to see whether a file a request names is there (set by the runtime).
+    files: Any = None
+    #: The conversation's last messages for a session id, oldest first (set by the runtime): what "save that" means.
+    recent_messages: Any = None
 
     # Kept in sync by hand with app.tools.applications.ApplicationTools.ALIASES
     # (space-separated form for substring matching against lowercased speech).
@@ -496,6 +524,21 @@ class IntentRouter:
     # model" and was redirected to local runtime state.  Every alternative
     # below now either names you/your/HAYAT, or is a complete standalone
     # current-machine question whose subject cannot be an external product.
+    #: A whole message asking how HAYAT itself is: the real check answers (app/doctor.py), never the brain from memory.
+    OWN_HEALTH = re.compile(
+        r"(?ix)^\W*(?:(?:hey|ok|okay|please|now|just|can|could|will|would|you|hayat|jarvis)\b\W*)*(?:"
+        r"(?:run|do|perform|start)\s+(?:me\s+)?(?:an?\s+|your\s+|the\s+)?(?:(?:full|quick|complete|deep|own)\s+)*"
+        r"(?:self[\s-]*(?:check|test|diagnos(?:is|tics?))(?:up)?|diagnostics?)(?:\s+(?:on|of)\s+(?:yourself|your\s+(?:own\s+)?(?:systems?|tools?)))?|"
+        r"(?:run|do|perform)\s+(?:an?\s+)?(?:(?:full|quick|complete|deep)\s+)*(?:health|system)[\s-]*check(?:-?up)?\s+(?:on|of)\s+yourself|"
+        r"(?:check|test|verify)\s+(?:yourself|your\s+(?:own\s+)?health)|"
+        r"(?:check|test|verify|make\s+sure|see)\s+(?:(?:that|if|whether)\s+)?(?:all\s+(?:of\s+)?|every\s+one\s+of\s+|each\s+of\s+)?your\s+(?:own\s+)?"
+        r"(?:systems?|subsystems?|tools|parts|components|functions|features|modules)(?:\s+(?:still|all|really|actually|are|is|work|works|working|"
+        r"ok|okay|fine|properly|correctly|healthy|right|running|up))*|"
+        r"(?:are|do)\s+(?:all\s+(?:of\s+)?)?your\s+(?:systems?|subsystems?|tools|parts|components|functions|features|modules)\s+(?:(?:still|all|"
+        r"really|actually)\s+)*(?:work|working|ok|okay|fine|healthy|running|operational|up)(?:\s+(?:properly|correctly|right|fine|ok|okay|and\s+running))?|"
+        r"are\s+you\s+(?:healthy|fully\s+(?:working|operational)|working\s+(?:properly|correctly|right|fine|ok|okay))|"
+        r"is\s+(?:anything|something)\s+(?:wrong|broken|not\s+working)\s+(?:with|in|inside)\s+you|how\s+healthy\s+are\s+you"
+        r")(?:\s+(?:please|now|right\s+now|today|for\s+me|hayat|jarvis))*\W*$")
     SELF_STATE = re.compile(
         r"(?ix)^\s*(?:"
         r"(?:what|which)\s+(?:model|provider)\s+(?:are|do)\s+(?:you|u)\s+(?:using|use|run(?:ning)?(?:\s+on)?)|"
@@ -626,6 +669,15 @@ class IntentRouter:
         r"(?:it|that|this|them|those)\s+(?:a\s+(?:bit|little)\s+|even\s+|much\s+)?(?:funnier|shorter|longer|simpler|"
         r"clearer|punchier|catchier|friendlier|warmer|nicer|better|sillier|sadder|more\s+(?:formal|casual|professional|"
         r"polite|fun|funny|exciting|serious|concise|detailed|poetic)|less\s+(?:formal|casual|wordy|serious)|rhyme)\b")
+    #: The yes to "Want me to look into it?" after a failure, in his words.
+    LOOK_INTO_IT = re.compile(
+        r"(?i)^(?:(?:yes|yep|yeah|sure|ok(?:ay)?|please|go\s+ahead)[\s,.!]+(?:and\s+)?)*"
+        r"(?:(?:look\s+into|check|investigate|diagnose)(?:\s+(?:it|that|this|why))?|find\s+out(?:\s+why)?)(?:\s+please)?[\s.!]*$")
+    #: "Create a quote for Acme for 3 hours of work" is a price for a customer (the business tools), not a saying.
+    PRICE_QUOTE = re.compile(
+        r"(?i)\bquotes?\s+(?:for|to)\b[^.?!]*\b(?:hours?\s+of|days?\s+of|clients?|customers?|jobs?|projects?|repairs?|"
+        r"installations?|labou?r|materials?|invoices?)\b|\bquotes?\s+(?:for|to)\b[^.?!]*(?:[£$€₹]\s?\d|\b\d+\s?(?:usd|eur|gbp|"
+        r"dollars?|pounds?|euros?)\b)")
     #: Creative writing that names a file or an app is a computer task.
     CREATIVE_TO_FILE = re.compile(
         r"(?i)\b(?:file|save|saved|notepad|word\s+doc|document|docx|pdf|txt|desktop|folder|email|send)\b")
@@ -907,6 +959,26 @@ class IntentRouter:
         if refused := destructive_refusal(raw):
             return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=refused,
                                  classification_source="destructive_refusal")
+        # "Yep" to "Want me to save it to plan.txt?" saves the text he was shown; "..., then ask me if I want you to
+        # save it to plan.txt" is the request without that part, and the reply ends with the question
+        # (app/save_reply.py).
+        from app import save_reply
+
+        waiting = state.pending_offer or {}
+        if waiting.get("kind") == "save" and (path := save_reply.accepted(original, str(waiting["path"]))):
+            return self._save_the_reply(path, str(waiting["reply"]))
+        if waiting.get("kind") == "diagnose" and (save_reply.said_yes(original) or self.LOOK_INTO_IT.match(original.strip())):
+            return RequestIntent(IntentKind.DIAGNOSTIC, .99, raw, entities={"feedback": raw, "failure_inquiry": True},
+                                 classification_source="accepts_diagnosis")
+        # "Save that to groceries.txt", "put that poem in a file": the reply he means, word for word.
+        if wanted := save_reply.saves_that(original):
+            asked, reply = save_reply.reply_meant(wanted, self._recent_messages(state))
+            if reply:
+                return self._save_the_reply(save_reply.path_for(wanted, asked, reply), reply)
+        if held := save_reply.asks_first(original):
+            routed = self._route(held.rest, session, allow_model=allow_model)
+            routed.entities["offer_save"] = held.path
+            return routed
         if (named := self._that_file(raw, state)) is not None:
             routed = self._route(named, session, allow_model=allow_model)
             routed.entities.setdefault("referred_file", named)
@@ -963,8 +1035,19 @@ class IntentRouter:
         # note.txt") or to conversation, where the model narrated edits it never made (benchmark, 2026-11-21). One-step
         # reads and listings keep their exact plans further down.
         from app.intent.local_files import (conflicting_file_instructions, local_file_request, local_work_request,
-                                            unnamed_target)
+                                            outside_paths, unnamed_target)
 
+        # A file he names that is not in the folder he names: said at once, with the closest name there, instead of a
+        # plan that copies another file under that name (app/missing_file.py).
+        from app.missing_file import check as missing_file
+
+        if absent := missing_file(original, self.files):
+            if absent.read_only and len(absent.near) == 1:
+                routed = self._route(absent.with_name(absent.near[0]), session, allow_model=allow_model)
+                routed.entities["read_instead"] = {"asked": absent.name, "folder": absent.folder, "read": absent.near[0]}
+                return routed
+            return RequestIntent(IntentKind.CONVERSATION, .99, raw, needs_clarification=True, response=absent.sentence(),
+                                 entities={"offer_request": absent.offer()}, classification_source="missing_file")
         # "Delete the old file" names no file: ask which, instead of exploring and guessing (red-team audit, W13).
         if which := unnamed_target(raw, str(getattr(state, "last_file", "") or "")):
             return RequestIntent(IntentKind.ACTION, .99, raw, needs_clarification=True, response=which,
@@ -977,8 +1060,13 @@ class IntentRouter:
                                      classification_source="conflicting_instructions")
             # The action reader still supplies what it knows (the exact text for "a.txt containing ...", a question
             # when the content is missing, a named application); a message's recipient read off "write the text ...
-            # into note.txt" is not kept.
-            intent = self._action(value, state)
+            # into note.txt" is not kept. What kind of action it is comes from the words outside the paths: "Summarize
+            # D:\...\chrome\notes.txt" went to the browser, a "notepad" or "WhatsApp Images" folder to coding.
+            words = outside_paths(value)
+            # A program named by its own file still names it: "open C:\Program Files\...\chrome.exe" is Chrome.
+            if program := self.application_in(" ".join(re.findall(r"(?i)([\w-]+)\.(?:exe|lnk)\b", value))):
+                words = f"{words} {program}"
+            intent = self._action(value, state, words=words)
             if intent.needs_clarification or (intent.entities or {}).get("application"):
                 return intent
             entities = {key: item for key, item in (intent.entities or {}).items()
@@ -1026,8 +1114,11 @@ class IntentRouter:
         if about_last is not None:
             # Otherwise the model revises its last answer with the conversation in view.
             return RequestIntent(IntentKind.CONVERSATION, .95, raw, classification_source="contextual_followup")
-        if ((self.CREATIVE.match(value) or self.TEXT_PIECE.match(value) or self.STUDY_PLAN.match(value))
-                and not self.CREATIVE_TO_FILE.search(value)):
+        from app.intent.writing import piece_wanted
+
+        if ((self.CREATIVE.match(value) or self.TEXT_PIECE.match(value) or self.STUDY_PLAN.match(value)
+             or piece_wanted(raw))
+                and not self.CREATIVE_TO_FILE.search(value) and not self.PRICE_QUOTE.search(value)):
             return RequestIntent(IntentKind.QUESTION, .97, raw, classification_source="creative_writing")
         if self.REFERENT_ARITHMETIC.match(value) or self.TEXT_REVISION.match(value):
             return RequestIntent(IntentKind.CONVERSATION, .96, raw, classification_source="contextual_followup")
@@ -1423,7 +1514,10 @@ class IntentRouter:
         # "is there demand for dog walking?": facts about money change by place
         # and year, so they are researched with sources, never answered from
         # the model's memory as if they were known.
-        if _MONEY_FACT.search(raw.strip()):
+        # "How much does each one cost per GB?" after two plans he typed out is not one: the figures are in view.
+        from app.intent.live_web import asks_about_what_is_in_view
+
+        if _MONEY_FACT.search(raw.strip()) and not asks_about_what_is_in_view(raw):
             research = self._research_intent(value)
             research.entities = {**research.entities, "query": raw.strip(" ?!."), "money_fact": True}
             return research
@@ -1543,8 +1637,20 @@ class IntentRouter:
             return RequestIntent(IntentKind.CONTROL, .99, value, control="INSTALL_CANCEL")
         if state.model_pull_followup and normalized in self.INSTALL_YES:
             return RequestIntent(IntentKind.CONTROL, .99, value, control="MODEL_PULL_STATUS")
-        if state.pending_offer and normalized in self.INSTALL_YES | {"yes search", "search for it", "yes find it", "find it"}:
+        if ((state.pending_offer or {}).get("kind", "") == "research"
+                and normalized in self.INSTALL_YES | {"yes search", "search for it", "yes find it", "find it"}):
             return RequestIntent(IntentKind.CONTROL, .99, value, control="OFFER_ACCEPT")
+        if _ACCEPTS.match(value):
+            # "go ahead" after "Want me to fill in the day-by-day details?" was planned as a computer task with
+            # nothing to act on, and answered with the Windows version and free disk space (live, 2026-12-08). A yes
+            # takes on what it accepts: an offered action on something named (an application, a file, a site) is
+            # that action; anything else is the conversation's to carry on, with the reply it accepts in view
+            # (app/agent/conversation.py: a yes to what was offered means do it now).
+            offers = list(_OFFERED.finditer(str(getattr(state, "last_response", "") or "")))
+            offer = offers[-1].group("offer").strip() if offers else ""
+            if offer and self._names_local_target(offer):
+                return self._action(offer, state)
+            return RequestIntent(IntentKind.CONVERSATION, .9, value, classification_source="accepts_last_reply")
         if self.RESEARCH_STATUS.match(raw) or self.RESEARCH_STATUS.match(value):
             return RequestIntent(IntentKind.CONTROL, .97, value, control="RESEARCH_STATUS")
         if self.RESEARCH_CANCEL.match(raw) or self.RESEARCH_CANCEL.match(value):
@@ -1613,8 +1719,12 @@ class IntentRouter:
         # instruction -- but that wrapper is the entire difference between
         # asking whether HAYAT can scrape and telling it to. By the time the
         # text reaches `value` the question has become the command.
+        if self.CAPABILITY_QUESTION.match(raw) and _only_refers_back(raw):
+            # About what was said before: neither a question about HAYAT's abilities nor an instruction for the
+            # computer ("make it" read as one). The brain reads it with the history, or asks what it refers to.
+            return RequestIntent(IntentKind.CONVERSATION, .9, raw, classification_source="refers_back")
         if (self.CAPABILITY_QUESTION.match(raw) and needs_live_web(raw) is None
-                and not self.NAMES_A_TARGET.search(raw)
+                and not self.NAMES_A_TARGET.search(raw) and not asks_to_look_up(raw)
                 and not self.ASKS_FOR_THE_THING.match(raw)):
             return RequestIntent(IntentKind.CONTROL, .97, raw, control="CAPABILITY")
 
@@ -1648,6 +1758,8 @@ class IntentRouter:
                         SuccessCriterion("research_complete", "The referenced webpage produced a sourced answer."),
                     ],
                 )
+        if self.OWN_HEALTH.match(value):
+            return RequestIntent(IntentKind.CONTROL, .99, value, control="HEALTH_CHECK")
         if self.SELF_STATE.search(value):
             return RequestIntent(IntentKind.SYSTEM_STATE, 1.0, value)
         if state.pending_learning:
@@ -1677,13 +1789,26 @@ class IntentRouter:
                 IntentKind.SYSTEM_STATE, .97, value,
                 entities={"modality": "camera", "reference": "last_camera_observation"},
             )
+        # A word inside a path is not what is asked: "Describe the image ...\Pictures\Camera Roll\IMG_0001.png. What is in
+        # it?" turned on the live camera, and a "clipboard" or "second monitor" folder took a picture's description to
+        # those (2026-12-17). The camera, clipboard and monitor rules read the message with each path written FILE.
+        from app.intent.local_files import outside_paths
+
+        asked = outside_paths(value)
         negated_camera = bool(re.search(r"(?i)\b(?:don['’]?t|do not|didn['’]?t|dint|did not|never|instead of|not)\b"
-                                        r"[^.!?;]{0,65}\b(?:camera|webcam|watch(?:ing)?|look(?:ing)? at me)\b", value))
+                                        r"[^.!?;]{0,65}\b(?:camera|webcam|watch(?:ing)?|look(?:ing)? at me)\b", asked))
         camera_narrative = bool(re.search(r"(?i)\b(?:when i said|i (?:said|meant)|it (?:started|opened)|"
-                                          r"you (?:started|opened|were watching))\b", value))
+                                          r"you (?:started|opened|were watching))\b", asked))
+        # "Can you see" said of a picture he names is about that picture: "What can you see in D:\...\IMG_0001.png?"
+        # (2026-12-17). The camera by name, "look at me" or "see me" still ask for the camera.
+        sees_the_picture = bool(re.search(r"(?i)\bcan you see\b", asked)) and image_file_in(
+            original, self._files_root()) is not None
         if not negated_camera and not camera_narrative and (re.search(
-                r"(?i)\b(?:camera|webcam)\b|what am i showing you|look through|\blook\s+(?:again\s+)?at me\b|\bsee me\b|\bcan you see\b|what do i look like now", value)
-                or self.WATCH.search(value)):
+                # "Look through my emails" turned the camera on (found 2026-12-09): through what matters.
+                r"(?i)\b(?:camera|webcam)\b|what am i showing you|look through (?:your|the) (?:eyes?|lens)\b|\blook\s+(?:again\s+)?at me\b|"
+                r"\bsee me\b|what do i look like now", asked)
+                or (re.search(r"(?i)\bcan you see\b", asked) and not sees_the_picture)
+                or self.WATCH.search(asked)):
             # An observation request ("look at me", "what do you see") must carry a
             # criterion demanding a real captured frame plus a real interpretation.
             # Without one, success_criteria is empty, check_goal() passes trivially,
@@ -1693,13 +1818,13 @@ class IntentRouter:
             observation = bool(re.search(
                 r"(?i)\blook\s+(?:again\s+|back\s+|now\s+)?at\s+me\b|\bsee me\b|\bcan you see\b|what am i showing|look through|"
                 r"what (?:do you|can you) see|describe|analy[sz]e|what is this|read this|observe",
-                value,
-            ) or self.WATCH.search(value))
+                asked,
+            ) or self.WATCH.search(asked))
             criteria = [SuccessCriterion("camera_observation", "A fresh camera frame was captured and locally interpreted.")] if observation else []
             return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "camera", "observation": observation}, criteria)
-        if re.search(r"(?i)\b(?:clipboard|what i copied|copied image)\b", value):
+        if re.search(r"(?i)\b(?:clipboard|what i copied|copied image)\b", asked):
             return RequestIntent(IntentKind.COMPUTER_CONTROL, .98, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "clipboard"})
-        if re.search(r"(?i)\bmonitor (?:one|two|three|1|2|3)|second monitor|other monitor\b", value):
+        if re.search(r"(?i)\bmonitor (?:one|two|three|1|2|3)|second monitor|other monitor\b", asked):
             return RequestIntent(IntentKind.COMPUTER_CONTROL, .98, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "display"})
         # Video first: "make a video of X" must not be mistaken for anything
         # else, and a make-verb with a video noun is unambiguous.
@@ -1789,12 +1914,14 @@ class IntentRouter:
             return RequestIntent(IntentKind.CONVERSATION, 1.0, value,
                                  response=presence.greeting(state), entities={"presence": "greeting"})
         if self.FAREWELL.fullmatch(value):
-            return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.farewell())
+            return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.farewell(),
+                                 entities={"presence": "farewell"})
         if self.GRATITUDE.fullmatch(value):
-            return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.gratitude())
+            return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.gratitude(),
+                                 entities={"presence": "gratitude"})
         if self.ACKNOWLEDGEMENT.fullmatch(value):
             return RequestIntent(IntentKind.CONVERSATION, .99, value,
-                                 response=presence.acknowledgement())
+                                 response=presence.acknowledgement(), entities={"presence": "acknowledgement"})
         if self.SALAM.fullmatch(value) or self.SALAM.fullmatch(raw):
             return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.salam())
         if self.WELCOME_BACK.fullmatch(value):
@@ -1817,6 +1944,13 @@ class IntentRouter:
             return RequestIntent(IntentKind.ACTION, .98, value, True, False, True, TaskComplexity.SIMPLE,
                                  {"disk_space": (disk.group("drive") or disk.group("drive2") or "").upper()},
                                  classification_source="disk_space")
+        # "Is Chrome running?", "Is a process whose name starts with python running? Answer yes or no.": read from the
+        # operating system, never answered from nothing ("No." while Python ran the test, red-team dev 2026-12-09).
+        from app.intent.processes import running_programs_query
+
+        if (running := running_programs_query(raw)) is not None:
+            return RequestIntent(IntentKind.ACTION, .97, value, True, False, True, TaskComplexity.SIMPLE,
+                                 {"list_processes": running}, classification_source="list_processes")
         # Countdown timers, alarms and reminders that really go off (app/reminders.py). They were declined
         # ("nothing in HAYAT can ring"), and "remind me in 5 minutes" became a planned task (red-team audit, 2026-11-22).
         if timed := self._reminder_request(raw, state):
@@ -1897,7 +2031,7 @@ class IntentRouter:
         # Gemma 4, a large language model developed by Google DeepMind."
         if is_wellbeing_question(value):
             return RequestIntent(IntentKind.CONVERSATION, .99, value,
-                                 response=presence.how_are_you(state))
+                                 response=presence.how_are_you(state), entities={"presence": "how_are_you"})
 
         # Asked what it had learned, HAYAT said "Nothing new today. My
         # knowledge base is stable" on a day it had taken in 7 research runs,
@@ -1989,15 +2123,28 @@ class IntentRouter:
         # local file or project edit remains a tool-governed coding action.
         from app.code_completion import code_task
 
-        local_code_action = bool(re.search(
-            r"(?i)\b(?:and|then)\s+(?:run|execute|save|test)\s+it\b|"
-            r"\b(?:in|inside)\s+(?:my|the|this)\s+(?:project|repository|repo|workspace)\b",
+        # Asking for the code to be run makes it work to do, not text to show: "..., add 6 unit tests, then run the
+        # tests and tell me the result" was answered in chat, and the brain wrote "Test results: All 6 passed" for
+        # tests that never ran (live, 2026-12-15). Only "and run it" had counted.
+        asks_to_run = bool(re.search(
+            r"(?i)\b(?:and|then)\s+(?:also\s+)?(?:run|execute|save|test)\s+it\b|"
+            r"\b(?:run|execute)\s+(?:them|all\s+of\s+them|(?:the|those|these|all\s+(?:the\s+)?)\s*(?:unit\s+)?"
+            r"(?:tests?|test\s+suite|code|script|program|examples?)|it\s+and\s+(?:show|tell)\s+me)\b",
             value,
         ))
+        local_code_action = asks_to_run or bool(re.search(
+            r"(?i)\b(?:in|inside)\s+(?:my|the|this)\s+(?:project|repository|repo|workspace)\b", value))
         # Only a local file or application makes it an action. A dotted name in
         # the request ("subprocess.run", "os.path") is code, not a website.
         if code_task(value) and not local_code_action and not self._names_local_file_or_app(value):
             return RequestIntent(IntentKind.QUESTION, .98, value, classification_source="code_answer")
+        if code_task(value) and asks_to_run and not self._names_local_file_or_app(value):
+            # Code to write or fix, then run: the coding agent writes it to a file, runs it and reports what ran.
+            # "This has a bug: def median(xs): ... -- fix it ..., write tests, run them and tell me the result" opens
+            # with no action verb, fell through to conversation, and the reply promised the run and stopped (live
+            # probe, 2026-12-15).
+            return RequestIntent(IntentKind.CODING, .95, value, True, False, True, TaskComplexity.STANDARD, {}, [],
+                                 classification_source="code_run")
 
         if self.ACTION_START.search(value) and not re.match(r"(?i)^(?:search|download)\b", value):
             # ACTION_START owns "look", "browse", "scrape", "go" and
@@ -2032,20 +2179,25 @@ class IntentRouter:
                     if listing := local_file_request(f"what is in {topic}"):
                         return RequestIntent(IntentKind.ACTION, .95, value, True, False, True,
                                              TaskComplexity.SIMPLE, listing)
+            if looks_into and self._looks_for_his_own(value):
+                return self._action(value, state)
             if looks_into and not self._names_local_target(value):
                 return self._research_intent(self._resolve_topic(looks_into.group("topic"), state))
             if not ((needs_live_web(value) or looks_up) and not self._names_local_target(value)):
                 return self._action(value, state)
             if looks_up:
                 return self._research_intent(value)
+        if self._looks_for_his_own(value):
+            return self._action(value, state)
         if self._is_research(value):
             return self._research_intent(value)
         # "Remind me what 'ephemeral' means" asks to be told again, not to be reminded later: as a reminder it ran a
         # knowledge search and replied "it returned nothing to show you" after 30 s (live stress test, 2026-11-15).
         if re.match(r"(?i)^(?:every\s+(?:(?:\d+|other)\s+)?(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|"
                     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|"
-                    r"daily\b|weekly\b|schedule\b|remind me\b(?!\s+(?:again\s+)?(?:what|who|whom|whose|which|why|how|"
-                    r"whether|where)\b)|at \d|tomorrow at\b)", value):
+                    r"daily\b|weekly\b|schedule\b|remind me\b(?![\s,:;.-]+(?:again[\s,:;.-]+)?(?:(?:what|who|whom|whose|which|"
+                    r"why|how|whether|where)\b|when(?:['’]s|\s+(?:is|are|was|were|does|do|did))\b))|"
+                    r"at \d|tomorrow at\b)", value):
             return RequestIntent(IntentKind.AUTOMATION, .94, value, True, False, True, TaskComplexity.STANDARD)
 
         if self.ACTION_START.search(value):
@@ -2112,8 +2264,12 @@ class IntentRouter:
         rest = pronoun.group("rest").strip(" .,;")
         return f"{previous} -- {rest}" if rest else previous
 
-    def _action(self, value: str, session: SessionState) -> RequestIntent:
-        lower = value.lower()
+    def _action(self, value: str, session: SessionState, *, words: str | None = None) -> RequestIntent:
+        """An action request, read from ``value``. ``words``, when given, decide what kind of action it is (an
+        application, the browser, code): file work passes the request with each path written FILE, so a folder called
+        "chrome" or "notepad" names no application (2026-12-17)."""
+        deciding = value if words is None else words
+        lower = deciding.lower()
         entities: dict[str, Any] = {}
         domain_reference = self.PUBLIC_DOMAIN.search(value)
         if domain_reference and domain_reference.start() > 0 and value[domain_reference.start() - 1] in "\\/":
@@ -2123,9 +2279,9 @@ class IntentRouter:
         if domain_reference:
             url = domain_reference.group(0).rstrip(".,;:!?")
             entities["url"] = url if re.match(r"(?i)^https?://", url) else "https://" + url
-        if application := self.application_in(value):
+        if application := self.application_in(deciding):
             entities["application"] = application.replace(" ", "_")
-        if re.search(rf"(?i)\b{self._MESSAGE_VERB}\b", value):
+        if re.search(rf"(?i)\b{self._MESSAGE_VERB}\b", deciding):
             entities.update(self.message_parts(value))
         if re.search(r"\b(?:it|there|that window|same one)\b", lower) and "application" not in entities:
             if application := session.referenced_application():
@@ -2274,6 +2430,11 @@ class IntentRouter:
                 return True
         except ValueError:          # malformed customer tool arguments: the customer route reports them
             return True
+        # "Remind me to sign docs/contract.docx tomorrow" names a file and asks for a reminder.
+        from app.reminders import parse as reminder_request
+
+        if reminder_request(raw) is not None:
+            return True
         source = image_source_request(raw, getattr(state, "last_file", None))
         if source is not None and source[0] != "needs_image":
             return True
@@ -2316,6 +2477,28 @@ class IntentRouter:
                                  classification_source="reminders")
         return RequestIntent(IntentKind.AUTOMATION, .99, raw, True, False, False, TaskComplexity.SIMPLE,
                              {"reminder": asked.to_dict()}, classification_source="reminders")
+
+    def _recent_messages(self, state: Any) -> list[dict[str, Any]]:
+        try:
+            return list(self.recent_messages(state.session_id)) if callable(self.recent_messages) else []
+        except Exception:
+            return []
+
+    @staticmethod
+    def _save_the_reply(path: str, reply: str) -> RequestIntent:
+        """File work that writes the text he was shown, word for word (app/agent/planner.py plans it exactly)."""
+        from app.save_reply import content_of
+
+        content = content_of(reply, path)
+        entities: dict[str, Any] = {"local_work": True, "paths": [path], "coding": False}
+        if content is None:
+            # Several pieces of code in one reply: which of them belongs in the file is for the brain to say.
+            goal = f"Write to {path} only the code or data from this text, exactly as it stands:\n\n{reply}"
+        else:
+            goal = f"Save your last answer to {path}"
+            entities["save_reply"] = {"path": path, "content": content}
+        return RequestIntent(IntentKind.ACTION, .99, goal, True, False, True, TaskComplexity.STANDARD, entities,
+                             classification_source="save_reply")
 
     _THAT_FILE = re.compile(r"(?i)\b(?:that|this|the\s+same)\s+file\b")
 
@@ -2388,6 +2571,13 @@ class IntentRouter:
         return bool(re.search(r"(?i)\b[A-Za-z]:\\|\b\S+\.(?:txt|pdf|docx?|xlsx?|csv|py|json|md|png|jpe?g)\b", value))
 
     @staticmethod
+    def _looks_for_his_own(value: str) -> bool:
+        """"Look for my passport scan": on this computer, never a web search."""
+        from app.intent.local_files import looks_for_his_own
+
+        return looks_for_his_own(value)
+
+    @staticmethod
     def _is_research(value: str) -> bool:
         """Whether this request should be answered by looking rather than recalling.
 
@@ -2403,7 +2593,7 @@ class IntentRouter:
         enforcement cannot disagree. See app/intent/live_web.py.
         """
         lower = value.lower()
-        explicit = lower.strip().startswith("research ") or any(
+        explicit = bool(re.match(r"research\b[\s,:]+\S", lower.strip())) or any(
             phrase in lower for phrase in (
                 "look this up", "search the internet", "what's new", "what is new",
                 "current version", "use official sources", "find evidence",
@@ -2422,28 +2612,17 @@ class IntentRouter:
 
     @staticmethod
     def _research_intent(value: str) -> RequestIntent:
-        """Build a RESEARCH intent with a clean extracted query where possible.
+        """Build a RESEARCH intent whose query is everything he asked, without the words that only say "go and look".
 
-        Falls back to the full utterance as the query when no "for X"/"about
-        X" clause is present (e.g. "research this deeply"), rather than
-        leaving entities empty -- the deterministic planner's research branch
-        reads this goal directly as the search query.
+        The whole utterance is the query when it has no such wrapper ("what's new in Python 3.14") -- the deterministic
+        planner's research branch reads this goal directly as the search query. It used to be whatever followed the
+        first "for" or "about", which lost most of the question (see clean_query).
         """
         clarify = _unnamed_event_question(value)
         if clarify is not None:
             return clarify
-        match = re.search(r"(?i)\b(?:for|about)\s+(.+?)[.!?]*$", value)
-        if match:
-            query = match.group(1).strip()
-            entities: dict[str, Any] = {"query": query}
-        else:
-            # No "for X"/"about X" clause, so the whole utterance was the
-            # query -- verb included. Observed live: "find me tutorials on rust
-            # async" reached the provider as "me tutorials on rust async",
-            # because a later step stripped "find" and left the pronoun behind.
-            # clean_query removes the whole wrapper rather than one word of it.
-            query = clean_query(value)
-            entities = {"query": query} if query != value.strip(" .!?") else {}
+        query = clean_query(value)
+        entities: dict[str, Any] = {"query": query} if query != value.strip(" .!?") else {}
         criteria = [SuccessCriterion("research_complete", "A research answer with sources and citations was produced.")]
         # TaskComplexity.RESEARCH (not STANDARD) is what makes ModeManager.resolve()
         # select DEEP reasoning mode for research tasks -- keep it, or currency/
@@ -2635,6 +2814,15 @@ _NOT_AN_APPLICATION = re.compile(
 def _looks_like_application(target: str) -> bool:
     words = target.strip(" .!?").split()
     return 0 < len(words) <= 3 and not _NOT_AN_APPLICATION.search(target)
+
+
+#: Yes to what was just said or offered, with nothing of its own to act on: "go ahead", "go on", "go for it".
+_ACCEPTS = re.compile(r"(?i)^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|alright|great|good|perfect|cool)[\s,.!]+)*"
+                      r"(?:please\s+)?(?:go\s+(?:ahead|on|for\s+it)|do\s+it|please\s+do|yes(?:\s+please)?)"
+                      r"(?:\s+(?:then|now|please))?[\s.!]*$")
+#: What a reply offered to do next: "Want me to open it in Notepad?", "Shall I save it to a file?"
+_OFFERED = re.compile(r"(?i)\b(?:(?:do\s+you\s+)?want\s+me\s+to|would\s+you\s+like\s+me\s+to|shall\s+i|should\s+i)\s+"
+                      r"(?P<offer>[^?\n]{3,200})\?")
 
 
 _GO_AHEAD = re.compile(

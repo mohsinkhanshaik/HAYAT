@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
+from app.portable import CONTEXT_LENGTH
 from app.logging import log_swallowed
 from app.models.base import ModelProvider
 from app import concurrency
@@ -36,8 +37,9 @@ _log = logging.getLogger(__name__)
 
 USES = frozenset({"deep_mode"})
 DEFAULT_TIMEOUT_SECONDS = 600.0
-#: 8K reads as fast as 4K here and leaves more RAM than the 16K default.
-DEFAULT_NUM_CTX = 8192
+#: The brain's window (app/portable.py): the advisor shares the brain's loaded weights, and a different window
+#: would make Ollama load them again between HAYAT's reply and the advice.
+DEFAULT_NUM_CTX = CONTEXT_LENGTH
 #: Enough for a real second opinion (about 25 s at the 35B foundation's ~31
 #: tokens/s; it was ~3 minutes on the old 27B), leaving HAYAT time to write the
 #: reply well inside the timeout.

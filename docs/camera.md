@@ -72,7 +72,7 @@ Follow-up questions reuse what was already seen rather than reopening the device
 camera -> short frame sequence -> clarity ranking + enhanced OCR -> local vision comparison -> observation -> event
 ```
 
-The current local vision route is configured.
+The current local vision route is configured: the brain's own foundation model (`qwen4-35b-a3b-abliterated:ud-q4_k_xl`, which reports the `vision` capability). Since 2026-12-08 it is looked up again at each look until HAYAT's model service lists it. It used to be looked up once at start: a start while the service was still loading (it lists no models for its first seconds) left every camera look that session with "No local vision model is configured", though the model was installed. While the service does not list it, a look says the vision model is not available yet; the text reading still stands.
 
 ### Movement or light? (2026-10-14)
 

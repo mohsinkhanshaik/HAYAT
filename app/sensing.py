@@ -198,7 +198,9 @@ class SensingMonitor:
     def _camera_check(self, seconds: float) -> dict[str, Any]:
         if self.registry is None or "camera_watch_change" not in self.registry.names():
             return {"error": "no camera is set up"}
-        result = self.registry.execute("camera_watch_change", {"seconds": float(seconds), "interval": 0.3})
+        from app.tools.registry import own_budget
+        with own_budget(self.registry):  # a movement check is no part of any task (app/tools/registry.py)
+            result = self.registry.execute("camera_watch_change", {"seconds": float(seconds), "interval": 0.3})
         if not result.success:
             return {"error": result.error or "the camera check was not allowed"}
         output = result.output if isinstance(result.output, dict) else {}

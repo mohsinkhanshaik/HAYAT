@@ -31,6 +31,29 @@ def test_one_liner_still_checks_syntax_and_requested_variable(answer):
     assert code_issue(answer, "Give me a Python one-liner that reverses a string s.")[0]
 
 
+def test_a_name_is_what_the_request_calls_its_input_not_any_word_after_it():
+    """Field exam, 2026-12-09: "the sum of the divisors of a number, including n itself" made "itself" a variable the
+    program had to use, and a correct program was thrown away."""
+    from app.code_completion import given_names
+
+    assert given_names("Write a function divisor_sum(n) that adds up every divisor of the number n itself.") == []
+    assert given_names("Write a function that returns the list reversed, each number once.") == []
+    assert given_names("Reverse a string s.") == ["s"]
+    assert given_names("Sum a list called scores and an array nums, up to an integer max_len.") == [
+        "scores", "nums", "max_len"]
+    assert given_names("Sort the list `rows` by a string key.") == ["rows"]
+
+
+@pytest.mark.parametrize("code,issue", [
+    ("def reverse(text):\n    return text[::-1]", "renamed_input"),
+    ("print(input()[::-1])", "renamed_input"),
+    ('print("hello"[::-1])', "ignored_names"),
+    ("def reverse(s):\n    return s[::-1]", ""),
+])
+def test_a_renamed_input_is_told_from_a_replaced_one(code, issue):
+    assert code_issue(f"```python\n{code}\n```", "Write a Python program that reverses a string s.")[0] == issue
+
+
 class SequenceModel(ModelProvider):
     name = "sequence"
 
@@ -164,6 +187,21 @@ def test_unrepaired_partial_code_is_a_failed_turn_not_a_saved_answer(tmp_path):
     with pytest.raises(ModelError, match="could not complete"):
         chat.reply(SIMPLE_REQUEST)
     assert [row["role"] for row in memory.conversation_history("session-test")] == ["user"]
+
+
+def test_a_whole_program_that_misses_one_wish_is_shown_with_the_wish(tmp_path):
+    """It used to be thrown away: the owner got an error in place of a program that worked."""
+    program = "```python\ndef reverse(text):\n    return text[::-1]\n```"
+    chat, memory, _ = _chat(tmp_path, [program] * 6)
+    reply = chat.reply("Write a Python function that reverses a string s.")
+    assert reply == f"{program}\n\nOne thing to check: the code calls its input something other than s."
+    assert memory.conversation_history("session-test")[-1]["content"] == reply
+
+
+def test_a_repair_that_fails_does_not_cost_him_the_program_he_had(tmp_path):
+    program = "```python\ndef reverse(text):\n    return text[::-1]\n```"
+    chat, _, _ = _chat(tmp_path, [program, *[RuntimeError("the model went away")] * 6])
+    assert chat.reply("Write a Python function that reverses a string s.").startswith(program)
 
 
 def test_cancellation_during_code_repair_stays_a_cancellation(tmp_path):

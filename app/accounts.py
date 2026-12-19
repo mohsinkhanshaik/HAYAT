@@ -1150,7 +1150,8 @@ class AccountManager(SocialAccounts, MailAccounts, AtprotoAccounts):
             if len(connected) > 1:
                 raise ValueError("Both Gmail and Outlook are connected. Say 'read my Gmail inbox' or 'read my Outlook inbox'.")
             if not connected:
-                raise PermissionError("No Gmail or Outlook account is connected in HAYAT. Check Accounts & sign-in; never enter your password in chat.")
+                raise PermissionError("No Gmail or Outlook account is connected. Connect one in Accounts & sign-in; "
+                                      "never type your password in chat.")
             key = connected[0]
             operation = "gmail_inbox" if key == "google" else "mail_inbox"
         op = self._operation(key, operation)

@@ -35,7 +35,7 @@ def test_generic_mail_resolves_only_one_connected_inbox(tmp_path, monkeypatch):
     records, calls = {}, []
     monkeypatch.setattr(manager, "_records", lambda: records)
     monkeypatch.setattr(manager, "_read_google", lambda operation, params: calls.append(operation) or [])
-    with pytest.raises(PermissionError, match="never enter your password"):
+    with pytest.raises(PermissionError, match="never type your password in chat"):
         manager.read("auto_mail", "inbox")
     records["google"] = {"connected": True}
     assert manager.read("auto_mail", "inbox")["provider"] == "google"

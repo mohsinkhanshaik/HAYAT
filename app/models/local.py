@@ -9,6 +9,7 @@ from typing import Any, Callable
 import httpx
 
 from app.models.base import ModelError, ModelProvider, ModelResponse, normalize_messages
+from app.portable import CONTEXT_LENGTH
 from app.policy.cost import require_local_endpoint
 
 
@@ -85,10 +86,11 @@ class OllamaProvider(ModelProvider):
         # Mutable per-provider hints let the desktop resource control change
         # residency without editing model selection or restarting HAYAT.
         self.keep_alive = self.KEEP_ALIVE
-        self.num_ctx = 16384
+        # The brain's measured window (app/portable.py), also HAYAT's own server's default.
+        self.num_ctx = CONTEXT_LENGTH
         # ContextBudget reads this public model ceiling. Keeping it aligned
-        # with num_ctx prevents the prompt planner from budgeting 16k into an
-        # explicitly selected 8k/Eco provider window.
+        # with num_ctx prevents the prompt planner from budgeting a larger window into an
+        # explicitly selected smaller (Eco) provider window.
         self.context_length = self.num_ctx
         # Whether the model reasons privately before answering. Off for
         # HAYAT's replies, which must start quickly; the DEEP-mode advisor
@@ -122,8 +124,9 @@ class OllamaProvider(ModelProvider):
         """
         from app.models.streaming import post_cancellable
 
+        timeout = self.timeout if self._loaded() else max(self.timeout, self.COLD_LOAD_TIMEOUT)
         try:
-            return post_cancellable(endpoint, payload=payload, timeout=self.timeout)
+            return post_cancellable(endpoint, payload=payload, timeout=timeout)
         except httpx.HTTPError as exc:
             recover = SERVICE_RECOVERY
             if recover is None or not _refused(exc):
@@ -132,7 +135,28 @@ class OllamaProvider(ModelProvider):
             if not ok:
                 raise httpx.ConnectError(f"HAYAT's local model service is not running and could not be brought back: {detail}",
                                          request=getattr(exc, "request", None)) from exc
-            return post_cancellable(endpoint, payload=payload, timeout=self.timeout)
+            return post_cancellable(endpoint, payload=payload, timeout=max(self.timeout, self.COLD_LOAD_TIMEOUT))
+
+    #: How long a request may wait while its model is still being loaded. The time limit is for a generation that
+    #: stopped answering, not for a load: the first question after a start waited for the brain to be read from disk
+    #: with memory almost full, was cut off at exactly 2 minutes, and was asked again (live, 2026-12-15: 3 minutes for
+    #: a greeting, of which the second request took 22 s).
+    COLD_LOAD_TIMEOUT = 600.0
+
+    def _loaded(self) -> bool:
+        """Whether the service holds this model in memory now; True when that cannot be told (the usual limit)."""
+        if not self.model:
+            return True
+        try:
+            # One second: the service answers /api/ps at once even while it loads a model, and a Stop pressed now is
+            # honoured only once this returns (tests/test_prompt_stop.py: Stop within 2.5 s).
+            response = httpx.get(f"{self.base_url}/api/ps", timeout=httpx.Timeout(1.0), trust_env=False)
+            response.raise_for_status()
+            names = {str(row.get("name") or row.get("model") or "") for row in response.json().get("models") or []}
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return True
+        wanted = self.model if ":" in self.model else f"{self.model}:latest"
+        return wanted in names or self.model in names
 
     def list_models(self) -> list[str]:
         require_local_endpoint(self.base_url)

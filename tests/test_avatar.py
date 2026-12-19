@@ -560,6 +560,92 @@ def test_face_view_draws_while_seen_and_stops_when_folded(shared_tk):
     assert "closed" in made                      # the worker let go of its renderer
 
 
+def test_frame_rate_slows_only_while_nobody_is_there():
+    from app.gui_face import FaceView, frame_rate
+
+    quiet, away = FaceView.FPS_QUIET, FaceView.FPS_AWAY
+    assert frame_rate(True, False, 30, quiet, away) == 30          # speaking, a click, a gesture: full rate, present or not
+    assert frame_rate(True, True, 90, quiet, away) == 60 and frame_rate(True, True, 5, quiet, away) == 15
+    assert frame_rate(False, True, 30, quiet, away) == quiet == 15  # quiet with someone there: as before
+    assert frame_rate(False, False, 30, quiet, away) == away == 4   # quiet and nobody there: slow
+
+
+def test_face_view_counts_focus_or_a_recent_pointer_as_someone_there(shared_tk, monkeypatch):
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from app.gui_face import FaceView
+
+    class Palette:
+        PANEL, MUTED, BLACK = "#101418", "#8899aa", "#000000"
+
+    top = tk.Toplevel(shared_tk)
+    view = FaceView(top, Palette, None, size=(64, 48), renderer_factory=lambda size, share: (None, None))
+    try:
+        monkeypatch.setattr(view, "focus_displayof", lambda: None)              # no HAYAT window in front
+        assert not view.present()
+        view._on_motion(SimpleNamespace(x=10, y=10))                            # the pointer just moved over her
+        assert view.present()
+        view.pointer_moved -= FaceView.PRESENT_SECONDS + 1                      # a minute ago
+        assert not view.present()
+        monkeypatch.setattr(view, "focus_displayof", lambda: view)              # a HAYAT window has the focus
+        monkeypatch.setattr("app.gui_face.seconds_since_input", lambda: 5.0)   # and the keyboard was used just now
+        assert view.present()
+        monkeypatch.setattr("app.gui_face.seconds_since_input", lambda: 600.0)  # left in front, nobody there
+        assert not view.present()
+        monkeypatch.setattr("app.gui_face.seconds_since_input", lambda: 5.0)
+
+        def broken():
+            raise KeyError("popdown")
+        monkeypatch.setattr(view, "focus_displayof", broken)                    # Tk cannot tell: never slow down
+        assert view.present()
+    finally:
+        view.close()
+        top.destroy()
+
+
+def test_face_view_draws_slowly_while_nobody_is_there(shared_tk, monkeypatch):
+    import tkinter as tk
+
+    from app.gui_face import FaceView
+
+    class Palette:
+        PANEL, MUTED, BLACK = "#101418", "#8899aa", "#000000"
+
+    rendered = []
+
+    class StubRenderer:
+        size = (64, 48)
+        info = {"renderer": "stub"}
+
+        def render(self, pose):
+            rendered.append(time.monotonic())
+            return bytes(64 * 48 * 3)
+
+        def close(self):
+            pass
+
+    top = tk.Toplevel(shared_tk)
+    top.geometry("120x120+20+20")
+    view = FaceView(top, Palette, None, size=(64, 48),
+                    renderer_factory=lambda size, share: (StubRenderer(), FaceAnimator(CHANNELS, seed=0)))
+    monkeypatch.setattr(view, "present", lambda: False)
+    view.pack()
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and len(rendered) < 2:
+            top.update()
+            time.sleep(0.01)
+        start, count = time.monotonic(), len(rendered)
+        while time.monotonic() - start < 2.0:
+            top.update()
+            time.sleep(0.01)
+        assert len(rendered) - count <= 2 * FaceView.FPS_AWAY + 2   # 4 a second, not the quiet 15
+    finally:
+        view.close()
+        top.destroy()
+
+
 # ====================================================================== live: the real voice and Rhubarb
 
 

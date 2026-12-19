@@ -419,10 +419,20 @@ def _start_facet_research(service: Any, asked: str, questions: list[str]) -> str
         for question in wanted:
             try:
                 job = jobs.start(question, asked=asked, level="deep")
+            except PermissionError:
+                return  # Emergency stop is active: no search starts (app/research/jobs.py)
+            except Exception:
+                log_swallowed(_log, "starting a search for a goal evaluation", level=logging.WARNING)
+                continue
+            try:
                 jobs.release(job)  # its answer arrives as its own message
                 job._done.wait(900)
             except Exception:
                 log_swallowed(_log, "running a search for a goal evaluation", level=logging.WARNING)
+            if job.status == "cancelled":
+                # "cancel the search", or Emergency stop: the questions after it are not asked either. Until
+                # 2026-12-13 the next search started the moment this one was cancelled.
+                return
 
     concurrency.thread(target=run, name="hayat-goal-research", daemon=True, context=concurrency.CALLER).start()
     return (f"Searching now: {len(wanted)} question{'s' if len(wanted) != 1 else ''}, one after another. Each answer "

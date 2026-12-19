@@ -223,27 +223,44 @@ _WINDOWS_CANDIDATES = (
 )
 
 
+#: Names of this computer: an endpoint on one of them at HAYAT's port is HAYAT's own Ollama.
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+#: How long a readiness check may take to get its reply. The first reply after a start loads the 35B brain: ~10 s
+#: with its file in Windows' cache, longer from disk after a reboot. A check that gives up sooner turns a slow start
+#: into a failed one.
+VERIFY_TIMEOUT = 180.0
+#: What a readiness check asks: a real reply, a few tokens long, from the model that answers the owner.
+READINESS_PROMPT = "Reply with the single word: ready"
+
+
 class OllamaService:
     """Discovery, health, and owned-process lifecycle for the local model server."""
 
     service_type = "LOCAL_INFERENCE"
 
     def __init__(self, base_url: str = "", model: str = "", *, executable: str | None = None,
-                 start_timeout: float = 60.0, http_client: Any = None,
-                 extra_env: dict[str, str] | None = None) -> None:
+                 start_timeout: float = 90.0, http_client: Any = None,
+                 extra_env: dict[str, str] | None = None,
+                 request_options: Callable[[], dict[str, Any]] | None = None,
+                 verify_timeout: float = VERIFY_TIMEOUT) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")).rstrip("/")
         self.model = model
         self.start_timeout = start_timeout
+        self.verify_timeout = verify_timeout
+        # The window and residency HAYAT's own requests use, read when a check runs (the memory mode changes them). A
+        # check that loaded the model at another window would make Ollama load it again for the next real reply.
+        self.request_options = request_options
         self._http = http_client
         # Environment for an owned process. OLLAMA_HOST is how a managed
         # instance is bound to its own port, which is what makes it possible
         # to test owned-process recovery without going anywhere near a
         # provider the user started on the default port.
         self._extra_env = dict(extra_env or {})
-        if extra_env is None and self._portable():
-            # Launched from HAYAT's own folder: a restart after a crash must
-            # bring back HAYAT's Ollama on HAYAT's port with HAYAT's models,
-            # never the machine's on the default port.
+        own = self.private_port()
+        if extra_env is None and own:
+            # HAYAT's own port: a restart after a crash must bring back HAYAT's
+            # Ollama on HAYAT's port with HAYAT's models, never the machine's
+            # on the default port.
             from app import portable
 
             self._extra_env = portable.environment()
@@ -251,7 +268,7 @@ class OllamaService:
         self.record = ServiceRecord(
             service_id="local_inference", service_type=self.service_type,
             endpoint=self.base_url, model=model or None,
-            executable=executable or self.locate_executable(),
+            executable=executable or self.locate_executable(own=own or None),
         )
         self.record.configured = bool(self.record.endpoint)
         if not self.record.configured:
@@ -260,20 +277,27 @@ class OllamaService:
     # ------------------------------------------------------------- discovery
 
     @staticmethod
-    def locate_executable() -> str | None:
+    def locate_executable(*, own: bool | None = None) -> str | None:
         """Find Ollama on PATH, then in the places its installer uses.
 
         Returns None rather than guessing a path that does not exist: an
         executable we cannot find is a fact worth reporting, not something to
         paper over with a hard-coded default that will fail later and less
         clearly.
+
+        ``own`` is for HAYAT's own port: only the Ollama in HAYAT's folder may
+        serve there, because the machine's Ollama keeps other models (a
+        different ``hayat:latest`` among them). Without ``own``, a launch from
+        the folder (``HAYAT_PORTABLE=1``) still prefers the folder's copy.
         """
-        if OllamaService._portable():
+        if own or (own is None and OllamaService._portable()):
             from app import portable
 
-            own = portable.ollama_executable()
-            if own.is_file():
-                return str(own)
+            folder = portable.ollama_executable()
+            if folder.is_file():
+                return str(folder)
+            if own:
+                return None
         found = shutil.which("ollama")
         if found:
             return found
@@ -289,15 +313,58 @@ class OllamaService:
         return os.getenv("HAYAT_PORTABLE", "").strip() == "1"
 
     def private_port(self) -> bool:
-        """Whether this endpoint is HAYAT's own Ollama port (portable run), which no other program uses."""
-        if not self._portable():
-            return False
+        """Whether this endpoint is HAYAT's own Ollama: HAYAT's port on this computer, which no other program uses.
+
+        Decided by the endpoint, not by how this process was launched. On 2026-12-08 the launcher had wrongly found
+        HAYAT's folder incomplete and set HAYAT_PORTABLE=0 while the configured endpoint stayed HAYAT's port; recovery
+        then started the machine's Ollama on its default port and waited a minute on HAYAT's, five times over.
+        """
         from urllib.parse import urlsplit
         from app import portable
         try:
-            return urlsplit(self.base_url).port == int(portable.PORT)
+            address = urlsplit(self.base_url)
+            return address.port == int(portable.PORT) and (address.hostname or "").lower() in _LOOPBACK
         except (ValueError, TypeError):
             return False
+
+    def _request_options(self) -> dict[str, Any]:
+        """``{"num_ctx": ..., "keep_alive": ...}`` as HAYAT's own requests send them; empty when unknown."""
+        if self.request_options is None:
+            return {}
+        try:
+            return {key: value for key, value in dict(self.request_options() or {}).items()
+                    if key in ("num_ctx", "keep_alive") and value not in (None, "", 0)}
+        except Exception:
+            log_swallowed(_log, "reading the model window for a readiness check")
+            return {}
+
+    def explain(self) -> str:
+        """What is wrong with the model service and what to do, in a sentence or two for the owner."""
+        record = self.record
+        endpoint = record.endpoint or "no endpoint"
+        if not record.configured:
+            return "No local model service is configured (OLLAMA_BASE_URL is empty)."
+        if self.private_port() and not record.executable:
+            from app import portable
+
+            return (f"HAYAT's own Ollama is missing from its folder ({portable.ollama_executable()}). "
+                    "Run setup.py in HAYAT's folder to restore it.")
+        error = str(record.last_error or "").strip()
+        if record.state is ServiceState.COOLDOWN:
+            return (f"HAYAT's model service at {endpoint} failed to come back several times in a row, so HAYAT waits "
+                    f"a minute before trying again. {error}").strip()
+        if record.health_level is HealthLevel.NONE:
+            where = "HAYAT's own Ollama" if self.private_port() else "The Ollama"
+            return (f"{where} at {endpoint} is not answering{': ' + error if error else ''}. "
+                    "HAYAT restarts it by itself; if that keeps failing, close and reopen HAYAT. "
+                    r"The server's own messages are in data\logs\ollama-hayat.log.")
+        if record.health_level is HealthLevel.HTTP:
+            return (f"The model service at {endpoint} is running but {error or 'the brain model is missing'}. "
+                    "Run setup.py in HAYAT's folder to install it.")
+        if record.health_level is HealthLevel.MODEL and error:
+            return (f"The brain {self.model or 'model'} is installed at {endpoint} but did not reply: {error}. "
+                    r"The server's own messages are in data\logs\ollama-hayat.log.")
+        return error or f"The model service at {endpoint} is {record.state.value}."
 
     # ---------------------------------------------------------------- health
 
@@ -327,21 +394,30 @@ class OllamaService:
         if not verify_generation:
             return HealthResult(HealthLevel.MODEL if self.model else HealthLevel.HTTP, latency, "api reachable", models)
 
+        # A real short reply from the model that answers the owner, asked the way HAYAT's own requests ask (same window,
+        # same residency, thinking off), so the load this check causes is the one the next reply uses. A version or
+        # model-list answer only proves a process is listening.
+        options = self._request_options()
         try:
             generation = client.post(
                 f"{self.base_url}/api/chat",
                 json={
                     "model": self.model or (models[0] if models else ""),
-                    "messages": [{"role": "user", "content": "ok"}],
-                    "stream": False, "options": {"num_predict": 1},
+                    "messages": [{"role": "user", "content": READINESS_PROMPT}],
+                    "stream": False, "think": False,
+                    "options": {"num_predict": 8, **({"num_ctx": int(options["num_ctx"])} if "num_ctx" in options else {})},
+                    **({"keep_alive": options["keep_alive"]} if "keep_alive" in options else {}),
                 },
-                timeout=60.0,
+                timeout=self.verify_timeout,
             )
             generation.raise_for_status()
-            generation.json()
+            data = generation.json()
+            reply = str(((data or {}).get("message") or {}).get("content") or "").strip()
         except Exception as exc:
             return HealthResult(HealthLevel.MODEL, latency, f"generation failed: {exc}", models, error=exc)
-        return HealthResult(HealthLevel.GENERATION, latency, "generation verified", models)
+        if not reply:
+            return HealthResult(HealthLevel.MODEL, latency, "the model answered with no text", models)
+        return HealthResult(HealthLevel.GENERATION, latency, f"generation verified ({reply[:40]!r})", models)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -364,18 +440,29 @@ class OllamaService:
         """Start an Ollama this runtime will own, if one is not already serving."""
         if self.adopt_external_if_running():
             return True, "reused an Ollama that was already running"
-        executable = self.record.executable or self.locate_executable()
+        own = self.private_port()
+        executable = self.record.executable or self.locate_executable(own=own or None)
         if not executable:
             self.record.state = ServiceState.NOT_CONFIGURED
-            self.record.last_error = "the ollama executable could not be located"
+            self.record.last_error = ("HAYAT's own Ollama is missing from its folder" if own
+                                      else "the ollama executable could not be located")
             return False, self.record.last_error
         self.record.executable = executable
         self.record.state = ServiceState.STARTING
         self.record.started_at = datetime.now(UTC).isoformat()
+        # The server's own output goes to data/logs/ollama-hayat.log, the file the launcher uses: a start that fails
+        # can then be explained by what the server said, which was thrown away before 2026-12-08.
+        log = None
+        try:
+            from app import launcher
+
+            log = launcher.open_server_log()
+        except Exception:
+            log_swallowed(_log, "opening the model server's log")
         try:
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             self._process = subprocess.Popen(
-                [executable, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                [executable, "serve"], stdout=log or subprocess.DEVNULL, stderr=log or subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL, creationflags=creationflags,
                 env={**os.environ, **self._extra_env} if self._extra_env else None,
             )
@@ -383,6 +470,9 @@ class OllamaService:
             self.record.state = ServiceState.FAILED
             self.record.last_error = f"could not start ollama: {exc}"
             return False, self.record.last_error
+        finally:
+            if log is not None:
+                log.close()  # the server holds its own handle
         # The PID is recorded before readiness: if this runtime spawned it,
         # this runtime owns it even if it never becomes healthy, and only an
         # owned PID may be stopped later.

@@ -27,7 +27,8 @@ def inspect_runtime(runtime) -> dict[str, Any]:
     run("browser", lambda: {"registered": all(name in runtime.registry.names() for name in ("browser_launch", "browser_navigate", "browser_read_page")), "isolated": True})
     run("windows_automation", lambda: {"registered": all(name in runtime.registry.names() for name in ("application_state", "notepad_edit", "close_application")), "calculator_windows": runtime.registry.get("application_state").handler("calculator")["window_count"]})
     run("hardware", lambda: _hardware_check())
-    run("storage", lambda: runtime.storage.status())
+    # The last count, or the free space: counting every file here took three minutes (2.4 million old test files).
+    run("storage", lambda: (getattr(runtime.storage, "quick_status", None) or runtime.storage.status)())
     run("permissions", lambda: {"policies": len(runtime.registry.permissions.policies), "protected_paths": len(runtime.registry.permissions.config.get("protected_paths", []))})
     run("research", lambda: {"database": str(runtime.research.knowledge.path), "search_provider": getattr(runtime.research.search, "name", type(runtime.research.search).__name__)})
     run("cost_policy", lambda: _cost_check(runtime))
@@ -52,6 +53,28 @@ def inspect_runtime(runtime) -> dict[str, Any]:
     return {"ready": not counts["degraded"] and not counts["error"], "checks": checks, "summary": counts,
             "attention": [name for name, item in checks.items() if item["status"] != "ready"],
             "scope": "Configuration and component checks; live media, speech quality and model reasoning require their integration benchmarks."}
+
+
+def in_words(report: dict[str, Any]) -> str:
+    """The health check as HAYAT says it: how many parts are ready, which need a look and why, and what it leaves open."""
+    checks, attention = report["checks"], report["attention"]
+    ready = report["summary"]["ready"]
+    lines = [f"I checked {len(checks)} of my parts just now. " + ("All of them are ready." if not attention else (
+        f"{ready} {'is' if ready == 1 else 'are'} ready; {len(attention)} {'needs' if len(attention) == 1 else 'need'} a look:"))]
+    lines += [f"- {name.replace('_', ' ')}: {_reason(checks[name])}" for name in attention]
+    if checks.get("cost_policy", {}).get("status") == "ready":
+        lines.append("No paid service can be reached (zero-cost mode).")
+    lines.append("This shows that each part is set up and answers. It does not test how good my answers, hearing or voice are.")
+    return "\n".join(lines)
+
+
+def _reason(item: dict[str, Any]) -> str:
+    detail = item["detail"]
+    if not isinstance(detail, dict):
+        return " ".join(str(detail).split())[:220]
+    said = next((str(detail[key]) for key in ("why", "reason", "error", "message") if detail.get(key)), "")
+    missing = [key for key in ("available", "configured", "registered", "healthy", "installed") if detail.get(key) is False]
+    return (said or ("not " + " and not ".join(missing) if missing else f"state {detail.get('state', 'unknown')}"))[:220]
 
 
 def _camera_playback_check() -> dict[str, Any]:

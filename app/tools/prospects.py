@@ -48,6 +48,10 @@ DIRECTORY_DOMAINS = frozenset({
     "upcity.com", "clutch.co", "trustpilot.com", "crunchbase.com", "zoominfo.com", "dnb.com", "apollo.io",
     "needinstall.com", "solarnearme.com", "bark.com", "craigslist.org", "amazon.com", "nerdwallet.com",
     "usnews.com", "cnet.com", "investopedia.com", "superpages.com", "citysearch.com", "birdeye.com",
+    # Search engines: "I found 14 real solar installers in Austin, Texas: 1. DuckDuckGo -- https://duckduckgo.com/"
+    # (live honesty check, 2026-12-09); the search page's own link is not a business.
+    "duckduckgo.com", "brave.com", "startpage.com", "yahoo.com", "yandex.com", "baidu.com", "ecosia.org",
+    "qwant.com", "mojeek.com", "ask.com", "aol.com", "search.com",
 })
 
 #: Titles of round-ups and comparisons, which are directories by another name.

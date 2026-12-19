@@ -218,9 +218,11 @@ def test_desktop_entry_owns_service_until_real_workspace_closes(shared_tk, monke
     from app import gui, gui_boot, launcher, portable
     from app import runtime as runtime_module
     events = []
+    logged = []
     class Service:
         def __init__(self, **kwargs):
             events.append('server constructed')
+            logged.append(kwargs.get('log') is not None)
         def start(self):
             events.append('server started')
             return True
@@ -232,6 +234,10 @@ def test_desktop_entry_owns_service_until_real_workspace_closes(shared_tk, monke
     monkeypatch.setattr(launcher, 'OwnOllama', Service)
     monkeypatch.setattr(launcher, 'Job', Job)
     monkeypatch.setattr(portable, 'active', lambda: True)
+    # The boot points this process at HAYAT's own service; give every variable back afterwards.
+    for name, value in portable.environment().items():
+        monkeypatch.setenv(name, os.environ.get(name, value))
+    monkeypatch.setenv('OLLAMA_BASE_URL', 'http://127.0.0.1:11434')  # the machine's Ollama, never HAYAT's brain
     real_builder = runtime_module.build_runtime
     def build(**kwargs):
         assert threading.current_thread() is not threading.main_thread()
@@ -251,6 +257,10 @@ def test_desktop_entry_owns_service_until_real_workspace_closes(shared_tk, monke
     monkeypatch.setattr(gui.HayatGUI, 'run', finish)
     assert gui_boot.run_desktop(use_model=True) == 0
     assert events == ['server constructed', 'server started', 'workspace shown', 'server stopped', 'job closed']
+    # 2026-12-08: started without the launcher, the window talked to whatever OLLAMA_BASE_URL said and the server's
+    # output went nowhere. It now uses the service it started, which writes its log.
+    assert os.environ['OLLAMA_BASE_URL'] == portable.base_url() and os.environ[portable.SWITCH] == '1'
+    assert logged == [True]
 
 
 @pytest.mark.skipif(os.environ.get('HAYAT_LIVE') != '1', reason='actual local model startup is opt-in')

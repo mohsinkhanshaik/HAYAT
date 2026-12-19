@@ -235,6 +235,34 @@ def cars_payloads():
             for index, (state, views) in enumerate(media.items())}
 
 
+_CLIP: bytes | None = None
+
+
+def real_clip() -> bytes:
+    """A real five-frame MP4 of noise (a scene to the slate check, not a card), made once with OpenCV."""
+    global _CLIP
+    if _CLIP is None:
+        import os
+        import tempfile
+
+        import cv2
+        import numpy as np
+
+        handle, path = tempfile.mkstemp(suffix=".mp4")
+        os.close(handle)
+        try:
+            noise = np.random.default_rng(7)
+            writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 5, (96, 64))
+            for _ in range(5):
+                writer.write(noise.integers(0, 255, (64, 96, 3), dtype=np.uint8))
+            writer.release()
+            with open(path, "rb") as made:
+                _CLIP = made.read()
+        finally:
+            os.remove(path)
+    return _CLIP
+
+
 class ExtendedFetcher(Fetcher):
     def __init__(self):
         super().__init__()
@@ -279,6 +307,8 @@ class ExtendedFetcher(Fetcher):
             'earthquakes_bmkg': {'Infogempa': {'gempa': []}}, 'fireballs_jpl': {'fields': ['date'], 'data': []},
             'asteroids_jpl': {'fields': ['des'], 'data': []}, 'geomagnetic_kp': [], 'solar_flares': [],
             'air_quality_sg': {'data': {'regionMetadata': [], 'items': []}}, 'warnings_hko': {},
+            # MARAD's advisory page with no advisories (tests/test_intelligence_osint_completion.py reads real ones).
+            'maritime_marad': b'<html><body><ul></ul></body></html>',
         })
         output = BytesIO()
         # A real picture has texture (sensor noise, a scene); a flat colour is what a publisher's "unavailable" card
@@ -306,9 +336,11 @@ class ExtendedFetcher(Fetcher):
             self.calls.append('image')
             return SimpleNamespace(content=self.image, retrieved_at=datetime.now(UTC).isoformat(), sha256='image-hash', final_url=url)
         if url.lower().split('?')[0].endswith('.mp4'):
-            # London's recorded clips: a real check fetches the clip itself.
+            # London's recorded clips: a real check fetches the clip itself and decodes its first frame, so this is a
+            # real five-frame MP4 (until 2026-12-12 the check only measured the size, and an MP4 header with 20,000 zero
+            # bytes passed as a working clip).
             self.calls.append('clip')
-            return SimpleNamespace(content=b'\x00\x00\x00\x18ftypmp42' + bytes(20000), retrieved_at=datetime.now(UTC).isoformat(),
+            return SimpleNamespace(content=real_clip(), retrieved_at=datetime.now(UTC).isoformat(),
                                    sha256='clip-hash', final_url=url)
         if url.lower().split('?')[0].endswith('.m3u8'):
             # Stream liveness checks: a playlist, unless the test marks that publisher stream dead.

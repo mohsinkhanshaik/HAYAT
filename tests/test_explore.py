@@ -10,7 +10,7 @@ import pytest
 
 from app.intelligence import explore as module
 from app.intelligence.explore import (EXPLORE_TOOLS, NEIGHBOUR_TOOLS, OWN_TOOLS, Explore, explore_report, explore_request, look_angles, observer_ecef,
-                                      WAVE3_TOOLS, register_explore_tools, sun_eci, sunlit)
+                                      WAVE3_TOOLS, WAVE4_TOOLS, register_explore_tools, sun_eci, sunlit)
 
 ISS = {"OBJECT_NAME": "ISS (ZARYA)", "OBJECT_ID": "1998-067A", "EPOCH": "2026-10-10T18:56:31.282080", "MEAN_MOTION": 15.48817123,
        "ECCENTRICITY": 0.00067205, "INCLINATION": 51.6307, "RA_OF_ASC_NODE": 88.0087, "ARG_OF_PERICENTER": 246.7167,
@@ -394,7 +394,8 @@ def test_tools_register_and_report_through_the_intelligence_report(explore, tmp_
     from app.tools.registry import ToolRegistry
     registry = ToolRegistry(PermissionManager({"default": "ALLOW"}, tmp_path))
     register_explore_tools(registry, explore)
-    assert set(OWN_TOOLS) <= set(registry.names()) and set(EXPLORE_TOOLS) == set(OWN_TOOLS) | set(NEIGHBOUR_TOOLS) | set(WAVE3_TOOLS)
+    assert set(OWN_TOOLS) <= set(registry.names())
+    assert set(EXPLORE_TOOLS) == set(OWN_TOOLS) | set(NEIGHBOUR_TOOLS) | set(WAVE3_TOOLS) | set(WAVE4_TOOLS)
     result = registry.execute("route_directions", {"origin": "here", "destination": "sample city"})
     assert result.success, result.error
     text = report([{"tool": "route_directions", "result": {"success": True, "output": result.output}, "verification": {"passed": True}}])

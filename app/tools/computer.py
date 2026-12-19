@@ -217,14 +217,30 @@ class ComputerTools:
         self._backend().write(text, interval=interval)
         return {"typed_characters": len(text), "verification": 'Keys sent; read back the target to confirm the text.'}
 
+    #: Key names as people and models write them, mapped to pyautogui's own (all lower case).
+    _KEY_ALIASES = {"control": "ctrl", "windows": "win", "cmd": "win", "option": "alt", "escape": "esc",
+                    "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right",
+                    "page up": "pageup", "page down": "pagedown", "spacebar": "space", "backspace": "backspace"}
+
+    @classmethod
+    def _key_name(cls, key: Any) -> Any:
+        """"Enter", "{ENTER}", "Escape" as the backend names them. The plan for "work out 1234 times 5678" in
+        Calculator pressed "Enter", and it was refused as an unknown key (live, 2026-12-16)."""
+        if not isinstance(key, str):
+            return key
+        name = key.strip().strip("{}").strip().lower()
+        return cls._KEY_ALIASES.get(name, name)
+
     def press_key(self, key: str) -> dict[str, Any]:
         backend = self._backend()
+        key = self._key_name(key)
         self._validate_keys([key], backend)
         backend.press(key)
         return {"key": key, "verification": 'Key sent; observe the application to confirm its effect.'}
 
     def hotkey(self, keys: list[str]) -> dict[str, Any]:
         backend = self._backend()
+        keys = [self._key_name(key) for key in keys] if isinstance(keys, list) else keys
         self._validate_keys(keys, backend)
         backend.hotkey(*keys)
         return {"keys": keys, "verification": 'Shortcut sent; observe the application to confirm its effect.'}

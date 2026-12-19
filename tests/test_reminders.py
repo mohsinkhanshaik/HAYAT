@@ -87,6 +87,26 @@ def test_a_reminder_without_a_time_asks_when_and_the_answer_sets_it():
     answered = parse("in 20 minutes", NOW, pending_words="call Ana")
     assert (answered.action, answered.words, answered.at) == ("reminder", "call Ana", NOW + timedelta(minutes=20))
     assert parse("in 20 minutes", NOW) is None, "a bare time is nothing without a reminder waiting for it"
+    assert "When should I remind you about the dentist?" in parse("remind me about the dentist", NOW).question
+
+
+@pytest.mark.parametrize("text", [
+    "remind me, what time is the debate?", "Remind me again: where are we meeting?", "remind me when's the dentist",
+    "remind me when is the final", "remind me, who's coming?", "remind me what time the debate is", "can you remind me how it went",
+])
+def test_remind_me_and_a_question_asks_to_be_told_again(text):
+    assert parse(text, NOW) is None
+    assert parse("remind me when the cake is done", NOW).action == "clarify"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("how much time is left?", True), ("how long is left", True), ("how much is left on the pasta timer?", True),
+    ("how long is left until the cake is done?", True), ("how much is left for food per day if the trip is 7 days?", False),
+    ("how much is left?", False), ("how much is left of the budget", False), ("how long is left in the match?", False),
+])
+def test_what_is_left_is_about_a_timer_only_when_it_says_so(text, left):
+    asked = parse(text, NOW)
+    assert (asked is not None and asked.action == "left") == left
 
 
 @pytest.mark.parametrize("text, action, kind, label, extra", [

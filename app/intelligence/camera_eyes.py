@@ -154,7 +154,10 @@ _LOOK = re.compile(
     r"(?:look\s+(?:at|through)|check|describe|what(?:'s|\s+is|\s+do\s+you\s+see|\s+can\s+you\s+see)\s+(?:on|in|at|through))\s+"
     r"(?:the\s+)?(?P<target>.+?)\s*(?:right\s+now|now)?\s*[?.!]*$")
 _CAMERA_PLACE = re.compile(r"(?i)^(?:public\s+|nearest\s+|best\s+)*(?:camera|cam|cctv|webcam)s?\s+(?:near|at|in|on|of|over)\s+(?P<place>.+)$")
-_CAMERA_ID = re.compile(r"(?i)^(?:camera\s+)?(?P<id>[a-z0-9_]+:[^\s]+)$")
+#: A registered camera's id, its source and its own id: "cameras_nyc:abc", "livestreams:makkah". A drive letter and its
+#: colon begin a path, not an id: "What is in D:\Pictures\IMG_0001.png?" was a look through a public camera called
+#: "D:\Pictures\IMG_0001.png" (2026-12-17).
+_CAMERA_ID = re.compile(r"(?i)^(?:camera\s+)?(?P<id>(?![a-z]:[\\/])[a-z0-9_]+:[^\s]+)$")
 
 
 def look_request(text: str) -> dict[str, Any] | None:

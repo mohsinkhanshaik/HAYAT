@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import sys
 import threading
 from collections import deque
 import time
@@ -41,8 +42,40 @@ DRAG_YAW, DRAG_PITCH = 10 * math.pi / 180, 7 * math.pi / 180
 CLOSEST, WIDEST = 0.8, 0.3
 
 
+def frame_rate(lively: bool, present: bool, chosen_fps: int, quiet_fps: int, away_fps: int) -> int:
+    """Frames a second for the next frame: the owner's chosen rate while something happens on the face, the quiet rate
+    while someone is there, and a slow rate while nobody is (2026-12-19: idle, with the window shown but not in front,
+    painting the face was most of HAYAT's idle CPU, 7-44% of a core against 0.1% with the face switched off)."""
+    if lively:
+        return max(15, min(60, int(chosen_fps or 30)))
+    return quiet_fps if present else away_fps
+
+
+def seconds_since_input() -> float:
+    """Seconds since the keyboard or mouse was last used anywhere on this computer (Windows' GetLastInputInfo); 0.0
+    where that cannot be read, so an unknown never slows the face down."""
+    if sys.platform != "win32":
+        return 0.0
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class LastInput(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+        info = LastInput(ctypes.sizeof(LastInput), 0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return 0.0
+        return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+    except (AttributeError, OSError):
+        return 0.0
+
+
 class FaceView(tk.Frame):
     FPS_ACTIVE, FPS_QUIET = 30, 15
+    #: Quiet, and no HAYAT window in front, no pointer over the face for a minute, nobody talking, nothing in progress.
+    FPS_AWAY = 4
+    PRESENT_SECONDS = 60.0
 
     def __init__(self, parent: tk.Misc, palette: Any, gui: Any = None, size: tuple[int, int] = (372, 300),
                  face_share: float = 0.5, renderer_factory=None) -> None:
@@ -83,6 +116,7 @@ class FaceView(tk.Frame):
         self._dragged = False
         self._eyes = (0.5, 0.42)                   # where her eyes are in the picture (fractions), once known
         self._was_working = False
+        self._present = True                        # written on Tk's thread (see present()), read by the worker
         for sequence, handler in (("<Motion>", self._on_motion), ("<Leave>", self._on_leave),
                                   ("<ButtonPress-1>", self._on_press), ("<B1-Motion>", self._on_drag),
                                   ("<ButtonRelease-1>", self._on_release), ("<Double-Button-1>", self._on_double),
@@ -147,12 +181,26 @@ class FaceView(tk.Frame):
         except tk.TclError:
             return False
 
+    def present(self) -> bool:
+        """Is someone likely watching: the pointer was over the face within a minute, or a HAYAT window has the keyboard
+        focus and the keyboard or mouse was used within a minute. Focus alone is not enough: a window left in front by
+        someone who walked away kept the face at its quiet rate (the real start of 2026-12-19). Unknown counts as
+        present, so an error never slows the face down."""
+        if time.monotonic() - self.pointer_moved < self.PRESENT_SECONDS:
+            return True
+        try:
+            focused = self.focus_displayof() is not None
+        except (KeyError, tk.TclError):  # Tk's focus lookup fails on some popups
+            return True
+        return focused and seconds_since_input() < self.PRESENT_SECONDS
+
     def _tick(self) -> None:
         if self._closed.is_set():
             return
         try:
             self._active = self.visible()
             if self._active:
+                self._present = self.present()
                 from app.avatar_speech import ANIMATION
 
                 ANIMATION.touch()
@@ -344,7 +392,10 @@ class FaceView(tk.Frame):
                     or now - self.poked_at < 1.5 or now - self.done_at < 1.5 or bool(direction.get("held")) \
                     or any(now - start < 4.0 for *_rest, start in direction.get("gestures", ()))
                 active_fps = int((direction.get("settings") or {}).get("fps", self.FPS_ACTIVE) or self.FPS_ACTIVE)
-                self._closed.wait(max(0.0, 1.0 / (max(15, min(60, active_fps)) if lively else self.FPS_QUIET) - spent))
+                # Someone talking near the microphone, or a request in progress, counts as present.
+                present = self._present or cue.hearing > 0.12 or cue.thinking
+                fps = frame_rate(lively, present, active_fps, self.FPS_QUIET, self.FPS_AWAY)
+                self._closed.wait(max(0.0, 1.0 / fps - spent))
         except Exception as exc:
             self.error = "The desktop face stopped drawing."
             self._record_render_failure(exc, stage="avatar_render", revision=drawing_revision)

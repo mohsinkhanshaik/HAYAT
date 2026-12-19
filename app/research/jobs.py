@@ -222,6 +222,8 @@ class ResearchJob:
     public_data: dict[str, str] | None = None
     onion: bool = False
     tor_web: bool = False
+    #: Where he wants to be asked whether the answer is saved, "" for no file named, None for no such wish.
+    offer_save: str | None = field(default=None, repr=False)
     _started: float = field(default_factory=time.monotonic, repr=False)
     _done: threading.Event = field(default_factory=threading.Event, repr=False)
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -234,7 +236,7 @@ class ResearchJob:
 
     def to_dict(self) -> dict[str, Any]:
         data = {item.name: getattr(self, item.name) for item in fields(self)
-                if item.name not in ('result', '_started', '_done', '_cancel', '_context', '_delivering')}
+                if item.name not in ('result', 'offer_save', '_started', '_done', '_cancel', '_context', '_delivering')}
         if self.person is not None:
             data['person'] = dict(self.person)
         if self.public_data is not None:
@@ -246,7 +248,7 @@ class ResearchJob:
 class ResearchJobs:
     def __init__(self, research: Callable[[], Any], *, deliver: Callable[[ResearchJob, str], None] | None = None,
                  inline_seconds: float = 20.0, timeout_seconds: float = 180.0, keep: int = 30,
-                 events=None, failures=None) -> None:
+                 events=None, failures=None, interlock=None) -> None:
         self.research = research
         self.deliver = deliver or (lambda job, text: None)
         self.inline_seconds = inline_seconds
@@ -254,6 +256,9 @@ class ResearchJobs:
         self.keep = keep
         self.events = events
         self.failures = failures
+        #: The tools' execution interlock (app/emergency.py). While Emergency stop is active no search starts: it
+        #: cancelled the searches running when it was pressed, and one started a moment later used to run anyway.
+        self.interlock = interlock
         self._jobs: list[ResearchJob] = []
         self._lock = threading.Lock()
         self._deliver_lock = threading.Lock()
@@ -287,6 +292,8 @@ class ResearchJobs:
     # ------------------------------------------------------------ jobs
     def start(self, query: str, *, asked: str = "", level: str = "normal", person: dict[str, str] | None = None,
               public_data: dict[str, str] | None = None, onion: bool = False, tor_web: bool = False) -> ResearchJob:
+        if self.interlock is not None:
+            self.interlock.ticket()  # PermissionError while Emergency stop is active
         if (type(onion) is not bool or type(tor_web) is not bool or (onion and tor_web)
                 or ((onion or tor_web) and (person is not None or public_data is not None))):
             raise ValueError('Choose onion research separately from person or registry searches.')
@@ -398,16 +405,37 @@ class ResearchJobs:
                                   "Say \"cancel the search\" to stop it.")
 
     def wait_inline(self, job: ResearchJob, *, still_wanted: Callable[[], bool] = lambda: True) -> bool:
-        """Wait briefly for a quick answer. True when it is ready to be returned in the turn."""
+        """Wait briefly for a quick answer. True when it is ready to be returned in the turn.
+
+        Stop reaches the search while its turn waits. The turn's stop events (app.models.streaming.cancel_events: the
+        window's Stop reply, the cancel or correction that took the turn back, a cancelled task) are watched here; when
+        one is set the search is cancelled and GenerationCancelled raised. The owner was never told it would go on, so
+        it must not report back later. Before 2026-12-13 the turn waited out the whole inline wait (20 s) after Stop,
+        and the search then reported back as a message of its own. A turn that only stopped waiting -- its time ran
+        out, or it ended some other way -- hands the search to background delivery, as before.
+        """
+        from app.models.streaming import GenerationCancelled, cancel_events, cancelled
+
+        stops = cancel_events()
         deadline = time.monotonic() + self.inline_seconds
-        while time.monotonic() < deadline:
-            if job._done.wait(0.1):
-                if job.status == "done" and still_wanted():
+        while time.monotonic() < deadline and not cancelled(stops):
+            if job._done.wait(0.05):
+                if job.status == "done" and still_wanted() and not cancelled(stops):
                     job.delivered = True
                     return True
                 break
             if not still_wanted():
                 break
+        if stops and not cancelled(stops) and not still_wanted():
+            # A turn taken back is first marked ended, then its cancel event is set, in one step under the turn's lock
+            # (app/turns.py TurnRecord.transition). That step gets its moment, so a taking back is not read as a
+            # hand-off.
+            settle = time.monotonic() + 0.05
+            while not cancelled(stops) and time.monotonic() < settle:
+                time.sleep(0.005)
+        if cancelled(stops):
+            self.cancel(job.job_id)
+            raise GenerationCancelled("Response cancelled")
         self.release(job)
         return False
 

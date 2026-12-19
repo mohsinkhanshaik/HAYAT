@@ -234,16 +234,21 @@ class ExplorationServices:
         One after another, a run of dead or slow cameras cost each check in turn: 4 s per stream playlist, 15 s per
         recorded clip, about 25 s per still that does not answer (the certification's live camera_play took 33 s). A
         camera is chosen once every better-ranked one has been checked, so the choice is the one checks in turn would
-        have made; the checks after it still finish and record what they found."""
+        have made; the checks after it still finish and record what they found.
+
+        Stop ends the wait at once (GenerationCancelled). Until 2026-12-13 it waited for every better-ranked check, with
+        no limit: a still that did not answer held it for 25 s after Stop."""
+        from app.models.streaming import cancel_events, result_or_stop
 
         rows = list(rows)
         if not rows:
             return None
+        stops = cancel_events()
         pool = concurrency.Pool(max_workers=len(rows), thread_name_prefix='hayat-camera-check', context=concurrency.CALLER)
         try:
             # In copies of the caller's context, as when checked on the caller's thread (Stop, the owner's choices).
             futures = [pool.submit(works, row) for row in rows]
-            return next((row for row, future in zip(rows, futures) if future.result()), None)
+            return next((row for row, future in zip(rows, futures) if result_or_stop(future, events=stops)), None)
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -287,8 +292,9 @@ class ExplorationServices:
     def _stream_state(self, url, feed, timeout=4):
         """('live' | 'drm' | 'stream_dead' | 'empty', detail): the playlist a player would read and, for a master
         playlist, its first variant (camera_health.hls_state); for a recorded clip (London's MP4s), the clip itself.
-        Remembered for a minute."""
+        Remembered for a minute. Stop is not a state: it raises GenerationCancelled, and nothing is remembered."""
         import time
+        from app.models.streaming import GenerationCancelled
         from urllib.parse import urlsplit
         from app.intelligence.camera_health import hls_state
         url = camera_url(url, feed, video=True)
@@ -302,7 +308,13 @@ class ExplorationServices:
         if not urlsplit(url).path.lower().endswith('.m3u8'):
             try:
                 clip = cameras.fetch(url, 16 * 1024 * 1024, CLIP_TYPES, timeout=max(timeout, 15)).content
-                state = ('live', '') if len(clip) >= 10_000 else ('empty', f'clip of {len(clip)} bytes')
+                if len(clip) < 10_000:
+                    state = ('empty', f'clip of {len(clip)} bytes')
+                else:  # its first frame decides, decoded from these bytes (camera_health.clip_state)
+                    from app.intelligence.camera_health import clip_state
+                    state = clip_state(bytes(clip), self.store.path.parent / 'intelligence' / 'camera-checks')
+            except GenerationCancelled:
+                raise  # Stop: not a verdict, and not remembered (hls_state does the same)
             except Exception as exc:  # a missing clip is a verdict, not a crash
                 state = ('stream_dead', f'{type(exc).__name__}: {exc}'[:160])
         else:
@@ -331,32 +343,48 @@ class ExplorationServices:
             url = row['details'].get('video_url')
         state, detail = self._stream_state(url, row['feed'], timeout)
         verdict = 'working' if state == 'live' else state
-        from urllib.parse import urlsplit
+        from app.intelligence.camera_health import UNDECODED
         from app.video_workflow import executable
-        # Live HLS only: a recorded clip was already downloaded whole and checked by _stream_state.
-        if state == 'live' and decode and urlsplit(str(url)).path.lower().endswith('.m3u8') and executable('ffmpeg'):
-            import cv2
-            from app.intelligence.camera_eyes import ffmpeg_frame
-            from app.intelligence.explore import placeholder
-            folder = self.store.path.parent / 'intelligence' / 'camera-checks'
-            folder.mkdir(parents=True, exist_ok=True)
-            target = folder / (hashlib.sha256(row['id'].encode()).hexdigest()[:24] + '.jpg')
-            try:
-                ffmpeg_frame(camera_url(url, row['feed'], video=True), target, timeout=40)
-                image = cv2.imread(str(target))
-                if image is None:
-                    verdict, detail = 'stream_dead', 'the decoded frame could not be read'
-                elif placeholder(image):
-                    verdict, detail = 'card', "the stream shows the publisher's slate, not the road"
-            except ValueError as exc:
-                verdict, detail = 'stream_dead', str(exc)[:200]
-            finally:
-                target.unlink(missing_ok=True)
-        if verdict != 'working' and self._offline_now(detail):
+        address = camera_url(url, row['feed'], video=True) or ''
+        from urllib.parse import urlsplit
+        if state == 'live' and not urlsplit(address).path.lower().endswith('.m3u8'):
+            pass  # a recorded clip: _stream_state decoded its first frame from the downloaded bytes (clip_state)
+        elif state == 'live':
+            # An answering playlist is not a picture: the frame decides. Without a decoded frame the verdict is
+            # UNDECODED -- playable as far as is known, never counted as working. Before 2026-12-12 a playlist alone
+            # was recorded as working.
+            if not decode:
+                verdict, detail = UNDECODED, 'the playlist lists video; no frame was decoded in this check'
+            elif not executable('ffmpeg'):
+                verdict, detail = UNDECODED, 'FFmpeg is not installed here, so no frame could be decoded'
+            elif not address.lower().startswith('https://'):  # a guard: camera_url admits only HTTPS
+                verdict, detail = UNDECODED, 'only HTTPS video is sampled here, so no frame was decoded'
+            else:
+                import cv2
+                from app.intelligence.camera_eyes import ffmpeg_frame
+                from app.intelligence.explore import placeholder
+                folder = self.store.path.parent / 'intelligence' / 'camera-checks'
+                folder.mkdir(parents=True, exist_ok=True)
+                target = folder / (hashlib.sha256(row['id'].encode()).hexdigest()[:24] + '.jpg')
+                try:
+                    ffmpeg_frame(address, target, timeout=40)
+                    image = cv2.imread(str(target))
+                    if image is None:
+                        verdict, detail = 'stream_dead', 'the decoded frame could not be read'
+                    elif placeholder(image):
+                        verdict, detail = 'card', "the stream shows the publisher's slate, not the road"
+                    else:
+                        detail = 'a frame was decoded and shows a scene'
+                except ValueError as exc:
+                    verdict, detail = 'stream_dead', str(exc)[:200]
+                finally:
+                    target.unlink(missing_ok=True)
+        if verdict not in ('working', UNDECODED) and self._offline_now(detail):
             return None  # this computer is offline: nothing is known about the camera, and nothing is recorded
         # Kept apart from the still's record: one camera can have a working still and a dead stream.
-        self.store.record_camera(row['id'] + STREAM, row['feed'], verdict == 'working', verdict, detail)
-        return verdict == 'working'
+        playable = verdict in ('working', UNDECODED)
+        self.store.record_camera(row['id'] + STREAM, row['feed'], playable, verdict, detail)
+        return playable
 
     def camera_control(self, action):
         dispatch = getattr(self, 'player_dispatch', None)
@@ -423,7 +451,7 @@ class ExplorationServices:
             rows.sort(key=lambda row: bool(row.get('stale')))
         # What HAYAT's own checks found (camera_health.py): failing cameras after working ones when choosing by
         # distance or media, and each returned camera labelled with its latest check.
-        from app.intelligence.camera_health import failing, label, network_states
+        from app.intelligence.camera_health import failing, label, network_states, working_now
         health = self.store.camera_health()
         down = {key for key, state in network_states(self.store).items() if state['down']}
         def checked(row):
@@ -437,7 +465,9 @@ class ExplorationServices:
         for row in rows[offset:offset + limit]:
             record, stream = checked(row), health.get(row['id'] + STREAM)
             words = label(record) + (f"; video {label(stream)}" if stream and record is not stream else '')
-            page.append({**row, 'health': words, 'working': None if record is None else bool(record['ok']) and not failing(record)})
+            # True only for a picture seen within camera_health.WORKING_MEMORY; a check from days ago, or a stream
+            # whose frame was never decoded, is not known to work now (None), whatever it found then.
+            page.append({**row, 'health': words, 'working': working_now(record)})
         return {'intelligence': True, 'cameras': page, 'total_matching': len(rows),
                 'sort': order,
                 'next_offset': offset + limit if len(rows) > offset + limit else None,
@@ -507,9 +537,13 @@ class ExplorationServices:
         return {identifier for identifier in ids if failing(records.get(identifier + suffix)) or identifier.split(':', 1)[0] in down}
 
     def _still_works(self, event_id):
+        from app.models.streaming import GenerationCancelled
+
         try:
             value = self.camera_frame(event_id)
             return not value.get('publisher_card') and not value.get('stale')  # an old picture is not a working camera
+        except GenerationCancelled:
+            raise  # Stop: says nothing about the camera, and ends the choice
         except Exception:  # camera_frame recorded why; the caller tries the next camera
             return False
 
@@ -529,11 +563,18 @@ class ExplorationServices:
             wait = round(self.CAMERA_FAILURE_PAUSE - (_time.monotonic() - recent[0]))
             raise ValueError(f"This camera did not answer {round(_time.monotonic() - recent[0])} s ago ({recent[1]}); asking again "
                              f"now would most likely wait another 25 s. Try it again in about {wait} s, or choose another camera.")
+        from app.models.streaming import GenerationCancelled
+
         try:
             value = self._camera_frame(row, event_id, fresh)
+        except GenerationCancelled:
+            # Stop refused the request: nothing was observed, so nothing is recorded against the camera and no pause is
+            # set. Until 2026-12-13 a Stop was recorded as the camera's "error", and the camera skipped for six hours.
+            raise
         except Exception as exc:
+            from app.intelligence.camera_health import BrokenPicture
             text = str(exc)
-            verdict = 'web_page' if 'text/html' in text else 'error'
+            verdict = 'broken_picture' if isinstance(exc, BrokenPicture) else 'web_page' if 'text/html' in text else 'error'
             if (row['kind'] == 'public_camera' and camera_url(row['details'].get('image_url'), row['feed'])
                     and not self._offline_now(exc)):  # an outage here says nothing about the camera
                 self.store.record_camera(event_id, row['feed'], False, verdict, f'{type(exc).__name__}: {text}'[:300])
@@ -552,8 +593,15 @@ class ExplorationServices:
             raise
         failures.pop(event_id, None)
         if not value.get('cached'):
-            self.store.record_camera(event_id, row['feed'], not value['publisher_card'],
-                                     'card' if value['publisher_card'] else 'working')
+            # The same judgement as the full check (camera_health.judge_still): a card, a picture its publisher dates
+            # as old, a picture unchanged for hours, or working. The picture is still shown, marked as old.
+            from app.intelligence.camera_health import judge_still
+            ok, verdict, detail = judge_still(card=bool(value['publisher_card']), digest=str(value.get('picture_digest') or ''),
+                                              last_modified=value.get('publisher_last_modified'),
+                                              previous=self.store.camera_health([event_id]).get(event_id))
+            self.store.record_camera(event_id, row['feed'], ok, verdict, detail)
+            if verdict in ('frozen', 'stale'):
+                value = {**value, 'stale': True, 'stale_reason': detail, 'freshness_verdict': verdict}
         return value
 
     #: How long a camera that just failed (timeout, connection) is not asked again.
@@ -625,8 +673,9 @@ class ExplorationServices:
                 cameras = getattr(self, 'camera_fetcher', None) or self.fetcher
                 resource = cameras.fetch(url, maximum, {'image/jpeg', 'image/jpg', 'image/png', 'image/gif',
                                                         'application/octet-stream'}, timeout=25)
-            from app.intelligence.camera_health import picture_state
-            content, card = picture_state(bytes(resource.content), row['feed'])
+            from app.intelligence.camera_health import last_modified, picture_state
+            original = bytes(resource.content)
+            content, card = picture_state(original, row['feed'])
             folder.mkdir(parents=True, exist_ok=True)
             destination = folder / (key + ('.png' if content.startswith(b'\x89PNG') else '.jpg'))
             partial = destination.with_suffix('.partial')
@@ -635,9 +684,10 @@ class ExplorationServices:
             for old in sorted(folder.glob('*.*'), key=lambda item: item.stat().st_mtime, reverse=True)[30:]:
                 old.unlink(missing_ok=True)
             value = {'event_id': event_id, 'path': str(destination), 'fetched_at': resource.retrieved_at,
-                     'publisher_last_modified': (getattr(resource, 'headers', {}) or {}).get('last-modified'),
+                     'publisher_last_modified': last_modified(resource),
                      'capture_freshness': 'unknown', 'viewer_url': row['details'].get('page_url') or '',
                      'image_url': resource.final_url, 'sha256': resource.sha256, 'publisher_card': card,
+                     'picture_digest': hashlib.sha256(original).hexdigest()[:16],
                      'basis': ("The publisher is showing its 'unavailable' card for this camera instead of the road; HAYAT "
                                "tries other cameras first for the next six hours." if card else
                                'Latest image retrieved from the public publisher. Fetch time is not verified capture time; '

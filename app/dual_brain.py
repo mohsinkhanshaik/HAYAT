@@ -41,6 +41,23 @@ class DualBrain:
             return False
         return bool(modes & {'DEEP', 'ADVERSARIAL'}) or (self.deep_turns and shape == 'deep')
 
+    @staticmethod
+    def changes_subject(question: str, draft: str, revised: str) -> bool:
+        """Whether a revision answers something other than its draft and the request did.
+
+        A revision corrects its draft. Asked which tech job has scope and pays well, the draft compared AI, platform
+        and data engineering; the critic questioned its salary figures; the revision was a recalled business lesson,
+        "The Value Gap", word for word (2026-12-08). It shared almost no words with the draft (0.05, where another
+        answer to the same question shares 0.16) and fewer with the request than the draft did.
+        """
+        from app.topics import similarity, terms
+
+        revised_terms, draft_terms, asked = terms(revised), terms(draft), terms(question)
+        if not revised_terms or not draft_terms:
+            return False
+        return similarity(revised_terms, draft_terms) < 0.08 and similarity(revised_terms, asked) <= similarity(
+            draft_terms, asked)
+
     def review(self, question, draft, model, *, constraints=(), criteria=(), frame=None,
                max_tokens=1400, cancel=None, response_schema=None, conversation=(), open_questions=(), reference_context=()):
         with private_answer_stream(cancel):
@@ -158,9 +175,13 @@ class DualBrain:
                     except (ValueError, ValidationError) as exc:
                         report.update(state='revision_failed', error=f'Invalid revision contract: {str(exc)[:300]}')
                     else:
-                        response = revised
-                        report['revised'] = True
-                        report['outcome'] = 'revised_unverified'
+                        if self.changes_subject(question, draft.content, revised.content):
+                            report.update(state='revision_rejected',
+                                          error='The revision answered something other than the request; the draft was kept.')
+                        else:
+                            response = revised
+                            report['revised'] = True
+                            report['outcome'] = 'revised_unverified'
                 else:
                     report.update(state='revision_failed', error='Revision was empty or truncated.')
         except GenerationCancelled:

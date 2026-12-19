@@ -19,7 +19,10 @@ def test_every_registered_tool_belongs_to_a_plain_language_area(runtime):
     grouped, unplaced = capabilities.classify(runtime.registry.names())
     assert unplaced == [], f"Tools with no area (add them to app/capabilities.py): {unplaced}"
     # And no area points at tools that do not exist (a typo would hide a power).
-    names = set(runtime.registry.names()) | {"describe_screen", "describe_image"}  # registered only when a vision model is configured
+    from app.integrations.serena import TOOL_NAMES as SERENA_TOOLS
+
+    names = (set(runtime.registry.names()) | {"describe_screen", "describe_image"}  # registered only when a vision model is configured
+             | set(SERENA_TOOLS))  # registered only where Serena is installed
     for capability in capabilities.CATALOG:
         for pattern in capability.tools:
             if not pattern.endswith("*"):

@@ -104,6 +104,17 @@ class BrowserExtensionBridge:
 
     def command(self, command: str, arguments: dict[str, Any] | None = None,
                 *, timeout: float = 20) -> dict[str, Any]:
+        """Send one command to the extension and wait for its answer.
+
+        The wait ends at `timeout` or as soon as one of the caller's Stop events is set (checked every 50 ms;
+        before, Stop waited out the whole timeout). A command already sent cannot be taken back: the extension
+        only offers read-only ones (a page snapshot, a scroll), so a late answer is ignored without harm.
+        """
+        from app.models import streaming  # here, not at the top: the bridge loads before the model layer
+
+        stops = streaming.cancel_events()
+        if streaming.cancelled(stops):
+            raise streaming.GenerationCancelled("Response cancelled")
         request_id = f"cmd-{uuid.uuid4().hex[:12]}"
         response: queue.Queue = queue.Queue(maxsize=1)
         with self._socket_lock:
@@ -116,10 +127,17 @@ class BrowserExtensionBridge:
             except Exception:
                 self._pending.pop(request_id, None)
                 raise
+        deadline = time.monotonic() + max(1, min(timeout, 60))
         try:
-            result = response.get(timeout=max(1, min(timeout, 60)))
-        except queue.Empty as exc:
-            raise TimeoutError(f"Browser extension did not answer {command}.") from exc
+            while True:
+                try:
+                    result = response.get(timeout=max(0.0, min(.05, deadline - time.monotonic())))
+                    break
+                except queue.Empty:
+                    if streaming.cancelled(stops):
+                        raise streaming.GenerationCancelled("Response cancelled") from None
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Browser extension did not answer {command}.") from None
         finally:
             with self._socket_lock:
                 self._pending.pop(request_id, None)

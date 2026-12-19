@@ -22,6 +22,17 @@ _log = logging.getLogger(__name__)
 
 ToolHandler = Callable[..., Any]
 
+
+def own_budget(registry: Any):
+    """`registry.budget_scope()` for one window or background job; no scope for a registry that has none.
+
+    A check the window runs every few minutes is no part of any task. On the shared budget it counted as one, and
+    after 60 runs (two hours of the network guard) each further run was refused: "Network guard: failed" stayed in
+    the top bar for the rest of the day (live, 2026-12-15).
+    """
+    scope = getattr(registry, "budget_scope", None)
+    return scope() if callable(scope) else nullcontext()
+
 #: Arguments worth showing on a status line: the thing being acted on, not the
 #: whole call. A status line is read at a glance, and a full argument dump is
 #: not read at all.

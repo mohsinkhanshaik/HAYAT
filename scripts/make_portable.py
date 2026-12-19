@@ -125,7 +125,8 @@ def copy_models(source: Path, target: Path) -> int:
             print(f"  {name}: {digest[:19]} ({size / 1e9:.2f} GB)", flush=True)
             copied += _copy_file(blob, portable.blob_path(target, digest))
         # The manifest last: a model is listed only once all its layers are in.
-        copied += _copy_file(manifest, portable.manifest_path(target, name))
+        # In the layout it has: Ollama 0.40 keeps new manifests in manifests-v2/, older ones in manifests/.
+        copied += _copy_file(manifest, target / manifest.relative_to(source))
     return copied
 
 

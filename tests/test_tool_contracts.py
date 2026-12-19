@@ -44,6 +44,13 @@ def test_full_runtime_tool_contract_report():
     runtime = build_runtime(use_model=False, start_background_services=False)
     try:
         result = audit_tool_contracts(runtime.registry)
+        # Every registered tool with its real handler, for the evidence levels (scripts/tool_status_report.py): a
+        # success counts for a tool only when this handler ran, not a stand-in registered under its name.
+        from scripts.tool_evidence import handler_name
+        result['registered'] = [{'name': name, 'permission': runtime.registry.get(name).permission,
+                                 'risk': runtime.registry.get(name).risk,
+                                 'handler': handler_name(runtime.registry.get(name).handler)}
+                                for name in sorted(runtime.registry.names())]
         path = Path(__file__).resolve().parents[1] / '.test-runs' / 'tool-contract-audit.json'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

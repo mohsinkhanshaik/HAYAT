@@ -86,14 +86,18 @@ class DeepLook:
                 jobs["perimeters"] = lambda: self.manager.ground.fire_perimeters(name, max(150.0, radius_km))
         count = max(0, min(traffic_cameras, 5))
         found: dict[str, Any] = {}
+        from app.models.streaming import GenerationCancelled, cancel_events, result_or_stop
+
+        stops = cancel_events()
         pool = concurrency.Pool(max_workers=1 + len(jobs) + count, thread_name_prefix="hayat-deep-look", context=concurrency.CALLER)
         try:
             # Each source in a copy of the caller's context, as if read in turn on the caller's thread: the owner's
-            # robots.txt choice and Stop both come from it.
+            # robots.txt choice and Stop both come from it. Stop also ends every wait here at once
+            # (GenerationCancelled): until 2026-12-13 a source slow to answer held the look for its whole DEEP_SECONDS.
             looking = pool.submit(fusion.around, place, latitude=latitude, longitude=longitude,
                                   radius_km=radius_km, resolved=where)
             futures = {key: pool.submit(job) for key, job in jobs.items()}
-            around = looking.result()  # bounded by its own limit
+            around = result_or_stop(looking, events=stops)  # bounded by its own limit
             gaps: dict[str, str] = dict(around.get("unavailable") or {})
             cameras = [camera for camera in around.get("cameras") or [] if camera.get("image")][:count]
             for index, camera in enumerate(cameras):
@@ -102,9 +106,11 @@ class DeepLook:
                 label = (f"traffic on camera {int(key.split(':')[1]) + 1}" if key.startswith("traffic:")
                          else {"gnss": "GPS interference", "perimeters": "fire perimeters"}.get(key, key))
                 try:
-                    found[key] = future.result(timeout=max(0.0, deadline - time.monotonic()))
+                    found[key] = result_or_stop(future, max(0.0, deadline - time.monotonic()), events=stops)
                 except FutureTimeout:
                     gaps[label] = f"no answer within {DEEP_SECONDS:g} s"
+                except GenerationCancelled:
+                    raise  # Stop: the look ends here, it is not a gap in one source
                 except Exception as exc:  # each source may fail alone; the gap is reported, not hidden
                     gaps[label] = str(exc)[:160] or type(exc).__name__
                     log_swallowed(_log, f"deep look: {key}")

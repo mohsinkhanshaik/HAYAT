@@ -163,24 +163,47 @@ class RadarReader:
         self.busy = True
 
         def job() -> None:
+            from app.tools.registry import own_budget
             try:
-                if refresh_feeds and "intelligence_refresh" in self.registry.names():
-                    self.registry.execute("intelligence_refresh", {"feeds": HAZARD_FEEDS, "due_only": True})
-                arguments: dict[str, Any] = {"radius_km": radius_km, "since_hours": since_hours}
-                if place:
-                    arguments["place"] = place
-                elif self.home:
-                    arguments.update(latitude=self.home[0], longitude=self.home[1], place=self.home[2])
-                result = self.registry.execute("intelligence_radar", arguments)
-                if result.success and not place:
-                    home = result.output["home"]
-                    self.home = (home["latitude"], home["longitude"], home["name"])
-                self.results.put(result.output if result.success else {"error": result.error})
+                with own_budget(self.registry):  # the panel's reads are no part of any task
+                    self.results.put(self._read(place, radius_km, since_hours, refresh_feeds))
             except Exception as exc:
                 log_swallowed(_log, "reading the hazard radar", level=logging.WARNING)
                 self.results.put({"error": f"{type(exc).__name__}: {exc}"})
 
         concurrency.thread(target=job, name="hayat-radar", daemon=True, context=concurrency.FRESH).start()
+
+    def _read(self, place: str, radius_km: float, since_hours: float, refresh_feeds: bool) -> dict[str, Any]:
+        if refresh_feeds and "intelligence_refresh" in self.registry.names():
+            self.registry.execute("intelligence_refresh", {"feeds": HAZARD_FEEDS, "due_only": True})
+        arguments: dict[str, Any] = {"radius_km": radius_km, "since_hours": since_hours}
+        if place:
+            arguments["place"] = place
+        elif self.home:
+            arguments.update(latitude=self.home[0], longitude=self.home[1], place=self.home[2])
+        elif (unknown := self._unlocated()) is not None:
+            return {"error": unknown, "unlocated": True}
+        result = self.registry.execute("intelligence_radar", arguments)
+        if result.success and not place:
+            home = result.output["home"]
+            self.home = (home["latitude"], home["longitude"], home["name"])
+        return result.output if result.success else {"error": result.error}
+
+    def _unlocated(self) -> str | None:
+        """Why "here" cannot be placed yet, or None once this computer gives a position.
+
+        Asked before the radar, so an unknown location is a state the panel shows, not a radar failure. Without a
+        location, each ten-minute read of the panel failed ("I could not read this computer's location"), the top bar
+        said "Intelligence radar: failed" and another failure record was written (live, 2026-12-15).
+        """
+        if "device_location" not in self.registry.names():
+            return None  # the radar itself explains what it needs
+        result = self.registry.execute("device_location", {"wait_seconds": 5})
+        found = result.output if result.success and isinstance(result.output, dict) else {}
+        if found.get("latitude") is not None and found.get("longitude") is not None:
+            return None
+        return ("Where you are is not known: this computer gave no location. Open the radar and name a place to "
+                "watch, or turn on location for this computer.")
 
     def take(self) -> dict[str, Any] | None:
         latest = None
@@ -344,7 +367,9 @@ def paint_panel(gui: Any) -> None:
         return
     view = reader.take()
     if view is not None:
-        if view.get("error"):
+        if view.get("unlocated"):
+            gui.radar_text.set_if_changed(str(view["error"]))
+        elif view.get("error"):
             gui.radar_text.set_if_changed(f"Radar unavailable: {str(view['error'])[:120]}")
         else:
             gui.radar_scope.show(view)

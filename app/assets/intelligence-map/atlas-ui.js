@@ -67,7 +67,7 @@ function renderActivity() {
 const VIEW_VERSION = '1';
 const VIEW_KEYS = ['v', 'c', 'z', 'l', 'q', 'f', 'm', 'cat', 'sev', 'sort', 'hide', 'only', 'sel'];
 const MEDIA_VALUES = ['stream', 'video', 'image', 'page'], SEVERITY_VALUES = ['high', 'medium'];
-const SORT_VALUES = ['priority', 'nearest', 'title'], HIDE_VALUES = ['cameras', 'events'], ONLY_VALUES = ['fresh', 'working'];
+const SORT_VALUES = ['priority', 'nearest', 'title'], HIDE_VALUES = ['cameras', 'events', ...Object.keys(EVENT_LAYERS)], ONLY_VALUES = ['fresh', 'working'];
 let viewLinkIsReady = false, applyingView = false, viewHashTimer = null, writtenHash = '';
 /* Text that looks like a file path, a key or a long secret never goes into a code. */
 function looksPrivate(text) {
@@ -79,7 +79,8 @@ function currentViewState() {
   return {lat: centre.lat, lon: longitudeNear(centre.lng, 0), zoom: map.getZoom(),
     layers: OPTIONAL_LAYERS.filter(id => $(id).checked), query: loadedQuery.trim(), feed: $('feed').value,
     media: $('media').value, category: $('category').value, severity: $('severity').value, sort: $('sort').value,
-    hide: [['cameras', 'cameras'], ['events', 'events']].filter(([id]) => !$(id).checked).map(([, key]) => key),
+    hide: [['cameras', 'cameras'], ['events', 'events'], ...Object.keys(EVENT_LAYERS).map(key => ['ev-' + key, key])]
+      .filter(([id]) => !$(id).checked).map(([, key]) => key),
     only: [['fresh-only', 'fresh'], ['hide-failed', 'working']].filter(([id]) => $(id).checked).map(([, key]) => key),
     selected: !$('details-panel').hidden && selected ? selected : ''};
 }
@@ -171,6 +172,7 @@ async function openViewCode(code, origin) {
     }
     $('category').value = view.category || ''; $('severity').value = view.severity || ''; $('sort').value = view.sort || 'priority';
     $('cameras').checked = !view.hide.includes('cameras'); $('events').checked = !view.hide.includes('events');
+    for (const key of Object.keys(EVENT_LAYERS)) $('ev-' + key).checked = !view.hide.includes(key);
     $('fresh-only').checked = view.only.includes('fresh'); $('hide-failed').checked = view.only.includes('working');
     document.querySelectorAll('[data-destination]').forEach(el => el.setAttribute('aria-pressed', 'false'));
     browseLimit = 40; browseSignature = '';
@@ -244,14 +246,17 @@ document.addEventListener('change', viewChanged);
    Each layer that is on gets a chip on the map saying what it is doing, and why it shows nothing when
    it shows nothing: zoom, no coverage here, none in view, source error, or paused. The chip's action is
    the remedy (zoom, go to the covered area, check again); × turns the layer off. */
-const CHIP_NAMES = {streets: 'Street detail', satellite: 'Satellite', radar: 'Radar', aircraft: 'Aircraft', vessels: 'Ships',
-  transit: 'Transit', iss: 'ISS', fires: 'Fires', gnss: 'GPS interference', trade: 'Chokepoints'};
+const CHIP_NAMES = {streets: 'Street detail', satellite: 'Satellite', radar: 'Radar', aircraft: 'Flights', military: 'Military aviation',
+  vessels: 'Ships', transit: 'Transit', iss: 'ISS', fires: 'Fires', gnss: 'GPS interference', sensors: 'Sensors', storms: 'Tropical cyclones', aurora: 'Aurora',
+  trade: 'Chokepoints'};
 const CHIP_WORDS = {loading: 'loading…', ready: 'on', enabled: 'on', empty: 'none here', coverage: 'no coverage here',
   error: 'unavailable', paused: 'paused', off: 'off'};
 const ZOOM_MAX = {radar: 12, satellite: 14};
 const RADAR_COVERAGE = L.latLngBounds([[20, -130], [55, -60]]);  // the NEXRAD mosaic: the contiguous United States
-const REFRESH = {aircraft: () => refreshLive('aircraft'), vessels: () => refreshLive('vessels'), transit: () => refreshLive('transit'),
-  iss: () => refreshISS(), fires: () => refreshFires(), gnss: () => refreshGnss(), trade: () => refreshTrade()};
+const REFRESH = {aircraft: () => refreshLive('aircraft'), military: () => refreshLive('military'), sensors: () => refreshLive('sensors'),
+  vessels: () => refreshLive('vessels'), transit: () => refreshLive('transit'),
+  iss: () => refreshISS(), fires: () => refreshFires(), gnss: () => refreshGnss(), storms: () => refreshStorms(),
+  aurora: () => refreshAurora(), trade: () => refreshTrade()};
 const TILES = {streets: () => street, satellite: () => overlays.satellite, radar: () => overlays.radar};
 function minZoom(id) { return LIVE[id]?.minZoom ?? (id === 'gnss' ? 4 : null); }
 function viewTouches(bounds) {

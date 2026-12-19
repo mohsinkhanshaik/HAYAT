@@ -108,7 +108,8 @@ def test_goal_research_starts_its_searches_as_the_owner_who_asked(request_in_fli
     def start(question, **_options):
         seen()
         started.set()
-        return SimpleNamespace(_done=SimpleNamespace(wait=lambda _seconds: True))
+        # A finished search: the loop reads its status, and a cancelled one ends it (tests/test_stop_reaches_workers.py).
+        return SimpleNamespace(status="done", _done=SimpleNamespace(wait=lambda _seconds: True))
 
     runtime = SimpleNamespace(session=SimpleNamespace(effective_modes=[]), authority=SimpleNamespace(privacy_mode=False),
                               research_jobs=SimpleNamespace(start=start, release=lambda _job: None))

@@ -105,6 +105,33 @@ def _inline(line: str, base: tuple[str, ...]) -> list[Segment]:
     return parts
 
 
+def turn_activities(running: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The running work that belongs to a turn or a task, without the window's own background checks.
+
+    Work done for a turn carries its turn or task (app/activity.py takes them from the execution context). The
+    network guard the window runs every two minutes carries neither, and it showed as "✓ Network guard 3s", a step
+    of the owner's question (live, 2026-12-15).
+    """
+    return [item for item in running if item.get("turn_id") or item.get("task_id")]
+
+
+def reads_as_data(block: str) -> bool:
+    """Whether the lines under a heading that ends in ":" are a listing to align, not prose to format.
+
+    "app/voice has 2 items:" then "  - tts.py" is a listing: short lines, none of them a sentence. "A solid
+    one-month plan looks like this:" then four paragraphs is prose: shown as one monospaced block, its Markdown
+    stayed raw ("`cargo`" with its backticks), and so did a fenced code block under "Here's the implementation:"
+    (live, 2026-12-15).
+    """
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    if not lines or any(line.startswith("```") for line in lines):
+        return False
+    if any(len(line) > 100 for line in lines):
+        return False
+    sentences = sum(1 for line in lines if len(line.split()) >= 5 and re.search(r"[.!?:;]['\")\]]*$", line))
+    return sentences * 2 < len(lines)
+
+
 def markdown_segments(text: str) -> list[Segment]:
     """A reply as styled pieces: headings, bullets, numbered steps, bold, code and code blocks."""
     segments: list[Segment] = []

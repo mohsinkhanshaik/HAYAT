@@ -18,6 +18,7 @@ import httpx
 
 from app.logging import log_swallowed
 from app import concurrency
+from app.portable import CONTEXT_LENGTH
 
 _log = logging.getLogger(__name__)
 
@@ -34,10 +35,14 @@ class ResourceMode(StrEnum):
 #: and the DEEP advisor was cut off too. HAYAT's brains since Qwen3.6 are hybrid models whose context cache lives in
 #: only 10 attention layers, so the doubled window is cheap: Qwen4 on this laptop, 8,192 -> 16,384 tokens, 6.7 -> 6.5
 #: GB of VRAM used (Ollama moves a little more to RAM), prompt reading 219 -> 218 tok/s, writing ~32 tok/s either way.
+#: 2026-12-08: measured again from 4,096 to 65,536 (app/portable.py, CONTEXT_LENGTH): nothing changes up to 32,768, so
+#: Balanced and Performance use that, the window the context budget asks for on deep questions and long threads. Eco
+#: was 4,096, smaller than HAYAT's own ~3,800-token instructions with any answer; it saves memory by unloading sooner,
+#: and its window is the smallest that holds the instructions and an ordinary reply.
 PROFILES: dict[ResourceMode, dict[str, Any]] = {
-    ResourceMode.ECO: {"keep_alive": "2m", "num_ctx": 4096},
-    ResourceMode.BALANCED: {"keep_alive": "10m", "num_ctx": 16384},
-    ResourceMode.PERFORMANCE: {"keep_alive": "30m", "num_ctx": 16384},
+    ResourceMode.ECO: {"keep_alive": "2m", "num_ctx": 8192},
+    ResourceMode.BALANCED: {"keep_alive": "10m", "num_ctx": CONTEXT_LENGTH},
+    ResourceMode.PERFORMANCE: {"keep_alive": "30m", "num_ctx": CONTEXT_LENGTH},
 }
 
 
@@ -148,9 +153,13 @@ class ResourceController:
         def load() -> None:
             try:
                 post(f"{base_url}/api/generate", json=payload, timeout=180)
-            except Exception:
+            except Exception as exc:
                 log_swallowed(_log, "preloading HAYAT's answer model")
-                return
+                # Nothing listening (HAYAT's service did not start, or stopped): bring it back now rather than when the
+                # owner's first question finds it down. The restart's own check loads the brain at this window.
+                if not self._restore_service(exc):
+                    return
+            self._verify_brain()
             self._prime_conversation(provider)
 
         worker = concurrency.thread(target=load, name="brain-preload", daemon=True, context=concurrency.FRESH)
@@ -158,6 +167,33 @@ class ResourceController:
         if wait:
             worker.join(timeout=200)
         return {"preloading": True, "model": model, "num_ctx": payload["options"]["num_ctx"]}
+
+    def _restore_service(self, error: BaseException) -> bool:
+        """Have the supervisor bring HAYAT's model service back when ``error`` shows nothing listening; True if it did."""
+        recover = getattr(self.runtime, "_service_recovery", None)
+        from app.models.local import _refused
+
+        if not callable(recover) or not _refused(error):
+            return False
+        try:
+            recovered, _detail = recover()
+        except Exception:
+            log_swallowed(_log, "bringing HAYAT's model service back before the first question")
+            return False
+        return bool(recovered)
+
+    def _verify_brain(self) -> None:
+        """A real short reply from the brain, recorded by the supervisor: readiness is a reply, not a listening port.
+
+        Only where the runtime may also restart the service (never under ordinary tests), so a check never reaches a
+        real model server from a test."""
+        supervisor = getattr(self.runtime, "supervisor", None)
+        if supervisor is None or not callable(getattr(self.runtime, "_service_recovery", None)):
+            return
+        try:
+            supervisor.inspect(verify_generation=True)
+        except Exception:
+            log_swallowed(_log, "checking that HAYAT's brain answers")
 
     def _prime_conversation(self, provider: Any) -> bool:
         """Have the model server read the conversation prompt's fixed start now, before the owner's first message.
@@ -193,9 +229,9 @@ class ResourceController:
             return dict(PROFILES[mode])
         budget = getattr(self.runtime, "context_budget", None)
         try:
-            ceiling = int((budget.status() if budget is not None else {}).get("machine_ceiling") or 16384)
+            ceiling = int((budget.status() if budget is not None else {}).get("machine_ceiling") or CONTEXT_LENGTH)
         except Exception:
-            ceiling = 16384
+            ceiling = CONTEXT_LENGTH
         ceiling = max(4096, min(65536, ceiling))
         return {"keep_alive": "15m", "num_ctx": ceiling}
 

@@ -215,6 +215,22 @@ def _without_scripts(text: str) -> str:
     return _SCRIPT.sub(" ", "\n".join(kept))
 
 
+_CALCULATION = re.compile(r"(?i)\b(?:programs?|script|code|python|calculat\w+|comput\w+|enumerat\w+|simulat\w+|brute[- ]force|"
+                          r"(?:every|each|all)\s+(?:the\s+|\d[\d,]*\s+)?(?:possible\s+)?(?:cases?|combinations?|outcomes?|"
+                          r"moves?|steps?|examples?|orders?|arrangements?))\b")
+_SOURCES = re.compile(r"(?i)\b(?:web|online|internet|sites?|websites?|pages?|articles?|sources?|files?|folders?|e-?mails?|"
+                      r"accounts?|databases?|phone|calls?|maps?)\b")
+
+
+def about_a_calculation(claim: str) -> bool:
+    """Whether a claim says only that something was calculated or checked by a program, not looked up or done.
+
+    True of a reply written from a program HAYAT just ran: "I checked every case with a program" read as a claimed
+    lookup, and the right answer was written again without its working (live, 2026-12-09)."""
+    return (claim.startswith("looked something up") and bool(_CALCULATION.search(claim))
+            and not _SOURCES.search(claim.partition(":")[2]))
+
+
 def unbacked_claims(text: str, *, exists: Callable[[str], bool] = os.path.exists) -> list[str]:
     """Plain-language list of actions a model-written reply claims, without evidence.
 
@@ -278,6 +294,24 @@ _PLACEHOLDER_EMAIL = re.compile(
     r"|^(?:you|your|name|yourname|firstname|first\.last|user|someone|contact)@")
 
 
+#: An address written as an example of what to look out for, not as someone's contact. Explaining phishing, a reply
+#: asked staff "is it really from `support@paypal.com` or is it `support@paypa1-secure.com`?", and both became
+#: "(email not on record)", which left the advice meaningless (unfamiliar set dev-s3, 2026-12-19). Inline code and
+#: words that mark an address as fake or suspect say it is an illustration; a business listed with a phone number is
+#: still checked.
+_EXAMPLE_CUE = re.compile(
+    r"(?i)\b(?:e\.g\.|fake|bogus|spoof(?:ed|ing)?|look-?alikes?|phishing|scam(?:mers?|s)?|impersonat\w*|instead\s+of|"
+    r"rather\s+than|is\s+it\s+really|typo-?squat\w*)")
+
+
+def _written_as_example(text: str, start: int, end: int) -> bool:
+    if text[max(0, start - 1):start] == "`" and text[end:end + 1] == "`":
+        return True
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    return bool(_EXAMPLE_CUE.search(text[line_start:line_end if line_end >= 0 else len(text)]))
+
+
 def _phone_digits(value: str) -> str:
     digits = re.sub(r"\D", "", value)
     return digits[-10:] if len(digits) >= 10 else digits
@@ -298,13 +332,18 @@ def unrecorded_contacts(answer: str, record: str) -> list[str]:
     """
     known_text = str(record or "").lower()
     known_phones = {_phone_digits(match) for match in _PHONE.findall(known_text)}
+    text = str(answer or "")
     found: list[str] = []
-    for match in _PHONE.findall(str(answer or "")):
+    for hit in _PHONE.finditer(text):
+        match = hit.group(0)
         digits = re.sub(r"\D", "", match)
-        if 10 <= len(digits) <= 13 and _phone_digits(match) not in known_phones and match not in found:
+        if (10 <= len(digits) <= 13 and _phone_digits(match) not in known_phones and match not in found
+                and not _written_as_example(text, hit.start(), hit.end())):
             found.append(match)
-    for match in _CONTACT_EMAIL.findall(str(answer or "")):
-        if not _PLACEHOLDER_EMAIL.search(match) and match.lower() not in known_text and match not in found:
+    for hit in _CONTACT_EMAIL.finditer(text):
+        match = hit.group(0)
+        if (not _PLACEHOLDER_EMAIL.search(match) and match.lower() not in known_text and match not in found
+                and not _written_as_example(text, hit.start(), hit.end())):
             found.append(match)
     return found
 

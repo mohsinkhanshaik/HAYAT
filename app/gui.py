@@ -1088,6 +1088,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         self.chat.bind("<Control-c>", self.copy_selection)
         self.chat.bind("<Control-Shift-C>", self.copy_chat)
         self.chat.bind("<Button-3>", self._chat_menu)
+        self._bind_owner_scrolling()
         # Who is speaking is carried by colour, so a long transcript can be
         # skimmed without reading the names.
         self.chat.tag_configure("user", foreground=self.ROYAL_SOFT, background=self.PANEL_2,
@@ -1399,7 +1400,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
     def _chat_follows(self) -> bool:
         from app.gui_motion import near_bottom
-        return not (self._chat_find_open and self._chat_find_var.get()) and near_bottom(self.chat)
+        return not (self._chat_find_open and self._chat_find_var.get()) and (near_bottom(self.chat)
+                                                                              or self._unmoved_since_send())
 
     def _open_capability(self, key: str) -> None:
         actions = {
@@ -3008,6 +3010,14 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if self._working_since is not None:
             self.draft_status.set("A reply is running; Stop it before sending another")
             return
+        from app.cli import is_command
+
+        if is_command(text):                # run for real, as in the Run CMD box; the brain only pretended to run "/doctor"
+            self.input.delete("1.0", "end")
+            self._draft.flush()
+            self.command_var.set(text)
+            self.run_command()
+            return
         self.input.delete("1.0", "end")
         self._draft.flush()
         if self.current_view in {"memory", "history", "tasks", "models", "background"}:
@@ -3237,7 +3247,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         # Emoji themselves are shown in colour as small pictures (app/gui_emoji.py).
         from app.gui_emoji import insert as emoji_insert
         from app.gui_motion import near_bottom
-        follow = tag == "user" or near_bottom(self.chat)
+        follow = tag == "user" or near_bottom(self.chat) or self._unmoved_since_send()
         if self._chat_find_open and self._chat_find_var.get():
             follow = False
         if tag == "assistant" and not follow:
@@ -3254,9 +3264,11 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 self.chat.insert("end", stamp, "stamp")
                 self._transcript.write(speaker.strip() + stamp + rest.rstrip() + "\n")
                 lead, newline, block = rest.rstrip().partition("\n")
-                if tag == "assistant" and newline and lead.rstrip().endswith(":"):
+                from app.gui_rich import reads_as_data
+                if tag == "assistant" and newline and lead.rstrip().endswith(":") and reads_as_data(block):
                     # "app/voice has 17 items:" then the items: the lines below the
-                    # heading are data, shown aligned rather than as prose.
+                    # heading are data, shown aligned rather than as prose. Prose and
+                    # code under "Here is the plan:" are formatted (reads_as_data).
                     emoji_insert(self.chat, "end", lead + "\n", tag)
                     emoji_insert(self.chat, "end", block + "\n", (tag, "block"))
                 elif tag == "assistant":
@@ -3288,6 +3300,30 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             self.chat.configure(state="disabled")
             if self._chat_find_open and self._chat_find_var.get():
                 self._refresh_chat_find()
+        if tag == "user":
+            # The panels that open under the chat while a reply is worked on shrink it, so its end drops out of
+            # sight without the owner scrolling. The turn is followed until the owner scrolls himself (live,
+            # 2026-12-15: every reply had to be scrolled to; 2026-12-16: where the view stood was no sure sign).
+            self._following_turn = True
+
+    def _unmoved_since_send(self) -> bool:
+        """True while the owner has not scrolled the chat himself since the last message he sent."""
+        return bool(getattr(self, "_following_turn", False))
+
+    def _bind_owner_scrolling(self) -> None:
+        """Note the owner's own scrolling (wheel, scrollbar, page keys): that is what stops a reply being followed."""
+        def scrolled(_event: Any = None) -> None:
+            self._following_turn = False
+
+        scroller = getattr(self.chat, "_smooth_scroller", None)
+        if scroller is not None:
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                self.chat.bind(sequence, lambda event, wheel=scroller.wheel: (scrolled(), wheel(event))[1])
+        for sequence in ("<Prior>", "<Next>"):
+            self.chat.bind(sequence, scrolled, add="+")
+        vbar = getattr(self.chat, "vbar", None)
+        if vbar is not None:
+            vbar.bind("<ButtonPress-1>", scrolled, add="+")
 
     def _append_steps(self, steps: list[str]) -> None:
         """A collapsed "How I got this" line under the reply it explains."""
@@ -4143,7 +4179,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         activity = ACTIVITY.summary()
         self._paint_running(activity)
         if self._working_since is not None:
-            finished = self._working_view.update_from(activity.get("running") or [])
+            from app.gui_rich import turn_activities
+            finished = self._working_view.update_from(turn_activities(activity.get("running") or []))
             if finished:
                 self._screenshot_after_action()
         voice = self.runtime.voice.status() if self.runtime.voice else {"state": "off", "mode": "off"}
@@ -4192,18 +4229,34 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         self.greeting_var.set_if_changed(f"Good {part} · HAYAT")
         self.header_clock.set_if_changed(time.strftime("%I:%M %p  ·  %b %d, %Y").lstrip("0"))
         self._paint_info()
+        health_every, sensors_every, slow_every = self._poll_intervals()
         if time.monotonic() >= self._next_health_check and not self._health_check_running:
             self._health_check_running = True
-            self._next_health_check = time.monotonic() + 5
+            self._next_health_check = time.monotonic() + health_every
             concurrency.thread(target=self._refresh_health, name="hayat-gui-health", daemon=True, context=concurrency.FRESH).start()
         if time.monotonic() >= self._next_sensor_poll and not self._sensor_poll_running:
             self._sensor_poll_running = True
-            self._next_sensor_poll = time.monotonic() + 2
+            self._next_sensor_poll = time.monotonic() + sensors_every
             concurrency.thread(target=self._refresh_sensors, name="hayat-gui-sensors", daemon=True, context=concurrency.FRESH).start()
         if time.monotonic() >= self._next_slow_poll and not self._slow_poll_running:
             self._slow_poll_running = True
-            self._next_slow_poll = time.monotonic() + 20
+            self._next_slow_poll = time.monotonic() + slow_every
             concurrency.thread(target=self._refresh_slow, name="hayat-gui-slow", daemon=True, context=concurrency.FRESH).start()
+
+    #: Seconds between the health, sensor and slow polls: on screen, and while the window is minimised or hidden.
+    #: Measured 2026-12-19, minimised and idle: a new polling thread every 2-3 s, and about 10% of a core, for panels
+    #: nobody could see. Their readings only paint the window; on restore all three are read at once.
+    POLLS_SHOWN, POLLS_HIDDEN = (5.0, 2.0, 20.0), (15.0, 10.0, 60.0)
+
+    def _poll_intervals(self) -> tuple[float, float, float]:
+        try:
+            hidden = self.root.state() in ("iconic", "withdrawn")
+        except tk.TclError:
+            hidden = False
+        if not hidden and getattr(self, "_polls_hidden", False):
+            self._next_health_check = self._next_sensor_poll = self._next_slow_poll = 0.0  # fresh as soon as it is seen
+        self._polls_hidden = hidden
+        return self.POLLS_HIDDEN if hidden else self.POLLS_SHOWN
 
     def _refresh_health(self) -> None:
         """Take the measurements. Off-thread, because psutil and nvidia-smi
@@ -4689,23 +4742,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             return
 
         def run() -> str:
-            from app.cli import handle_extended_command
+            from app.cli import command_output
 
-            captured: list[str] = []
-            from app.output import get_output
-
-            listener = lambda source, line: captured.append(str(line))
-            get_output().add_listener(listener)
-            try:
-                handled = handle_extended_command(self.runtime, text)
-            finally:
-                try:
-                    get_output().remove_listener(listener)
-                except Exception:
-                    log_swallowed(_log, "removing a command output listener")
-            if not handled:
-                return f"{text} is not a command I know here."
-            return "\n".join(captured) or f"{text} ran."
+            return command_output(self.runtime, text)
 
         self._background(text, run)
 
@@ -6653,13 +6692,15 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
     def _show_doctor(self) -> None:
         def check() -> str:
             system = self.runtime.observability.system()
-            storage = self.runtime.storage.status()
-            recent = self.runtime.failures.recent(5)
+            store, recent = self.runtime.storage, self.runtime.failures.recent(5)
+            # The last count, or the free space: counting every file anew kept this page waiting for three minutes.
+            storage = (getattr(store, "quick_status", None) or store.status)()
             lines = [
                 f"CPU {system.get('cpu_percent', 0):.0f}%  "
                 f"RAM {system.get('ram', {}).get('used_percent', 0):.0f}%",
-                f"storage {self.runtime.storage.human(storage['used_bytes'])} of "
-                f"{self.runtime.storage.human(storage['maximum_total_bytes'])}",
+                f"storage {store.human(storage['used_bytes'])} of {store.human(storage['maximum_total_bytes'])}"
+                if storage["used_bytes"] is not None else
+                f"storage: {store.human(storage['disk_free_bytes'])} free on the drive",
                 f"tools registered: {len(self.runtime.registry.names())}",
                 f"model: {getattr(self.runtime.model, 'model', None) or 'none active'}",
             ]

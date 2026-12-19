@@ -53,8 +53,17 @@ function closeDetailsPanel({focus = true} = {}) {
   detailsOpener = null;
 }
 function longitudeNear(longitude, centre) { return centre + (((longitude - centre + 180) % 360 + 360) % 360) - 180; }
+/* Event layers: which kinds of reported events are drawn. A category not listed belongs to Other. */
+const EVENT_LAYERS = {conflict: ['conflict'], attack: ['attack'], earthquakes: ['earthquakes'], fires: ['wildfires'],
+  emergencies: ['emergency', 'floods', 'tsunami', 'volcanoes', 'health'], weather: ['severe_weather', 'space_weather', 'air_quality'],
+  traffic: ['traffic'], news: ['news'], maritime: ['maritime'], aviation: ['aviation'], other: []};
+function eventLayerOf(category) {
+  for (const [key, categories] of Object.entries(EVENT_LAYERS)) if (categories.includes(category)) return key;
+  return 'other';
+}
+function eventLayerOn(category) { const box = $('ev-' + eventLayerOf(category)); return !box || box.checked; }
 function rowEnabled(row) {
-  return (row.kind === 'public_camera' ? $('cameras').checked : $('events').checked)
+  return (row.kind === 'public_camera' ? $('cameras').checked : $('events').checked && eventLayerOn(row.category))
     && (!$('fresh-only').checked || !row.stale)
     && (!$('hide-failed').checked || row.kind !== 'public_camera' || !row.flags.includes('b'))
     && (!$('category').value || row.category === $('category').value)
@@ -657,21 +666,29 @@ const LIVE = {
   aircraft: {every: 15000, minZoom: 6, label: 'aircraft', layer: L.layerGroup(), items: [], markers: new Map(), at: 0, timer: null},
   vessels: {every: 60000, minZoom: 5, label: 'ships', layer: L.layerGroup(), items: [], markers: new Map(), at: 0, timer: null},
   transit: {every: 30000, minZoom: 9, label: 'transit vehicles', layer: L.layerGroup(), items: [], markers: new Map(), at: 0, timer: null},
+  // Worldwide: every military aircraft broadcasting ADS-B, whatever the map shows (those that do not are absent).
+  military: {every: 60000, minZoom: 0, label: 'military aircraft', layer: L.layerGroup(), items: [], markers: new Map(), at: 0, timer: null, worldwide: true},
+  sensors: {every: 300000, minZoom: 8, label: 'sensors', layer: L.layerGroup(), items: [], markers: new Map(), at: 0, timer: null},
 };
 const GLYPHS = {
   aircraft: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2 7 7 4v2l-7-2-1 6 3 2v1.5L12 21l-4 1.5V21l3-2-1-6-7 2v-2l7-4z"/></svg>',
   vessels: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l5 9v9l-5 2-5-2v-9z"/></svg>',
   transit: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="14" rx="4"/><circle cx="9" cy="20" r="1.6"/><circle cx="15" cy="20" r="1.6"/></svg>',
+  military: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2 7 7 4v2l-7-2-1 6 3 2v1.5L12 21l-4 1.5V21l3-2-1-6-7 2v-2l7-4z"/></svg>',
+  sensors: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="9" fill="none" stroke-width="2"/></svg>',
 };
 function liveIcon(kind, item) {
-  const heading = kind === 'aircraft' ? item.track : kind === 'vessels' ? item.course : null;
-  const alert = kind === 'aircraft' && item.emergency ? ' emergency' : '';
+  const heading = kind === 'aircraft' || kind === 'military' ? item.track : kind === 'vessels' ? item.course : null;
+  const alert = (kind === 'aircraft' || kind === 'military') && item.emergency ? ' emergency' : '';
   return L.divIcon({className: `live-icon live-${kind}${alert}${item.on_ground ? ' grounded' : ''}`, iconSize: [22, 22],
     html: `<div style="transform:rotate(${Number.isFinite(heading) ? heading : 0}deg)">${GLYPHS[kind]}</div>`});
 }
 function liveTitle(kind, item) {
   if (kind === 'aircraft') return `${item.flight || item.id}${item.type ? ' · ' + item.type : ''} · ${item.on_ground ? 'on the ground'
     : Math.round(item.altitude_ft).toLocaleString() + ' ft'}${item.speed_kt ? ' · ' + Math.round(item.speed_kt) + ' kt' : ''}${item.emergency ? ' · EMERGENCY' : ''}`;
+  if (kind === 'military') return `${item.flight || item.id}${item.type ? ' · ' + item.type : ''}${item.registration ? ' · ' + item.registration : ''}`
+    + ` · military · ${item.on_ground ? 'on the ground' : Math.round(item.altitude_ft).toLocaleString() + ' ft'}${item.emergency ? ' · EMERGENCY' : ''}`;
+  if (kind === 'sensors') return `${item.label} · ${item.reading} · ${item.source}`;
   if (kind === 'vessels') return `Ship MMSI ${item.mmsi}${item.speed_kn !== null && item.speed_kn !== undefined ? ' · ' + item.speed_kn + ' kn' : ''}`;
   return `${item.operator}${item.route ? ' route ' + item.route : ''}${item.label ? ' · ' + item.label : ''}`
     + `${Number.isFinite(item.speed_kmh) ? ' · ' + Math.round(item.speed_kmh) + ' km/h' : ''}`
@@ -712,15 +729,17 @@ async function refreshLive(kind) {
       marker.item = item; marker.unbindTooltip(); marker.bindTooltip(node('span', liveTitle(kind, item)));
     }
     for (const [key, marker] of state.markers) if (!seen.has(key)) { state.layer.removeLayer(marker); state.markers.delete(key); }
-    const emergencies = kind === 'aircraft' ? value.items.filter(item => item.emergency).length : 0;
+    const emergencies = kind === 'aircraft' || kind === 'military' ? value.items.filter(item => item.emergency).length : 0;
     if (!value.items.length && value.outside_coverage) {
       // No source covers this centre: say so instead of reporting an empty sea.
       message(`Live ${state.label}: ${value.outside_coverage}`);
       setLayerStatus(kind, 'coverage', value.outside_coverage); return;
     }
-    message(`${value.count.toLocaleString()} ${state.label} within ${Math.round(value.radius_km)} km · ${value.source}`
+    message(`${value.count.toLocaleString()} ${state.label}${value.worldwide ? ' broadcasting worldwide'
+      : ` within ${Math.round(value.radius_km)} km`} · ${value.source}`
       + (emergencies ? ` · ${emergencies} squawking EMERGENCY` : ''));
-    setLayerStatus(kind, value.items.length ? 'ready' : 'empty', `${value.items.length} in the returned area · checked ${new Date().toISOString().slice(11, 19)} UTC`);
+    setLayerStatus(kind, value.items.length ? 'ready' : 'empty', `${value.items.length} ${value.worldwide ? 'worldwide' : 'in the returned area'}`
+      + ` · checked ${new Date().toISOString().slice(11, 19)} UTC`);
   } catch (error) {
     if (state.request === request && error.name !== 'AbortError') {
       state.stale = true;
@@ -742,12 +761,12 @@ function glide(now) {
   requestAnimationFrame(glide);
   if (now - lastGlide < 100 || !motionOn() || document.hidden) return;  // ten frames a second is smooth enough
   lastGlide = now;
-  for (const kind of ['aircraft', 'vessels']) {
+  for (const kind of ['aircraft', 'military', 'vessels']) {
     const state = LIVE[kind]; if (!$(kind).checked || !state.at || state.stale) continue;
     const seconds = Math.min(90, (now - state.at) / 1000);
     for (const marker of state.markers.values()) {
-      const item = marker.item, heading = kind === 'aircraft' ? item.track : item.course;
-      const knots = kind === 'aircraft' ? item.speed_kt : item.speed_kn;
+      const item = marker.item, heading = kind === 'vessels' ? item.course : item.track;
+      const knots = kind === 'vessels' ? item.speed_kn : item.speed_kt;
       if (!Number.isFinite(heading) || !Number.isFinite(knots) || knots <= 0 || item.on_ground) continue;
       marker.setLatLng(destination(item.latitude, item.longitude, heading, knots * 1.852 * seconds / 3600));
     }
@@ -761,7 +780,7 @@ map.on('moveend', () => {
   clearTimeout(liveMoveTimer);
   liveMoveTimer = setTimeout(() => {
     for (const kind of Object.keys(LIVE)) {
-      if (!$(kind).checked) continue;
+      if (!$(kind).checked || LIVE[kind].worldwide) continue;  // a worldwide layer does not depend on the view
       const state = LIVE[kind]; clearTimeout(state.timer);
       state.timer = setTimeout(() => refreshLive(kind), Math.max(0, (state.lastFetch || 0) + 5000 - performance.now()));
     }
@@ -852,7 +871,8 @@ async function around(latlng) {
   finally { busy(-1); task.done(); setTimeout(() => map.removeLayer(ring), motionOn() ? 2500 : 0); }
 }
 map.on('contextmenu', event => around(event.latlng));
-for (const id of ['cameras', 'events', 'fresh-only', 'hide-failed', 'category', 'severity', 'sort']) $(id).addEventListener('change', () => { browseLimit = 40; browseSignature = ''; draw(); });
+for (const id of ['cameras', 'events', 'fresh-only', 'hide-failed', 'category', 'severity', 'sort', ...Object.keys(EVENT_LAYERS).map(key => 'ev-' + key)])
+  $(id).addEventListener('change', () => { browseLimit = 40; browseSignature = ''; draw(); });
 $('feed').addEventListener('change', load);
 const DESTINATIONS = {world: {name: 'World', query: '', bounds: [[-57, -170], [76, 170]]},
   india: {name: 'India', query: 'India', bounds: [[6, 67], [36, 98]]},
@@ -957,6 +977,97 @@ async function refreshGnss() {
   finally { busy(-1); if (gnssRequest === request) gnssRequest = null; }
 }
 $('gnss').addEventListener('change', refreshGnss);
+/* Tropical cyclones (cyclones.py, jtwc.py): each storm's position and forecast track, with the area its agency draws:
+   NHC's cone (where the centre is likely to go, about two times in three, not the storm's size) or JTWC's 34-knot
+   danger swath. Dashed gold: areas watched for a storm to form. */
+const stormLayer = L.layerGroup();
+const STORM_COLOURS = {cone: '#f5f1e6', swath: '#f05d5e', watched: '#e8c46a', centre: '#f05d5e'};
+let stormTimer = null, stormRequest = null;
+function stormText(storm) {
+  const wind = storm.wind_kt === null || storm.wind_kt === undefined ? 'wind not given' : `${Math.round(storm.wind_kt)} kt (${storm.wind_kmh} km/h)`;
+  return `${storm.kind || 'Storm'} ${storm.name} · ${storm.category || ''} · ${wind} · ${storm.agency || 'NHC'}`
+    + `${storm.advisory ? ' advisory ' + storm.advisory : ''}${storm.issued ? ' · issued ' + storm.issued : ''}`;
+}
+async function refreshStorms() {
+  clearTimeout(stormTimer); stormTimer = null;
+  if (stormRequest) stormRequest.abort(); stormRequest = null;
+  if (!$('storms').checked) { stormLayer.clearLayers(); map.removeLayer(stormLayer); setLayerStatus('storms', 'off', 'Off'); return; }
+  stormLayer.addTo(map); stormTimer = setTimeout(refreshStorms, 600000);
+  const request = new AbortController(); stormRequest = request; busy(+1); setLayerStatus('storms', 'loading', 'Reading NHC and JTWC…');
+  try {
+    const value = await json('storms', request.signal);
+    if (stormRequest !== request || !$('storms').checked) return;
+    stormLayer.clearLayers();
+    for (const area of value.outlook) {
+      if (!area.area) continue;
+      L.geoJSON(area.area, {style: {color: STORM_COLOURS.watched, weight: 1, dashArray: '4 4', fillOpacity: .08}})
+        .bindTooltip(node('span', `Watched for a storm to form · ${area.chance_2_days || '?'} in 2 days, ${area.chance_7_days || '?'} in 7 days`))
+        .addTo(stormLayer);
+    }
+    for (const area of value.outlook_jtwc) {
+      L.circleMarker([area.latitude, area.longitude], {radius: 10, color: STORM_COLOURS.watched, weight: 2, dashArray: '3 3', fillOpacity: .1,
+        className: 'storm-watched'}).bindTooltip(node('span', `JTWC is watching ${area.name} (${area.region})`
+        + `${area.chance_24_hours ? ' · chance of a storm within 24 hours: ' + area.chance_24_hours : ''}`)).addTo(stormLayer);
+    }
+    for (const storm of value.storms) {
+      const swath = (storm.area_kind || '').includes('swath');
+      if (storm.area) {
+        L.geoJSON(storm.area, {style: {color: swath ? STORM_COLOURS.swath : STORM_COLOURS.cone, weight: 1.5, fillOpacity: swath ? .18 : .12}})
+          .bindTooltip(node('span', `${storm.name}: ${storm.area_kind}`)).addTo(stormLayer);
+      }
+      const track = [[storm.latitude, storm.longitude], ...storm.forecast.map(point => [point.latitude, point.longitude])]
+        .filter(([latitude, longitude]) => latitude !== null && longitude !== null);
+      if (track.length > 1) L.polyline(track, {color: '#ffffff', weight: 2, dashArray: '6 5', opacity: .85, className: 'storm-track'}).addTo(stormLayer);
+      for (const point of storm.forecast) {
+        L.circleMarker([point.latitude, point.longitude], {radius: 3, color: '#ffffff', weight: 1, fillOpacity: .8})
+          .bindTooltip(node('span', `${storm.name} in ${point.hours} h · ${point.wind_kt === null ? '?' : Math.round(point.wind_kt)} kt`
+          + ` · ${point.category || ''}`)).addTo(stormLayer);
+      }
+      if (storm.latitude !== null && storm.longitude !== null) {
+        L.circleMarker([storm.latitude, storm.longitude], {radius: 9, color: STORM_COLOURS.centre, weight: 3, fillColor: STORM_COLOURS.centre,
+          fillOpacity: .5, className: 'storm-centre'}).bindTooltip(node('span', stormText(storm))).addTo(stormLayer);
+      }
+    }
+    const missing = Object.keys(value.unavailable || {});
+    message(`${value.count} active tropical cyclone${value.count === 1 ? '' : 's'}${missing.length ? ' · not read: ' + missing.join(', ') : ''}`
+      + ` · ${value.source}. ${value.basis}`);
+    setLayerStatus('storms', value.count ? 'ready' : 'empty', value.count ? `${value.count} active · NHC and JTWC` : 'No active tropical cyclones');
+  } catch (error) { if (stormRequest === request && error.name !== 'AbortError') { setLayerStatus('storms', 'error', 'Unavailable: ' + error.message); message(`Tropical cyclones unavailable: ${error.message}`); } }
+  finally { busy(-1); if (stormRequest === request) stormRequest = null; }
+}
+$('storms').addEventListener('change', refreshStorms);
+/* The aurora (aurora.py): NOAA's OVATION chance of aurora overhead in 1° cells, green to red. Seen from up to about
+   800 km towards the equator, low on the horizon, when the sky is dark and clear. */
+const auroraLayer = L.layerGroup();
+let auroraTimer = null, auroraRequest = null;
+function auroraColour(percent) { return percent >= 50 ? '#f05d5e' : percent >= 25 ? '#e8c46a' : percent >= 10 ? '#7ee787' : '#3fb950'; }
+async function refreshAurora() {
+  clearTimeout(auroraTimer); auroraTimer = null;
+  if (auroraRequest) auroraRequest.abort(); auroraRequest = null;
+  if (!$('aurora').checked) { auroraLayer.clearLayers(); map.removeLayer(auroraLayer); setLayerStatus('aurora', 'off', 'Off'); return; }
+  auroraLayer.addTo(map); auroraTimer = setTimeout(refreshAurora, 300000);
+  const bounds = map.getBounds(), clamp = value => Math.max(-180, Math.min(180, value));
+  const wide = bounds.getEast() - bounds.getWest() >= 360;
+  const query = `s=${Math.max(-90, bounds.getSouth()).toFixed(2)}&w=${wide ? -180 : clamp(longitudeNear(bounds.getWest(), 0)).toFixed(2)}`
+    + `&n=${Math.min(90, bounds.getNorth()).toFixed(2)}&e=${wide ? 180 : clamp(longitudeNear(bounds.getEast(), 0)).toFixed(2)}`;
+  const request = new AbortController(); auroraRequest = request; busy(+1); setLayerStatus('aurora', 'loading', 'Reading NOAA OVATION…');
+  try {
+    const value = await json('aurora?' + query, request.signal);
+    if (auroraRequest !== request || !$('aurora').checked) return;
+    auroraLayer.clearLayers();
+    for (const cell of value.cells) {
+      L.rectangle([[cell.latitude - .5, cell.longitude - .5], [cell.latitude + .5, cell.longitude + .5]], {stroke: false,
+        fillColor: auroraColour(cell.percent), fillOpacity: Math.min(.65, .12 + cell.percent / 120), className: 'aurora-cell'})
+        .bindTooltip(node('span', `Aurora overhead: ${cell.percent}% chance · ${cell.latitude}°, ${cell.longitude}°`)).addTo(auroraLayer);
+    }
+    message(`Aurora: ${value.count.toLocaleString()} cells in view with at least a 3% chance overhead · forecast for ${value.forecast_for || 'now'}`
+      + ` · ${value.source}. ${value.basis}`);
+    setLayerStatus('aurora', value.cells.length ? 'ready' : 'empty', value.cells.length ? `${value.cells.length} cells · forecast for ${value.forecast_for || 'now'}`
+      : 'No aurora expected in view');
+  } catch (error) { if (auroraRequest === request && error.name !== 'AbortError') { setLayerStatus('aurora', 'error', 'Unavailable: ' + error.message); message(`Aurora forecast unavailable: ${error.message}`); } }
+  finally { busy(-1); if (auroraRequest === request) auroraRequest = null; }
+}
+$('aurora').addEventListener('change', refreshAurora);
 /* ---------------------------------------------------------------- world trade
    Shipping chokepoints, ringed by the events HAYAT's feeds report near each (red: a high-severity
    report, gold: others, green: none, grey: unknown because no event feed was read lately), with what passes there
@@ -1007,6 +1118,7 @@ async function refreshTrade() {
 $('trade').addEventListener('change', refreshTrade);
 map.on('moveend', () => { if ($('fires').checked) { clearTimeout(fireTimer); fireTimer = setTimeout(refreshFires, 700); } });
 map.on('moveend', () => { if ($('gnss').checked) { clearTimeout(gnssTimer); gnssTimer = setTimeout(refreshGnss, 1500); } });
+map.on('moveend', () => { if ($('aurora').checked) { clearTimeout(auroraTimer); auroraTimer = setTimeout(refreshAurora, 900); } });
 /* ---------------------------------------------------------------- navigation
    The search box takes the map to a typed place ("Chicago", "21.42, 39.83") and filters
    records only when the words name no place. Street detail joins in once a city is in view,
@@ -1313,7 +1425,8 @@ async function atlasViewAction(action) {
       category: $('category').value, min_severity: $('severity').value,
       atlas: {zoom: map.getZoom(), media: $('media').value, cameras: $('cameras').checked, events: $('events').checked,
         fresh_only: $('fresh-only').checked, hide_failed: $('hide-failed').checked,
-        layers: OPTIONAL_LAYERS.filter(id => $(id).checked)}};
+        layers: OPTIONAL_LAYERS.filter(id => $(id).checked),
+        hidden_events: Object.keys(EVENT_LAYERS).filter(key => !$('ev-' + key).checked)}};
   }
   try {
     const value = await requestJSON('views', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(arguments_)});
@@ -1325,6 +1438,8 @@ async function atlasViewAction(action) {
       $('category').value = options.category || ''; $('severity').value = options.min_severity || '';
       $('media').value = browser.media || '';
       for (const [id, field, fallback] of [['cameras','cameras',true], ['events','events',true], ['fresh-only','fresh_only',false], ['hide-failed','hide_failed',false]]) $(id).checked = browser[field] ?? fallback;
+      const hiddenEvents = new Set(Array.isArray(browser.hidden_events) ? browser.hidden_events : []);
+      for (const key of Object.keys(EVENT_LAYERS)) $('ev-' + key).checked = !hiddenEvents.has(key);
       const zoom = browser.zoom ?? Math.min(19, Math.log2(options.zoom || 1) + 2);
       map.setView([options.center_lat || 0, options.center_lon || 0], zoom, {animate: false});
       if (Array.isArray(browser.layers)) {
@@ -1333,7 +1448,7 @@ async function atlasViewAction(action) {
         for (const id of OPTIONAL_LAYERS) $(id).checked = wanted.has(id);
         baseLayers(); basemapStatus();
         for (const kind of Object.keys(LIVE)) refreshLive(kind);
-        refreshISS(); refreshFires(); refreshGnss(); refreshTrade(); updateLayerSummary(); renderChips();
+        refreshISS(); refreshFires(); refreshGnss(); refreshStorms(); refreshAurora(); refreshTrade(); updateLayerSummary(); renderChips();
       }
       $('view-name').textContent = name + ' view'; await load();
       $('saved-view-state').textContent = `Opened ${name}. Sources re-checked now. ` + (value.changes || []).join(' ');
@@ -1347,7 +1462,8 @@ async function atlasViewAction(action) {
   finally { controls.forEach(id => { $(id).disabled = false; }); }
 }
 for (const [id, action] of [['save-atlas-view','save'], ['open-atlas-view','open'], ['delete-atlas-view','delete']]) $(id).addEventListener('click', () => atlasViewAction(action));
-const OPTIONAL_LAYERS = ['streets', 'satellite', 'radar', 'aircraft', 'vessels', 'transit', 'iss', 'fires', 'gnss', 'trade'];
+const OPTIONAL_LAYERS = ['streets', 'satellite', 'radar', 'aircraft', 'military', 'vessels', 'transit', 'iss', 'fires', 'gnss', 'sensors',
+  'storms', 'aurora', 'trade'];
 function updateLayerSummary() {
   const active = OPTIONAL_LAYERS.filter(id => $(id).checked).length;
   $('layer-summary').textContent = 'Map & live layers' + (active ? ` · ${active} on` : '');
@@ -1381,7 +1497,7 @@ $('clear-overlays').addEventListener('click', () => {
   for (const id of OPTIONAL_LAYERS) $(id).checked = false;
   rememberStreets(false); baseLayers();
   for (const kind of Object.keys(LIVE)) refreshLive(kind);
-  refreshISS(); refreshFires(); refreshGnss(); refreshTrade(); closeWall();
+  refreshISS(); refreshFires(); refreshGnss(); refreshStorms(); refreshAurora(); refreshTrade(); closeWall();
   updateLayerSummary(); message('Optional overlays and video wall stopped. Camera and event observations remain available.');
 });
 updateLayerSummary();

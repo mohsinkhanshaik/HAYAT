@@ -77,8 +77,9 @@ class LanguagesStudio(tk.Toplevel):
                        bg=p.PANEL, fg=p.WHITE, selectcolor=p.BLACK, activebackground=p.PANEL, activeforeground=p.GOLD,
                        font=("Segoe UI", 11), anchor="w").pack(fill="x")
 
-        reply = self._section(self, "Reply language", "English unless you choose otherwise. In another language HAYAT "
-                              "writes, speaks and listens in it; \"English please\" switches back from anywhere.")
+        reply = self._section(self, "Reply language", "English, or the language you write in, until you choose one "
+                              "here. In a chosen language HAYAT writes, speaks and listens; \"English please\" switches "
+                              "back from anywhere.")
         row = tk.Frame(reply, bg=p.PANEL)
         row.pack(fill="x")
         from app.languages import VOICES
@@ -212,6 +213,7 @@ class LanguagesStudio(tk.Toplevel):
     def set_reply_language(self) -> None:
         code = self._names.get(self.reply_var.get(), "en")
         self.runtime.session.reply_language = code
+        self.runtime.session.reply_language_chosen, self.runtime.session.talk_language = True, ""
         languages = getattr(self.runtime, "languages", None)
         speaks = code == "en" or (languages is not None and languages.voice_file(code) is not None)
         self.status_var.set(f"Replies are now in {self.reply_var.get()}."

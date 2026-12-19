@@ -351,7 +351,7 @@ class Runtime:
         teams = getattr(self, 'teams', None)
         if teams is not None:
             cleanup('worker teams', teams.cancel_all)
-        for name in ("colibri_service", "screen_reader", "voice", "event_triggers", "browser_extension", "code_monitor", "price_alerts", "job_watcher", "reminders"):
+        for name in ("colibri_service", "screen_reader", "voice", "event_triggers", "browser_extension", "code_monitor", "price_alerts", "job_watcher", "reminders", "aircraft_history"):
             service = getattr(self, name, None)
             if service is not None:
                 cleanup(name, service.stop)
@@ -903,7 +903,10 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         str(getattr(router.providers.get("ollama"), "base_url", "") or "http://localhost:11434"),
         store=Path(os.environ["OLLAMA_MODELS"]) if os.getenv("OLLAMA_MODELS") else None))
     vision_model = router.get("vision_model") if use_model else None
-    vision = VisionAnalyzer(vision_model, permissions) if vision_model else None
+    # Configured but not listed yet (the service still starting, or down): looked up again when HAYAT looks.
+    vision_configured = use_model and bool((router.config.get("vision_model") or {}).get("provider"))
+    vision = (VisionAnalyzer(vision_model, permissions, resolve=lambda: router.get("vision_model"))
+              if vision_model or vision_configured else None)
     clipboard = ClipboardManager(vision); register_clipboard_tools(registry, clipboard)
     video = VideoAnalyzer(permissions, downloads.scanner, PROJECT_ROOT / "data/cache/video",
                           vision=vision, storage=storage, stt_config=settings.get("voice", {}).get("stt", {}))
@@ -946,6 +949,10 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     from app.intelligence.camera_eyes import CameraEyes, register_camera_eyes
     intelligence.eyes = CameraEyes(intelligence, vision)
     register_camera_eyes(registry, intelligence.eyes)
+    # What a picture shows -- aircraft, ships, vehicle types, landmarks, weather, smoke -- checked against ADS-B,
+    # AIS, airports, ports, weather and reported events; never people (app/intelligence/identify.py).
+    from app.intelligence.identify import Identifier, register_identify_tools
+    register_identify_tools(registry, Identifier(intelligence.eyes))
     progress('skills')
     planner = Planner(registry, reasoning_model or model, int(settings.get("max_steps", 20)), research.knowledge)
     agent = Agent(planner, Executor(registry), Verifier(), memory, int(settings.get("max_steps", 20)))
@@ -1014,17 +1021,11 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         return advisor
 
     def retrieve_context(query: str, limit: int = 8, session_id: str | None = None):
-        from app.memory.state_policy import eligible_conversation_context
+        from app.memory.state_policy import conversation_context
 
-        candidates = [*memory.retrieve(query, limit=limit, session_id=session_id),
-                      *retrieval.search(query, limit=max(limit, min(64, limit * 4)))]
-        unique = {}
-        for item in candidates:
-            if not eligible_conversation_context(item, session_id=session_id):
-                continue
-            key = str(item.get("content", "")).strip().lower()
-            if key and (key not in unique or float(item.get("relevance", 0)) > float(unique[key].get("relevance", 0))): unique[key] = item
-        return sorted(unique.values(), key=lambda item: float(item.get("relevance", 0)), reverse=True)[:limit]
+        return conversation_context([*memory.retrieve(query, limit=limit, session_id=session_id),
+                                     *retrieval.search(query, limit=max(limit, min(64, limit * 4)))],
+                                    session_id=session_id, limit=limit)
 
     conversation = ConversationService(model, memory, session.session_id,
                                        lambda: {**state.snapshot(), "helper_roles": manager.roles()},
@@ -1037,6 +1038,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     from app.capabilities import abilities_note
     conversation.abilities_supplier = lambda: abilities_note(registry.names())
     conversation.known_contacts = lambda: known_contacts(business, memory.path)
+    # A named user of what he asked about stays in a reply only when the knowledge store backs it (app/named_examples.py).
+    conversation.example_support = research.knowledge.names_near
     # HAYAT is the brain: it consults the DEEP model or a measured specialist
     # when a turn is worth it, then writes the reply itself. Choosing DEEP
     # preloads the DEEP advisor; the router's health breaker covers it.
@@ -1055,6 +1058,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # rules route almost everything, and a 35B call on each turn cost 5-9 s.
     intent_router = IntentRouter(classification_model)
     intent_router.files_root = lambda: registry.permissions.project_root
+    from app.tools.filesystem import FilesystemTools
+    intent_router.files = FilesystemTools(registry.permissions)
+    intent_router.recent_messages = lambda session_id: memory.conversation_history(session_id, 40)
     model_capabilities = ModelCapabilityRegistry(storage, router)
     evaluation = EvaluationManager()
     progress('services')
@@ -1189,10 +1195,18 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # Supervises the one dependency whose absence stops every reasoning path.
     # Constructed unconditionally so /provider status answers even when the
     # provider is down -- that is exactly when it is worth asking.
+    brain_settings = (getattr(router, "providers", None) or {}).get("ollama")
     runtime.supervisor = RuntimeSupervisor(
         OllamaService(
             str(ollama_settings.get("base_url", "") or ""),
-            str(ollama_settings.get("model", "") or ""),
+            # The model that answers the owner is what a readiness check must hear from. The base provider's model comes
+            # from OLLAMA_MODEL, which on 2026-12-08 named qwen3.5: restarts were checked against a model HAYAT never
+            # answers with, and loading it pushed the brain out of memory.
+            str((router.config.get("identity_model") or {}).get("model") or ollama_settings.get("model", "") or ""),
+            # The window and residency the brain's requests use now (the memory mode changes them), so the check's load
+            # is the one the next reply uses.
+            request_options=lambda: {"num_ctx": getattr(brain_settings, "num_ctx", None),
+                                     "keep_alive": getattr(brain_settings, "keep_alive", None)},
         ),
         events=events, failures=failures,
     )
@@ -1204,6 +1218,22 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         runtime._service_recovery = lambda: runtime.supervisor.recover("a request found the model service not listening",
                                                                        timeout=150.0)
         local_models.SERVICE_RECOVERY = runtime._service_recovery
+
+        def restore_brain() -> str:
+            """No answer model could be chosen: bring the brain back. "" once it answers again, else what failed and
+            what to do. Its service is restarted when nothing listens; when it listens, a real reply proves it works,
+            and the brain is let back in at once instead of after the cooldown its earlier failures started."""
+            supervisor = runtime.supervisor
+            if not supervisor.service.probe().http_ready:
+                recovered, _ = runtime._service_recovery()
+                if not recovered:
+                    return supervisor.service.explain()
+            if supervisor.inspect(verify_generation=True).get("generation_verified"):
+                intelligent_router._model_health(intelligent_router.identity_model).record_success()
+                return ""
+            return supervisor.service.explain()
+
+        conversation.brain_restorer = restore_brain
     # The repair specialist diagnoses from the runtime's own evidence -- the
     # failure log, the supervisor, doctor -- so it needs the assembled runtime,
     # which does not exist when the specialists are constructed.
@@ -1234,6 +1264,10 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # Which conversation and topic each message belongs to; replies see only their topic's history.
     from app.topics import ConversationTopics, register_topic_tools
     runtime.topics = ConversationTopics(memory.path.parent / "topics.db")
+    # Going back to an earlier topic takes its meaning as well as its words, with the local embedding model
+    # (app/topic_meaning.py); without one, or with a model whose thresholds were never measured, words alone.
+    from app.topic_meaning import TopicMeaning
+    runtime.topics.meaning = TopicMeaning.for_provider(embeddings.active)
     conversation.topic_scope = runtime.topics.scope_history
     register_topic_tools(registry, runtime.topics, lambda: runtime.session)
     # What the conversation has established: goals, permanent facts vs dated circumstances, refused replies
@@ -1338,8 +1372,14 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         lambda: runtime.research, deliver=lambda job, text: runtime.assistant.deliver_notice(job, text),
         inline_seconds=float(research_settings.get("inline_wait_seconds", 20)),
         timeout_seconds=float(research_settings.get("job_timeout_seconds", 180)),
-        events=events, failures=failures,
+        events=events, failures=failures, interlock=registry.interlock,
     )
+    # Whatever cancels a search -- "cancel the search", the Searches window, Stop while its turn waits, Emergency stop --
+    # the session's record of it says so. Left "running", a follow-up was told it was still going (2026-12-13).
+    from app.business_acquisition import remember_research_job
+
+    runtime.research_jobs.add_listener(
+        lambda job: remember_research_job(runtime.session, job) if job.status == "cancelled" else None)
     # Temporary worker teams for multi-part goals (app/agents/team.py): designed
     # per goal, read-and-research tools only, reported back like a search job.
     from app.agents.team import WorkerTeam
@@ -1454,6 +1494,16 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     register_discovery_tools(registry, runtime.discovery)
     if discovery_settings.get("enabled", True) and intelligence.enabled and not background_disabled:
         runtime.discovery.start()
+    # The air picture over time: worldwide military aircraft, emergency squawks and the aircraft around watched
+    # places, every five minutes, so "what aircraft were near X at 14:20?" has an answer (app/intelligence/osint.py).
+    from app.intelligence.osint import HistorySampler, watched_places
+    history_settings = intelligence_settings.get("history", {}) or {}
+    runtime.aircraft_history = intelligence.history_sampler = HistorySampler(
+        intelligence.aviation, interval_seconds=float(history_settings.get("interval_seconds", 300)),
+        allowed=lambda: not authority.privacy_mode,
+        places=lambda: watched_places(intelligence, history_settings.get("places", ())))
+    if history_settings.get("enabled", True) and intelligence.enabled and not background_disabled:
+        runtime.aircraft_history.start()
     # Late-registered mesh/research tools must be visible to declarative
     # skills too; otherwise valid built-ins were silently skipped at startup.
     if not safe_mode:

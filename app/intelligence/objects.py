@@ -33,7 +33,7 @@ _log = logging.getLogger(__name__)
 #: Providers that are themselves the authority for what they report.
 SECURITY = ("attack", "conflict")
 OBJECT_CATEGORIES = ("attack", "conflict", "emergency", "earthquakes", "wildfires", "severe_weather", "floods",
-                     "volcanoes", "aviation", "space_weather", "tsunami", "health", "space", "air_quality")
+                     "volcanoes", "aviation", "space_weather", "tsunami", "health", "space", "air_quality", "maritime")
 ALTERNATIVES = {
     "attack": "An explosion can be industrial, a gas leak, an accident, munitions disposal or a misattributed older event; "
               "early reports often mislocate or misdate. Responsibility claims are not evidence of responsibility.",
@@ -48,6 +48,8 @@ ALTERNATIVES = {
     "health": "An outbreak report is placed at the centre of the country it names, not where cases are; early case "
               "counts and causes are often revised.",
     "volcanoes": "A raised alert level means unrest (earthquakes, gas, deformation), not necessarily an eruption.",
+    "maritime": "An advisory describes a standing threat across whole sea areas, placed at their centre; it is not an "
+                "incident at that point, and most ships in those waters pass without one.",
 }
 _STOP = frozenset("the a an of in on at to for and or as by with from after before over amid says said new news live "
                   "is are was were be has have it its this that their they he she video watch latest update".split())
@@ -95,7 +97,7 @@ def is_official(row: dict[str, Any]) -> bool:
     from app.intelligence.classify import HAZARD_ASSESSED
 
     return row.get("feed") in ("earthquakes", "earthquakes_emsc", "storms_nhc", "airports_faa", "disasters",
-                               "natural_events", "wildfires_us", "space_weather", "cyber", *HAZARD_ASSESSED)
+                               "natural_events", "wildfires_us", "space_weather", "cyber", "maritime_marad", *HAZARD_ASSESSED)
 
 
 def source_score(row: dict[str, Any], reliability: dict[str, float], now: datetime) -> dict[str, Any]:

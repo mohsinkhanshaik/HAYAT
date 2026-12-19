@@ -41,21 +41,26 @@ class WindowsApplicationController:
     }
 
     def windows(self, application: str) -> list[dict[str, Any]]:
+        """The visible windows of an application, front to back, listed through Win32 (app/windows/top_windows.py).
+
+        Listed through UI Automation from a worker thread, they came back empty while the GUI thread was busy: the
+        state check after "open the calculator ..." found no Calculator window with Calculator in front, and the
+        task ended "I couldn't confirm that it came out as you asked" (live, 2026-12-16)."""
+        import os
+        import re
+
+        from app.windows.top_windows import top_level_windows, window_enabled
+
         pattern = self.TITLE_PATTERNS.get(application)
         if not pattern:
             return []
-        result: list[dict[str, Any]] = []
         try:
-            windows = Desktop(backend="uia").windows(title_re=pattern, visible_only=True, top_level_only=True)
+            listed = top_level_windows()
         except Exception:
+            log_swallowed(_log, "listing the open windows")
             return []
-        for window in windows:
-            try:
-                result.append({"handle": int(window.handle), "pid": int(window.process_id()), "title": window.window_text(), "visible": window.is_visible(), "enabled": window.is_enabled()})
-            except Exception:
-                log_swallowed(_log, "reading a window's details")
-                continue
-        return result
+        return [{"handle": handle, "pid": owner, "title": title, "visible": True, "enabled": window_enabled(handle)}
+                for handle, title, owner in listed if owner != os.getpid() and re.match(pattern, title)]
 
     def wait_for_window(self, application: str, timeout: float = 8.0) -> dict[str, Any] | None:
         deadline = time.monotonic() + timeout

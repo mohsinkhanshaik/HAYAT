@@ -279,6 +279,10 @@ EVENT_FEEDS = (
     Feed('warnings_hko', 'Hong Kong Observatory · weather warnings in force',
          'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=warnsum&lang=en', 900,
          'https://data.weather.gov.hk/weatherAPI/doc/HKO_Open_Data_API_Documentation.pdf'),
+    # Official warnings to shipping (app/intelligence/maritime.py), checked live 2026-12-12. Each advisory page is
+    # read once for its effective dates and the advisory it cancels; only advisories in force are kept.
+    Feed('maritime_marad', 'US Maritime Administration · maritime security advisories (attacks, piracy, combat zones)',
+         'https://www.maritime.dot.gov/msci-advisories', 21600, 'https://www.maritime.dot.gov/msci-advisories', 'marad'),
 )
 KEYED_CAMERA_FEEDS = tuple(
     Feed(f'cameras_511_{name}', f'{title} · traffic cameras (developer key)', f'https://{host}/api/v2/get/cameras?key={{key}}&format=json',
@@ -390,6 +394,9 @@ def normalize(feed, payload):
         from app.intelligence.hazards import HAZARD_FEEDS, normalize_hazards
         if feed.key in HAZARD_FEEDS:
             return normalize_hazards(feed, payload)
+        from app.intelligence.maritime import MARITIME_FEEDS, normalize_maritime
+        if feed.key in MARITIME_FEEDS:
+            return normalize_maritime(feed, payload)
         from app.intelligence.reports import REPORT_FEEDS, normalize_reports
         if feed.key in REPORT_FEEDS or feed.key.startswith('news_discovered_') and feed.format == 'rss':
             return normalize_reports(feed, payload)

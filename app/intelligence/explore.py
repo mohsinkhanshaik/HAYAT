@@ -1026,12 +1026,18 @@ NEIGHBOUR_TOOLS = ("transit_vehicles", "gps_interference", "airspace_check", "fi
                    "intelligence_camera_check", "intelligence_camera_check_all", "intelligence_camera_check_status")
 #: Third gods-eye-view wave (2026-11-08), registered below from terrain.py, cyclones.py and infrastructure.py.
 WAVE3_TOOLS = ("place_elevation", "tropical_cyclones", "mapped_infrastructure", "plate_readers")
-EXPLORE_TOOLS = OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS
+#: Fourth wave (2026-12-19), registered below from aurora.py, tides.py and aviation_weather.py (JTWC joined cyclones.py).
+WAVE4_TOOLS = ("aurora_forecast", "tide_times", "airport_weather")
+EXPLORE_TOOLS = OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS + WAVE4_TOOLS
+#: Asked before the deep look, fusion and world requests in tools.direct_plan: naming an airport is more specific
+#: than "the weather at a place".
+EXPLORE_FIRST = ("airport_weather",)
 #: explore kind → the module whose report_lines writes its reply.
 REPORTERS = {"transit": "transit", "gnss": "gnss", "gnss_world": "gnss", "airspace": "airspace", "perimeters": "ground",
              "whales": "ground", "street_photo": "ground", "camera_check": "camera_health",
              "elevation": "terrain", "elevation_profile": "terrain", "cyclones": "cyclones",
-             "infrastructure": "infrastructure", "plate_readers": "infrastructure"}
+             "infrastructure": "infrastructure", "plate_readers": "infrastructure",
+             "aurora": "aurora", "tides": "tides", "airport_weather": "aviation_weather"}
 
 
 def register_explore_tools(registry: Any, explore: Explore) -> None:
@@ -1084,6 +1090,17 @@ def register_explore_tools(registry: Any, explore: Explore) -> None:
     register_terrain_tools(registry, explore.terrain)
     register_cyclone_tools(registry, explore.cyclones)
     register_infrastructure_tools(registry, explore.infrastructure)
+    # Fourth wave (2026-12-19): aurora chances, tide times and airport weather.
+    from app.intelligence.aurora import Aurora, register_aurora_tools
+    from app.intelligence.aviation_weather import AviationWeather, register_aviation_weather_tools
+    from app.intelligence.tides import Tides, register_tide_tools
+    folder = getattr(explore, "folder", None)
+    explore.aurora, explore.tides = Aurora(explore), Tides(explore)
+    # HAYAT's airport table sits beside the intelligence database, one folder above Explore's own.
+    explore.aviation_weather = AviationWeather(explore, Path(folder).parent if isinstance(folder, (str, Path)) else None)
+    register_aurora_tools(registry, explore.aurora)
+    register_tide_tools(registry, explore.tides)
+    register_aviation_weather_tools(registry, explore.aviation_weather)
 
 
 # ---------------------------------------------------------------------- chat
@@ -1091,6 +1108,7 @@ _LEAD = r"^(?:(?:hey\s+)?hayat[\s,.!:-]*)?(?:please\s+)?(?:(?:can|could|would)\s
 _END = r"\s*[?.!]*$"
 _PLACE = r"(?P<place>(?!(?:the\s+)?(?:last|next)\s)[^\s,?.!].{0,60}?)"
 _NOW = r"(?:\s+(?:now|right\s+now|today|tonight|currently))?"
+_AURORA = r"(?:the\s+)?(?:aurora(?:\s+(?:borealis|australis))?|auroras|northern\s+lights|southern\s+lights|polar\s+lights)"
 
 
 def _c(pattern: str) -> re.Pattern[str]:
@@ -1230,23 +1248,23 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
     (_c(_LEAD + r"is\s+" + _PLACE + r"\s+(?:in|inside|within)\s+(?:the\s+|a\s+|any\s+)?(?:hurricane\s+|storm\s+|cyclone\s+|forecast\s+|"
         r"tropical\s+storm\s+)*cones?" + _NOW + _END),
      lambda m: ("tropical_cyclones", {"place": m["place"]})),
-    (_c(_LEAD + r"will\s+(?:the\s+|a\s+|any\s+)?(?:hurricane|tropical\s+storm|tropical\s+cyclone|storm|cyclone)(?:\s+(?P<name>[a-z]+))?\s+"
+    (_c(_LEAD + r"will\s+(?:the\s+|a\s+|any\s+)?(?:hurricane|super\s+typhoon|typhoon|tropical\s+storm|tropical\s+cyclone|storm|cyclone)(?:\s+(?P<name>[a-z]+))?\s+"
         r"(?:hit|reach|affect|come\s+to|make\s+landfall\s+in|strike)\s+" + _PLACE + _END),
      lambda m: ("tropical_cyclones", {"place": m["place"], **({"name": m["name"]} if m["name"] else {})})),
     (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?chances?\s+of\s+(?:tropical[\s-]storm(?:[\s-]force)?|hurricane(?:[\s-]force)?|storm)\s+"
         r"winds?\s+(?:in|at|for|near|on)\s+" + _PLACE + _NOW + _END),
      lambda m: ("tropical_cyclones", {"place": m["place"]})),
-    (_c(_LEAD + r"where\s+is\s+(?:the\s+)?(?:hurricane|tropical\s+storm|tropical\s+cyclone|cyclone)(?:\s+(?P<name>[a-z]+))?"
+    (_c(_LEAD + r"where\s+is\s+(?:the\s+)?(?:hurricane|super\s+typhoon|typhoon|tropical\s+storm|tropical\s+cyclone|cyclone)(?:\s+(?P<name>[a-z]+))?"
         r"(?:\s+(?:heading|going|moving|headed|tracking|now|forecast\s+to\s+go))?" + _NOW + _END),
      lambda m: ("tropical_cyclones", {"name": m["name"]} if m["name"] and m["name"].lower() not in ("now", "heading", "going") else {})),
     (_c(_LEAD + r"(?:show\s+(?:me\s+)?|what(?:'s|\s+is|\s+are)\s+)?(?:the\s+)?(?:latest\s+|current\s+|official\s+)?"
-        r"(?:hurricane|tropical\s+storm|tropical\s+cyclone|cyclone)(?:\s+(?P<name>[a-z]+))?\s+(?:forecasts?|tracks?|path|cones?|advisory|advisories)"
+        r"(?:hurricane|super\s+typhoon|typhoon|tropical\s+storm|tropical\s+cyclone|cyclone)(?:\s+(?P<name>[a-z]+))?\s+(?:forecasts?|tracks?|path|cones?|advisory|advisories)"
         r"(?:\s+(?:for|near|around|in|over)\s+" + _PLACE + r")?" + _NOW + _END),
      lambda m: ("tropical_cyclones", {**({"place": m["place"]} if m["place"] else {}),
                                       **({"name": m["name"]} if m["name"] else {})})),
     (_c(_LEAD + r"(?:show\s+(?:me\s+)?|what(?:'s|\s+is)\s+)?(?:the\s+)?tropical\s+(?:weather\s+)?outlook" + _NOW + _END),
      lambda m: ("tropical_cyclones", {})),
-    (_c(_LEAD + r"(?:is\s+(?:a|any)|are\s+any)\s+(?:new\s+)?(?:hurricanes?|tropical\s+storms?|tropical\s+cyclones?)\s+(?:forming|developing|"
+    (_c(_LEAD + r"(?:is\s+(?:a|any)|are\s+any)\s+(?:new\s+)?(?:hurricanes?|typhoons?|tropical\s+storms?|tropical\s+cyclones?)\s+(?:forming|developing|"
         r"brewing|likely\s+to\s+form)" + _NOW + _END),
      lambda m: ("tropical_cyclones", {})),
     # Mapped infrastructure and plate readers (infrastructure.py).
@@ -1262,6 +1280,43 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
         r"(?:licen[cs]e[\s-]plate\s+(?:readers?|cameras?|scanners?|recognition\s+cameras?)|plate[\s-](?:readers?|scanners?)|"
         r"alprs?(?:\s+cameras?)?|flock\s+(?:safety\s+)?cameras?)\s+(?:are\s+there\s+)?(?:near|in|around|at|on)\s+" + _PLACE + _END),
      lambda m: ("plate_readers", {"place": m["place"]})),
+    # Aurora chances (aurora.py). A question about what the aurora is stays with the brain: every route needs a cue
+    # (seeing it, a forecast, tonight) besides the word itself.
+    (_c(_LEAD + r"(?:can\s+(?:i|we|you)\s+see\s+|will\s+(?:i|we)\s+(?:be\s+able\s+to\s+)?see\s+|(?:is|are)\s+there\s+(?:any\s+|an?\s+)?|"
+        r"will\s+there\s+be\s+(?:any\s+|an?\s+)?|what\s+are\s+(?:the|my)\s+chances?\s+(?:of|to)\s+see(?:ing)?\s+|"
+        r"(?:the\s+|any\s+)?chances?\s+(?:of|to)\s+see(?:ing)?\s+|any\s+)" + _AURORA
+        + r"(?:\s+(?:be\s+)?(?:visible|activity|showing|out))?(?:\s+(?:in|at|from|over|near|around)\s+" + _PLACE + r")?" + _NOW + _END),
+     lambda m: ("aurora_forecast", {"place": m["place"] or "here"})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|what(?:'s|\s+is)\s+|get\s+)?(?:the\s+)?(?:latest\s+|current\s+)?" + _AURORA
+        + r"\s+(?:forecast|outlook|prediction|alert|chances?|odds)(?:\s+(?:for|in|at|near|over|from)\s+" + _PLACE + r")?" + _NOW + _END),
+     lambda m: ("aurora_forecast", {"place": m["place"] or "here"})),
+    (_c(_LEAD + r"(?:is|are)\s+" + _AURORA + r"\s+(?:visible|out|showing|active|on)(?:\s+(?:in|at|from|over|near)\s+" + _PLACE + r")?"
+        + _NOW + _END),
+     lambda m: ("aurora_forecast", {"place": m["place"] or "here"})),
+    (_c(_LEAD + _AURORA + r"\s+(?:tonight|now|right\s+now|today)(?:\s+(?:in|at|from|over|near)\s+" + _PLACE + r")?" + _END),
+     lambda m: ("aurora_forecast", {"place": m["place"] or "here"})),
+    # Tide times (tides.py). "What are tides?" names no place and no tide time, so it stays with the brain.
+    (_c(_LEAD + r"(?:when\s+is|what\s+time\s+is|when(?:'s|\s+is)\s+the\s+next|when\s+are)\s+(?:the\s+)?(?:next\s+)?(?:high|low)\s+"
+        r"tides?(?:\s+(?:in|at|for|near|on|off)\s+" + _PLACE + r")?(?:\s+(?:today|tomorrow|tonight))?" + _END),
+     lambda m: ("tide_times", {"place": m["place"] or "here"})),
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|what\s+are\s+|get\s+|give\s+me\s+)?(?:the\s+)?(?:tide\s+(?:times|tables?|chart|predictions?|schedule)|"
+        r"tides)\s+(?:in|at|for|near|on|off)\s+" + _PLACE + r"(?:\s+(?:today|tomorrow|this\s+week))?" + _END),
+     lambda m: ("tide_times", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:is\s+(?:the\s+)?tide\s+(?:coming\s+in|going\s+out|in|out|rising|falling|high|low)|is\s+it\s+(?:high|low)\s+tide)"
+        r"(?:\s+(?:in|at|near|on)\s+" + _PLACE + r")?" + _NOW + _END),
+     lambda m: ("tide_times", {"place": m["place"] or "here"})),
+    # Airport weather (aviation_weather.py): METAR/TAF words, "airport", or an ICAO code in capitals; plain "weather in
+    # London" stays with the weather tools.
+    (_c(_LEAD + r"(?:show\s+(?:me\s+)?|get\s+|give\s+me\s+|what(?:'s|\s+is)\s+)?(?:the\s+)?(?:latest\s+|current\s+)?"
+        r"(?:metars?|tafs?|metar\s+and\s+taf|taf\s+and\s+metar)\s+(?:for|at|of|from)\s+(?P<airport>[^\s,?.!].{1,60}?)" + _END),
+     lambda m: ("airport_weather", {"airport": m["airport"]})),
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:current\s+|latest\s+)?(?:weather|conditions|visibility|wind)\s+(?:like\s+)?"
+        r"(?:at|for)\s+(?P<airport>[^\s,?.!].{1,60}?\s+airport|(?-i:[A-Z]{4}))" + _NOW + _END),
+     lambda m: ("airport_weather", {"airport": m["airport"]})),
+    (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?airport\s+weather\s+(?:at|for|in)\s+(?P<airport>[^\s,?.!].{1,60}?)" + _NOW + _END),
+     lambda m: ("airport_weather", {"airport": m["airport"]})),
+    (_c(_LEAD + r"is\s+(?P<airport>[^\s,?.!].{1,60}?)(?:\s+airport)?\s+(?:vfr|ifr|mvfr|lifr)" + _NOW + _END),
+     lambda m: ("airport_weather", {"airport": m["airport"]})),
 )
 
 

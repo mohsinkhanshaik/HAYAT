@@ -75,6 +75,8 @@ class ResearchManager:
         #: Built lazily; the model may not exist when this is constructed.
         self._comprehension: Any | None = None
         self.last_understanding: Any | None = None
+        #: Whether the last answer was explained in HAYAT's words, and if not, which checks it failed.
+        self.last_explanation: dict[str, Any] = {}
 
     @property
     def fetcher(self) -> Any:
@@ -572,7 +574,9 @@ class ResearchManager:
             )
             trace["uncovered_sections"] = uncovered
         else:
-            answer = self._synthesize(query, documents, claims, confidence, metrics)
+            answer = self._synthesize_checked(query, documents, claims, confidence, metrics)
+            # Whether the brain's explanation was used, what was wrong with it, and what a second version fixed.
+            trace["explanation"] = getattr(self, "last_explanation", None) or {}
         if not documents and access_notes:
             answer = self._unanswered_because(access_notes) or answer
         notes = [item.note for item in readings if item.note]
@@ -600,9 +604,10 @@ class ResearchManager:
         metrics.total_ms = int((time.perf_counter() - started) * 1000)
         gaps = self._knowledge_gaps(query, claims, documents, budget)
         if catalog and _person is None and not self.settings.get("onion_research"):
+            from app.answer_format import without_answer_form
             from app.research.catalogs import find_books
 
-            trace["catalogue_results"] = find_books(query)
+            trace["catalogue_results"] = find_books(without_answer_form(query))  # a catalogue search, like the rest
         trace.update({
             "sources_used": [{"url": source.final_url, "hash": source.content_hash, "type": source.source_type, "primary": source.primary, "independence_group": source.independence_group} for source in documents],
             "claims": [{"id": claim.claim_id, "text": claim.text, "status": claim.status.value,
@@ -1517,9 +1522,100 @@ class ResearchManager:
             lines.extend(["", "Sources:", markdown_sources(sources, cited)])
         return "\n".join(lines), uncovered
 
-    def _synthesize(self, query: str, sources: list[SourceDocument], claims: list[Claim], confidence: float, metrics: ResearchMetrics) -> str:
-        from app.research.subject import direct_answer_score
+    def _synthesize_checked(self, query: str, sources: list[SourceDocument], claims: list[Claim], confidence: float,
+                            metrics: ResearchMetrics) -> str:
+        """A searched answer, led by what the sources could not show: a name the question is about that no page found
+        mentions. (A page or document the owner gave is answered by ``_synthesize`` alone.)
+
+        Benchmark q19 on master (2026-12-09): "Research the current population of the African country Wakanda" was
+        answered with the populations of Nigeria and Seychelles, and not a word that no source mentioned Wakanda, or
+        that it is the fictional country of Marvel's Black Panther stories.
+        """
+        checked = self._subject_check(query, sources, metrics)
+        if checked and checked.get("reply"):
+            return checked["reply"]
+        answer = self._synthesize(query, sources, claims, confidence, metrics)
+        return f"{checked['note']}\n\n{answer}" if checked and checked.get("note") else answer
+
+    #: Words that start or shape a request, never the subject a page has to mention.
+    _ASKING = frozenset("""research investigate look find tell search explain give show list compare check describe
+    summarise summarize please can could would should will is are was were do does did has have had current latest
+    recent today official write make create get help need want know learn read study analyse analyze evaluate assess
+    review verify confirm collect gather report provide outline discuss define identify dig deep quick quickly briefly
+    hayat jarvis""".split())
+
+    @classmethod
+    def _unmentioned_names(cls, query: str, sources: list[SourceDocument]) -> list[str]:
+        """Capitalised names in the question (not its request words, not everyday English words such as "Write") that
+        no retrieved page mentions at all."""
+        from app.intent.spelling import _checker
+        from app.research.explain import _COMMON
+
+        speller = _checker()
+        said = " ".join(f"{source.title} {source.text}" for source in sources).lower()
+        names: list[str] = []
+        for word in re.findall(r"(?<![\w'’])[A-Z][\w'’\-]{2,}", str(query or "")):
+            name = re.sub(r"['’]s$", "", word).strip("'’-")
+            if (len(name) < 3 or name.isupper() or name in _COMMON or name.lower() in cls._ASKING or name in names
+                    or re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", said)):
+                continue     # an abbreviation ("GDP") is written many ways; a name is what is checked
+            try:     # an everyday word ("Write", "Adam") is used more than once in a million words; a place, rarely
+                if speller is not None and speller.word_usage_frequency(name.lower()) > 1e-6:
+                    continue
+            except Exception:
+                log_swallowed(_log, "reading how common a word is")
+            names.append(name)
+        return names
+
+    def _subject_check(self, query: str, sources: list[SourceDocument], metrics: ResearchMetrics | None
+                       ) -> dict[str, str] | None:
+        """When no page mentions a name the question is about, the brain says whether it is real. Something fictional
+        is answered as such ({"reply"}); a name it does not know gets a leading note ({"note"}) over what the pages do
+        say; a real one (a person's first name, say) changes nothing."""
+        names = self._unmentioned_names(query, sources) if sources else []
+        if not names:
+            return None
+        name, count = names[0], len(sources)
+        pages = f"{count} source{'s' if count != 1 else ''}"
+        note = {"note": f"None of the {pages} I found mention “{name}”; what they do say is below."}
+        from app.policy.cost import is_local_endpoint
+
+        endpoint = getattr(self.model, "base_url", None)
+        if not self.model or (endpoint is not None and not is_local_endpoint(endpoint)) \
+                or not self.settings.get("subject_check", True):
+            return None
+        try:
+            if metrics is not None:
+                metrics.model_calls += 1
+            response = self.model.generate([
+                Message("system", "You say whether a name refers to something that exists in the real world. Answer "
+                        "on one line: REAL, FICTIONAL or UNKNOWN, then a colon and one short sentence saying what it "
+                        "is (for something fictional, the story, film, game or other work it comes from). If you do "
+                        "not recognise the name, answer UNKNOWN."),
+                Message("user", f"The owner asked: “{query}”\nName: {name}"),
+            ], temperature=0.0, max_tokens=120)
+            line = re.sub(r"(?is)<think>.*?</think>", "", str(getattr(response, "content", "") or "")).strip()
+        except Exception:
+            log_swallowed(_log, "checking whether a research subject is real")
+            return None
+        verdict = re.match(r"(?is)\W*(REAL|FICTIONAL|UNKNOWN)\b\W*(.*)", line)
+        if verdict is None or verdict[1].upper() == "REAL":
+            return None
+        if verdict[1].upper() == "UNKNOWN":
+            return note
+        said = " ".join(verdict[2].split()).strip()
+        if not re.search(r"(?i)\b(?:fictional|fictitious|imaginary|invented|made[- ]up|not (?:a )?real)\b", said):
+            said = f"{name} is fictional{': ' + said if said else '.'}"
+        said = said if said.endswith((".", "!")) else said + "."
+        return {"reply": (f"{said} None of the {pages} I found mention {name}, so there is nothing real to report "
+                          f"about it.\n\nSources checked:\n{markdown_sources(sources)}")}
+
+    def _synthesize(self, query: str, sources: list[SourceDocument], claims: list[Claim], confidence: float,
+                    metrics: ResearchMetrics) -> str:
+        from app.research.subject import answer_fit, direct_answer_score
         from app.research.subject import relevant_to_question
+
+        self.last_explanation = {}
 
         if not sources:
             return "No readable public evidence was retrieved for this question."
@@ -1530,7 +1626,8 @@ class ResearchManager:
         supported, stale_reply, recent_caveat = self._recent_event_evidence(query, sources, supported)
         if stale_reply:
             return stale_reply + "\n\nSources:\n" + markdown_sources(sources)
-        premise_note = self._unsupported_premise(query, supported)
+        unsupported_premise = self._unsupported_premise(query, supported)
+        premise_note = unsupported_premise
         record_note = self._official_record(query, excluding=[claim.text for claim in supported])
         if record_note:
             premise_note = record_note + ("\n\n" + premise_note if premise_note else "")
@@ -1541,13 +1638,16 @@ class ResearchManager:
             r"(?i)\b(?:require(?:s|d|ment)?|must|shall|rule|conform|compliance|standard)\b",
             query,
         ))
+        # The claim that holds what was asked for leads: the question's rare words and the kind of value it wants.
+        fit = {id(claim): round(score, 2) for claim, score in
+               zip(supported, answer_fit(query, [claim.text for claim in supported]))}
         supported.sort(key=lambda claim: (
             claim.status != ClaimStatus.DISPUTED,
             int(wants_requirements and bool(re.search(
                 r"\b(?:MUST(?:\s+NOT)?|SHALL(?:\s+NOT)?|REQUIRED|RECOMMENDED|SHOULD(?:\s+NOT)?)\b",
                 claim.text,
             ))),
-            direct_answer_score(query, claim.text),
+            direct_answer_score(query, claim.text), fit[id(claim)],
             len(token_set(query) & token_set(claim.text)), claim.confidence,
         ), reverse=True)
         # A reported belief ("many guess Sydney is the capital") is not an
@@ -1557,6 +1657,12 @@ class ResearchManager:
             supported = [claim for claim in supported if directness[id(claim)] >= 0]
         if not supported:
             return "I retrieved pages but could not validate any factual claim against their contents."
+        # The answer in HAYAT's own words, every figure, name and citation checked against the verified claims; the
+        # verified list below stays the answer whenever the explanation fails a check (app/research/explain.py).
+        explained = self._explained(query, sources, supported, metrics, unsupported_premise=unsupported_premise,
+                                    future_note=future_note, record_note=record_note, recent_caveat=recent_caveat)
+        if explained:
+            return explained
         needs_explanation = self._needs_model_synthesis(query)
         # A factual lookup already has an exact deterministic rendering from
         # verified claims and citations. Spend a local-model call only when
@@ -1760,6 +1866,78 @@ class ResearchManager:
         dated = any(mentioned_dates(claim.text) or any(evidence.source_url in dated_urls for evidence in claim.evidence)
                     for claim in kept)
         return kept, None, (None if dated else f"none of these pages shows a date, so I can't confirm this is from {phrase}.")
+
+    def _explained(self, query: str, sources: list[SourceDocument], supported: list[Claim], metrics: ResearchMetrics,
+                   *, unsupported_premise: str | None, future_note: str | None, record_note: str | None,
+                   recent_caveat: str | None) -> str | None:
+        """The verified claims explained by the brain in its own words, with sources as evidence, or None.
+
+        None leaves the answer to the verified list: no local brain, explanations switched off
+        (``explain_answers: false``), an official-record answer to a rumour (its own format), or an explanation that
+        failed a grounding check.
+        """
+        from app.policy.cost import is_local_endpoint
+        from app.research import explain
+
+        endpoint = getattr(self.model, "base_url", None)
+        local_model = self.model is not None and (endpoint is None or is_local_endpoint(endpoint))
+        if not local_model or not self.settings.get("explain_answers", True) or record_note:
+            return None
+        by_url = {source.final_url: index for index, source in enumerate(sources, 1)}
+        statements: list[explain.Statement] = []
+        seen: set[str] = set()
+
+        def keep(text: str, numbers: list[int], disputed: bool) -> None:
+            key = CitationValidator._normalize(text)
+            if not numbers or key in seen or len(statements) >= explain.MAX_EVIDENCE:
+                return
+            seen.add(key)
+
+            def words(value: str) -> set[str]:
+                return {word.rstrip(".-+_") for word in token_set(value)}
+
+            # "The telescope was launched on an Ariane 5 rocket" adds nothing beside the same page's sentence with the
+            # date and the spaceport, and takes the place of something else the pages say.
+            if not disputed and any(set(numbers) <= set(item.sources) and words(text) <= words(item.text)
+                                    for item in statements):
+                return
+            statements.append(explain.Statement(text, numbers, disputed))
+
+        for claim in supported:
+            disputed = claim.status == ClaimStatus.DISPUTED
+            keep(claim.text, self.citations.citations_for_claim(claim, sources), disputed)
+            # The other side of a disagreement, so the brain can say what each source says (the list shows both).
+            for evidence in claim.contradictions[:2] if disputed else []:
+                if evidence.source_url in by_url:
+                    keep(evidence.excerpt, [by_url[evidence.source_url]], True)
+        if not statements:
+            return None
+        premise = ""
+        if unsupported_premise:
+            match = self._PRESUPPOSED.search(str(query or ""))
+            premise = " ".join(match[0].split()) if match else ""
+        try:
+            if metrics is not None:
+                metrics.model_calls += 1
+            result = explain.explain(self.model, query, statements, len(sources), premise=premise,
+                                     future=bool(future_note), rule=EXTERNAL_DATA_RULE,
+                                     titles=[source.title for source in sources])
+            if metrics is not None and result.corrected:
+                metrics.model_calls += 1
+        except Exception:
+            log_swallowed(_log, "explaining verified research claims")
+            return None
+        self.last_explanation = {"used": result.usable, "problems": result.problems[:8],
+                                 "corrected": result.corrected[:8], "left_out": result.left_out[:6]}
+        if not result.usable:
+            _log.info("research explanation not used: %s", "; ".join(result.problems[:5]))
+            return None
+        # The fixed notes still lead: nobody can know a future value, and no source supports the premise.
+        text = "\n\n".join(filter(None, [future_note, unsupported_premise, result.text]))
+        if recent_caveat:
+            text += "\n\nImportant caveat: " + recent_caveat
+        cited = {number for number in result.cited if 0 < number <= len(sources)}
+        return text + "\n\nSources\n" + markdown_sources(sources, cited)
 
     @staticmethod
     def _needs_model_synthesis(query: str) -> bool:

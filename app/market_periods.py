@@ -12,13 +12,17 @@ stretch of the same length in this market's own history and counts what happened
 * **After a move like the last one:** how often it was higher after past periods that followed a
   rise (or a fall) over the same length, and whether that changed anything ("within the noise").
 * **Price ranges:** the 5th, 25th, 50th, 75th and 95th percentile of past moves, applied to the
-  live price. Each range is computed two ways, from all past periods as they were and scaled to
-  today's volatility, and HAYAT uses whichever held better in its own walk-forward test.
+  live price. Each range is sized four ways: from all past periods as they were or scaled to today's
+  volatility, each as it is or resized to the widths that held as stated in past tests. HAYAT uses
+  whichever held best in its own walk-forward test.
 * **Possibilities:** how often the move was a big fall, a fall, about flat, a rise or a big rise
   (steps sized to the period), and how often the price *touched* a step up or down on the way,
   even when it ended elsewhere.
-* **Track record:** each range tested on the market's past using only data from before each
-  test. The middle range should hold about half the time and the wide one about 9 in 10.
+* **Track record:** the ranges HAYAT would have shown, tested on the market's past using only data
+  from before each test, the choice of the way included: at each test the way is picked from the
+  earlier tests alone (a nested walk-forward, 2026-12-13). Picking it on the very tests that are then
+  reported flattered the record. The middle range should hold about half the time and the wide one
+  about 9 in 10.
 * **Scheduled:** Fed decisions, jobs reports and earnings that fall inside the period.
 * **Calm or volatile times like now:** the chance higher, and how wide the moves were, in past periods
   that began as calm (or as volatile) as today, against all periods.
@@ -34,6 +38,7 @@ import logging
 import math
 import re
 import statistics
+from bisect import insort
 from datetime import UTC, datetime
 from typing import Any
 
@@ -54,6 +59,9 @@ MIN_TESTS = 8  # walk-forward tests needed before a range's track record is judg
 VOL_WINDOW = 20  # candles behind each volatility reading
 STEPS = (.1, .2, .25, .5, 1, 2, 2.5, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100)  # possible step sizes, in percent
 SHARES = (("p05", .05), ("p25", .25), ("p50", .5), ("p75", .75), ("p95", .95))
+#: The four ways to size the ranges, as (scaled to today's volatility, resized to fit past tests), in the order a tie
+#: between their records is settled: the plainer way first.
+METHODS = ((False, False), (True, False), (False, True), (True, True))
 #: Markets compared when no list is given and the watchlist is empty.
 BOARD = (("BTC", "crypto"), ("ETH", "crypto"), ("SOL", "crypto"), ("SPY", "stock"), ("QQQ", "stock"), ("GLD", "stock"),
          ("NVDA", "stock"), ("AAPL", "stock"))
@@ -117,23 +125,38 @@ def _ranges(moves: list[float], sigmas: list[float | None], upto: int, scaled: b
     return {key: quantile(values, share) * factor for key, share in SHARES}
 
 
-def track_record(moves: list[float], sigmas: list[float | None], count: int, length: int, scaled: bool) -> dict[str, Any]:
-    """Walk-forward: at each past test point, ranges from earlier periods only; did the outcome land inside?"""
-    first = VOL_WINDOW + max(MIN_PERIODS * length, 30) + length
-    tested = middle = wide = 0
-    for start in range(first, count - length, length):
-        ranges = _ranges(moves, sigmas, start - length + 1, scaled, sigmas[start])
-        if ranges is None:
-            continue
-        outcome = moves[start]
-        tested += 1
-        middle += ranges["p25"] <= outcome <= ranges["p75"]
-        wide += ranges["p05"] <= outcome <= ranges["p95"]
+def _test_starts(count: int, length: int) -> range:
+    """The walk-forward test points: one every period, from the first with enough history behind it."""
+    return range(VOL_WINDOW + max(MIN_PERIODS * length, 30) + length, count - length, length)
+
+
+def _summary(tested: int, middle: int, wide: int) -> dict[str, Any]:
+    """A record from counts: tests, and outcomes inside the middle half and inside 9 in 10."""
     if not tested:
         return {"tested": 0, "verdict": "too few past tests to judge these ranges"}
     inside_middle, inside_wide = round(middle / tested * 100, 1), round(wide / tested * 100, 1)
     return {"tested": tested, "inside_middle_pct": inside_middle, "inside_wide_pct": inside_wide,
             "verdict": record_verdict(tested, inside_middle, inside_wide)}
+
+
+def _record(hits: list[tuple[bool, bool] | None]) -> dict[str, Any]:
+    """One way's record. `hits` keeps each test's outcome (inside the middle half, inside 9 in 10), or None where the
+    way had no range, for the nested walk-forward in chosen_record."""
+    held = [hit for hit in hits if hit is not None]
+    return {**_summary(len(held), sum(hit[0] for hit in held), sum(hit[1] for hit in held)), "hits": hits}
+
+
+def track_record(moves: list[float], sigmas: list[float | None], count: int, length: int, scaled: bool) -> dict[str, Any]:
+    """Walk-forward: at each past test point, ranges from earlier periods only; did the outcome land inside?"""
+    hits: list[tuple[bool, bool] | None] = []
+    for start in _test_starts(count, length):
+        ranges = _ranges(moves, sigmas, start - length + 1, scaled, sigmas[start])
+        if ranges is None:
+            hits.append(None)
+            continue
+        outcome = moves[start]
+        hits.append((ranges["p25"] <= outcome <= ranges["p75"], ranges["p05"] <= outcome <= ranges["p95"]))
+    return _record(hits)
 
 
 def record_verdict(tested: int, inside_middle: float, inside_wide: float) -> str:
@@ -169,40 +192,33 @@ def _needed_factor(outcome: float, ranges: dict[str, float], lo_key: str, hi_key
 def calibrated_record(moves: list[float], sigmas: list[float | None], count: int, length: int, scaled: bool) -> dict[str, Any]:
     """Walk-forward coverage of conformally-calibrated ranges, honest: each test's width factor
     comes only from earlier tests, never from the point being scored."""
-    first = VOL_WINDOW + max(MIN_PERIODS * length, 30) + length
-    mid_scores: list[float] = []
+    mid_scores: list[float] = []  # the finite width factors that earlier tests needed, kept in order
     wide_scores: list[float] = []
-    tested = middle = wide = 0
-    for start in range(first, count - length, length):
+    hits: list[tuple[bool, bool] | None] = []
+    for start in _test_starts(count, length):
         ranges = _ranges(moves, sigmas, start - length + 1, scaled, sigmas[start])
         if ranges is None:
+            hits.append(None)
             continue
         outcome = moves[start]
         need_mid = _needed_factor(outcome, ranges, "p25", "p75")
         need_wide = _needed_factor(outcome, ranges, "p05", "p95")
-        usable_mid = [value for value in mid_scores if math.isfinite(value)]
-        usable_wide = [value for value in wide_scores if math.isfinite(value)]
-        if len(usable_mid) >= MIN_TESTS and len(usable_wide) >= MIN_TESTS:
-            factor_mid = quantile(sorted(usable_mid), 0.50)
-            factor_wide = quantile(sorted(usable_wide), 0.90)
-            tested += 1
-            middle += need_mid <= factor_mid
-            wide += need_wide <= factor_wide
-        mid_scores.append(need_mid)
-        wide_scores.append(need_wide)
-    if not tested:
-        return {"tested": 0, "verdict": "too few past tests to judge these ranges"}
-    inside_middle, inside_wide = round(middle / tested * 100, 1), round(wide / tested * 100, 1)
-    return {"tested": tested, "inside_middle_pct": inside_middle, "inside_wide_pct": inside_wide,
-            "verdict": record_verdict(tested, inside_middle, inside_wide)}
+        if len(mid_scores) >= MIN_TESTS and len(wide_scores) >= MIN_TESTS:
+            hits.append((need_mid <= quantile(mid_scores, 0.50), need_wide <= quantile(wide_scores, 0.90)))
+        else:
+            hits.append(None)  # too few earlier tests yet to size the factors
+        if math.isfinite(need_mid):
+            insort(mid_scores, need_mid)
+        if math.isfinite(need_wide):
+            insort(wide_scores, need_wide)
+    return _record(hits)
 
 
 def _calibration_factors(moves: list[float], sigmas: list[float | None], count: int, length: int, scaled: bool) -> tuple[float, float] | None:
     """The final width factors from every walk-forward test, for sizing the ranges that get reported."""
-    first = VOL_WINDOW + max(MIN_PERIODS * length, 30) + length
     mid_scores: list[float] = []
     wide_scores: list[float] = []
-    for start in range(first, count - length, length):
+    for start in _test_starts(count, length):
         ranges = _ranges(moves, sigmas, start - length + 1, scaled, sigmas[start])
         if ranges is None:
             continue
@@ -227,6 +243,35 @@ def _calibrate_ranges(ranges: dict[str, float], factor_mid: float, factor_wide: 
         "p75": center + factor_mid * (ranges["p75"] - center),
         "p95": center + factor_wide * (ranges["p95"] - center),
     }
+
+
+def _choose(records: list[dict[str, Any]]) -> int:
+    """The way HAYAT uses (an index into METHODS): the one whose record came nearest the stated 50 % and 90 %.
+    Ties, and records too short to judge, go to the plainer way."""
+    errors = [_error(record) for record in records]
+    return min(range(len(records)), key=errors.__getitem__)
+
+
+def chosen_record(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """The record of the ranges HAYAT shows, its choice of way included: a nested walk-forward (2026-12-13).
+
+    `records` are the four ways' own records (METHODS order) with their per-test `hits`. At each test the way is
+    chosen exactly as today's is (_choose), but from the earlier tests alone, and that way's range is scored on the
+    outcome; where it had no range, the plain one stands in, as it does today. So each test scores the range that
+    measure() would have shown with only the candles up to then. Choosing on the very tests that are then reported
+    flatters the record: among ways that are truly equal, the one that looks best was only luckier on those tests.
+    """
+    counts = [[0, 0, 0] for _ in records]  # per way, over the earlier tests: tested, inside middle, inside wide
+    tested = middle = wide = 0
+    for outcomes in zip(*(record["hits"] for record in records), strict=True):
+        way = _choose([_summary(*count) for count in counts])
+        hit = outcomes[way] if outcomes[way] is not None else outcomes[0]
+        if hit is not None:
+            tested, middle, wide = tested + 1, middle + hit[0], wide + hit[1]
+        for count, outcome in zip(counts, outcomes):
+            if outcome is not None:
+                count[0], count[1], count[2] = count[0] + 1, count[1] + outcome[0], count[2] + outcome[1]
+    return _summary(tested, middle, wide)
 
 
 def like_now_verdict(cases: int, low: float, high: float, usual: float, direction: str, label: str) -> str:
@@ -346,41 +391,39 @@ def measure(series: list[dict[str, float]], length: int, label: str) -> dict[str
             like_now = {"direction": direction, "past_move_pct": round(last * 100, 2), "up_pct": round(share * 100, 1),
                         "interval_pct": [round(low_now * 100, 1), round(high_now * 100, 1)], "separate_periods": cases,
                         "verdict": like_now_verdict(cases, low_now * 100, high_now * 100, chance["up_pct"], direction, label)}
-    # Ranges: plain or scaled to today's volatility, whichever held better on this market's own past.
+    # Ranges: four ways, each scored walk-forward on this market's own past (plain or scaled to today's volatility,
+    # each as it is or conformally resized to the widths that held as stated in its earlier tests). Today's ranges
+    # use the way that held best. The record shown is the nested one (chosen_record): at each test the way was
+    # picked from the earlier tests alone, so the choice cannot flatter it.
     logs = [math.log(after / before) for before, after in zip(closes, closes[1:])]
     sigmas = _sigmas(logs, count)
-    plain, scaled = track_record(moves, sigmas, count, length, False), track_record(moves, sigmas, count, length, True)
-    # Four candidates, each scored on this market's own past: plain or volatility-scaled ranges,
-    # each as-is or conformally recalibrated so the stated 50%/90% ranges held that often. The
-    # calibrated one is used only when it scored better, so it can never make the ranges worse.
-    plain_cal = calibrated_record(moves, sigmas, count, length, False)
-    scaled_cal = calibrated_record(moves, sigmas, count, length, True)
-    candidates = [
-        (_error(plain), False, False, plain),
-        (_error(scaled), True, False, scaled),
-        (_error(plain_cal), False, True, plain_cal),
-        (_error(scaled_cal), True, True, scaled_cal),
-    ]
-    best_error, use_scaled, use_calibrated, record = min(candidates, key=lambda item: item[0])
-    other = scaled if not use_scaled else plain
-    ranges = _ranges(moves, sigmas, len(moves), use_scaled, sigmas[-1]) or _ranges(moves, sigmas, len(moves), False, None)
+    records = [(calibrated_record if calibrated else track_record)(moves, sigmas, count, length, scaled)
+               for scaled, calibrated in METHODS]
+    use_scaled, use_calibrated = METHODS[_choose(records)]
+    ranges = _ranges(moves, sigmas, len(moves), use_scaled, sigmas[-1])
+    if ranges is not None and use_calibrated:
+        factors = _calibration_factors(moves, sigmas, count, length, use_scaled)
+        if factors is None:
+            use_calibrated = False
+        else:
+            ranges = _calibrate_ranges(ranges, *factors)
+    if ranges is None:  # no range the chosen way today (no volatility reading): the plain one stands in, as in the record
+        use_scaled = use_calibrated = False
+        ranges = _ranges(moves, sigmas, len(moves), False, None)
     if ranges is None:  # fewer than 30 windows: quantiles of what there is
         values = sorted(moves)
         ranges = {key: quantile(values, share) for key, share in SHARES}
-    if use_calibrated and math.isfinite(best_error):
-        factors = _calibration_factors(moves, sigmas, count, length, use_scaled)
-        if factors is not None:
-            ranges = _calibrate_ranges(ranges, *factors)
+    other = {key: value for key, value in records[0 if use_scaled else 1].items() if key != "hits"}
     levels = {key: {"price": round(price * math.exp(value), 6), "move_pct": round((math.exp(value) - 1) * 100, 2)}
               for key, value in ranges.items()}
     return {"available": True, "separate_periods": separate, "chance_higher": chance, "flat_pct": flat_pct, "like_now": like_now,
             "volatility": calm_or_volatile(moves, sigmas, length, chance, label), "odds_test": odds_test(moves, closes, length),
             "range": levels,
             "method": ("scaled to today's volatility" if use_scaled else "all past periods as they were")
-                      + (", recalibrated so the ranges held as stated" if use_calibrated else ""),
+                      + (", resized to the widths that held as stated in past tests" if use_calibrated else ""),
             "calibrated": use_calibrated,
-            "typical_move_pct": round(typical, 2), "possibilities": possibilities, "touch": touch, "track_record": record,
-            "track_record_other": other}
+            "typical_move_pct": round(typical, 2), "possibilities": possibilities, "touch": touch,
+            "track_record": chosen_record(records), "track_record_other": other}
 
 
 def trim(rows: list[dict[str, float]]) -> list[dict[str, float]]:
@@ -623,7 +666,13 @@ def detail_lines(row: dict[str, Any]) -> list[str]:
     if test.get("tested"):
         lines.append(f"Odds test ({test['tested']} past tests): " + test["verdict"]
                      + (f" (Brier {test['brier_like_now']} vs {test['brier_plain']}; lower is better)." if "brier_plain" in test else "."))
-    lines.append(f"Ranges: {row['method']}; {row['track_record']['verdict']}.")
+    record = row["track_record"]
+    if record.get("tested", 0) >= MIN_TESTS:
+        lines.append(f"Ranges: {row['method']} (the way that has held best so far). At each of {record['tested']} past tests HAYAT "
+                     f"chose the way with only what it knew then, and those ranges held {record['inside_middle_pct']:.0f}% "
+                     f"(middle half) and {record['inside_wide_pct']:.0f}% (9 in 10); {record['verdict']}.")
+    else:
+        lines.append(f"Ranges: {row['method']}; {record['verdict']}.")
     if row.get("scheduled"):
         lines.append("Scheduled inside it: " + ", ".join(f"{item['title']} in {item['days_until']} days" for item in row["scheduled"][:4]) + ".")
     return lines

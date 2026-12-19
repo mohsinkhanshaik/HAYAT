@@ -110,14 +110,16 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         self.base_url = base_url.rstrip("/")
         self._inspect()
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], timeout: float | None = None) -> list[list[float]]:
+        """`timeout`: seconds this call may take (default 60); the topic engine asks for a few, then words decide."""
         require_local_endpoint(self.base_url)
         if self.model.lower().endswith("cloud"):
             raise PermissionError("ZERO-COST: cloud embedding models are blocked.")
         if not self.available:
             raise RuntimeError("No local embedding-capable Ollama model is configured and installed.")
         started = time.perf_counter()
-        response = self._client().post(self.base_url + "/api/embed", json={"model": self.model, "input": texts}, timeout=60)
+        response = self._client().post(self.base_url + "/api/embed", json={"model": self.model, "input": texts},
+                                       timeout=timeout or 60)
         response.raise_for_status()
         values = response.json().get("embeddings")
         if not isinstance(values, list) or len(values) != len(texts):
@@ -177,13 +179,13 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
         self.locality = "local" if is_local_endpoint(self.base_url) else "cloud"
         self.available = bool(model) and self.locality == "local"
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], timeout: float | None = None) -> list[list[float]]:
         require_local_endpoint(self.base_url)
         if not self.available:
             raise RuntimeError("Embedding endpoint is disabled; ZERO-COST permits only local embeddings.")
         started = time.perf_counter()
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        response = httpx.post(self.base_url + "/embeddings", headers=headers, json={"model": self.model, "input": texts}, timeout=60, trust_env=False)
+        response = httpx.post(self.base_url + "/embeddings", headers=headers, json={"model": self.model, "input": texts}, timeout=timeout or 60, trust_env=False)
         response.raise_for_status()
         rows = sorted(response.json().get("data", []), key=lambda row: int(row.get("index", 0)))
         vectors = [[float(value) for value in row["embedding"]] for row in rows]

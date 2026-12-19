@@ -12,7 +12,8 @@ What may run together is decided by rules, never by the model:
   (:data:`PARALLEL_PERMISSIONS`): files, system state, web search, public pages and APIs, connector and
   MCP reads. Anything that writes, sends, types, clicks, opens an application, uses the browser window, the camera,
   the clipboard or the screen stays sequential, because order or a shared device matters there;
-* the step's arguments hold no placeholder (``{{...}}``) that could depend on what ran before it;
+* the step's arguments hold no placeholder (``{{...}}``, or ``<file name>`` in a path) that could depend on what ran
+  before it;
 * the run is consecutive: the first step that does not qualify ends it, so a write after two reads still waits
   for both reads, and nothing is reordered around it;
 * at most :data:`MAX_WORKERS` at once, and never more than the task's remaining call budget.
@@ -38,11 +39,18 @@ PARALLEL_PERMISSIONS = frozenset({
 })
 #: The most steps started together. Public sources are polite-rate-limited and the machine is shared with the model.
 MAX_WORKERS = 4
+#: Filed as public reads, but they change what later steps read: a refresh stores new feed snapshots, and the step
+#: after it -- an answer the planner made wait for current feeds -- must see them. Run alongside that step, the answer
+#: came from the copy before the refresh: "Any piracy warnings?" found none right after reading 16 advisories, and
+#: every hazard question that refreshes first ("any earthquakes near Tokyo") had the same race (2026-12-12).
+STATE_CHANGING_READS = frozenset({"intelligence_refresh"})
 
 
 def parallel_safe(step: Any, registry: Any) -> bool:
     """Whether this one step may run alongside its neighbours."""
     if step.tool == "describe_image":  # a filesystem permission, but the handler runs vision inference
+        return False
+    if step.tool in STATE_CHANGING_READS:  # what runs after it must see what it stored
         return False
     try:
         spec = registry.get(step.tool)
@@ -54,7 +62,9 @@ def parallel_safe(step: Any, registry: Any) -> bool:
         arguments = json.dumps(step.arguments, default=str)
     except (TypeError, ValueError):
         return False
-    return "{{" not in arguments
+    from app.agent.executor import refers_back
+
+    return "{{" not in arguments and not refers_back(step)
 
 
 def independent_run(plan: list[Any], start: int, registry: Any, *, limit: int,

@@ -61,7 +61,7 @@ Languages, persona and software, in plain words:
 
 ```text
 install urdu | learn spanish yourself      learn a language: voice + study (asks first)
-talk to me in urdu | english please        switch the reply language
+talk to me in urdu | english please        choose the reply language (until you do, HAYAT answers in the one you write in)
 act like a real person | back to assistant mode
 install vlc | download and install ffmpeg  find with winget, explain, install on "yes"
 ```

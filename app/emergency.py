@@ -70,7 +70,13 @@ def stop_runtime(runtime):
     camera = getattr(runtime, 'camera', None)
     if camera:
         attempt('camera', camera.off)
-    # These are runtime-owned workers. Never terminate an arbitrary OS process.
+    # A model download the owner approved runs for as long as the file is big; it went on after Emergency stop until
+    # 2026-12-13. Started again later, it resumes where it stopped (app/models/pull.py).
+    pulls = getattr(runtime, 'model_pulls', None)
+    if pulls:
+        attempt('model download', pulls.cancel)
+    # These are runtime-owned workers. Never terminate an arbitrary OS process. 'intelligence' also stops the full
+    # camera check and the aircraft-history sampler (IntelligenceManager.stop).
     for name in ('colibri_service', 'watch', 'voice', 'screen_reader', 'intelligence', 'scheduler', 'event_triggers', 'job_watcher', 'price_alerts'):
         worker = getattr(runtime, name, None)
         if worker and callable(getattr(worker, 'stop', None)):

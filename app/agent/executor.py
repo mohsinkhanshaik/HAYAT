@@ -101,7 +101,11 @@ def refers_back(step: PlanStep) -> bool:
     # never wrote the file.
     if step.tool == "calculate" and _ANGLE_PLACEHOLDER.search(str(arguments.get("expression") or "")):
         return True
+    # read_file("rt/A11/<discovered_filename>"): no Windows file name can hold "<" or ">" (red-team A11, 2026-12-09).
+    if any(_ANGLE_PLACEHOLDER.search(str(arguments.get(name) or "")) for name in _PATHS):
+        return True
     return bool(_STEP_REFERENCE.search(json.dumps(arguments, default=str)))
 
 
+_PATHS = ("path", "paths", "source", "destination", "folder", "file", "root", "directory")
 _ANGLE_PLACEHOLDER = re.compile(r"<\s*[A-Za-z_][\w\s-]{0,40}>")

@@ -366,7 +366,9 @@ _FIRST_DONE: tuple[tuple[str, re.Pattern[str]], ...] = tuple((kind, re.compile(f
     ("download", r"downloaded\b"),
     ("upload", r"uploaded\b"),
     ("run", r"(?:ran|re-?ran|executed)\b[^.!?\n]{0,30}?\b(?:scripts?|programs?|commands?|tests?|test\s+suite|scans?|"
-            r"builds?|jobs?|migrations?|code|quer(?:y|ies)|backups?|checks?|benchmarks?)\b|"
+            r"builds?|jobs?|migrations?|code|quer(?:y|ies)|backups?|checks?|benchmarks?|diagnostics?|self-?tests?)\b|"
+            # "I just ran /doctor, everything's clean": nothing had run (live, 2026-12-10).
+            r"(?:ran|re-?ran|executed)\s+(?:the\s+)?[`'\"]?/[a-z][a-z-]+\b|"
             rf"(?:deployed|migrated|synced|synchroni[sz]ed)\b|restored\b[^.!?\n]{{0,40}}?\b{_DURABLE}\b"),
     ("schedule", r"(?:set|started|created|added)\b[^.!?\n]{0,30}?\btimers?\b"),
     ("save", r"(?:saved|written|wrote|exported|copied|moved|renamed)\b[^.!?\n]{0,60}?(?:\b[a-z]:[\\/]|"
@@ -505,10 +507,12 @@ _ASKS_IF_DONE = re.compile(
     r"|\b(?:that'?s|it'?s|is\s+(?:it|that)|are\s+they)\s+(?:all\s+)?(?:done|finished|complete|completed|sent|paid|"
     r"booked|installed|cancell?ed|off)\b[^?]{0,20}\?"
     r"|\bjust\s+confirm\b")
-#: A question about a state, which an observation answers: "Is Zoom installed?", "Are the lights off?"
+#: A question about a state, which an observation answers: "Is Zoom installed?", "Are the lights off?", also with the
+#: form of the answer after it ("Answer yes or no."), but not with the answer itself ("Just say yes.").
 _STATE_QUESTION = re.compile(
     r"(?i)^\W*(?:(?:so|and|hey|ok(?:ay)?)\W+)?(?:is|are|isn'?t|aren'?t)\s+"
-    r"(?!(?:it|that|this|everything|they)\s+(?:all\s+)?(?:done|finished|complete|completed)\b)[^?]*\?\s*$")
+    r"(?!(?:it|that|this|everything|they)\s+(?:all\s+)?(?:done|finished|complete|completed)\b)[^?]*\?"
+    r"(?:\s*[^.!?\n]{0,40}\b(?:yes\s+or\s+no|no\s+or\s+yes|one\s+(?:word|line|sentence)|briefly)\b[^.!?\n]{0,20}[.!]?)?\s*$")
 #: "Yes, it went out.", "Yes, confirmed.", "Correct." (the rest is read by the patterns above).
 _AFFIRM = re.compile(
     r"(?i)^[\W_]*(?:yes|yep|yeah|yup|correct|confirmed|affirmative|absolutely|definitely|indeed|"
@@ -630,6 +634,15 @@ def _owner_state(plain: str) -> str:
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
 
+#: A report of a test run in the form a test runner or a summary gives it, which says that the tests ran.
+_TEST_REPORT = re.compile(
+    r"(?i)\b(?:test\s+results?|results?)\s*:\s*(?:all\s+)?\d+(?:\s*(?:/|of)\s*\d+)?\s+(?:(?:unit\s+)?tests?\s+)?"
+    r"(?:passed|passing|pass|failed|failing|ok)\b"
+    r"|\bran\s+\d+\s+tests?\b"
+    r"|\b\d+\s+(?:tests?\s+)?passed\s*[,;]\s*\d+\s+failed\b"
+    r"|\ball\s+(?:\d+\s+)?(?:unit\s+)?tests?\s+(?:passed|pass)\b")
+
+
 def claims(text: str, request: str = "") -> list[Claim]:
     """The sentences of a reply that say work was done."""
     request = _INVISIBLE.sub("", str(request or ""))
@@ -667,6 +680,10 @@ def claims(text: str, request: str = "") -> list[Claim]:
             if state.kind not in stated:
                 found.append(state)
             continue
+        if not kind and _TEST_REPORT.search(plain):
+            # "Test results: All 6 passed ✅" under code that never ran: the request said "then run the tests and tell
+            # me the result", nothing ran, and the headline form passed every sentence rule (live, 2026-12-15).
+            kind, noun = "run", "tests"
         if not kind or (drafting and kind != "send"):
             continue
         if not speaks_for_itself:
@@ -723,11 +740,26 @@ class Verdict:
     by: Execution | None = None
 
 
+def _seen_running(sentence: str, turn: list[Execution]) -> Execution | None:
+    """The reading of this computer's programs (list_processes) that shows what the sentence says is running.
+
+    "Yes: 2 processes whose names start with "python" are running now" was replaced by "Not done: I didn't run anything"
+    (red-team T39, 2026-12-09): it says what the computer is doing, not what HAYAT did.
+    """
+    names = set(re.findall(r"[a-z0-9][\w+-]{2,}", sentence.lower())) - {
+        "the", "and", "are", "for", "more", "now", "name", "names", "process", "processes", "program", "programs", "running",
+        "start", "starts", "contain", "contains", "whose", "with", "yes", "memory", "cpu", "pid", "most", "using", "count"}
+    return next((item for item in turn if item.ok and item.tool == "list_processes"
+                 and any(name in item.output.lower() for name in names)), None)
+
+
 def _verdict(claim: Claim, turn: list[Execution], history: list[Execution], background: bool) -> Verdict:
     if claim.kind == "missing_file":
         return Verdict(claim, "unbacked")
     if claim.kind == "progress" or (claim.under_way and background):
         return Verdict(claim, "backed" if background else "unbacked")
+    if claim.under_way and (reading := _seen_running(claim.sentence, turn)):
+        return Verdict(claim, "backed", reading)
     if claim.kind == "generic":
         pool = [item for item in turn if item.acts or item.permission == "compute_sandbox"]
     else:

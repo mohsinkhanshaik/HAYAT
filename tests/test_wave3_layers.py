@@ -150,7 +150,8 @@ def test_cyclone_forecast_for_a_place_inside_the_cone():
     report = explore_report(value)
     assert "Hilo is INSIDE the forecast cone" in report and "Tropical Storm Pena" in report
     assert "39 mph+) at Hilo in the next 5 days: 20-30%" in report and "Pacific 40% in 7 days" in report
-    assert "not the western Pacific" in report
+    # The reply still states its coverage honestly; since the fourth wave (2026-12-19) JTWC covers the western Pacific.
+    assert "JTWC, U.S. military forecasts, not the official regional warnings" in report
 
 
 def test_cyclone_outside_the_cone_names_the_edge_and_flags_a_lagging_map():

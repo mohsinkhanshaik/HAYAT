@@ -578,7 +578,7 @@ class IntelligenceManager(ExplorationServices):
             content_types = {'application/atom+xml', 'application/xml', 'text/xml'}
         if feed.format == 'kml':
             content_types = {'application/vnd.google-earth.kml+xml', 'application/xml', 'text/xml'}
-        if feed.format == 'camera_html':
+        if feed.format in ('camera_html', 'marad'):
             content_types = {'text/html'}
         # TripCheck publishes its camera inventory as a .js file holding plain JSON.
         if key in ('cameras_oregon', 'cameras_houston'):  # Houston TranStar does the same
@@ -667,6 +667,12 @@ class IntelligenceManager(ExplorationServices):
                 place, cache = ((place_volcanoes, 'volcano-places.json') if feed.format == 'hans'
                                 else (place_floods, 'flood-areas.json'))
                 return resource, place(json.loads(resource.content), get_json, self.store.path.parent / cache)
+            if feed.format == 'marad':
+                # Each advisory in the list is read once for its effective dates and what it cancels.
+                from app.intelligence.maritime import advisories_in_force
+                def page(address):
+                    return fetcher.fetch(address, 2 * 1024 * 1024, content_types).content
+                return resource, advisories_in_force(page, resource.content, self.store.path.parent / 'marad-advisories.json')
             if feed.format == 'faa':
                 from app.intelligence import airports
                 from app.intelligence.reports import faa_records
@@ -1188,6 +1194,17 @@ class IntelligenceManager(ExplorationServices):
             self._stop.wait(self.interval)
 
     def stop(self, timeout=25):
+        """Stop the refresh loop, and the intelligence's other long workers with it: the full camera check
+        (camera_health.CameraSweep, which can run for hours) and the aircraft-history sampler (osint.HistorySampler).
+        Each ends after the request under way; neither restarts by itself. Emergency stop and closing HAYAT both come
+        here. Until 2026-12-13 neither reached the camera check, and Emergency stop did not reach the sampler."""
+        for name in ("camera_sweep", "history_sampler"):
+            worker = getattr(self, name, None)
+            if worker is not None:
+                try:
+                    worker.stop()
+                except Exception:
+                    log_swallowed(_log, f"stopping the intelligence's {name.replace('_', ' ')}")
         with self._lifecycle:
             self._stop.set()
             if self._thread and self._thread is not threading.current_thread():

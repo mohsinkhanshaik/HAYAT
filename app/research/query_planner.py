@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, asdict
 from datetime import date
 
+from app.answer_format import without_answer_form
 from app.research.freshness import dated_query
 from app.research.models import ResearchBudget
 from app.research.ranking import technical_question
@@ -148,8 +149,14 @@ class ResearchQueryPlanner:
 
     @staticmethod
     def _clean(question: str) -> str:
+        # "In two sentences:" says how to answer, not what to find; every planned search starts from here, so none
+        # carries it (real start, 2026-12-13). The answer is still written for the question as asked.
+        question = without_answer_form(question)
         value = re.sub(r"(?i)\b(?:research this deeply|research this|look this up|search the internet|use only (?:official|primary) sources|using only (?:official|primary) sources|remember what you learn|and remember what you learn)\b[:,. ]*", "", question)
         value = re.sub(r"(?i)^\s*learn\s+", "", value)
+        # Why he asks is not what to find. "What are the warning signs that a child is being groomed online, so I can
+        # protect my kids?" searched "... groomed online, so I can" (unfamiliar set dev-s8, 2026-12-19).
+        value = re.sub(r"(?i)[,;]?\s+so\s+(?:that\s+)?(?:i|we)\s+(?:can|could|may|might|will|would)\b.*$", "", value)
         value = re.sub(r"(?i)^\s*(?:on what date did|what date did|when did)\s+", "", value)
         value = re.sub(r"(?i)^\s*(?:what is|what are|how does|how do|does|is|are)\s+", "", value)
         # A leading lowercase article misleads search engines: Bing read "the capital city of Australia"
