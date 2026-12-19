@@ -4,9 +4,7 @@ HAYAT runs tools on a real computer — files, browser, apps, camera — so secu
 
 ## Reporting a vulnerability
 
-Please **do not** open a public issue for a security problem. Use GitHub's private reporting instead:
-**Security → Report a vulnerability** on this repository
-([direct link](https://github.com/mohsinkhanshaik/HAYAT/security/advisories/new)).
+Please **do not** open a public issue for a security problem. 
 
 Include what an attacker could do, the steps to reproduce it, and the version (commit) you tested. You will get an
 acknowledgement, and fixes are credited to the reporter unless you prefer otherwise.
