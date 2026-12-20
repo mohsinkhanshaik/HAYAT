@@ -91,7 +91,7 @@ def test_local_file_and_exports_share_the_measured_result(science, tmp_path):
     assert json.loads(exported.read_text(encoding="utf-8")) == window.result
     assert not list(tmp_path.glob(".hayat-science-*.tmp"))
     original = path.read_bytes()
-    with pytest.raises(ValueError, match="source CSV stays unchanged"):
+    with pytest.raises(ValueError, match="source table stays unchanged"):
         window.export_to(path)
     assert path.read_bytes() == original
     previous = window.result
@@ -115,7 +115,7 @@ def test_cancel_and_destroy_do_not_publish_stale_worker_values(science, monkeypa
         finished.set()
         return module.demo_profile()  # deliberately ignores cancellation; UI must still discard it
 
-    monkeypatch.setattr(module, "profile_csv", slow_profile)
+    monkeypatch.setattr(module, "profile_table", slow_profile)
     assert window.analyze_path("ignored.csv")
     science.settle(started.is_set)
     assert not window.load_demo()  # no overlapping job can be started from the API either

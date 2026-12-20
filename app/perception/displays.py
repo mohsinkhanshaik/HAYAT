@@ -72,11 +72,13 @@ class DisplayManager:
         handle = self.user32.GetForegroundWindow()
         if not handle:
             return {"available": False}
-        length = self.user32.GetWindowTextLengthW(handle)
-        buffer = ctypes.create_unicode_buffer(length + 1)
-        self.user32.GetWindowTextW(handle, buffer, len(buffer))
+        # Read without a window message: HAYAT's own window in front, asked from a worker thread while the GUI
+        # thread waited, held get_agent_state and both sensor reports past 20 s (app/windows/top_windows.py).
+        from app.windows.top_windows import window_title
+
+        title = window_title(handle)
         rect = RECT(); self.user32.GetWindowRect(handle, ctypes.byref(rect))
-        return {"available": True, "handle": int(handle), "title": buffer.value, "left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom}
+        return {"available": True, "handle": int(handle), "title": title, "left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom}
 
     def screenshot(self, monitor: int = 1, path: str = "") -> dict[str, Any]:
         rows = self.displays()

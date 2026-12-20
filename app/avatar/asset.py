@@ -31,6 +31,22 @@ VERSION = 3
 PART_SKIN, PART_SOCKET, PART_TEETH, PART_GUMS, PART_EYE_L, PART_EYE_R, PART_EYE_SOCKET, PART_TONGUE = range(8)
 
 
+def build_needs() -> dict[str, bool]:
+    """What building her face uses and whether each is on this computer (scripts/build_avatar.py --check prints the
+    same; the face window says which are missing instead of only naming the command)."""
+    from app.avatar import build_fit
+
+    models = ROOT / "data" / "avatar" / "build" / "models"
+    return {
+        "build environment (MediaPipe)": build_fit.BUILD_PYTHON.is_file(),
+        "head model (ICT-FaceKit)": (build_fit.ICT_DIR / "FaceXModel" / "generic_neutral_mesh.obj").is_file(),
+        "face landmark model": (models / "face_landmarker.task").is_file(),
+        "segmentation model": (models / "selfie_multiclass_256x256.tflite").is_file(),
+        "depth model": (models / "depth-anything-v2-small" / "config.json").is_file(),
+        "reference photos": REFERENCES.is_dir() and any(REFERENCES.iterdir()),
+    }
+
+
 def available(folder: Path | None = None) -> bool:
     """True when every file of a built face is present and was written by this version of the builder."""
     folder = Path(folder or ASSET_DIR)

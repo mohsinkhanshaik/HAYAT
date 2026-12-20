@@ -10,6 +10,38 @@ from __future__ import annotations
 
 from typing import Any
 
+#: The longest title read. Longer ones (a browser tab's) are cut, which no caller here minds: they match on words.
+TITLE_CHARACTERS = 512
+
+
+def window_title(handle: int) -> str:
+    """A window's title, read without sending the window a message.
+
+    GetWindowText and GetWindowTextLength send WM_GETTEXT / WM_GETTEXTLENGTH when the window belongs to this process,
+    and the message waits until the window's own thread answers it. Asked from a worker thread while the GUI thread
+    is busy, or while the thread that owns the window waits for that worker, the read waits as long (2026-12-20: in a
+    full test run, get_agent_state, metacognition_status and sensory_fusion_status waited past 20 s whenever a test's
+    own window was in front, because the main thread sat in join() waiting for the very worker that was reading it).
+    InternalGetWindowText returns the title Windows keeps for the window, which is what GetWindowText returns for
+    another process's window, and never sends a message. Should it ever be missing (Microsoft documents it as not
+    for general use), another process's window is still read the usual way and this process's own is left untitled.
+    """
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    buffer = ctypes.create_unicode_buffer(TITLE_CHARACTERS)
+    try:
+        length = user32.InternalGetWindowText(handle, buffer, TITLE_CHARACTERS)
+    except AttributeError:
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+        if int(owner.value) == os.getpid():
+            return ""
+        length = user32.GetWindowTextW(handle, buffer, TITLE_CHARACTERS)
+    return buffer.value[:length] if length > 0 else ""
+
 
 def top_level_windows() -> list[tuple[int, str, int]]:
     """(handle, title, process id) of the visible top-level windows with a title, front to back."""
@@ -22,13 +54,11 @@ def top_level_windows() -> list[tuple[int, str, int]]:
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(handle: Any, _parameter: Any) -> bool:
         if user32.IsWindowVisible(handle):
-            length = user32.GetWindowTextLengthW(handle)
-            if length:
-                title = ctypes.create_unicode_buffer(length + 1)
-                user32.GetWindowTextW(handle, title, length + 1)
+            title = window_title(handle)
+            if title:
                 owner = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
-                found.append((int(handle), title.value, int(owner.value)))
+                found.append((int(handle), title, int(owner.value)))
         return True
 
     user32.EnumWindows(visit, 0)

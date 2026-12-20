@@ -3389,7 +3389,14 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             return
         from app.gui_team import TeamWorkspace
         self._team_workspace = TeamWorkspace(self.root, type(self), getattr(self.runtime, 'teams', None),
-                                             self.runtime.manager.roles())
+                                             self.runtime.manager.roles(), on_start=self._start_team_in_chat)
+
+    def _start_team_in_chat(self, request: str) -> None:
+        """The team workspace's "Start in chat": the request goes through chat like one the owner typed, so privacy and
+        local-only modes, permissions and the owner's request apply as for any team asked for there."""
+        self.use_example(request)
+        self.show_view('chat')
+        self.send()
 
     def _toggle_god_mode(self) -> None:
         current = self.runtime.modes.snapshot()['configured']

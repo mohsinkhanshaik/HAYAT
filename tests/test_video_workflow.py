@@ -35,6 +35,56 @@ def source(tmp_path):
     return path
 
 
+@pytest.fixture
+def cuts(tmp_path):
+    """Twelve seconds each of red, blue and green: hard cuts at 12 and 24 seconds, and no sound."""
+    if not executable('ffmpeg'):
+        pytest.skip('FFmpeg is not installed')
+    from app.video_workflow import run_process
+    path = tmp_path / 'cuts.mp4'
+    inputs = []
+    for colour in ('red', 'blue', 'green'):
+        inputs += ['-f', 'lavfi', '-i', f'color=c={colour}:s=160x90:r=10:d=12']
+    run_process([executable('ffmpeg'), '-v', 'error', '-n', *inputs, '-filter_complex', '[0][1][2]concat=n=3:v=1:a=0',
+                 '-c:v', 'libx264', '-threads', '2', '-pix_fmt', 'yuv420p', str(path)])
+    return path
+
+
+def test_shot_changes_are_measured_where_the_picture_cuts(cuts):
+    from app.video_workflow import shot_changes
+
+    shots = shot_changes(cuts, 36)
+    assert shots['measured'] and shots['method'] == 'every frame, five a second'
+    assert [round(moment) for moment in shots['times']] == [12, 24]
+    assert all(score > .3 for score in shots['scores'])
+
+
+def test_a_video_without_speech_gets_clips_that_open_on_its_cuts(workflow, cuts):
+    """Without speech the clips were eight evenly spaced, unscored windows whatever the video showed (2026-12-20)."""
+    from app.video_workflow import sha256
+
+    workflow.analyzer.analyze = Mock(return_value={'sha256': sha256(cuts), 'frames': [], 'audio_status': 'unavailable',
+                                                   'audio': {'segments': []}})
+    report = workflow.analyze(str(cuts), clip_seconds=10, max_clips=3, transcribe_audio=False)
+    assert report['ranking_method'] == 'visual_shot_changes'
+    assert [candidate['start'] for candidate in report['candidates']] == [12.0, 24.0, 0.0]
+    first = report['candidates'][0]
+    assert first['reasons'][0].startswith('Opens on a shot change at') and first['confidence'] == 'low'
+    assert 'Measured from picture changes only' in first['weaknesses'][0]
+    assert '2 shot changes measured (every frame, five a second)' in report['coverage']
+    assert report['shots']['times'] and 'not a probability' in report['virality']
+
+
+def test_without_measured_cuts_the_clips_stay_evenly_spaced_and_unscored():
+    from app.video_workflow import visual_windows
+
+    assert visual_windows({'measured': True, 'times': []}, 60, 20) == []
+    assert visual_windows({'measured': False, 'times': [], 'reason': 'FFmpeg is not installed'}, 60, 20) == []
+    rows = visual_windows({'measured': True, 'times': [5.0, 20.0, 21.0, 22.0]}, 60, 20)
+    assert all(0 <= row['start'] < row['end'] <= 60 for row in rows)
+    assert rows[0]['start'] in {5.0, 20.0, 21.0, 22.0} and rows[0]['score'] <= 50
+
+
 def test_quality_ceiling_and_concrete_requests_route_to_downloading_not_generation():
     assert '[height<=?720]' in quality_selector('720p')
     assert '[height<=?1080]' in quality_selector('auto')

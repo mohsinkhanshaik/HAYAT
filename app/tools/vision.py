@@ -66,9 +66,19 @@ class VisionTools:
     @staticmethod
     def _windows_context() -> dict[str, Any]:
         try:
+            import os
+
             import win32gui
-            from pywinauto import Desktop
+            import win32process
             handle = int(win32gui.GetForegroundWindow())
+            if handle and win32process.GetWindowThreadProcessId(handle)[1] == os.getpid():
+                # HAYAT's own window in front (the owner just typed into it): UI Automation from this worker thread
+                # would ask HAYAT's GUI thread for every control and wait on it (app/windows/top_windows.py).
+                from app.windows.top_windows import window_title
+
+                return {"foreground_handle": handle, "title": window_title(handle), "pid": os.getpid(),
+                        "controls": [], "hayat_window": True}
+            from pywinauto import Desktop
             window = Desktop(backend="uia").window(handle=handle).wrapper_object()
             controls = []
             for item in window.descendants()[:100]:

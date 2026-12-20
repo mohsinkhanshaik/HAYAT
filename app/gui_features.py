@@ -275,6 +275,11 @@ class FeaturesWindow(tk.Toplevel):
             health = snapshot.get('health', {})
             lines += ['', 'System check: ' + str(health.get('checked_at') or 'not recorded'),
                       'Configuration and past outcomes do not establish current service availability.']
+        if row and row.tool:
+            # What the release certificate found for this tool: "is it verified?" answered where it is looked up.
+            from app.evaluation.certificate_view import describe
+
+            lines += ['', 'CERTIFICATE'] + describe(row.tool.name)
         self.connections._write(self.evidence_text, '\n'.join(lines))
 
     def select_tool(self, name):

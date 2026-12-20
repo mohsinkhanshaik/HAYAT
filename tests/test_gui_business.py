@@ -204,6 +204,30 @@ def test_tiles_show_the_headline_numbers_and_the_goal(studio):
     assert studio.goal_bar.winfo_manager() == "pack"
 
 
+def test_the_period_shows_its_last_day_and_insight_notes_wrap(studio):
+    """"this month" read "2026-12-01 → 2027-01-01" (the books' end is exclusive), and the half-width insight
+    tiles cut "No last month figure to compare" to "...to co" (screenshot at 1536 x 900, 2026-12-20)."""
+    from datetime import date
+
+    from app.tools.business import period_bounds
+
+    studio.period.set("2026-02")
+    studio.refresh()
+    assert studio.range_var.get() == "2026-02-01 → 2026-02-28"
+    start, end, _label = period_bounds("this month")
+    assert studio.range_var.get() != f"{start} → {end}"
+    assert studio._last_day("2027-01-01") == "2026-12-31" and studio._last_day(date.max.isoformat()) == "9999-12-30"
+    studio.update()
+    notes = [child for child in studio.winfo_children()]  # the tiles' note labels wrap to their tile
+    labels = []
+    while notes:
+        widget = notes.pop()
+        notes.extend(widget.winfo_children())
+        if widget.winfo_class() == "Label" and str(widget.cget("textvariable")) == str(studio.insight_notes["revenue"]):
+            labels.append(widget)
+    assert labels and all(0 < int(label.cget("wraplength")) <= label.master.winfo_width() for label in labels)
+
+
 def test_business_model_repeated_resize_scroll_and_recalculate_keeps_draft(studio, request):
     studio.gui.root.deiconify()
     request.addfinalizer(studio.gui.root.withdraw)

@@ -203,8 +203,11 @@ class TradeCenter(tk.Toplevel):
         views.pack(fill='x', pady=6)
         for value, label in VIEWS:
             views.add(ttk.Radiobutton(views, text=label, value=value, variable=self.view, style='Segment.Toolbutton'))
-        self.count = tk.Label(frame, text='', bg=p.BLACK, fg=p.MUTED, font=('Segoe UI', 8), anchor='w')
+        # Wrapped to the list's width: one line cut "... · change since 00:00 UTC" to "change since" at 1536 x 900.
+        self.count = tk.Label(frame, text='', bg=p.BLACK, fg=p.MUTED, font=('Segoe UI', 8), anchor='w', justify='left',
+                              wraplength=340)
         self.count.pack(fill='x')
+        self.count.bind('<Configure>', lambda event: self.count.configure(wraplength=max(160, event.width - 4)), add='+')
         table = tk.Frame(frame, bg=p.BLACK)
         table.pack(fill='both', expand=True, pady=(4, 0))
         style = ttk.Style(self)
@@ -875,7 +878,8 @@ class TradeCenter(tk.Toplevel):
         self.count.configure(text=(f"{len(self.rows):,} shown · tokenized stocks and funds on Kraken · they track the real share · "
                                    "'thin' = under 5 trades in 24 h") if stocks else
                              f"{len(self.rows):,} shown · {shown} · {overview['assets_listed']:,} assets on Kraken · change since 00:00 UTC")
-        self.status.set('Kraken · updated ' + datetime.now().strftime('%H:%M:%S'))
+        # UTC, as everywhere else in this window: local time here sat above recent trades listed in UTC (04:32 vs 12:32).
+        self.status.set('Kraken · updated ' + datetime.now(UTC).strftime('%H:%M:%S') + ' UTC')
         self._update_watch_button()
         if self.markets.path:
             reached = self.markets.check_alerts({row['symbol']: row['price'] for row in rows})
@@ -975,8 +979,11 @@ class TradeCenter(tk.Toplevel):
         if compare:
             low, high = min(low, *(price for _moment, price in compare)), max(high, *(price for _moment, price in compare))
         if cone:
-            wide = cone['ranges']['next_day']['wide_95']
-            low, high = min(low, wide[0]), max(high, wide[1])
+            # The price scale takes the likely (68 %) range, not the wide (95 %) one: a day's 15-minute candles move a
+            # fraction of the next day's wide range, and scaled to it they flattened into one line (screenshot at
+            # 1536 x 900, 2026-12-20). The wide band is cut at the chart's edges and its ends are written there.
+            likely = cone['ranges']['next_day']['likely_68']
+            low, high = min(low, likely[0]), max(high, likely[1])
             future = (right - left) * .14
             right_candles = right - future
         else:
@@ -1031,11 +1038,19 @@ class TradeCenter(tk.Toplevel):
             legend.append(('● last candle live', UP))
         self.show_legend(legend)
         if cone:
+            ceiling, floor = top, volume_top - 8
             for key, shade in (('wide_95', .86), ('likely_68', .7)):
                 lower, upper = cone['ranges']['next_day'][key]
-                canvas.create_polygon(right_candles, y(cone['price']), right, y(upper), right, y(lower),
+                canvas.create_polygon(*cone_points(right_candles, y(cone['price']), right, y(upper), y(lower), ceiling, floor),
                                       fill=blend(p.GOLD, p.BLACK, shade), outline='', tags=('outlook-cone',))
             canvas.create_text(right_candles + 4, top + 2, text='next 24 h', anchor='nw', fill=p.MUTED, font=('Segoe UI', 8))
+            lower, upper = cone['ranges']['next_day']['wide_95']
+            if y(upper) < ceiling:
+                canvas.create_text(right - 3, ceiling + 16, text=f"↑ {money(upper, data['quote'])}", anchor='ne',
+                                   fill=p.MUTED, font=('Segoe UI', 8), tags=('outlook-cut',))
+            if y(lower) > floor:
+                canvas.create_text(right - 3, floor - 2, text=f"↓ {money(lower, data['quote'])}", anchor='se',
+                                   fill=p.MUTED, font=('Segoe UI', 8), tags=('outlook-cut',))
         canvas.create_line(left, y(last), right, y(last), fill=p.GOLD, dash=(3, 3))
         canvas.create_rectangle(right + 2, y(last) - 9, width - 2, y(last) + 9, fill=p.GOLD, outline='')
         canvas.create_text(right + 6, y(last), text=money(last, data['quote']), anchor='w', fill=p.BLACK, font=('Segoe UI Semibold', 8))
@@ -1557,6 +1572,27 @@ class TradeCenter(tk.Toplevel):
         except (tk.TclError, AttributeError):
             pass
         self.destroy()
+
+
+def cone_points(x0, y0, x1, y_upper, y_lower, ceiling, floor):
+    """A range cone from its anchor (x0, y0) out to x1, spanning y_upper..y_lower there, cut at the plot's ceiling and
+    floor (screen y grows downward). Each cut edge runs along the boundary instead of leaving the chart, so the band
+    keeps its true slope up to where it leaves the scale."""
+    def crossing(y_end, limit):
+        share = (y0 - limit) / (y0 - y_end) if y0 != y_end else 1.0
+        return x0 + (x1 - x0) * max(0.0, min(1.0, share))
+
+    anchor = min(max(y0, ceiling), floor)
+    points = [x0, anchor]
+    if y_upper < ceiling:
+        points += [crossing(y_upper, ceiling), ceiling, x1, ceiling]
+    else:
+        points += [x1, min(y_upper, floor)]
+    if y_lower > floor:
+        points += [x1, floor, crossing(y_lower, floor), floor]
+    else:
+        points += [x1, max(y_lower, ceiling)]
+    return points
 
 
 def moving_average(values, period):

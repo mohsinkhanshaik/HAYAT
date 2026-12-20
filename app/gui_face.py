@@ -36,6 +36,30 @@ from app import concurrency
 _log = logging.getLogger(__name__)
 
 BUILD_HINT = "Her face has not been built on this computer yet.\nRun: python scripts/build_avatar.py"
+
+
+def build_hint() -> str:
+    """Why there is no face, in the window: which of the build's parts this computer lacks and where her photos go.
+    "Run: python scripts/build_avatar.py" alone left out that the build needs photos and tools first, and a public
+    installation has neither."""
+    from app.avatar.asset import REFERENCES, build_needs
+
+    try:
+        missing = [name for name, present in build_needs().items() if not present]
+    except Exception:
+        log_swallowed(_log, "checking what building the face needs")
+        return BUILD_HINT
+    lines = ["Her face has not been built on this computer yet."]
+    if "reference photos" in missing:
+        lines.append(f"Put her photos in {REFERENCES}: front.jpg (relaxed, lips closed, looking at the camera) and "
+                     "any three-quarter or side views.")
+    tools = [name for name in missing if name != "reference photos"]
+    if tools:
+        lines.append("The build also needs: " + ", ".join(tools) + ". docs/avatar-2026-11-14.md says where each "
+                     "comes from.")
+    lines.append("Then build it (about a minute; nothing is sent anywhere): .venv\\Scripts\\python.exe "
+                 "scripts\\build_avatar.py")
+    return "\n\n".join(lines)
 HINT = "Move the pointer: she follows it · click: she notices you · drag: turn her head · double-click: talk · scroll: zoom"
 #: How far a drag across the whole picture turns her head (radians), and the closest and widest framings.
 DRAG_YAW, DRAG_PITCH = 10 * math.pi / 180, 7 * math.pi / 180
@@ -303,7 +327,7 @@ class FaceView(tk.Frame):
         from app.avatar.renderer import FaceRenderer, face_crop
 
         if not available():
-            raise FileNotFoundError(BUILD_HINT)
+            raise FileNotFoundError(build_hint())
         asset = FaceAsset.load()
         renderer = FaceRenderer(asset, self.size, crop=face_crop(asset, self.size, self.face_share))
         return renderer, FaceAnimator(asset.channel_names), asset
@@ -442,6 +466,15 @@ class FaceWindow(tk.Toplevel):
             from tkinter import ttk
 
             ttk.Button(self, text="Expressions…", style="Hayat.TButton", command=opener).pack(pady=(0, 10))
+        from app.avatar.asset import available
+
+        if not available():
+            from tkinter import ttk
+
+            # No face yet: the folder her photos go in, made if it is missing (nothing else is changed).
+            self.photos_button = ttk.Button(self, text="Open photo folder", style="Hayat.TButton",
+                                            command=self.open_photo_folder)
+            self.photos_button.pack(pady=(0, 10))
         try:
             from app.gui_icons import apply_icons
             from app.gui_windows import place_over
@@ -452,6 +485,14 @@ class FaceWindow(tk.Toplevel):
             log_swallowed(_log, "placing the face window")
         self.deiconify()
         self.lift()
+
+    def open_photo_folder(self) -> None:
+        import os
+
+        from app.avatar.asset import REFERENCES
+
+        REFERENCES.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(REFERENCES))  # Explorer, on the folder only
 
     def close(self) -> None:
         self.view.close()

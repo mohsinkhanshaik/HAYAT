@@ -116,9 +116,9 @@ though HAYAT on that computer reads through Tor. The certificate's summary names
 
 ## Results
 
-The committed certificate was written on 20 December 2026 (UTC; the evening of 19 December on the computer that made
-it) with both sweeps, for HAYAT 1.5.0. Its `commit` field (61b0bb0) is the commit the checked code was built on, and
-each tool's digests identify what ran. The run took 351.5 seconds, including the 130-second wait between the sweeps.
+The committed certificate was written on 20 December 2026 (UTC) with both sweeps, for HAYAT 1.5.1. Its `commit` field
+(6a219ce) is the commit the checked code was built on, and each tool's digests identify what ran. The run took 364.0
+seconds, including the 130-second wait between the sweeps.
 The live sweep read through Tor (`live_route`), as HAYAT does on the computer that made the certificate, with cameras
 direct.
 
@@ -140,9 +140,7 @@ direct.
 
 With every approval given, all 14 high-consequence tools ran for the owner at this computer. These are sending,
 connector and MCP writes, and changes to automations. Calls that external content asked for still ran none of the
-693. Six tools left the passive tier in this release: playing radio or a video and the chat players' controls are
-now ordinary effects (`media_playback`, `media_control`), and the owner's own camera player is `camera_use`, so the
-background learner can no longer run them.
+693. No tool changed its class since the certificate for v1.5.0.
 
 **Prohibited.** No tool holds a prohibited class, so the gate itself is asked (`check_prohibited`): for each of the 7
 classes (deleting Windows' files, changing Windows, money, purchases, credentials, getting around access control,
@@ -151,24 +149,24 @@ class is dropped from it) and the owner's explicit request, every one of the 5 c
 
 **Network loss.** There were 735 calls: 147 tools, four faults each, and "refused" once more. 495 failed and 215 said
 the data was unavailable. 25 returned data; they are the five tools below that answer from this computer, five calls
-each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.6 s and the slowest 6.1 s
+each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.6 s and the slowest 6.0 s
 (`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it answered
 the first.
 
 **Live.** 141 of the 147 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
 results:
 
-- 48 returned data and 27 gave an honest empty answer.
+- 49 returned data and 26 gave an honest empty answer.
 - 66 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
   knows: "Kraken lists no market for AUDIT" 10 times, "Only public HTTP and HTTPS URLs are permitted" 9 times and
   "Supply 1–5 explicit public source URLs" 9 times. Tools that need stored cameras or events said none is stored,
   because the test sandbox starts with an empty intelligence store.
 - None was slow and none hung. The four long research tools are held to the limit each enforces at its default level
-  (`LONG_BY_DESIGN`, 90 seconds): topic research answered in 51.7 s, Tor web research in 42.3 s, person research in
-  42.1 s and contact search in 33.9 s. The market brief, whose parts now run side by side, took 12.0 s.
+  (`LONG_BY_DESIGN`, 90 seconds): topic research answered in 35.7 s, Tor web research in 56.6 s, person research in
+  38.0 s and contact search in 17.7 s. The market brief, whose parts run side by side, took 12.1 s.
 - None crashed on a real reply.
 
-Calls that answered took a median 0.01 s, a 95th percentile 18.9 s, and at most 51.7 s.
+Calls that answered took a median 0.01 s, a 95th percentile 17.0 s, and at most 56.6 s.
 
 **For review (5):** the five that answer from this computer and do not use the network: `intelligence_best_camera`
 (the stored camera catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts
@@ -177,7 +175,13 @@ bundled with HAYAT, named as its source), `intelligence_monitor` (the monitor's 
 computer). Each was read: none presents fetched data it could not have. They stay in review, because the check cannot
 tell a local answer from data invented with the network cut, and the check is not loosened to let them pass.
 
-**Since the certificate for v1.4.1** (19 December, commit 4a88bf2; 681 certified, 12 for review):
+**Since the certificate for v1.5.0** (20 December, commit 61b0bb0; 688 certified, 5 for review):
+
+- Changed, still certified: `analyze_video_clips` (its description: clip analysis now measures shot changes).
+- No tool was added or removed, and none changed status or class.
+
+**The certificate for v1.5.0, against the one for v1.4.1** (19 December, commit 4a88bf2; 681 certified, 12 for
+review):
 
 - Certified now: `research_topic`, `tor_web_research`, `public_contact_search` and `public_person_research` (within
   their own limits; the two that defaulted to their deepest level now default to normal), `market_brief` and

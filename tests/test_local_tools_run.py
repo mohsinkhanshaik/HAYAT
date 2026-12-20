@@ -22,11 +22,11 @@ LOCAL_READ = frozenset({"system_read", "filesystem_read", "dependency_inspect", 
 SKIP = re.compile(r"camera|location|csi|sensing|screen|wifi|network|router|device|microphone|voice|face|clipboard|window|"
                   r"desktop|process|open|play|launch|start|record|snapshot|watch|^ui_|computer|mask|tor_|onion|_map$|"
                   r"share_video|speak|listen|avatar|wake|radar|anpr|plate_read|serial|printer|bluetooth|usb|"
-                  r"verify_owner|hello|biometric|fingerprint|auth|login|password|credential|secret|vault|"
-                  # Voice, camera, OCR and display state, shared with the many sensor tests before this one in a full
-                  # run: in the v1.5.0 public build's full run these three waited past 20 s, and alone they answer in
-                  # under a second (an open finding: a lock left by an earlier test is the likely cause).
-                  r"sensory|agent_state|metacognition_status")
+                  r"verify_owner|hello|biometric|fingerprint|auth|login|password|credential|secret|vault")
+# get_agent_state, metacognition_status and sensory_fusion_status were left out for the v1.5.0 build (458cec0): in its
+# full run they waited past 20 s here. Not a lock: their active-window read sent this process's window a message
+# whenever a test's window was in front, and only the main thread, waiting in join() below, could answer it. Fixed in
+# app/windows/top_windows.window_title (tests/test_window_title_reads.py); they run here again.
 PER_TOOL_SECONDS = 20.0
 
 

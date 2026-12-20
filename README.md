@@ -10,7 +10,7 @@ video, track markets and jobs, and remember what matters — with a local langua
 [![Release](https://img.shields.io/github/v/release/mohsinkhanshaik/HAYAT)](https://github.com/mohsinkhanshaik/HAYAT/releases/latest)
 [![Checks](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml/badge.svg)](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-13%2C308-brightgreen)
+![Tests](https://img.shields.io/badge/tests-13%2C331-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Cost](https://img.shields.io/badge/API%20cost-%240-success)
@@ -27,6 +27,11 @@ video, track markets and jobs, and remember what matters — with a local langua
 
 ---
 
+> **New in v1.5.1:** status questions that answer at once; the 3D globe's selection drawn where the event is; a
+> readable Trade Center chart; clips that open on their cuts for videos without speech; Excel and JSON tables in the
+> Scientific Workbench, with a check of whether a correlation could be chance; making a team from a goal you type; and
+> each tool's certificate where you look it up.
+>
 > **New in v1.5.0:** job search with your own free keys for Jooble (the US and India), Adzuna and USAJOBS, with the
 > keys kept out of every log; HAYAT's own picture viewer and video keys in the chat; finding a layer in the atlas;
 > safer permission tiers (playback is no longer a passive read, and the prohibited tier is checked); research that
@@ -36,24 +41,18 @@ video, track markets and jobs, and remember what matters — with a local langua
 > and listening to them in HAYAT; electricity access, mapped Wi-Fi hotspots and masts, undersea cables and power lines;
 > offshore wind farms, wrecks and dumped munitions in European seas; German river levels and radiation readings;
 > tectonic plates, power plants, the rocks under a place and how far you can travel in a given time; 1,221 USGS river
-> cameras; and an atlas whose layers are sorted by kind.
->
-> **New in v1.4.0:** typhoon warnings for every ocean, the chance of seeing the aurora, tide times, airport weather
-> and 30 live transit networks; the October OSINT request finished (maritime warnings, ports, recorded aircraft, new
-> atlas layers); research explained in HAYAT's own words with every fact checked; code run before you see it, and
-> failing tests fixed; definitions answered at once; Stop that reaches every long worker; shortcuts sent only to the
-> window you named; and a face that rests while nobody is there. Read the [changelog](CHANGELOG.md) or the
+> cameras; and an atlas whose layers are sorted by kind. Read the [changelog](CHANGELOG.md) or the
 > [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
 
-### How v1.5.0 compares
+### How v1.5.1 compares
 
-| | v1.0.0 | v1.1.0 | v1.2.0 | v1.3.0 | v1.4.0 | v1.4.1 | v1.5.0 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Released | 25 Oct 2026 | 12 Nov 2026 | 7 Dec 2026 | 8 Dec 2026 | 19 Dec 2026 | 19 Dec 2026 | 19 Dec 2026 |
-| Brain | Qwen3.6-35B-A3B | Qwen3.6-35B-A3B, or HAYAT Open 4B on smaller machines | Qwen4-35B-A3B on the development machine | Qwen4-35B-A3B, published and installed by setup | The same | The same | The same |
-| Registered tools | 597 | 650 | 677 | 677 | 680 | 693 | 693 |
-| Capability areas | about 40 | 41 | 42 | 42 | 42 | 43 | 43 |
-| Biggest step | First public release | Talk in about 4 seconds, wake words, six languages | A brain chosen by evidence; claims held to what ran; every tool certified | The brain published; HAYAT knows its version | The world picture, checked answers, Stop everywhere, safer computer use | Radio you can hear, electricity and networks, seas, rivers, plates and a sorted atlas | Job search with your own keys, a picture viewer, safer tiers, faster research |
+| | v1.0.0 | v1.1.0 | v1.2.0 | v1.3.0 | v1.4.0 | v1.4.1 | v1.5.0 | v1.5.1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Released | 25 Oct 2026 | 12 Nov 2026 | 7 Dec 2026 | 8 Dec 2026 | 19 Dec 2026 | 19 Dec 2026 | 19 Dec 2026 | 20 Dec 2026 |
+| Brain | Qwen3.6-35B-A3B | Qwen3.6-35B-A3B, or HAYAT Open 4B on smaller machines | Qwen4-35B-A3B on the development machine | Qwen4-35B-A3B, published and installed by setup | The same | The same | The same | The same |
+| Registered tools | 597 | 650 | 677 | 677 | 680 | 693 | 693 | 693 |
+| Capability areas | about 40 | 41 | 42 | 42 | 42 | 43 | 43 | 43 |
+| Biggest step | First public release | Talk in about 4 seconds, wake words, six languages | A brain chosen by evidence; claims held to what ran; every tool certified | The brain published; HAYAT knows its version | The world picture, checked answers, Stop everywhere, safer computer use | Radio you can hear, electricity and networks, seas, rivers, plates and a sorted atlas | Job search with your own keys, a picture viewer, safer tiers, faster research | Status answers at once, a readable chart, clips on their cuts, Excel and chance checks, make a team |
 
 ## Why HAYAT
 
@@ -73,7 +72,7 @@ video, track markets and jobs, and remember what matters — with a local langua
   (46 and 47 of 54): the gain came from the system around the model.
 - **Evidence over promises.** What HAYAT says it did is checked against a ledger of what ran
   ([execution truth](docs/execution-truth.md)). Every registered tool is checked against the contracts that apply to
-  it ([certification](docs/certification.md)); the certificate of 19 December covers all of them (688 of 693 certified
+  it ([certification](docs/certification.md)); the certificate of 20 December covers all of them (688 of 693 certified
   for what was checked, 5 for review) and says what was checked and what was not. The
   evaluation evidence is in the repository, and the published tables can be recomputed from it.
 - **It learns from its own record.** Finished tasks become lessons, failures are kept with what fixed them, and
@@ -213,7 +212,7 @@ flowchart LR
 
 - **Python** desktop app (Tkinter), local **Ollama** for language and vision, **stable-diffusion.cpp** for media,
   **Playwright** for browsing and **Windows UI Automation** for apps.
-- 846 modules, about 263,000 lines, **13,308 automated tests**. 13,117 run offline in about 29 minutes. The other 191
+- 847 modules, about 263,000 lines, **13,331 automated tests**. 13,140 run offline in about 28 minutes. The other 191
   are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
   files a fresh copy does not have.
 - Every tool is registered with a permission class and [certified](docs/certification.md) against the contracts

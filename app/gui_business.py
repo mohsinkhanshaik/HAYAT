@@ -365,8 +365,12 @@ class BusinessStudio(tk.Toplevel):
             self.insight_vars[key] = variable
             tk.Label(tile, textvariable=variable, bg=p.PANEL_2, fg=p.WHITE, font=("Segoe UI Semibold", 12), anchor="w").pack(fill="x")
             self.insight_notes[key] = StringVar(self, "")
-            tk.Label(tile, textvariable=self.insight_notes[key], bg=p.PANEL_2, fg=p.MUTED, font=("Segoe UI", 8),
-                     anchor="w").pack(fill="x")
+            # Wrapped to the tile: half a 330 px sidebar cut "No last month figure to compare" to "...to co".
+            note = tk.Label(tile, textvariable=self.insight_notes[key], bg=p.PANEL_2, fg=p.MUTED, font=("Segoe UI", 8),
+                            anchor="w", justify="left", wraplength=140)
+            note.pack(fill="x")
+            tile.bind("<Configure>", lambda event, label=note: label.configure(wraplength=max(80, event.width - 18)),
+                      add="+")
         chart_card = self._sidebar_card("Revenue vs expenses · 6 months")
         self.chart = tk.Canvas(chart_card, height=150, bg=p.PANEL, highlightthickness=0)
         self.chart.pack(fill="x", pady=(4, 0))
@@ -741,6 +745,16 @@ class BusinessStudio(tk.Toplevel):
                 and (not needle or needle in " ".join((row[1], *row[2])).casefold())]
         self._fill(self.invoices, rows)
 
+    @staticmethod
+    def _last_day(end: str) -> str:
+        """The period's last day: the books keep the end exclusive, and "this month" read "2026-12-01 → 2027-01-01"."""
+        from datetime import date, timedelta
+
+        try:
+            return (date.fromisoformat(end) - timedelta(days=1)).isoformat()
+        except ValueError:
+            return end
+
     def _show_dashboard(self) -> None:
         """Trends, counts, the six-month chart and the sidebar lists, all from the books."""
         from app.gui_business_insights import dashboard
@@ -751,7 +765,7 @@ class BusinessStudio(tk.Toplevel):
         except Exception as exc:
             self.status_var.set(f"Could not read the dashboard numbers: {type(exc).__name__}: {exc}")
             return
-        self.range_var.set("All recorded time" if start.startswith("0000") else f"{start} → {end}")
+        self.range_var.set("All recorded time" if start.startswith("0000") else f"{start} → {self._last_day(end)}")
         kpis, compared = value["kpis"], value["kpis"]["compared_with"]
         for key in ("income", "profit"):
             delta = kpis[key]["change"]

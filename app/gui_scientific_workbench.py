@@ -1,4 +1,4 @@
-"""A local CSV instrument: measured summaries, distributions and relationships.
+"""A local table instrument (CSV, Excel, JSON): measured summaries, distributions and relationships.
 
 The worker owns file parsing and statistics; Tk only receives finished values
 through a queue. Opening this window never reads a file or starts a model.
@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from app.gui_resources import StringVar
 from app.gui_windows import place_over
-from app.scientific_workbench import AnalysisCancelled, demo_profile, profile_csv, report_markdown
+from app.scientific_workbench import TABLE_FILETYPES, AnalysisCancelled, demo_profile, profile_table, report_markdown
 from app import concurrency
 
 
@@ -28,6 +28,19 @@ def _number(value: Any) -> str:
     if isinstance(value, int):
         return f"{value:,}"
     return f"{value:,.5g}" if isinstance(value, float) and math.isfinite(value) else str(value)
+
+
+def _p_text(p: Any) -> str:
+    if p is None:
+        return "—"
+    return "< 0.0001" if p < .0001 else f"{p:.4f}"
+
+
+def _chance(pair: dict) -> str:
+    """Plain words for whether a pair could be chance, after allowing for every pair compared (Bonferroni)."""
+    if pair.get("p") is None:
+        return "not measured"
+    return "unlikely, even allowing for all pairs" if pair.get("holds_after_correction") else "could be chance"
 
 
 class ScientificWorkbench(tk.Toplevel):
@@ -43,8 +56,8 @@ class ScientificWorkbench(tk.Toplevel):
         self.configure(bg=p.BLACK, padx=18, pady=14)
         self.minsize(660, 480)
         self.result: dict[str, Any] | None = None
-        self.status = StringVar(self, value="Choose a CSV table or explore the built-in demo.")
-        self.source = StringVar(self, value="NO DATA LOADED  /  local CSV analysis")
+        self.status = StringVar(self, value="Choose a table (CSV, Excel or JSON) or explore the built-in demo.")
+        self.source = StringVar(self, value="NO DATA LOADED  /  local table analysis")
         self.selected = StringVar(self, value="Choose a column to inspect")
         self.selection_note = StringVar(self, value="The chart and measurements will appear here.")
         self._queue: queue.Queue = queue.Queue()
@@ -84,7 +97,7 @@ class ScientificWorkbench(tk.Toplevel):
         self.subtitle.pack(fill="x", pady=(0, 10))
         self.actions = tk.Frame(self, bg=p.BLACK)
         self.actions.pack(fill="x", pady=(4, 12))
-        self.open_button = ttk.Button(self.actions, text="Open CSV…", command=self.choose_csv,
+        self.open_button = ttk.Button(self.actions, text="Open table…", command=self.choose_csv,
                                      style="HayatAccent.TButton")
         self.open_button.pack(side="left", padx=(0, 8))
         self.demo_button = ttk.Button(self.actions, text="Load demo", command=self.load_demo,
@@ -207,7 +220,7 @@ class ScientificWorkbench(tk.Toplevel):
         self.distribution.bind("<Motion>", self._hover_bin)
         detail_frame, self.column_detail = self._text(right, height=4)
         detail_frame.grid(row=3, column=0, sticky="nsew", pady=(7, 0))
-        self._set_text(self.column_detail, "Open a CSV or load the demo.\n\nSelect any column to inspect its measurements. No model or network connection is needed.")
+        self._set_text(self.column_detail, "Open a table (CSV, Excel or JSON) or load the demo.\n\nSelect any column to inspect its measurements. No model or network connection is needed.")
 
     def _build_relationships(self):
         p, page = self.palette, self.pages["Relationships"]
@@ -215,8 +228,9 @@ class ScientificWorkbench(tk.Toplevel):
             page, "Pearson correlation · strongest absolute coefficients first · pairwise complete rows",
             colour=p.MUTED, size=9, wraplength=1000)
         self.relationship_note.pack(fill="x", pady=(10, 8))
-        frame, self.relationships_tree = self._tree(page, (("x", "Column A", 240), ("y", "Column B", 240),
-                                                          ("r", "Pearson r", 110), ("n", "Paired rows", 110)))
+        frame, self.relationships_tree = self._tree(page, (("x", "Column A", 220), ("y", "Column B", 220),
+                                                          ("r", "Pearson r", 100), ("n", "Paired rows", 100),
+                                                          ("p", "p", 90), ("chance", "Could it be chance?", 170)))
         frame.pack(fill="both", expand=True)
         self.relationships_tree.bind("<<TreeviewSelect>>", self._select_relationship)
         detail, self.relationship_detail = self._text(page, height=4)
@@ -314,14 +328,14 @@ class ScientificWorkbench(tk.Toplevel):
     def choose_csv(self):
         if self._busy:
             return
-        path = filedialog.askopenfilename(parent=self, title="Inspect a local CSV table",
-                                          filetypes=(("Delimited tables", "*.csv *.tsv *.txt"), ("All files", "*.*")))
+        # CSV and tab-separated text, an Excel workbook's first sheet, or a JSON table (profile_table).
+        path = filedialog.askopenfilename(parent=self, title="Inspect a local table", filetypes=TABLE_FILETYPES)
         if path:
             self.analyze_path(path)
 
     def analyze_path(self, path: str | Path) -> bool:
         source = Path(path)
-        return self._start(lambda cancelled: profile_csv(source, cancelled=cancelled),
+        return self._start(lambda cancelled: profile_table(source, cancelled=cancelled),
                            "Inspecting the local table…")
 
     def load_demo(self) -> bool:
@@ -404,7 +418,7 @@ class ScientificWorkbench(tk.Toplevel):
                 column["name"], column["kind"], f"{percentage:.1f}%", _number(column.get("mean"))))
         for index, pair in enumerate(result.get("correlations", [])):
             self.relationships_tree.insert("", "end", iid=f"pair-{index}", values=(
-                pair["x"], pair["y"], f"{pair['r']:+.4f}", f"{pair['n']:,}"))
+                pair["x"], pair["y"], f"{pair['r']:+.4f}", f"{pair['n']:,}", _p_text(pair.get("p")), _chance(pair)))
         headers = tuple(f"c{index}" for index in range(len(columns)))
         self.preview_tree.configure(columns=headers)
         for index, column in enumerate(columns):
@@ -416,11 +430,15 @@ class ScientificWorkbench(tk.Toplevel):
         warnings = result.get("warnings", [])
         notes = "\n".join("• " + str(note) for note in warnings) or "No input-quality warnings were recorded."
         delimiter = {"\t": "tab", ",": "comma", ";": "semicolon", "|": "pipe"}.get(result.get("delimiter"), str(result.get("delimiter", "—")))
+        source_format = result.get("source_format", "delimited text")
+        read_as = f"delimiter: {delimiter}" if source_format == "delimited text" else f"read from: {source_format}"
         self._set_text(self.method_detail,
-                       f"INPUT & SCOPE\n{rows:,} rows inspected · {len(columns)} columns · delimiter: {delimiter}\n"
+                       f"INPUT & SCOPE\n{rows:,} rows inspected · {len(columns)} columns · {read_as}\n"
                        f"{notes}\n\nMETHOD\nMean and median use finite numeric values. Standard deviation is the sample estimate. "
                        "Quartiles use linear interpolation; histogram bins have equal widths. Correlations use pairwise complete rows "
-                       "and require at least three pairs. Missing and invalid numeric cells are excluded from numeric measurements. "
+                       "and require at least three pairs; each has a two-sided p-value, and it counts as unlikely by chance only "
+                       "when p times the number of pairs compared stays below 0.05 (Bonferroni). "
+                       "Missing and invalid numeric cells are excluded from numeric measurements. "
                        "At least 80% of nonmissing values must be finite numbers for a numeric column. "
                        "Blank, NA, N/A, null, none and NaN are missing.\n\n"
                        "LIMITS\nAt most 50,000 rows, 128 columns and one million cells; files over 32 MiB are rejected. "
@@ -440,10 +458,13 @@ class ScientificWorkbench(tk.Toplevel):
             self._selected_column = None
             self.selected.set("No columns found")
             self._draw_distribution()
+        pairs = result.get("correlations", [])
+        holding = sum(1 for pair in pairs if pair.get("holds_after_correction"))
         self._set_text(self.relationship_detail,
-                       f"{len(result.get('correlations', []))} usable column pairs. Choose a row to inspect its paired observations.\n\n"
+                       f"{len(pairs)} usable column pairs; {holding} would be unlikely by chance even allowing for all "
+                       f"{result.get('correlation_tests', len(pairs))} compared. Choose a row to inspect it.\n\n"
                        "Coefficients range from −1 to +1. Missing or invalid values are excluded pair by pair; different pairs can use different rows. "
-                       "Ranked exploratory correlations do not establish statistical significance or causation.")
+                       "A correlation is an association, never a cause.")
         label = "Built-in demo" if result.get("demo") else result["name"]
         suffix = f" · {len(warnings)} input note{'s' if len(warnings) != 1 else ''}" if warnings else ""
         self.status.set(f"{label} · {rows:,} rows inspected in {result.get('elapsed_seconds', 0):.2f}s{suffix}")
@@ -515,10 +536,17 @@ class ScientificWorkbench(tk.Toplevel):
         if not self.result or not chosen:
             return
         pair = self.result["correlations"][int(chosen[0].split("-")[-1])]
+        tested = self.result.get("correlation_tests", len(self.result["correlations"]))
+        chance = ("not measured (fewer than three pairs)" if pair.get("p") is None else
+                  f"p {_p_text(pair['p']) if pair['p'] < .0001 else '= ' + _p_text(pair['p'])} (two-sided). "
+                  f"With {tested} pairs compared, it "
+                  + ("would still be unlikely by chance (p × pairs < 0.05)." if pair.get("holds_after_correction")
+                     else "could be chance: comparing many pairs makes some look strong by luck alone."))
         self._set_text(self.relationship_detail,
-                       f"{pair['x']} ↔ {pair['y']}\nPearson r = {pair['r']:+.5f} from {pair['n']:,} paired rows.\n\n"
+                       f"{pair['x']} ↔ {pair['y']}\nPearson r = {pair['r']:+.5f} from {pair['n']:,} paired rows. Chance: {chance}\n\n"
                        "Positive values indicate that larger values tend to occur together; negative values indicate an inverse linear association. "
-                       "The coefficient does not measure causal effect or establish significance. Inspect the source data and its context before drawing a conclusion.")
+                       "The p-value assumes independent rows and a straight-line relationship. The coefficient does not measure causal effect. "
+                       "Inspect the source data and its context before drawing a conclusion.")
 
     def choose_export(self):
         if self.result is None or self._busy:
@@ -545,7 +573,7 @@ class ScientificWorkbench(tk.Toplevel):
         if not self.result.get("demo"):
             original = Path(self.result["path"])
             if target.resolve() == original.resolve() or (target.exists() and original.exists() and target.samefile(original)):
-                raise ValueError("Choose another filename so the source CSV stays unchanged.")
+                raise ValueError("Choose another filename so the source table stays unchanged.")
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=target.parent,

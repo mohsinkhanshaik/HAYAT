@@ -269,6 +269,61 @@ def test_she_follows_the_pointer_notices_a_click_and_nods_when_a_request_is_done
     assert turned[-1].yaw == pytest.approx(MAX_YAW)                                        # never past the limit
 
 
+def test_an_unbuilt_face_says_what_this_computer_lacks(monkeypatch):
+    """The window said only "Run: python scripts/build_avatar.py": not that the build needs photos and tools first,
+    which a public installation has none of (2026-12-20)."""
+    from app.avatar import asset
+    from app.gui_face import build_hint
+    from scripts.build_avatar import needs
+
+    nothing = dict.fromkeys(("build environment (MediaPipe)", "head model (ICT-FaceKit)", "face landmark model",
+                             "segmentation model", "depth model", "reference photos"), False)
+    monkeypatch.setattr(asset, "build_needs", lambda: dict(nothing))
+    text = build_hint()
+    assert text.startswith("Her face has not been built on this computer yet.")
+    assert str(asset.REFERENCES) in text and "front.jpg (relaxed, lips closed" in text
+    assert "The build also needs: build environment (MediaPipe), head model (ICT-FaceKit)" in text
+    assert "docs/avatar-2026-11-14.md" in text and "scripts\\build_avatar.py" in text
+    monkeypatch.setattr(asset, "build_needs", lambda: {**nothing, **dict.fromkeys(nothing, True), "reference photos": False})
+    only_photos = build_hint()
+    assert "Put her photos in" in only_photos and "The build also needs" not in only_photos
+    monkeypatch.setattr(asset, "build_needs", lambda: dict.fromkeys(nothing, True))
+    assert "Put her photos" not in build_hint() and "Then build it" in build_hint()
+    monkeypatch.undo()
+    assert needs() == asset.build_needs()  # the script and the window ask the same question
+
+
+def test_the_face_window_offers_the_photo_folder_until_a_face_is_built(shared_tk, monkeypatch, tmp_path):
+    from app.avatar import asset
+    from app.gui_face import FaceWindow
+    from app.gui_theme import Palette
+
+    monkeypatch.setattr(asset, "available", lambda folder=None: False)
+    monkeypatch.setattr(asset, "REFERENCES", tmp_path / "references")
+    opened = []
+    monkeypatch.setattr("os.startfile", opened.append, raising=False)
+
+    class GUI(Palette):
+        pass
+
+    gui = GUI()
+    gui.root = shared_tk
+    window = FaceWindow(gui)
+    try:
+        assert window.photos_button.winfo_manager() == "pack"
+        window.photos_button.invoke()
+        assert (tmp_path / "references").is_dir() and opened == [str(tmp_path / "references")]
+    finally:
+        window.close()
+    monkeypatch.setattr(asset, "available", lambda folder=None: True)
+    monkeypatch.setattr("app.gui_face.FaceView._make", lambda self: (_ for _ in ()).throw(FileNotFoundError("x")))
+    built = FaceWindow(gui)
+    try:
+        assert not hasattr(built, "photos_button")
+    finally:
+        built.close()
+
+
 def test_face_view_turns_pointer_clicks_and_wheel_into_cues(shared_tk):
     import tkinter as tk
     from types import SimpleNamespace

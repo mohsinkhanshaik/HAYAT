@@ -101,6 +101,8 @@ def test_tool_evidence_and_run_controls_fit_with_large_text(shared_tk, tmp_path)
         settle(root, lambda: window.connections.snapshot is not None)
         text = window.evidence_text.get('1.0', 'end')
         assert 'Recorded usage unavailable' in text and 'System check: not recorded' in text
+        # The release certificate's verdict for the tool, where the tool is looked up (2026-12-20).
+        assert 'CERTIFICATE' in text and 'Certificate of ' in text and 'Permission tier:' in text
         window.open_button.invoke()
         gui._open_research_lab.assert_called_once()
         window.detail_tabs.select(window.run_page)

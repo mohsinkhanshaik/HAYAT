@@ -1,3 +1,5 @@
+import threading
+import time
 from types import SimpleNamespace
 
 from app.gui_team import TeamWorkspace
@@ -50,8 +52,9 @@ def test_preview_shows_actual_five_role_plan_without_starting_workers(shared_tk,
     window = TeamWorkspace(parent, Palette, team)
     try:
         window.preview_job_team()
+        _wait(window, lambda: window._planning is None)  # planned on a worker thread since 2026-12-20
         text = window.details.get('1.0', 'end')
-        assert 'Plan preview · no workers started' in text
+        assert 'Plan preview · no workers started' in text and 'The career workflow' in text
         assert 'Company Intelligence Agent' in text and 'Resume Matching Agent' in text
         assert 'After: Job Search Agent, Company Intelligence Agent' in text
         assert team.status() == {'running': [], 'recent': []}
@@ -98,6 +101,7 @@ def test_workspace_shows_machine_limits_workers_and_each_workers_evidence(shared
         assert 'measured, 3 runs' in window.capacity_values['pace'].get()
         assert 'context window is 16,384 tokens' in window.capacity_reasons.get()
         assert window.jobs.item('team-jobs', 'values')[2:] == ('4 min / 20 min', '14 / 40')
+        assert window.jobs.item('team-jobs', 'values')[:2] == ('Working: Verification Agent', '2/3')
         window.jobs.selection_set('team-jobs')
         window.update()
         assert window.workers.get_children() == ('Research Agent', 'Job Search Agent', 'Verification Agent')
@@ -116,6 +120,104 @@ def test_workspace_shows_machine_limits_workers_and_each_workers_evidence(shared
         window.workers.selection_set('Verification Agent')
         window.update()
         assert 'Not run yet.' in window.details.get('1.0', 'end')
+    finally:
+        window.destroy()
+        close_window(parent)
+
+
+def _wait(window, done, seconds=8.0):
+    deadline = time.monotonic() + seconds
+    while not done() and time.monotonic() < deadline:
+        window.update()
+        time.sleep(.01)
+    assert done()
+
+
+class _SlowPlanner:
+    """A team whose design waits for the test, as HAYAT's model makes the owner wait while it designs one."""
+
+    def __init__(self, fail=False):
+        self.release, self.fail, self.goals, self._planned = threading.Event(), fail, [], SimpleNamespace(note='')
+
+    def plan(self, goal):
+        self.goals.append(goal)
+        self.release.wait(5)
+        if self.fail:
+            raise RuntimeError('the brain is not running')
+        self._planned.note = 'You asked for 50 workers; this machine can run at most 34 in one team.'
+        spec = SimpleNamespace(role='Market Scout', depends_on=[], deliverable='Twenty sourced suppliers',
+                               tools=['web_search'])
+        check = SimpleNamespace(role='Verification Agent', depends_on=['Market Scout'],
+                                deliverable='Checked supplier list', tools=['fetch_url'])
+        return [spec, check], 'model'
+
+    def status(self):
+        return {'running': [], 'recent': []}
+
+
+def test_a_typed_goal_is_previewed_without_freezing_the_window_or_starting_workers(shared_tk):
+    """Make a team (2026-12-20): the workspace could only preview one fixed career goal, on the GUI thread."""
+    from tests.conftest import close_window, open_window
+
+    parent = open_window(shared_tk, '1000x760-4000-4000')
+    planner = _SlowPlanner()
+    window = TeamWorkspace(parent, Palette, planner)
+    try:
+        window.goal.set('  Find 20 solar panel suppliers   and compare their warranties ')
+        window.preview_goal()
+        window.update()
+        assert 'Designing a team for:' in window.details.get('1.0', 'end')  # the window answers while it plans
+        assert str(window.plan_button.cget('state')) == 'disabled'
+        window.preview_goal()  # a second press while planning starts nothing
+        planner.release.set()
+        _wait(window, lambda: window._planning is None)
+        text = window.details.get('1.0', 'end')
+        assert planner.goals == ['Find 20 solar panel suppliers and compare their warranties']
+        assert 'Plan preview · no workers started' in text and "Designed by HAYAT's model" in text
+        assert 'at most 34 in one team' in text and 'Market Scout' in text and 'After: Market Scout' in text
+        assert str(window.plan_button.cget('state')) == 'normal'
+        assert str(window.start_button.cget('state')) == 'disabled'  # no chat to start it in
+    finally:
+        window.destroy()
+        close_window(parent)
+
+
+def test_a_failed_design_says_why(shared_tk):
+    from tests.conftest import close_window, open_window
+
+    parent = open_window(shared_tk, '1000x760-4000-4000')
+    planner = _SlowPlanner(fail=True)
+    planner.release.set()
+    window = TeamWorkspace(parent, Palette, planner)
+    try:
+        window.goal.set('Survey local bakeries')
+        window.preview_goal()
+        _wait(window, lambda: window._planning is None)
+        text = window.details.get('1.0', 'end')
+        assert 'Could not design a team for:' in text and 'the brain is not running' in text
+    finally:
+        window.destroy()
+        close_window(parent)
+
+
+def test_start_goes_through_chat_as_a_team_request(shared_tk):
+    from app.agents.team import wants_team
+    from tests.conftest import close_window, open_window
+
+    parent = open_window(shared_tk, '1000x760-4000-4000')
+    sent = []
+    window = TeamWorkspace(parent, Palette, _SlowPlanner(), on_start=sent.append)
+    try:
+        assert str(window.start_button.cget('state')) == 'normal'
+        window.goal.set('Research 10 battery makers and summarise their safety records')
+        window.start_goal()
+        window.goal.set('Use 5 agents to map EV charging networks')
+        window.start_goal()
+        window.goal.set('   ')
+        window.start_goal()
+        assert sent == ['Make a team to: Research 10 battery makers and summarise their safety records',
+                        'Use 5 agents to map EV charging networks']
+        assert all(wants_team(request) for request in sent)
     finally:
         window.destroy()
         close_window(parent)

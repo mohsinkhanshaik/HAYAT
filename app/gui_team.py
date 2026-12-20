@@ -11,15 +11,29 @@ Three levels, top to bottom:
   waits for, tools used, sources and time. Selecting one shows its mission,
   findings, source links and gaps in full; with no worker selected the pane
   describes the whole team.
+
+**Make a team** (2026-12-20): a goal in the owner's words, the team HAYAT would design for it (designed on a worker
+thread, so the window never waits for the model), and a start that goes through chat, where privacy and local-only
+modes, permissions and the owner's request apply as for any team asked for there.
 """
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
 
+from app import concurrency
 from app.gui_depth import DepthSurface
+from app.gui_resources import StringVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
+
+#: The career goal behind "Preview job team", the example the workspace has always shown.
+JOB_GOAL = 'Research 20 AI infrastructure companies and find jobs suitable for me.'
+PLANNED_BY = {
+    'model': "Designed by HAYAT's model for this goal.",
+    'fallback': "HAYAT's model could not design a team for this goal, so this is its fixed general team.",
+    'career workflow': 'The career workflow: research, job search, company intelligence, resume matching and verification.',
+}
 
 
 def _minutes(seconds: float) -> str:
@@ -27,7 +41,7 @@ def _minutes(seconds: float) -> str:
 
 
 class TeamWorkspace(tk.Toplevel):
-    def __init__(self, parent, palette, teams, roles=()):
+    def __init__(self, parent, palette, teams, roles=(), on_start=None):
         super().__init__(parent)
         self.withdraw()
         self.palette, self.teams = palette, teams
@@ -38,6 +52,10 @@ class TeamWorkspace(tk.Toplevel):
         self._poll = None
         self._rows = {}
         self._preview_specs = []
+        self._preview_goal, self._preview_by, self._preview_note, self._preview_error = '', '', '', ''
+        self._planning = None
+        self._plan_poll = None
+        self._on_start = on_start
         self._worker_team = None
         header_surface = DepthSurface(self, palette, padding=14)
         header_surface.pack(fill='x', padx=14, pady=(8, 6))
@@ -61,6 +79,7 @@ class TeamWorkspace(tk.Toplevel):
         ttk.Button(footer, text='Close', style='Hayat.TButton', command=self.destroy).pack(side='right')
 
         self._build_capacity()
+        self._build_maker()
 
         body = tk.PanedWindow(self, orient='horizontal', bg=palette.BLACK, sashwidth=6, bd=0)
         body.pack(fill='both', expand=True, padx=22, pady=(4, 0))
@@ -72,7 +91,7 @@ class TeamWorkspace(tk.Toplevel):
         tk.Label(lists, text='Teams', bg=palette.BLACK, fg=palette.WHITE, font=('Segoe UI Semibold', 11),
                  anchor='w').pack(fill='x')
         self.jobs = ttk.Treeview(lists, columns=('state', 'progress', 'time', 'calls'), show='tree headings', height=5)
-        for column, title, width in (('#0', 'Goal', 260), ('state', 'Status', 140), ('progress', 'Workers', 70),
+        for column, title, width in (('#0', 'Goal', 260), ('state', 'Status', 190), ('progress', 'Workers done', 95),
                                      ('time', 'Time / budget', 110), ('calls', 'Tool calls', 90)):
             self.jobs.heading(column, text=title)
             self.jobs.column(column, width=width, minwidth=60, stretch=column == '#0')
@@ -164,7 +183,10 @@ class TeamWorkspace(tk.Toplevel):
                 row = {**entry, 'running': running}
                 key = row['team_id']
                 rows[key] = row
-                state = ('Stopping' if row.get('cancelled') else row.get('current_worker') or 'Starting') if running else 'Delivered' if row.get('complete') else 'Incomplete'
+                # "Working: Verification Agent", not the worker's name alone in a Status column.
+                worker = row.get('current_worker')
+                state = (('Stopping' if row.get('cancelled') else f'Working: {worker}' if worker else 'Starting') if running
+                         else 'Delivered' if row.get('complete') else 'Incomplete')
                 budget = row.get('max_seconds')
                 time_text = _minutes(float(row.get('seconds') or 0)) + (f" / {_minutes(budget)}" if budget else '')
                 calls = row.get('tool_calls')
@@ -235,23 +257,20 @@ class TeamWorkspace(tk.Toplevel):
         if row and worker_selected:
             text = self._worker_text(row, worker_selected[0])
         elif not row:
-            text = ('No team selected.\n\nAsk in chat: “Research 20 AI infrastructure companies and find jobs suitable for me.”\n\n'
+            text = ('No team selected.\n\nType a goal under Make a team and press Preview team to see the team HAYAT '
+                    'would make before anything runs, then Start in chat. Or ask in chat: “Research 20 AI '
+                    'infrastructure companies and find jobs suitable for me.”\n\n'
                     'HAYAT creates temporary Research, Job Search, Company Intelligence, Resume Matching and Verification agents.\n'
                     'Select a team to see its workers, handoffs, deliverables, evidence and missing work; select a worker '
                     'for its findings and sources in full.\n\n'
                     'Ask “how many agents can you run?” for this machine\'s limits in words.')
-            if self._preview_specs:
-                text = 'Plan preview · no workers started\n\nResearch 20 AI infrastructure companies and find jobs suitable for me.\n\n'
-                text += '\n\n'.join(f"{spec.role}\nAfter: {', '.join(spec.depends_on) or 'Starts the research'}\n"
-                                    f"Deliverable: {spec.deliverable}\nTools: {', '.join(spec.tools) or 'Unavailable'}"
-                                    for spec in self._preview_specs)
+            if self._planning is not None:
+                return  # "Designing a team for ..." stays until the plan is ready
+            if self._preview_specs or self._preview_error:
+                text = self._preview_text()
         else:
             text = self._team_text(row)
-        if self.details.get('1.0', 'end-1c') != text:
-            self.details.configure(state='normal')
-            self.details.delete('1.0', 'end')
-            self.details.insert('1.0', text)
-            self.details.configure(state='disabled')
+        self._set_details(text)
 
     def _team_text(self, row):
         parts = [row['goal']]
@@ -323,13 +342,105 @@ class TeamWorkspace(tk.Toplevel):
         self.refresh()
 
     def preview_job_team(self):
-        if self.teams:
-            self._preview_specs, _ = self.teams.plan('Research 20 AI infrastructure companies and find jobs suitable for me.')
-            self.jobs.selection_remove(*self.jobs.selection())
-            self.show_details()
+        """The career example, through the same preview as any goal."""
+        self.goal.set(JOB_GOAL)
+        self.preview_goal()
+
+    # ----- make a team -------------------------------------------------
+    def _build_maker(self):
+        p = self.palette
+        row = tk.Frame(self, bg=p.BLACK, padx=22)
+        row.pack(fill='x', pady=(2, 6))
+        tk.Label(row, text='Make a team', bg=p.BLACK, fg=p.WHITE, font=('Segoe UI Semibold', 11)).pack(side='left')
+        self.goal = StringVar(self, '')
+        self.goal_entry = ttk.Entry(row, textvariable=self.goal)
+        self.goal_entry.pack(side='left', fill='x', expand=True, padx=(10, 8))
+        self.goal_entry.bind('<Return>', lambda _event: self.preview_goal())
+        planning = 'normal' if callable(getattr(self.teams, 'plan', None)) else 'disabled'
+        self.plan_button = ttk.Button(row, text='Preview team', style='HayatRoyal.TButton', command=self.preview_goal,
+                                      state=planning)
+        self.plan_button.pack(side='left')
+        self.start_button = ttk.Button(row, text='Start in chat', style='HayatAccent.TButton', command=self.start_goal,
+                                       state='normal' if self._on_start is not None else 'disabled')
+        self.start_button.pack(side='left', padx=(8, 0))
+
+    def _goal_text(self) -> str:
+        return ' '.join(self.goal.get().split())[:1000]
+
+    def preview_goal(self):
+        """Design the team for the typed goal without starting it. Planning may ask HAYAT's model, so it runs on a
+        worker thread and the window keeps answering; nothing runs until the team is started."""
+        goal = self._goal_text()
+        if not goal or self._planning is not None or not callable(getattr(self.teams, 'plan', None)):
+            return
+        box: dict = {}
+        teams = self.teams
+
+        def work():
+            try:
+                specs, planned_by = teams.plan(goal)
+                box['result'] = (list(specs), planned_by, str(getattr(getattr(teams, '_planned', None), 'note', '') or ''))
+            except Exception as exc:  # shown in the pane: a preview that fails must say why, not vanish
+                box['error'] = f'{type(exc).__name__}: {exc}'
+
+        worker = concurrency.thread(target=work, name='hayat-team-preview', daemon=True, context=concurrency.CALLER)
+        self._planning = (goal, box, worker)
+        self._preview_specs, self._preview_goal, self._preview_error = [], goal, ''
+        self.plan_button.configure(state='disabled')
+        self.jobs.selection_remove(*self.jobs.selection())
+        self._set_details(f'Designing a team for:\n{goal}\n\nNothing runs until you start it.')
+        worker.start()
+        self._plan_poll = self.after(80, self._plan_ready)
+
+    def _plan_ready(self):
+        self._plan_poll = None
+        if self._planning is None:
+            return
+        goal, box, worker = self._planning
+        if worker.is_alive():
+            self._plan_poll = self.after(80, self._plan_ready)
+            return
+        self._planning = None
+        self.plan_button.configure(state='normal')
+        if 'error' in box:
+            self._preview_error = box['error']
+        else:
+            self._preview_specs, self._preview_by, self._preview_note = box.get('result', ([], '', ''))
+        self.show_details()
+
+    def start_goal(self):
+        """Start the typed goal's team through chat, where it is the owner's request like any other."""
+        goal = self._goal_text()
+        if not goal or self._on_start is None:
+            return
+        from app.agents.team import wants_team
+
+        self._on_start(goal if wants_team(goal) else f'Make a team to: {goal}')
+
+    def _preview_text(self) -> str:
+        if self._preview_error:
+            return f'Could not design a team for:\n{self._preview_goal}\n\n{self._preview_error}'
+        lines = ['Plan preview · no workers started', '', self._preview_goal, '',
+                 PLANNED_BY.get(self._preview_by, f'Planned by: {self._preview_by}')]
+        if self._preview_note:
+            lines.append(self._preview_note)
+        lines.append('')
+        text = '\n'.join(lines) + '\n'
+        return text + '\n\n'.join(f"{spec.role}\nAfter: {', '.join(spec.depends_on) or 'Starts the research'}\n"
+                                   f"Deliverable: {spec.deliverable}\nTools: {', '.join(spec.tools) or 'Unavailable'}"
+                                   for spec in self._preview_specs)
+
+    def _set_details(self, text: str):
+        if self.details.get('1.0', 'end-1c') != text:
+            self.details.configure(state='normal')
+            self.details.delete('1.0', 'end')
+            self.details.insert('1.0', text)
+            self.details.configure(state='disabled')
 
     def destroy(self):
-        if self._poll is not None:
-            self.after_cancel(self._poll)
-            self._poll = None
+        for name in ('_poll', '_plan_poll'):
+            handle = getattr(self, name, None)
+            if handle is not None:
+                self.after_cancel(handle)
+                setattr(self, name, None)
         super().destroy()

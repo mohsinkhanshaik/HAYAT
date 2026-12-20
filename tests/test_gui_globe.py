@@ -224,6 +224,30 @@ def test_the_window_opens_on_the_globe_with_the_same_markers(globe_window):
     assert window.selected_record and window.selected_record['event']['id'] == 'natural_events:n1'
 
 
+def test_the_selection_pulse_is_drawn_where_the_globe_shows_the_event(globe_window):
+    """The pulsing ring round the selected event used the flat map's projection on the globe too: the earthquake at
+    179°E pulsed as a half circle on the map's right edge, and every other event pulsed off its marker (2026-12-20)."""
+    window = globe_window
+    window.globe_focus(20, 10, 2.0, remember=False)
+    settle(window)
+    fire = window.map_rows['natural_events:n1']
+    window.selected_record = {'event': dict(fire)}
+    window._animate_signal()
+    rings = window.map.find_withtag('signal')
+    assert rings
+    left, top, right, bottom = window.map.coords(rings[0])
+    x, y, depth = window.globe_camera.project(fire['longitude'], fire['latitude'], *window.size())
+    assert depth > 0 and abs((left + right) / 2 - x) < 1 and abs((top + bottom) / 2 - y) < 1
+
+    quake = window.map_rows['earthquakes:q1']  # 179°E, on the far side from Chad
+    window.selected_record = {'event': dict(quake)}
+    window._animate_signal()
+    width, height = window.size()
+    for item in window.map.find_withtag('signal'):
+        left, top, right, bottom = window.map.coords(item)
+        assert right < 0 or bottom < 0 or left > width or top > height, (left, top, right, bottom)
+
+
 def test_a_country_opens_with_its_facts_observations_and_a_way_back(globe_window):
     window = globe_window
     window.globe_focus(20, 10, 2.0, remember=False)

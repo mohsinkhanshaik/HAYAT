@@ -200,6 +200,43 @@ def test_outlook_cone_uses_its_currency_and_completed_close_anchor(center, quote
         assert center.chart.coords(cones[0])[1] == pytest.approx(center._chart_geometry[2](100))
 
 
+def test_a_wide_next_day_range_leaves_the_candles_readable(center):
+    """The price scale took the whole 95 % next-day range, so a day of 15-minute candles moving a twentieth of it
+    flattened into one line (screenshot at 1536 x 900, 2026-12-20). The scale takes the likely range; the wide band is
+    cut at the chart's edges, which say where it goes."""
+    from app.markets import money
+
+    center.chart_data = {'symbol': 'BTC', 'quote': 'USD', 'range': '1D', 'change_pct': 1, 'interval_minutes': 15,
+                         'candles': [{'time': 1700000000 + i * 900, 'open': 100, 'close': 100.5 + (i % 3) * .2,
+                                      'low': 99.5, 'high': 101.5, 'volume': 1} for i in range(60)]}
+    center.outlook_data = {'symbol': 'BTC', 'price': 100.5, 'data_quality': {'stale': False},
+                           'ranges': {'next_day': {'wide_95': [80, 120], 'likely_68': [97, 104]}}}
+    center.draw_chart()
+    y = center._chart_geometry[2]
+    height = max(150, center.chart.winfo_height())
+    bottom = height - 26
+    ceiling, floor = 12, bottom - (bottom - 12) * .18 - 8
+    assert (y(99.5) - y(101.5)) / (floor - ceiling) > .2  # the day's range: about 4 % of the plot before
+    cones = center.chart.find_withtag('outlook-cone')
+    assert len(cones) == 2
+    for item in cones:
+        heights = center.chart.coords(item)[1::2]
+        assert ceiling - .01 <= min(heights) and max(heights) <= floor + .01
+    assert center.chart.coords(cones[0])[1] == pytest.approx(y(100.5))
+    written = [center.chart.itemcget(item, 'text') for item in center.chart.find_withtag('outlook-cut')]
+    assert written == [f'↑ {money(120, "USD")}', f'↓ {money(80, "USD")}']
+
+
+def test_cone_points_follow_the_edges_up_to_the_boundary():
+    from app.gui_markets import cone_points
+
+    # Inside the plot: the plain triangle.
+    assert cone_points(0, 50, 10, 40, 60, 0, 100) == [0, 50, 10, 40, 10, 60]
+    # Both ends beyond: each edge meets its boundary on its own slope, then runs along it.
+    points = cone_points(0, 50, 10, -50, 150, 0, 100)
+    assert points == [0, 50, 5.0, 0, 10, 0, 10, 100, 5.0, 100]
+
+
 @pytest.mark.skipif(os.environ.get('HAYAT_SHOTS') != '1', reason='screenshots on request')
 def test_capture_responsive_market_upgrade(tmp_path, monkeypatch):
     from app.market_outlook import outlook

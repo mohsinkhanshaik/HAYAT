@@ -103,7 +103,7 @@ class IntelligenceMapViews:
         self.map_metrics['loaded'].configure(text=f'{loaded:,}/{total:,}' if compact else f'{loaded:,} / {total:,}',
                                               fg=self.palette.GOLD if loaded < total else self.palette.WHITE)
         self.map_metrics['unknown'].configure(text=f"{value.get('aggregates', {}).get('unknown_location', 0):,}")
-        self.map_metrics['sources'].configure(text=f'{current}/{len(sources)}',
+        self.map_metrics['sources'].configure(text=f'{current}/{len(sources)}' if compact else f'{current} / {len(sources)}',
                                                fg=self.palette.GOLD if current < len(sources) else self.palette.WHITE)
         self.map_actions[3].configure(state='normal' if self.map_rows else 'disabled')
         self.map_actions[4].configure(state='normal' if visible else 'disabled')

@@ -4,6 +4,46 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.5.1 — 20 December 2026
+
+Everything since v1.5.0, the same day: HAYAT's windows looked at one by one at 1536 × 900, and what was wrong in them
+fixed. Nothing was removed; every tool and protection of v1.5.0 is still there.
+
+### Fixed
+
+- **Status questions answer at once.** Asked while HAYAT's own window was in front, reading that window's title made
+  Windows wait for HAYAT's busy window thread, so the agent state, the self-model report and the sensor report could
+  take more than 20 seconds. Titles are now read without waiting.
+- **Global intelligence:** on the 3D globe, the pulsing ring round the selected event was drawn where the flat map
+  would put it (59 pixels off; an event at 179°E pulsed on the map's edge). It now sits on the marker. The window says
+  "Monitor paused" everywhere.
+- **Trade Center:** a day of candles is readable again. The price scale follows the likely range, and the wide range
+  is cut at the chart's edge with its end written there. The update time is in UTC, like every other time in the
+  window.
+- **Business:** a period shows its last day ("2026-12-01 → 2026-12-31", not "→ 2027-01-01"), and the insight notes
+  wrap instead of being cut off.
+
+### New
+
+- **Clips from videos without speech:** clip analysis measures where the picture cuts to a new shot and offers clips
+  that open on a cut, with the pacing it saw. Such videos used to get evenly spaced, unranked clips.
+- **The Scientific Workbench opens Excel and JSON tables**, and every correlation says whether it could be chance,
+  allowing for how many pairs were compared.
+- **Make a team:** type a goal in the Team workspace and see the team HAYAT would build before anything runs; Start in
+  chat starts it through the chat, where privacy and permissions apply as always.
+- **Each tool's certificate in the tools studio:** the Evidence tab says what the release certificate found for the
+  tool, in plain words.
+- **HAYAT's face:** where no face is built yet, the window says what the build needs and opens the folder for the
+  photos.
+
+### Checked
+
+- **The certificate for v1.5.1:** all 693 tools checked for who may run them and for approvals, and the prohibited
+  tier asked directly; the 147 that read the network also with the network cut (735 calls, none crashed) and 141 of
+  them once on the real network through Tor (none crashed): **688 certified for what was checked, 5 for review, 0
+  failing**. The one tool whose description changed, `analyze_video_clips`, is certified again; the five in review
+  answer from this computer, explained in [certification](docs/certification.md).
+
 ## v1.5.0 — 19 December 2026
 
 Everything since v1.4.1, the same night. Nothing was removed; every tool and protection of v1.4.1 is still there.

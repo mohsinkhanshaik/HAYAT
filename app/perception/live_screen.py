@@ -22,10 +22,11 @@ def _capture_window(window):
     import re
     import win32gui
     from app.windows.applications import WindowsApplicationController
+    from app.windows.top_windows import window_title  # no window message: HAYAT's own windows answer only on the GUI thread
     pattern = WindowsApplicationController.TITLE_PATTERNS.get(window.strip().lower()) if window else None
     candidates = []
     def collect(handle, _):
-        title = win32gui.GetWindowText(handle)
+        title = window_title(handle)
         if not win32gui.IsWindowVisible(handle) or not title.strip() or title.startswith("HAYAT") or title in {"Program Manager", "Task Switching"}:
             return
         if window and not (re.match(pattern, title) if pattern else window.strip().lower() in title.lower()):

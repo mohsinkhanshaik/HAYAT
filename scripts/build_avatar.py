@@ -25,7 +25,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.avatar import asset as face_asset  # noqa: E402
-from app.avatar import build_fit  # noqa: E402
 
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 NOT_PHOTOS = ("sheet",)
@@ -43,16 +42,8 @@ def reference_photos(folder: Path, front: str = "front") -> list[Path]:
 
 
 def needs() -> dict[str, bool]:
-    """What the build uses and whether it is on this computer."""
-    models = face_asset.ROOT / "data" / "avatar" / "build" / "models"
-    return {
-        "build environment (MediaPipe)": build_fit.BUILD_PYTHON.is_file(),
-        "head model (ICT-FaceKit)": (build_fit.ICT_DIR / "FaceXModel" / "generic_neutral_mesh.obj").is_file(),
-        "face landmark model": (models / "face_landmarker.task").is_file(),
-        "segmentation model": (models / "selfie_multiclass_256x256.tflite").is_file(),
-        "depth model": (models / "depth-anything-v2-small" / "config.json").is_file(),
-        "reference photos": face_asset.REFERENCES.is_dir() and any(face_asset.REFERENCES.iterdir()),
-    }
+    """What the build uses and whether it is on this computer (shared with the face window)."""
+    return face_asset.build_needs()
 
 
 def draw_sheet(asset_dir: Path, out_dir: Path, log=print) -> dict:

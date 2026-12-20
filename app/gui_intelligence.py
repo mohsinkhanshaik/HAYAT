@@ -316,7 +316,12 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
             self.globe.create_oval(x-2, y-2, x+2, y+2, fill=self.palette.GOLD, outline='', tags='signal')
             row = (self.selected_record or {}).get('event') or {}
             if row.get('latitude') is not None and row.get('id') in self.map_rows:
-                x, y = self.viewport.project(row['longitude'], row['latitude'], *self.size())
+                # The projection on screen: drawn with the flat map's while the 3D globe showed, the ring pulsed where
+                # the flat map would put the event (an earthquake at 179°E as a half circle on the map's right edge).
+                # The globe sends a point on its far side off the canvas, so no ring shows for it.
+                project = self.globe_project if self.globe_on() else (
+                    lambda lon, lat: self.viewport.project(lon, lat, *self.size()))
+                x, y = project(row['longitude'], row['latitude'])
                 radius = 13 + 6 * (phase % 1)
                 self.map.create_oval(x-radius, y-radius, x+radius, y+radius,
                                      outline=blend(self.palette.GOLD, MAP_OCEAN, phase % 1), tags='signal')
@@ -1022,7 +1027,8 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
         self.live_label.configure(text='● Live feeds' if running else '● Monitor paused', fg='#4ADE80' if running else self.palette.MUTED)
         self.updated_label.configure(text='Last updated ' + (relative_time(latest) or 'never'))
         cameras = value.get('cameras_total') or 0
-        self.status.set(f"{'Monitor running' if running else 'Monitor stopped'} · {current}/{len(value['sources'])} feeds current · "
+        # One word for one state: the header says "Monitor paused" and the button "Start monitor" / "Pause monitor".
+        self.status.set(f"{'Monitor running' if running else 'Monitor paused'} · {current}/{len(value['sources'])} feeds current · "
                         f"{value['total_matching']:,} events" + (f" (+{cameras:,} public cameras in Cameras)" if cameras else '')
                         + f" · map {len(value['mapped']):,}/{value['mapped_total']:,} located · "
                         f"{value['aggregates']['unknown_location']:,} without a location · {value['alert_total_matching']} alerts")
