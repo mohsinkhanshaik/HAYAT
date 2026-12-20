@@ -2,8 +2,8 @@
 
 Every source here asks to be credited with a link and for applicants to be sent to the original
 posting; HAYAT shows the source on every job and always applies through the posting's own address.
-Remotive is not used: its robots.txt disallows /api/. Adzuna and other keyed APIs are not used
-either: they put the key in the address, where HAYAT's web log would record it.
+Remotive is not used: its robots.txt disallows /api/. Jooble, Adzuna and USAJOBS are read only with the
+owner's own free keys (app/jobs/keyed.py), which never reach the web log.
 
 Company career boards on Greenhouse, Lever and Ashby are read when the owner follows a company
 ("greenhouse:stripe", "lever:palantir", "ashby:ramp").
@@ -361,8 +361,23 @@ SOURCES: dict[str, dict[str, Any]] = {
     "lever": {"name": "Lever", "site": "https://www.lever.co", "board": lever, "about": "a company's own careers board"},
     "ashby": {"name": "Ashby", "site": "https://www.ashbyhq.com", "board": ashby, "about": "a company's own careers board"},
     "workable": {"name": "Workable", "site": "https://www.workable.com", "board": workable, "about": "a company's own careers board"},
+    # Keyed APIs (2026-12-19): used once the owner saves the key in Studios → Keys (app/jobs/keyed.py).
+    "jooble": {"name": "Jooble", "site": "https://jooble.org", "reader": lambda fetcher, terms: _keyed("jooble", fetcher, terms),
+               "keyed": True, "about": "job search engine, United States (your free key); also in automatic rounds"},
+    "jooble_in": {"name": "Jooble India", "site": "https://in.jooble.org",
+                  "reader": lambda fetcher, terms: _keyed("jooble_in", fetcher, terms), "keyed": True,
+                  "about": "India's local, labour and skilled jobs (your free key); also in automatic rounds"},
+    "adzuna": {"name": "Adzuna", "site": "https://www.adzuna.com", "reader": lambda fetcher, terms: _keyed("adzuna", fetcher, terms),
+               "keyed": True, "about": "19 countries (your free app ID and key); only searches you make"},
+    "usajobs": {"name": "USAJOBS", "site": "https://www.usajobs.gov", "reader": lambda fetcher, terms: _keyed("usajobs", fetcher, terms),
+                "keyed": True, "about": "US federal jobs, official (your free key and email); only searches you make"},
 }
 FEEDS = tuple(name for name, item in SOURCES.items() if "reader" in item)
+
+
+def _keyed(provider: str, fetcher: Any, terms: list[str]) -> list[dict[str, Any]]:
+    from app.jobs.keyed import read
+    return read(provider, fetcher, terms)
 BOARD = re.compile(r"^(greenhouse|lever|ashby|workable):([a-z0-9][a-z0-9-]{0,60})$")
 
 

@@ -95,7 +95,9 @@ def register_research_tools(registry: ToolRegistry, research: ResearchManager,
                       obj({'query': {'type': 'string', 'minLength': 1, 'maxLength': 500},
                            'level': {'enum': ['quick', 'normal', 'deep']}}, ['query']),
                       'low', 'public_web_read', lambda query, level='deep': research.research_onion(query, level).to_dict(False))
-    def tor_web_research(query: str, level: str = 'deep'):
+    # Normal unless deep is asked for (2026-12-19): a call naming no level waited for the deepest Tor run, up to 150
+    # seconds; the assistant and research jobs pass their own level.
+    def tor_web_research(query: str, level: str = 'normal'):
         from app.research.onion import research_tor_web
         ticket = registry.interlock.ticket()
         return research_tor_web(research, query, level, check=lambda: registry.interlock.check(ticket)).to_dict(False)
@@ -405,7 +407,7 @@ def register_research_tools(registry: ToolRegistry, research: ResearchManager,
                            'context': {'type': 'string', 'maxLength': 240},
                            'profile_url': {'type': 'string', 'maxLength': 1000},
                            'level': {'type': 'string', 'enum': ['quick', 'normal', 'deep']}}, ['name']),
-                      'low', 'knowledge_research', lambda name, context='', profile_url='', level='deep':
+                      'low', 'knowledge_research', lambda name, context='', profile_url='', level='normal':
                       research.research_person(name, context, profile_url, level).to_dict(False))
     registry.register("public_web_fetch", "Retrieve and extract a public page or PDF through the active privacy route. Validated v3 onion URLs require Tor: use hayat_mask_on first. SSRF, rate and byte limits remain enforced, and robots.txt unless the owner chose not to apply it to research they ask for; content stays untrusted and page scripts are not executed.", obj({"url": {"type": "string", "format": "uri"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608}}, ["url"]), "low", "public_web_read", public_web_fetch)
     registry.register("public_api_get", "GET a public JSON API without credentials or side effects.", obj({"url": {"type": "string", "format": "uri"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 4194304}}, ["url"]), "low", "public_api_get", public_api_get)

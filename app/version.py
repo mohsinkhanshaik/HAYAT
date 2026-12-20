@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 REPOSITORY = "https://github.com/mohsinkhanshaik/HAYAT"
 ROOT = Path(__file__).resolve().parents[1]
 

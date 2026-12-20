@@ -132,6 +132,11 @@ CATEGORY_TIERS: dict[str, RiskTier] = {
     "python_project": RiskTier.ORDINARY, "powershell_safe": RiskTier.ORDINARY,
     "install_package_project": RiskTier.ORDINARY, "public_download": RiskTier.ORDINARY,
     "knowledge_research": RiskTier.ORDINARY,
+    # Sound and video (2026-12-19). Starting a radio stream or a video, and pausing, stopping or muting what plays,
+    # are effects the people in the room notice, not observations: these tools were registered as web or file
+    # reads (passive), which let the background learner start radio playback unattended. Playback reads the
+    # network (NETWORK_CATEGORIES, so privacy mode blocks it); a control acts on a player already open.
+    "media_playback": RiskTier.ORDINARY, "media_control": RiskTier.ORDINARY,
     # Tier 2 -- broader reach, still recoverable, needs an explicit scope.
     "filesystem_delete": RiskTier.EXTENDED, "browser_download": RiskTier.EXTENDED,
     "powershell_unknown": RiskTier.EXTENDED, "install_system_software": RiskTier.EXTENDED,
@@ -258,6 +263,7 @@ SENSOR_CATEGORIES = frozenset({"camera_use", "clipboard_read", "clipboard_write"
 NETWORK_CATEGORIES = frozenset({
     "web_search", "public_web_read", "public_download", "bounded_crawl",
     "public_api_get", "knowledge_research", "browser_read", "browser_click", "browser_type", "browser_download",
+    "media_playback",
 })
 
 

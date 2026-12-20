@@ -82,7 +82,7 @@ def register_intelligence_tools(registry, manager):
              'live_only': {'type': 'boolean'}, 'refresh': {'type': 'boolean'}, 'still_only': {'type': 'boolean'}}),
         'low', 'public_web_read', manager.camera_play)
     registry.register('intelligence_camera_control', 'Play, pause, stop, mute/unmute or switch to the next matching public camera in desktop chat. Stop releases the network player; it can be reopened with a camera playback request.',
-        obj({'action': {'enum': ['play', 'pause', 'stop', 'next', 'mute', 'unmute']}}, ['action']), 'low', 'filesystem_read', manager.camera_control)
+        obj({'action': {'enum': ['play', 'pause', 'stop', 'next', 'mute', 'unmute']}}, ['action']), 'low', 'media_control', manager.camera_control)
     registry.register('intelligence_resources', 'Discover curated world camera directories, disaster/weather/satellite resources and open-source libraries. Distinguish connected feeds, external directories and required API keys.',
         obj({'query': filters['query'], 'category': {'type': 'string'}, 'region': {'enum': list(REGIONS)},
              'integration': {'enum': ['', 'connected', 'directory', 'key_required', 'on_demand', 'bundled']}}), 'low', 'filesystem_read', manager.resources)

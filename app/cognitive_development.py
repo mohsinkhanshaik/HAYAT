@@ -63,9 +63,26 @@ def _rate(numerator: float, denominator: float) -> float | None:
     return round(numerator / denominator, 3) if denominator else None
 
 
+def _amount(value: float, threshold: float) -> str:
+    """A count as a whole number, a share (thresholds below 1) as a percentage."""
+    if threshold < 1 and isinstance(value, float | int) and not isinstance(value, bool):
+        return f"{value:.0%}"
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
+
 def _stage(number: int, name: str, measure: str, value: float | None, threshold: float, detail: str, source: str,
-           next_step: str, *, extra_ok: bool = True) -> Stage:
+           next_step: str, *, extra_ok: bool = True, extra_needed: str = "", show_value: bool = True) -> Stage:
+    """A stage from its measured value. One not passed says what it still needs (2026-12-19): the owner's Mind window
+    named the next step but not how far away it was, so "Talk to HAYAT" read the same at 5 messages as at 99."""
     passed = value is not None and value >= threshold and extra_ok
+    if not passed:
+        missing = []
+        if show_value and value is not None and value < threshold:
+            missing.append(f"{_amount(value, threshold)} of the {_amount(threshold, threshold)} it needs")
+        if not extra_ok and extra_needed:
+            missing.append(extra_needed)
+        if missing:
+            next_step = f"{next_step} Still needed: {'; '.join(missing)}."
     return Stage(number, name, measure, value, threshold, passed, detail, source, next_step)
 
 
@@ -164,7 +181,7 @@ class CognitiveDevelopment:
                       f"{asked} questions it raised itself (open questions, likely follow-ups, gaps); {learned} learned, "
                       f"{counts['own'].get('failed', 0)} failed.", "learning.db learning_queue",
                       "Unanswered research questions are queued automatically; idle time lets them be learned.",
-                      extra_ok=asked >= 10)
+                      extra_ok=asked >= 10, extra_needed=f"{asked} of the 10 questions it must raise itself")
 
     def _experimentation(self, rt: Any) -> Stage:
         experience = getattr(rt, "experience", None)
@@ -177,7 +194,7 @@ class CognitiveDevelopment:
                       f"{total} tool tasks recorded, {stats.get('succeeded', 0)} succeeded; in {fixed} a first approach "
                       "failed and a different one was found that worked.", "experience.db experiences",
                       "Each recovered failure becomes a lesson the planner reads before the next similar task.",
-                      extra_ok=total >= 30)
+                      extra_ok=total >= 30, extra_needed=f"{total} of the 30 tool tasks to judge from")
 
     def _understanding(self, holdout: dict[str, Any] | None) -> Stage:
         if holdout is None:
@@ -194,7 +211,7 @@ class CognitiveDevelopment:
                       + (f" (95% interval {interval[0]:.0%}–{interval[1]:.0%})" if len(interval) == 2 else "")
                       + f", graded by code, run {str(holdout.get('finished_at') or '')[:10]} ({holdout['file']}).",
                       "data/benchmarks/holdout", "A complete (not partial) run gives a firmer figure.",
-                      extra_ok=completed >= 20)
+                      extra_ok=completed >= 20, extra_needed=f"{completed} of the 20 answered held-out questions")
 
     def _reasoning(self, holdout: dict[str, Any] | None) -> Stage:
         families = (holdout or {}).get("families") or {}
@@ -263,7 +280,9 @@ class CognitiveDevelopment:
         return _stage(8, "Prediction", "lift over guessing your usual requests", lift, 0.05, detail,
                       "experience.db situation_predictions",
                       "A prediction that does no better than habit is not foresight; the transitions model must beat it.",
-                      extra_ok=record["checked"] >= 30 and (ece is None or float(ece) <= 0.1))
+                      extra_ok=record["checked"] >= 30 and (ece is None or float(ece) <= 0.1),
+                      extra_needed=(f"{record['checked']} of the 30 checked predictions" if record["checked"] < 30 else
+                                    f"a calibration error of 0.1 or less (now {ece})"))
 
     @staticmethod
     def _experience_rows(rt: Any) -> list[sqlite3.Row] | None:
@@ -323,7 +342,7 @@ class CognitiveDevelopment:
                       f"{novel} tasks shared under 20% of their goal words with every earlier task; {solved} of them "
                       "were completed.", "experience.db experiences",
                       "Unfamiliar tasks have no lesson to lean on; there reasoning, not memory, does the work.",
-                      extra_ok=novel >= 10)
+                      extra_ok=novel >= 10, extra_needed=f"{novel} of the 10 unfamiliar tasks to judge from")
 
     def _metacognition(self, rt: Any) -> Stage:
         memory = getattr(rt, "memory", None)
@@ -344,7 +363,8 @@ class CognitiveDevelopment:
                      " Its confidence does not yet track how often you found it right." if len(rates) >= 2 else ""))
         return _stage(10, "Metacognition", "self-review matches your verdicts", 1.0 if monotonic else 0.0, 1, detail,
                       "self-review.db reviews", "Say \"that's right\" or \"that's wrong\" after replies.",
-                      extra_ok=judged >= 20)
+                      extra_ok=judged >= 20, extra_needed=f"{judged} of the 20 verdicts it needs from you",
+                      show_value=False)
 
     def _independent(self, counts: dict[str, Any] | None) -> Stage:
         if counts is None:
@@ -356,7 +376,7 @@ class CognitiveDevelopment:
                       f"{learned} topics learned in the background; {matched} answers prepared ahead were then asked "
                       f"for, {counts['mismatched']} were not.", "learning.db learning_queue",
                       "Likely follow-ups are prepared after a question; only ones you then ask count.",
-                      extra_ok=learned >= 20)
+                      extra_ok=learned >= 20, extra_needed=f"{learned} of the 20 topics learned in the background")
 
     # ---- the report
 

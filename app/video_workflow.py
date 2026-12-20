@@ -776,7 +776,7 @@ def register_video_workflow_tools(registry, workflow):
     register('search_play_video', 'Search a public video title and prepare a matching video for the chat player. '
              'Reports source and playback failure truthfully; never invent a local file.',
              {'query': {'type': 'string', 'minLength': 2, 'maxLength': 200}, 'quality': quality},
-             ['query'], 'web_search', workflow.search_play)
+             ['query'], 'media_playback', workflow.search_play)
     register('share_video_result', 'Create a read-only local result link with video preview and download. '
              'Works on this computer while HAYAT is running; never claim this is a public internet link.',
              {'path': string, 'title': string}, ['path'], 'filesystem_read', workflow.share_result)
@@ -794,7 +794,7 @@ def register_video_workflow_tools(registry, workflow):
     register('video_player_control', 'Control a video already open in HAYAT chat: play, pause, seek in seconds, '
              'mute/unmute, volume 0–100, or playback rate 0.5–2. Resolve the path from this chat’s video context.',
              {'path': string, 'action': {'type': 'string', 'enum': ['play', 'pause', 'seek', 'mute', 'unmute', 'volume', 'rate']},
-              'value': {'type': 'number'}}, ['path', 'action'], 'filesystem_read', workflow.control_player)
+              'value': {'type': 'number'}}, ['path', 'action'], 'media_control', workflow.control_player)
     register('download_video', 'Download a supported public video link into download/videos. Auto selects up to 1080p; '
              'respect available qualities. No DRM/login bypass or playlist downloads. When a link cannot be '
              'downloaded it gives a plain reason (private, members-only, age-restricted, geo-blocked, removed, '

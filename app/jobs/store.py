@@ -94,7 +94,8 @@ class JobStore:
                              "LEFT JOIN matches m ON m.number=j.number LEFT JOIN applications a ON a.number=j.number "
                              "WHERE j.number=?", (int(number),)).fetchone()
         if row is None:
-            raise KeyError(f"There is no job {number}. Say “show my job matches” to see the numbers.")
+            from app.errors import NotFound
+            raise NotFound(f"There is no job {number}. Say “show my job matches” to see the numbers.")
         return self._row(row)
 
     @staticmethod

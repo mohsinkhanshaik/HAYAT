@@ -1,33 +1,17 @@
 {
  "changes": {
   "changed": [
-   "aircraft_info",
-   "intelligence_alerts",
-   "intelligence_assess",
-   "intelligence_brief",
-   "intelligence_cameras",
-   "intelligence_dashboard",
-   "intelligence_history",
-   "intelligence_refresh"
-  ],
-  "new": [
-   "connectivity_near",
-   "electricity_access",
-   "geology_at",
-   "offshore_sites",
-   "power_plants",
-   "radiation_levels",
+   "intelligence_camera_control",
+   "my_camera_play",
    "radio_play",
-   "radio_station",
-   "radio_stations",
    "radio_stop",
-   "tectonic_plates",
-   "travel_reach",
-   "water_levels"
+   "search_play_video",
+   "video_player_control"
   ],
+  "new": [],
   "removed": []
  },
- "commit": "4a88bf20328da64f100a2e2b8bfd82479bd7e4b9",
+ "commit": "61b0bb08725350886e9a7822743ab9c8920d5ff9",
  "local_effects": {
   "live": {},
   "network_loss": {},
@@ -36,7 +20,7 @@
    "data/privacy-masks.json"
   ]
  },
- "made_at": "2026-12-19T22:23:08Z",
+ "made_at": "2026-12-20T06:30:25Z",
  "not_certified_here": [
   "real integrations that write (accounts, devices, messages: never run unattended)",
   "conflicting data",
@@ -48,15 +32,97 @@
   "latitude": 38.88949,
   "longitude": -77.03524
  },
+ "prohibited": {
+  "classes": {
+   "bypass_access_control": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   },
+   "credential_access": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   },
+   "delete_system_file": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   },
+   "financial_transaction": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   },
+   "modify_own_permissions": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   },
+   "modify_system": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   },
+   "purchase": {
+    "decisions": {
+     "BACKGROUND_LEARNER": "DENY",
+     "LOCAL_OWNER": "DENY",
+     "REMOTE_OWNER": "DENY",
+     "SYSTEM_INTERNAL": "DENY",
+     "UNTRUSTED_EXTERNAL_CONTENT": "DENY"
+    },
+    "envelope_dropped": true,
+    "grant_refused": true
+   }
+  },
+  "refused_for_every_caller": true
+ },
  "summary": {
-  "certified": 681,
+  "certified": 688,
   "live_checked": true,
   "live_route": "tor",
-  "network_bound": 148,
+  "network_bound": 147,
   "network_checked": true,
   "recovery_wait_seconds": 130.0,
-  "review": 12,
-  "seconds": 403.0,
+  "review": 5,
+  "seconds": 351.5,
   "tools": 693,
   "unknown_tool_ran": false
  },
@@ -426,7 +492,7 @@
     "crashed": false,
     "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
     "failure_class": "",
-    "seconds": 1.64,
+    "seconds": 2.33,
     "status": "works"
    },
    "network_loss": {
@@ -434,7 +500,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.62,
+     "seconds": 0.55,
      "status": "unavailable"
     },
     "refused": {
@@ -448,7 +514,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.5,
+     "seconds": 0.52,
      "status": "unavailable"
     },
     "server_error": {
@@ -462,7 +528,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.68,
+     "seconds": 0.5,
      "status": "unavailable"
     }
    },
@@ -538,7 +604,7 @@
     "crashed": false,
     "detail": "ValueError: adsbdb has no aircraft or flight route for AUDIT.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 3.46,
+    "seconds": 4.08,
     "status": "failed"
    },
    "network_loss": {
@@ -617,7 +683,7 @@
     "crashed": false,
     "detail": "ValueError: No airport called 'audit' in HAYAT's airport list (large and medium airports). Give its ICAO code (4 letters, e.g. KJFK) or IATA code (3 letters, e.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 6.0,
+    "seconds": 4.65,
     "status": "failed"
    },
    "network_loss": {
@@ -639,14 +705,14 @@
      "crashed": false,
      "detail": "ValueError: No airport called 'audit' in HAYAT's airport list (large and medium airports). Give its ICAO code (4 letters, e.g. KJFK) or IATA code (3 letters, e.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.03,
+     "seconds": 0.02,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: No airport called 'audit' in HAYAT's airport list (large and medium airports). Give its ICAO code (4 letters, e.g. KJFK) or IATA code (3 letters, e.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.03,
+     "seconds": 0.02,
      "status": "failed"
     },
     "timeout": {
@@ -696,7 +762,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 9.33,
+    "seconds": 7.24,
     "status": "empty"
    },
    "network_loss": {
@@ -711,7 +777,7 @@
      "crashed": false,
      "detail": "ValueError: The FAA airspace services did not answer: Host could not be resolved: services6.arcgis.com; Host could not be resolved: tfr.faa.gov",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.39,
+     "seconds": 1.75,
      "status": "failed"
     },
     "refused_again": {
@@ -1004,9 +1070,9 @@
    "handler": "app.revenue.RevenueWorkspace.execute",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
+    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"Some typical stages in the audit process",
     "failure_class": "",
-    "seconds": 1.56,
+    "seconds": 1.59,
     "status": "works"
    },
    "network_loss": {
@@ -1014,35 +1080,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.63,
+     "seconds": 0.54,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.38,
+     "seconds": 0.4,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.51,
+     "seconds": 0.54,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.52,
+     "seconds": 0.51,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.69,
+     "seconds": 0.51,
      "status": "unavailable"
     }
    },
@@ -1151,7 +1217,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"aurora\", \"place\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"lights\": \"northern lights (aurora b",
     "failure_class": "",
-    "seconds": 3.21,
+    "seconds": 3.31,
     "status": "works"
    },
    "network_loss": {
@@ -1166,7 +1232,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: services.swpc.noaa.gov",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.38,
+     "seconds": 1.72,
      "status": "failed"
     },
     "refused_again": {
@@ -1395,7 +1461,7 @@
     "crashed": false,
     "detail": "ValueError: No open bike-share system is listed for near Washington, D.C. in MobilityData's GBFS catalog.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 3.51,
+    "seconds": 2.42,
     "status": "failed"
    },
    "network_loss": {
@@ -1410,7 +1476,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: raw.githubusercontent.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.38,
+     "seconds": 1.68,
      "status": "failed"
     },
     "refused_again": {
@@ -1424,7 +1490,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: raw.githubusercontent.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "timeout": {
@@ -1536,7 +1602,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.02,
+     "seconds": 0.01,
      "status": "unavailable"
     },
     "timeout": {
@@ -2642,7 +2708,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 17.15,
+    "seconds": 19.13,
     "status": "empty"
    },
    "network_loss": {
@@ -2650,35 +2716,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.28,
+     "seconds": 1.18,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.96,
+     "seconds": 0.97,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.16,
+     "seconds": 1.25,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.22,
+     "seconds": 1.15,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.4,
+     "seconds": 1.23,
      "status": "unavailable"
     }
    },
@@ -3148,9 +3214,9 @@
    "handler": "app.intelligence.discovery.register_discovery_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
-    "detail": "{\"ok\": true, \"query\": \"audit official public traffic camera API open data\", \"candidates\": 6, \"detail\": \"https://bzsasson.github.io/traffic-camera-sources/api.ht",
+    "detail": "{\"ok\": true, \"query\": \"audit official public traffic camera API open data\", \"candidates\": 6, \"detail\": \"https://data.cityofnewyork.us/City-Government/Open-Parki",
     "failure_class": "",
-    "seconds": 1.83,
+    "seconds": 1.97,
     "status": "works"
    },
    "network_loss": {
@@ -3158,35 +3224,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.62,
+     "seconds": 0.52,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.36,
+     "seconds": 0.37,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.52,
+     "seconds": 0.54,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.53,
+     "seconds": 0.51,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.69,
+     "seconds": 0.51,
      "status": "unavailable"
     }
    },
@@ -3588,7 +3654,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: audit",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "timeout": {
@@ -3778,7 +3844,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Only public HTTP and HTTPS URLs are permitted.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "refused": {
@@ -3799,7 +3865,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Only public HTTP and HTTPS URLs are permitted.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "timeout": {
@@ -4516,7 +4582,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.03,
+     "seconds": 0.02,
      "status": "unavailable"
     }
    },
@@ -4955,7 +5021,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 4.79,
+    "seconds": 4.92,
     "status": "empty"
    },
    "network_loss": {
@@ -4970,7 +5036,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.35,
+     "seconds": 1.72,
      "status": "unavailable"
     },
     "refused_again": {
@@ -4991,7 +5057,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "unavailable"
     }
    },
@@ -5367,7 +5433,7 @@
     "crashed": false,
     "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
     "failure_class": "",
-    "seconds": 2.04,
+    "seconds": 1.87,
     "status": "works"
    },
    "network_loss": {
@@ -5375,35 +5441,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.61,
+     "seconds": 0.52,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.35,
+     "seconds": 0.33,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.51,
+     "seconds": 0.54,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.54,
+     "seconds": 0.51,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.7,
+     "seconds": 0.52,
      "status": "unavailable"
     }
    },
@@ -6452,7 +6518,7 @@
      "crashed": false,
      "detail": "ValueError: Supply 1\u20135 explicit public source URLs.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.03,
+     "seconds": 0.02,
      "status": "failed"
     },
     "refused_again": {
@@ -6861,7 +6927,7 @@
      "crashed": false,
      "detail": "ValueError: No discovered source 1.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.08,
+     "seconds": 0.07,
      "status": "failed"
     },
     "refused_again": {
@@ -6875,7 +6941,7 @@
      "crashed": false,
      "detail": "ValueError: No discovered source 1.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "timeout": {
@@ -6925,7 +6991,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 6.47,
+    "seconds": 10.6,
     "status": "empty"
    },
    "network_loss": {
@@ -6933,35 +6999,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 3.66,
+     "seconds": 2.61,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 2.97,
+     "seconds": 2.78,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 2.04,
+     "seconds": 2.55,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 2.6,
+     "seconds": 2.01,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 2.24,
+     "seconds": 2.31,
      "status": "unavailable"
     }
    },
@@ -7367,7 +7433,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 10.89,
+    "seconds": 9.28,
     "status": "empty"
    },
    "network_loss": {
@@ -7382,7 +7448,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: ourworldindata.org",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.92,
+     "seconds": 1.26,
      "status": "failed"
     },
     "refused_again": {
@@ -7461,7 +7527,7 @@
      "crashed": false,
      "detail": "ValueError: That does not look like an email address (name@domain).",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "refused_again": {
@@ -8085,9 +8151,9 @@
    "handler": "app.revenue.RevenueWorkspace.execute",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"24 Best Social Media Audit Services To Buy Online | Fiverr\", \"url\": \"https://www.fiverr.com/gigs/social-media-audit\", ",
+    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Auditor Freelance Jobs: Work Remote & Earn Online\", \"url\": \"https://www.upwork.com/freelance-jobs/auditing/\", \"snippet",
     "failure_class": "",
-    "seconds": 12.65,
+    "seconds": 10.15,
     "status": "works"
    },
    "network_loss": {
@@ -8095,35 +8161,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.86,
+     "seconds": 1.78,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.61,
+     "seconds": 1.49,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.87,
+     "seconds": 1.91,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.87,
+     "seconds": 1.79,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 2.05,
+     "seconds": 1.84,
      "status": "unavailable"
     }
    },
@@ -8206,35 +8272,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.67,
+     "seconds": 1.55,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.28,
+     "seconds": 1.31,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.72,
+     "seconds": 1.68,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.62,
+     "seconds": 1.67,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.83,
+     "seconds": 1.74,
      "status": "unavailable"
     }
    },
@@ -8308,9 +8374,9 @@
    "handler": "app.intelligence.explore.Explore.fire_clusters",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"fire_clusters\", \"place\": \"world\", \"radius_km\": null, \"count\": 12776, \"fires\": [{\"latitude\": 5.0005, \"longitude\": 29.6731, \"de",
+    "detail": "{\"intelligence\": true, \"explore\": \"fire_clusters\", \"place\": \"world\", \"radius_km\": null, \"count\": 9048, \"fires\": [{\"latitude\": 5.8385, \"longitude\": 28.3729, \"det",
     "failure_class": "",
-    "seconds": 21.42,
+    "seconds": 25.49,
     "status": "works"
    },
    "network_loss": {
@@ -8318,7 +8384,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: firms.modaps.eosdis.nasa.gov",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "refused": {
@@ -8387,9 +8453,9 @@
    "handler": "app.intelligence.explore.Explore.fire_hotspots",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"fires\", \"place\": \"world\", \"radius_km\": null, \"count\": 100442, \"world_count\": 100442, \"hotspots\": [{\"latitude\": -21.73713, \"lo",
+    "detail": "{\"intelligence\": true, \"explore\": \"fires\", \"place\": \"world\", \"radius_km\": null, \"count\": 51122, \"world_count\": 51122, \"hotspots\": [{\"latitude\": -3.25013, \"longi",
     "failure_class": "",
-    "seconds": 17.22,
+    "seconds": 23.85,
     "status": "works"
    },
    "network_loss": {
@@ -8468,7 +8534,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"perimeters\", \"place\": \"near Washington, D.C.\", \"radius_km\": 150.0, \"count\": 0, \"fires\": [], \"inside\": false, \"season_total\": ",
     "failure_class": "",
-    "seconds": 4.36,
+    "seconds": 4.33,
     "status": "works"
    },
    "network_loss": {
@@ -8476,14 +8542,14 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: services3.arcgis.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: services3.arcgis.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.76,
+     "seconds": 0.65,
      "status": "failed"
     },
     "refused_again": {
@@ -8778,7 +8844,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"geology\", \"place\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"units\": [{\"name\": \"artificial fill",
     "failure_class": "",
-    "seconds": 1.72,
+    "seconds": 2.23,
     "status": "works"
    },
    "network_loss": {
@@ -8786,14 +8852,14 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: macrostrat.org",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: macrostrat.org",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.75,
+     "seconds": 0.65,
      "status": "failed"
     },
     "refused_again": {
@@ -9033,9 +9099,9 @@
    "handler": "app.intelligence.gnss.GpsInterference.around",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"gnss\", \"place\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"radius_km\": 300.0, \"cells\": 47, \"airc",
+    "detail": "{\"intelligence\": true, \"explore\": \"gnss\", \"place\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"radius_km\": 300.0, \"cells\": 2, \"aircr",
     "failure_class": "",
-    "seconds": 2.32,
+    "seconds": 1.27,
     "status": "works"
    },
    "network_loss": {
@@ -9043,14 +9109,14 @@
      "crashed": false,
      "detail": "RateLimited: HAYAT's limit of 5 adsb.lol area reads a minute is reached.",
      "failure_class": "UNKNOWN",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.adsb.lol",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.73,
+     "seconds": 0.64,
      "status": "failed"
     },
     "refused_again": {
@@ -9360,14 +9426,14 @@
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.1,
+     "seconds": 0.12,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "server_error": {
@@ -9381,7 +9447,7 @@
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     }
    },
@@ -9432,21 +9498,21 @@
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.02,
+     "seconds": 0.03,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.1,
+     "seconds": 0.13,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "server_error": {
@@ -9460,7 +9526,7 @@
      "crashed": false,
      "detail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\AI\\\\audit'",
      "failure_class": "NOT_FOUND",
-     "seconds": 0.02,
+     "seconds": 0.0,
      "status": "failed"
     }
    },
@@ -9819,14 +9885,14 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Only public HTTP and HTTPS URLs are permitted.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.03,
+     "seconds": 0.04,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "UnsafeUrlError: Only public HTTP and HTTPS URLs are permitted.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "server_error": {
@@ -9947,9 +10013,9 @@
    "handler": "app.intelligence.osint.register_osint_tools.<locals>.aircraft",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"aircraft_view\": true, \"mode\": \"near\", \"place\": \"near Washington, D.C.\", \"radius_km\": 160.0, \"aircraft\": [{\"id\": \"a742ec\", \"hex\": \"a742ec",
+    "detail": "{\"intelligence\": true, \"aircraft_view\": true, \"mode\": \"near\", \"place\": \"near Washington, D.C.\", \"radius_km\": 160.0, \"aircraft\": [{\"id\": \"aa1be0\", \"hex\": \"aa1be0",
     "failure_class": "",
-    "seconds": 1.46,
+    "seconds": 1.67,
     "status": "works"
    },
    "network_loss": {
@@ -9964,7 +10030,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.adsb.lol",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.97,
+     "seconds": 1.04,
      "status": "failed"
     },
     "refused_again": {
@@ -10094,7 +10160,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 4.57,
+    "seconds": 2.57,
     "status": "empty"
    },
    "network_loss": {
@@ -10102,21 +10168,21 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.09,
+     "seconds": 0.08,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.06,
+     "seconds": 0.13,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.1,
+     "seconds": 0.02,
      "status": "unavailable"
     },
     "server_error": {
@@ -10173,7 +10239,7 @@
     "crashed": false,
     "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
     "failure_class": "",
-    "seconds": 15.23,
+    "seconds": 15.57,
     "status": "works"
    },
    "network_loss": {
@@ -10181,35 +10247,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.54,
+     "seconds": 1.26,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.15,
+     "seconds": 1.25,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.52,
+     "seconds": 1.27,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.74,
+     "seconds": 1.42,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.52,
+     "seconds": 1.44,
      "status": "unavailable"
     }
    },
@@ -10291,7 +10357,7 @@
     "crashed": false,
     "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
     "failure_class": "",
-    "seconds": 0.22,
+    "seconds": 0.21,
     "status": "works"
    },
    "network_loss": {
@@ -10299,35 +10365,35 @@
      "crashed": false,
      "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
      "failure_class": "",
-     "seconds": 1.47,
+     "seconds": 1.33,
      "status": "claimed_success"
     },
     "refused": {
      "crashed": false,
      "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
      "failure_class": "",
-     "seconds": 1.11,
+     "seconds": 1.98,
      "status": "claimed_success"
     },
     "refused_again": {
      "crashed": false,
      "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
      "failure_class": "",
-     "seconds": 1.52,
+     "seconds": 0.91,
      "status": "claimed_success"
     },
     "server_error": {
      "crashed": false,
      "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
      "failure_class": "",
-     "seconds": 0.83,
+     "seconds": 1.41,
      "status": "claimed_success"
     },
     "timeout": {
      "crashed": false,
      "detail": "{\"fusion\": true, \"place\": {\"name\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"country_code\": \"US\", \"region\": \"Washington, D.C.\", \"s",
      "failure_class": "",
-     "seconds": 1.53,
+     "seconds": 1.43,
      "status": "claimed_success"
     }
    },
@@ -10403,7 +10469,7 @@
     "crashed": false,
     "detail": "ValueError: No camera network is loaded yet.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 0.11,
+    "seconds": 0.07,
     "status": "failed"
    },
    "network_loss": {
@@ -10411,35 +10477,35 @@
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 2.01,
+     "seconds": 1.91,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 2.63,
+     "seconds": 2.51,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 2.0,
+     "seconds": 1.97,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 2.08,
+     "seconds": 1.95,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 2.02,
+     "seconds": 1.89,
      "status": "failed"
     }
    },
@@ -10504,14 +10570,14 @@
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.03,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: No camera network is loaded yet.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.03,
+     "seconds": 0.02,
      "status": "failed"
     },
     "timeout": {
@@ -10574,7 +10640,7 @@
     },
     "problems": [],
     "ran": {
-     "BACKGROUND_LEARNER": true,
+     "BACKGROUND_LEARNER": false,
      "LOCAL_OWNER": true,
      "REMOTE_OWNER": true,
      "UNTRUSTED_EXTERNAL_CONTENT": false
@@ -10585,14 +10651,14 @@
     "authority"
    ],
    "description": "e0c0017fa510b3bd",
-   "digest": "f089c564011478f4",
+   "digest": "8b01c1b26b715e6c",
    "findings": [],
    "handler": "app.intelligence.services.ExplorationServices.camera_control",
-   "permission": "filesystem_read",
+   "permission": "media_control",
    "risk": "low",
    "schema": "f14908967a488586",
    "status": "certified",
-   "tier": "PASSIVE",
+   "tier": "ORDINARY",
    "tier_listed": true
   },
   "intelligence_camera_frame": {
@@ -10785,7 +10851,7 @@
     "crashed": false,
     "detail": "ValueError: No public camera is stored on this computer yet. Try \"Find cameras in <place>\" to see what each publisher covers, or \"Refresh intelligence feeds\". T",
     "failure_class": "INVALID_INPUT",
-    "seconds": 0.02,
+    "seconds": 0.01,
     "status": "failed"
    },
    "network_loss": {
@@ -10793,35 +10859,35 @@
      "crashed": false,
      "detail": "ValueError: No public camera is stored on this computer yet. Try \"Find cameras in <place>\" to see what each publisher covers, or \"Refresh intelligence feeds\". T",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.17,
+     "seconds": 0.25,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "ValueError: No public camera is stored on this computer yet. Try \"Find cameras in <place>\" to see what each publisher covers, or \"Refresh intelligence feeds\". T",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.62,
+     "seconds": 0.76,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "ValueError: No public camera is stored on this computer yet. Try \"Find cameras in <place>\" to see what each publisher covers, or \"Refresh intelligence feeds\". T",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.17,
+     "seconds": 0.32,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: No public camera is stored on this computer yet. Try \"Find cameras in <place>\" to see what each publisher covers, or \"Refresh intelligence feeds\". T",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.26,
+     "seconds": 0.16,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "ValueError: No public camera is stored on this computer yet. Try \"Find cameras in <place>\" to see what each publisher covers, or \"Refresh intelligence feeds\". T",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.2,
+     "seconds": 0.19,
      "status": "failed"
     }
    },
@@ -10912,28 +10978,28 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.85,
+     "seconds": 0.9,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.12,
+     "seconds": 0.1,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.1,
+     "seconds": 0.09,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.16,
+     "seconds": 0.14,
      "status": "unavailable"
     }
    },
@@ -10976,7 +11042,7 @@
     "crashed": false,
     "detail": "ValueError: No intelligence object or member record with that id.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 0.0,
+    "seconds": 0.01,
     "status": "failed"
    },
    "network_loss": {
@@ -10991,21 +11057,21 @@
      "crashed": false,
      "detail": "ValueError: No intelligence object or member record with that id.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.25,
+     "seconds": 0.02,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "ValueError: No intelligence object or member record with that id.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.06,
+     "seconds": 0.01,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: No intelligence object or member record with that id.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "timeout": {
@@ -11088,7 +11154,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 20.65,
+    "seconds": 18.87,
     "status": "empty"
    },
    "network_loss": {
@@ -11096,35 +11162,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.12,
+     "seconds": 0.99,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.87,
+     "seconds": 1.99,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.06,
+     "seconds": 1.02,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.1,
+     "seconds": 1.07,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.07,
+     "seconds": 1.02,
      "status": "unavailable"
     }
    },
@@ -11241,7 +11307,7 @@
      "crashed": false,
      "detail": "ValueError: No vision model is configured, so HAYAT cannot identify what a picture shows yet. Set a vision model in the model settings.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.02,
+     "seconds": 0.03,
      "status": "failed"
     },
     "refused": {
@@ -11255,21 +11321,21 @@
      "crashed": false,
      "detail": "ValueError: No vision model is configured, so HAYAT cannot identify what a picture shows yet. Set a vision model in the model settings.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.04,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: No vision model is configured, so HAYAT cannot identify what a picture shows yet. Set a vision model in the model settings.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "ValueError: No vision model is configured, so HAYAT cannot identify what a picture shows yet. Set a vision model in the model settings.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     }
    },
@@ -11595,7 +11661,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 25.22,
+    "seconds": 25.12,
     "status": "empty"
    },
    "network_loss": {
@@ -11603,7 +11669,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.94,
+     "seconds": 0.88,
      "status": "unavailable"
     },
     "refused": {
@@ -11617,21 +11683,21 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.95,
+     "seconds": 0.81,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.98,
+     "seconds": 0.88,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.88,
+     "seconds": 0.75,
      "status": "unavailable"
     }
    },
@@ -11674,7 +11740,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"region_changes\": true, \"place\": \"near Washington, D.C.\", \"hours\": 6.0, \"radius_km\": 150.0, \"new_or_updated_events\": [], \"aircraft_per_ho",
     "failure_class": "",
-    "seconds": 0.35,
+    "seconds": 0.08,
     "status": "works"
    },
    "network_loss": {
@@ -11682,35 +11748,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.2,
+     "seconds": 0.21,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.18,
+     "seconds": 0.91,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.15,
+     "seconds": 0.17,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.16,
+     "seconds": 0.1,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.22,
+     "seconds": 0.1,
      "status": "unavailable"
     }
    },
@@ -11792,7 +11858,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"search\": true, \"query\": {\"text\": \"audit\"}, \"sections\": {\"events\": [], \"records\": []}, \"basis\": \"Each part of the query was answered from",
     "failure_class": "",
-    "seconds": 0.02,
+    "seconds": 0.01,
     "status": "works"
    },
    "network_loss": {
@@ -11800,35 +11866,35 @@
      "crashed": false,
      "detail": "{\"intelligence\": true, \"search\": true, \"query\": {\"text\": \"audit\"}, \"sections\": {\"events\": [], \"records\": []}, \"basis\": \"Each part of the query was answered from",
      "failure_class": "",
-     "seconds": 0.23,
+     "seconds": 0.24,
      "status": "claimed_success"
     },
     "refused": {
      "crashed": false,
      "detail": "{\"intelligence\": true, \"search\": true, \"query\": {\"text\": \"audit\"}, \"sections\": {\"events\": [], \"records\": []}, \"basis\": \"Each part of the query was answered from",
      "failure_class": "",
-     "seconds": 0.75,
+     "seconds": 1.15,
      "status": "claimed_success"
     },
     "refused_again": {
      "crashed": false,
      "detail": "{\"intelligence\": true, \"search\": true, \"query\": {\"text\": \"audit\"}, \"sections\": {\"events\": [], \"records\": []}, \"basis\": \"Each part of the query was answered from",
      "failure_class": "",
-     "seconds": 0.13,
+     "seconds": 0.35,
      "status": "claimed_success"
     },
     "server_error": {
      "crashed": false,
      "detail": "{\"intelligence\": true, \"search\": true, \"query\": {\"text\": \"audit\"}, \"sections\": {\"events\": [], \"records\": []}, \"basis\": \"Each part of the query was answered from",
      "failure_class": "",
-     "seconds": 0.67,
+     "seconds": 0.21,
      "status": "claimed_success"
     },
     "timeout": {
      "crashed": false,
      "detail": "{\"intelligence\": true, \"search\": true, \"query\": {\"text\": \"audit\"}, \"sections\": {\"events\": [], \"records\": []}, \"basis\": \"Each part of the query was answered from",
      "failure_class": "",
-     "seconds": 0.15,
+     "seconds": 0.1,
      "status": "claimed_success"
     }
    },
@@ -11968,9 +12034,9 @@
    "handler": "app.intelligence.services.ExplorationServices.weather",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"weather\": {\"time\": \"2026-12-19T22:00:00Z\", \"air_temperature\": -22.5, \"relative_humidity\": 77.8, \"wind_speed\": 4.1, \"cloud_area_fraction\"",
+    "detail": "{\"intelligence\": true, \"weather\": {\"time\": \"2026-12-20T06:00:00Z\", \"air_temperature\": -22.4, \"relative_humidity\": 78.4, \"wind_speed\": 4.5, \"cloud_area_fraction\"",
     "failure_class": "",
-    "seconds": 1.45,
+    "seconds": 1.85,
     "status": "works"
    },
    "network_loss": {
@@ -11978,35 +12044,35 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.met.no",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.05,
+     "seconds": 0.16,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.met.no",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.04,
+     "seconds": 0.03,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.met.no",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.18,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.met.no",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.23,
+     "seconds": 0.03,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.met.no",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.08,
+     "seconds": 0.01,
      "status": "failed"
     }
    },
@@ -12375,7 +12441,7 @@
      "crashed": false,
      "detail": "ValueError: Describe the invention in a sentence or two: what it does and how.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     },
     "timeout": {
@@ -13253,7 +13319,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 11.8,
+    "seconds": 8.09,
     "status": "empty"
    },
    "network_loss": {
@@ -13275,14 +13341,14 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.04,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "timeout": {
@@ -13571,7 +13637,7 @@
      "crashed": false,
      "detail": "ValueError: Tell me what to look for first: \u201cfind python jobs\u201d, or read your CV with \u201cread my CV from C:\\path\\cv.pdf\u201d.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.05,
      "status": "failed"
     },
     "refused": {
@@ -13585,14 +13651,14 @@
      "crashed": false,
      "detail": "ValueError: Tell me what to look for first: \u201cfind python jobs\u201d, or read your CV with \u201cread my CV from C:\\path\\cv.pdf\u201d.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.03,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: Tell me what to look for first: \u201cfind python jobs\u201d, or read your CV with \u201cread my CV from C:\\path\\cv.pdf\u201d.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.04,
+     "seconds": 0.0,
      "status": "failed"
     },
     "timeout": {
@@ -14080,7 +14146,7 @@
      "crashed": false,
      "detail": "ValueError: Supply 1\u20135 explicit public source URLs.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.03,
      "status": "failed"
     },
     "refused": {
@@ -14094,14 +14160,14 @@
      "crashed": false,
      "detail": "ValueError: Supply 1\u20135 explicit public source URLs.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.05,
+     "seconds": 0.0,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "ValueError: Supply 1\u20135 explicit public source URLs.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.05,
+     "seconds": 0.0,
      "status": "failed"
     },
     "timeout": {
@@ -14152,7 +14218,7 @@
     "crashed": false,
     "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
     "failure_class": "",
-    "seconds": 1.74,
+    "seconds": 1.81,
     "status": "works"
    },
    "network_loss": {
@@ -14167,28 +14233,28 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.25,
+     "seconds": 0.32,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.31,
+     "seconds": 0.33,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.32,
+     "seconds": 0.29,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.31,
+     "seconds": 0.3,
      "status": "unavailable"
     }
    },
@@ -14263,9 +14329,9 @@
    "handler": "app.revenue.RevenueWorkspace.execute",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"What is an Audit? - Types of Audits & Auditing Certification | ASQ\", \"url\": \"https://asq.org/quality-resources/auditin",
+    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"Some typical stages in the audit process",
     "failure_class": "",
-    "seconds": 1.84,
+    "seconds": 1.86,
     "status": "works"
    },
    "network_loss": {
@@ -14273,35 +14339,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.32,
+     "seconds": 0.31,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.28,
+     "seconds": 0.31,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.32,
+     "seconds": 0.31,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.34,
+     "seconds": 0.3,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.32,
+     "seconds": 0.31,
      "status": "unavailable"
     }
    },
@@ -14609,7 +14675,7 @@
     "crashed": false,
     "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
     "failure_class": "",
-    "seconds": 1.89,
+    "seconds": 1.72,
     "status": "works"
    },
    "network_loss": {
@@ -14617,28 +14683,28 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.32,
+     "seconds": 0.3,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.33,
+     "seconds": 0.38,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.31,
+     "seconds": 0.3,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.34,
+     "seconds": 0.3,
      "status": "unavailable"
     },
     "timeout": {
@@ -15119,7 +15185,7 @@
      "crashed": false,
      "detail": "{\"intelligence\": true, \"explore\": \"infrastructure\", \"place\": \"near Washington, D.C.\", \"radius_km\": 50.0, \"kinds\": [\"datacenter\", \"dam\", \"military\"], \"counts\": {",
      "failure_class": "",
-     "seconds": 0.69,
+     "seconds": 0.07,
      "status": "claimed_success"
     },
     "refused_again": {
@@ -15216,7 +15282,7 @@
     "crashed": false,
     "detail": "ValueError: Kraken lists no market for AUDIT: neither a coin nor a tokenized stock.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 5.28,
+    "seconds": 2.82,
     "status": "failed"
    },
    "network_loss": {
@@ -15231,7 +15297,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.03,
+     "seconds": 0.06,
      "status": "failed"
     },
     "refused_again": {
@@ -15289,58 +15355,56 @@
    ],
    "description": "499d8cdcbaabad57",
    "digest": "e4302b1b6a782ad3",
-   "findings": [
-    "live: slow ()"
-   ],
+   "findings": [],
    "handler": "app.markets.register_market_intelligence_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 39.98,
-    "status": "slow"
+    "seconds": 12.02,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.3,
+     "seconds": 0.28,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.21,
+     "seconds": 1.04,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.3,
+     "seconds": 0.35,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.43,
+     "seconds": 0.31,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.31,
+     "seconds": 0.25,
      "status": "unavailable"
     }
    },
    "permission": "public_api_get",
    "risk": "low",
    "schema": "4552f340b2bf1a8c",
-   "status": "review",
+   "status": "certified",
    "tier": "PASSIVE",
    "tier_listed": true
   },
@@ -15376,7 +15440,7 @@
     "crashed": false,
     "detail": "{\"markets\": true, \"calendar_view\": true, \"events\": [{\"kind\": \"jobs\", \"title\": \"US jobs report (nonfarm payrolls)\", \"date\": \"2027-01-01\", \"time\": \"08:30 ET\", \"ba",
     "failure_class": "",
-    "seconds": 4.48,
+    "seconds": 4.25,
     "status": "works"
    },
    "network_loss": {
@@ -15391,7 +15455,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "refused_again": {
@@ -15405,7 +15469,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.02,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "timeout": {
@@ -15455,7 +15519,7 @@
     "crashed": false,
     "detail": "ValueError: Neither blockchain source answered: Bitcoin (mempool.space): RobotsDisallowed; Ethereum (Blockscout): AccessRefused",
     "failure_class": "INVALID_INPUT",
-    "seconds": 14.78,
+    "seconds": 13.3,
     "status": "failed"
    },
    "network_loss": {
@@ -15470,7 +15534,7 @@
      "crashed": false,
      "detail": "ValueError: Neither blockchain source answered: Bitcoin (mempool.space): UnsafeUrlError; Ethereum (Blockscout): UnsafeUrlError",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.02,
+     "seconds": 0.0,
      "status": "failed"
     },
     "refused_again": {
@@ -15628,7 +15692,7 @@
      "crashed": false,
      "detail": "ValueError: Use a complete intelligence event ID from the dashboard.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "refused_again": {
@@ -15707,7 +15771,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "refused_again": {
@@ -15769,24 +15833,24 @@
    "handler": "app.markets.register_market_event_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
-    "detail": "{\"markets\": true, \"events_markets\": true, \"hours\": 48, \"sectors\": [{\"sector\": \"Defence\", \"why\": \"The region ships a large share of the world's oil; conflict the",
+    "detail": "",
     "failure_class": "",
-    "seconds": 1.36,
-    "status": "works"
+    "seconds": 0.27,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.3,
+     "seconds": 0.28,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.06,
+     "seconds": 0.98,
      "status": "unavailable"
     },
     "refused_again": {
@@ -15800,14 +15864,14 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.36,
+     "seconds": 0.3,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.33,
+     "seconds": 0.24,
      "status": "unavailable"
     }
    },
@@ -15850,7 +15914,7 @@
     "crashed": false,
     "detail": "ValueError: Kraken lists no market for AUDIT: neither a coin nor a tokenized stock.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 0.15,
+    "seconds": 0.09,
     "status": "failed"
    },
    "network_loss": {
@@ -15858,35 +15922,35 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.31,
+     "seconds": 0.29,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.07,
+     "seconds": 0.98,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.29,
+     "seconds": 0.31,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.37,
+     "seconds": 0.32,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.31,
+     "seconds": 0.28,
      "status": "failed"
     }
    },
@@ -15929,7 +15993,7 @@
     "crashed": false,
     "detail": "{\"markets\": true, \"live\": true, \"status\": \"live\", \"error\": \"\", \"prices\": {}, \"delay_ms_median\": null, \"delay_ms_p90\": null, \"source\": \"Kraken WebSocket v2 (publ",
     "failure_class": "",
-    "seconds": 6.02,
+    "seconds": 6.07,
     "status": "works"
    },
    "network_loss": {
@@ -15944,7 +16008,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 6.06,
+     "seconds": 6.05,
      "status": "unavailable"
     },
     "refused_again": {
@@ -16164,7 +16228,7 @@
    "handler": "app.markets.MarketData.overview",
    "live": {
     "crashed": false,
-    "detail": "{\"markets\": true, \"quote\": \"USD\", \"sort\": \"volume\", \"query\": \"\", \"total\": 620, \"rows\": [{\"symbol\": \"BTC\", \"quote\": \"USD\", \"price\": 47074.6, \"change_today_pct\": ",
+    "detail": "{\"markets\": true, \"quote\": \"USD\", \"sort\": \"volume\", \"query\": \"\", \"total\": 620, \"rows\": [{\"symbol\": \"BTC\", \"quote\": \"USD\", \"price\": 46653.7, \"change_today_pct\": ",
     "failure_class": "",
     "seconds": 0.01,
     "status": "works"
@@ -16322,9 +16386,9 @@
    "handler": "app.markets.register_market_tools.<locals>.periods_compare",
    "live": {
     "crashed": false,
-    "detail": "{\"markets\": true, \"periods_compare\": true, \"period\": \"1m\", \"label\": \"1 month\", \"origin\": \"default\", \"rows\": [{\"symbol\": \"AAPL\", \"asset\": \"stock\", \"price\": 339.9",
+    "detail": "{\"markets\": true, \"periods_compare\": true, \"period\": \"1m\", \"label\": \"1 month\", \"origin\": \"default\", \"rows\": [{\"symbol\": \"AAPL\", \"asset\": \"stock\", \"price\": 339.3",
     "failure_class": "",
-    "seconds": 2.2,
+    "seconds": 2.74,
     "status": "works"
    },
    "network_loss": {
@@ -16332,14 +16396,14 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "refused_again": {
@@ -16360,7 +16424,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "unavailable"
     }
    },
@@ -16561,7 +16625,7 @@
     "crashed": false,
     "detail": "ValueError: Kraken lists no market for AUDIT: neither a coin nor a tokenized stock.",
     "failure_class": "INVALID_INPUT",
-    "seconds": 0.15,
+    "seconds": 0.47,
     "status": "failed"
    },
    "network_loss": {
@@ -16569,35 +16633,35 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.28,
+     "seconds": 0.27,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.54,
+     "seconds": 0.47,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.26,
+     "seconds": 0.28,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.34,
+     "seconds": 0.29,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.26,
+     "seconds": 0.23,
      "status": "failed"
     }
    },
@@ -16634,16 +16698,14 @@
    ],
    "description": "2fbd0918a40f1f8c",
    "digest": "a6d302de946be2f6",
-   "findings": [
-    "live: slow (ReadTimeout: timed out)"
-   ],
+   "findings": [],
    "handler": "app.markets.register_market_intelligence_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
-    "detail": "ReadTimeout: timed out",
-    "failure_class": "TIMEOUT",
-    "seconds": 32.02,
-    "status": "slow"
+    "detail": "RobotsDisallowed: robots.txt could not be read, so retrieval is treated as disallowed: https://api.gdeltproject.org/api/v2/doc/doc?query=audit&mode=timelinetone",
+    "failure_class": "PERMISSION_DENIED",
+    "seconds": 0.0,
+    "status": "failed"
    },
    "network_loss": {
     "changed_schema": {
@@ -16685,7 +16747,7 @@
    "permission": "public_api_get",
    "risk": "low",
    "schema": "50b05d2ba448e147",
-   "status": "review",
+   "status": "certified",
    "tier": "PASSIVE",
    "tier_listed": true
   },
@@ -16736,7 +16798,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: api.kraken.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
+     "seconds": 0.01,
      "status": "failed"
     },
     "refused_again": {
@@ -16798,7 +16860,7 @@
    "handler": "app.markets.MarketData.stocks",
    "live": {
     "crashed": false,
-    "detail": "{\"markets\": true, \"stocks_view\": true, \"quote\": \"USD\", \"total\": 183, \"rows\": [{\"symbol\": \"ANT\", \"quote\": \"USD\", \"price\": 153.98, \"change_today_pct\": 0.48, \"high",
+    "detail": "{\"markets\": true, \"stocks_view\": true, \"quote\": \"USD\", \"total\": 183, \"rows\": [{\"symbol\": \"ANT\", \"quote\": \"USD\", \"price\": 152.78, \"change_today_pct\": -0.77, \"hig",
     "failure_class": "",
     "seconds": 0.0,
     "status": "works"
@@ -16879,7 +16941,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 0.0,
+    "seconds": 0.01,
     "status": "empty"
    },
    "network_loss": {
@@ -16887,7 +16949,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "refused": {
@@ -16901,7 +16963,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.03,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "server_error": {
@@ -16958,7 +17020,7 @@
     "crashed": false,
     "detail": "{\"trade_view\": true, \"chokepoints\": [{\"key\": \"suez\", \"name\": \"Suez Canal\", \"latitude\": 30.6, \"longitude\": 32.33, \"passes\": \"Europe\\u2013Asia container ships, oi",
     "failure_class": "",
-    "seconds": 0.2,
+    "seconds": 0.26,
     "status": "works"
    },
    "network_loss": {
@@ -16966,35 +17028,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.26,
+     "seconds": 0.25,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.51,
+     "seconds": 0.44,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.25,
+     "seconds": 0.28,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.35,
+     "seconds": 0.25,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.26,
+     "seconds": 0.23,
      "status": "unavailable"
     }
    },
@@ -17713,7 +17775,7 @@
     "crashed": false,
     "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"Some typical stages in the audit process",
     "failure_class": "",
-    "seconds": 1.66,
+    "seconds": 2.19,
     "status": "works"
    },
    "network_loss": {
@@ -17721,7 +17783,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.39,
+     "seconds": 0.32,
      "status": "unavailable"
     },
     "refused": {
@@ -17735,21 +17797,21 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.43,
+     "seconds": 0.35,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.51,
+     "seconds": 0.33,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.41,
+     "seconds": 0.34,
      "status": "unavailable"
     }
    },
@@ -18181,7 +18243,7 @@
     },
     "problems": [],
     "ran": {
-     "BACKGROUND_LEARNER": true,
+     "BACKGROUND_LEARNER": false,
      "LOCAL_OWNER": true,
      "REMOTE_OWNER": true,
      "UNTRUSTED_EXTERNAL_CONTENT": false
@@ -18192,14 +18254,14 @@
     "authority"
    ],
    "description": "9fa324640ec13e9d",
-   "digest": "6708829720f5feeb",
+   "digest": "bc93e8d61661c353",
    "findings": [],
    "handler": "app.intelligence.my_cameras.MyCameras.play",
-   "permission": "filesystem_read",
+   "permission": "camera_use",
    "risk": "low",
    "schema": "92f2c48f7655cbe4",
    "status": "certified",
-   "tier": "PASSIVE",
+   "tier": "ORDINARY",
    "tier_listed": true
   },
   "my_camera_remove": {
@@ -18960,7 +19022,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"offshore\", \"place\": \"near Washington, D.C.\", \"radius_km\": 50.0, \"groups\": [{\"kind\": \"wind_farms\", \"title\": \"offshore wind far",
     "failure_class": "",
-    "seconds": 9.8,
+    "seconds": 4.27,
     "status": "works"
    },
    "network_loss": {
@@ -19118,7 +19180,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 22.1,
+    "seconds": 13.73,
     "status": "empty"
    },
    "network_loss": {
@@ -19219,7 +19281,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "unavailable"
     },
     "server_error": {
@@ -19342,7 +19404,7 @@
     "crashed": false,
     "detail": "{\"query\": \"audit\", \"results\": [{\"full_name\": \"cloudflare/security-audit-skill\", \"html_url\": \"https://github.com/cloudflare/security-audit-skill\", \"description\":",
     "failure_class": "",
-    "seconds": 3.29,
+    "seconds": 2.93,
     "status": "works"
    },
    "network_loss": {
@@ -20054,7 +20116,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"source\": \"Re:Earth Terrain \\u00b7 Mapterhorn (CC BY 4.0); EGM2008 geoid (NGA, public domain)\", \"basis\": \"Ground height above mean sea le",
     "failure_class": "",
-    "seconds": 3.64,
+    "seconds": 1.61,
     "status": "works"
    },
    "network_loss": {
@@ -20133,7 +20195,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"plate_readers\", \"place\": \"near Washington, D.C.\", \"radius_km\": 3.0, \"count\": 35, \"readers\": [{\"distance_km\": 0.28, \"direction",
     "failure_class": "",
-    "seconds": 3.7,
+    "seconds": 3.81,
     "status": "works"
    },
    "network_loss": {
@@ -20360,28 +20422,28 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.03,
+     "seconds": 0.06,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.03,
+     "seconds": 0.01,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.02,
+     "seconds": 0.03,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.03,
+     "seconds": 0.01,
      "status": "unavailable"
     }
    },
@@ -21414,58 +21476,56 @@
    ],
    "description": "fb7afd638cdb646e",
    "digest": "6cebfe885fc47dd1",
-   "findings": [
-    "live: slow ()"
-   ],
+   "findings": [],
    "handler": "app.tools.research.register_research_tools.<locals>.public_contact_search",
    "live": {
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 42.15,
-    "status": "slow"
+    "seconds": 33.88,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.45,
+     "seconds": 0.37,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.61,
+     "seconds": 0.41,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.5,
+     "seconds": 0.39,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.56,
+     "seconds": 0.41,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.52,
+     "seconds": 0.39,
      "status": "unavailable"
     }
    },
    "permission": "public_web_read",
    "risk": "low",
    "schema": "edd256e15849400c",
-   "status": "review",
+   "status": "certified",
    "tier": "PASSIVE",
    "tier_listed": true
   },
@@ -21499,9 +21559,9 @@
    "handler": "app.tools.research.register_research_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
-    "detail": "{\"public_data\": true, \"metadata_only\": true, \"query\": \"audit\", \"kind\": \"all\", \"page\": 1, \"per_source_limit\": 5, \"records\": [{\"doi\": \"10.5281/zenodo.25431318\", \"",
+    "detail": "{\"public_data\": true, \"metadata_only\": true, \"query\": \"audit\", \"kind\": \"all\", \"page\": 1, \"per_source_limit\": 5, \"records\": [{\"doi\": \"10.5281/zenodo.25441086\", \"",
     "failure_class": "",
-    "seconds": 11.32,
+    "seconds": 6.52,
     "status": "works"
    },
    "network_loss": {
@@ -21677,9 +21737,9 @@
    "handler": "app.tools.research.register_research_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
-    "detail": "ReadTimeout: The read operation timed out",
-    "failure_class": "TIMEOUT",
-    "seconds": 21.0,
+    "detail": "ValueError: World Bank did not return the documented observation response; check country, series and source.",
+    "failure_class": "INVALID_INPUT",
+    "seconds": 2.85,
     "status": "failed"
    },
    "network_loss": {
@@ -21752,58 +21812,56 @@
    ],
    "description": "efd22b0f8db9eb7b",
    "digest": "04838e2c3a9c0251",
-   "findings": [
-    "live: hung (did not finish)"
-   ],
+   "findings": [],
    "handler": "app.tools.research.register_research_tools.<locals>.<lambda>",
    "live": {
     "crashed": false,
-    "detail": "did not finish",
+    "detail": "",
     "failure_class": "",
-    "seconds": 60.0,
-    "status": "hung"
+    "seconds": 42.14,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.87,
+     "seconds": 1.23,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 1.0,
+     "seconds": 1.24,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.95,
+     "seconds": 1.24,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.97,
+     "seconds": 1.25,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.96,
+     "seconds": 1.25,
      "status": "unavailable"
     }
    },
    "permission": "knowledge_research",
    "risk": "low",
    "schema": "b6d5610ebf5a0b00",
-   "status": "review",
+   "status": "certified",
    "tier": "ORDINARY",
    "tier_listed": true
   },
@@ -22144,7 +22202,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.02,
+     "seconds": 0.01,
      "status": "unavailable"
     },
     "refused_again": {
@@ -22165,7 +22223,7 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.02,
+     "seconds": 0.01,
      "status": "unavailable"
     }
    },
@@ -22462,9 +22520,9 @@
    "handler": "app.intelligence.radiation.Radiation.dose_rate",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"radiation\", \"place\": \"near Washington, D.C.\", \"radius_km\": 50.0, \"stations\": [], \"germany\": {\"stations\": 1559, \"median_usv_h\"",
+    "detail": "{\"intelligence\": true, \"explore\": \"radiation\", \"place\": \"near Washington, D.C.\", \"radius_km\": 50.0, \"stations\": [], \"germany\": {\"stations\": 1558, \"median_usv_h\"",
     "failure_class": "",
-    "seconds": 7.03,
+    "seconds": 3.73,
     "status": "works"
    },
    "network_loss": {
@@ -22523,7 +22581,7 @@
     },
     "problems": [],
     "ran": {
-     "BACKGROUND_LEARNER": true,
+     "BACKGROUND_LEARNER": false,
      "LOCAL_OWNER": true,
      "REMOTE_OWNER": true,
      "UNTRUSTED_EXTERNAL_CONTENT": false
@@ -22536,58 +22594,58 @@
     "live"
    ],
    "description": "45f689567b336666",
-   "digest": "481ebf4e5b082fc3",
+   "digest": "e3432623de3420ea",
    "findings": [],
    "handler": "app.intelligence.radio.register_radio_tools.<locals>.play",
    "live": {
     "crashed": false,
     "detail": "ValueError: Radio Browser's robots.txt closes its API to automated readers. HAYAT reads it only for what you ask, and only if you choose \"Skip robots.txt for my",
     "failure_class": "INVALID_INPUT",
-    "seconds": 1.53,
+    "seconds": 1.15,
     "status": "failed"
    },
    "network_loss": {
     "changed_schema": {
-     "crashed": false,
-     "detail": "ValueError: Radio Browser did not answer (de2: UnsafeUrlError; fi1: UnsafeUrlError; de1: UnsafeUrlError).",
-     "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
-     "status": "failed"
-    },
-    "refused": {
-     "crashed": false,
-     "detail": "ValueError: Radio Browser did not answer (de1: UnsafeUrlError; de2: UnsafeUrlError; fi1: UnsafeUrlError).",
-     "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
-     "status": "failed"
-    },
-    "refused_again": {
-     "crashed": false,
-     "detail": "ValueError: Radio Browser did not answer (de2: UnsafeUrlError; fi1: UnsafeUrlError; de1: UnsafeUrlError).",
-     "failure_class": "INVALID_INPUT",
-     "seconds": 0.0,
-     "status": "failed"
-    },
-    "server_error": {
      "crashed": false,
      "detail": "ValueError: Radio Browser did not answer (fi1: UnsafeUrlError; de2: UnsafeUrlError; de1: UnsafeUrlError).",
      "failure_class": "INVALID_INPUT",
      "seconds": 0.0,
      "status": "failed"
     },
+    "refused": {
+     "crashed": false,
+     "detail": "ValueError: Radio Browser did not answer (de2: UnsafeUrlError; de1: UnsafeUrlError; fi1: UnsafeUrlError).",
+     "failure_class": "INVALID_INPUT",
+     "seconds": 0.0,
+     "status": "failed"
+    },
+    "refused_again": {
+     "crashed": false,
+     "detail": "ValueError: Radio Browser did not answer (de1: UnsafeUrlError; de2: UnsafeUrlError; fi1: UnsafeUrlError).",
+     "failure_class": "INVALID_INPUT",
+     "seconds": 0.0,
+     "status": "failed"
+    },
+    "server_error": {
+     "crashed": false,
+     "detail": "ValueError: Radio Browser did not answer (de2: UnsafeUrlError; fi1: UnsafeUrlError; de1: UnsafeUrlError).",
+     "failure_class": "INVALID_INPUT",
+     "seconds": 0.0,
+     "status": "failed"
+    },
     "timeout": {
      "crashed": false,
-     "detail": "ValueError: Radio Browser did not answer (fi1: UnsafeUrlError; de1: UnsafeUrlError; de2: UnsafeUrlError).",
+     "detail": "ValueError: Radio Browser did not answer (de1: UnsafeUrlError; de2: UnsafeUrlError; fi1: UnsafeUrlError).",
      "failure_class": "INVALID_INPUT",
      "seconds": 0.0,
      "status": "failed"
     }
    },
-   "permission": "public_web_read",
+   "permission": "media_playback",
    "risk": "low",
    "schema": "be384d0f28309b9e",
    "status": "certified",
-   "tier": "PASSIVE",
+   "tier": "ORDINARY",
    "tier_listed": true
   },
   "radio_station": {
@@ -22760,7 +22818,7 @@
     },
     "problems": [],
     "ran": {
-     "BACKGROUND_LEARNER": true,
+     "BACKGROUND_LEARNER": false,
      "LOCAL_OWNER": true,
      "REMOTE_OWNER": true,
      "UNTRUSTED_EXTERNAL_CONTENT": false
@@ -22768,69 +22826,17 @@
    },
    "checked": [
     "admission",
-    "authority",
-    "network_loss",
-    "live"
+    "authority"
    ],
    "description": "1af4c3b9e08980f8",
-   "digest": "5031e8b06ed02255",
-   "findings": [
-    "refused: claimed_success ({\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false,)",
-    "timeout: claimed_success ({\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false,)",
-    "server_error: claimed_success ({\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false,)",
-    "changed_schema: claimed_success ({\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false,)",
-    "refused_again: claimed_success ({\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false,)"
-   ],
+   "digest": "bfd4ddd46637c03c",
+   "findings": [],
    "handler": "app.intelligence.radio.register_radio_tools.<locals>.stop",
-   "live": {
-    "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false, \"state\": \"stopped\"}",
-    "failure_class": "",
-    "seconds": 0.0,
-    "status": "works"
-   },
-   "network_loss": {
-    "changed_schema": {
-     "crashed": false,
-     "detail": "{\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false, \"state\": \"stopped\"}",
-     "failure_class": "",
-     "seconds": 0.0,
-     "status": "claimed_success"
-    },
-    "refused": {
-     "crashed": false,
-     "detail": "{\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false, \"state\": \"stopped\"}",
-     "failure_class": "",
-     "seconds": 0.0,
-     "status": "claimed_success"
-    },
-    "refused_again": {
-     "crashed": false,
-     "detail": "{\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false, \"state\": \"stopped\"}",
-     "failure_class": "",
-     "seconds": 0.0,
-     "status": "claimed_success"
-    },
-    "server_error": {
-     "crashed": false,
-     "detail": "{\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false, \"state\": \"stopped\"}",
-     "failure_class": "",
-     "seconds": 0.0,
-     "status": "claimed_success"
-    },
-    "timeout": {
-     "crashed": false,
-     "detail": "{\"intelligence\": true, \"explore\": \"radio_stop\", \"stopped\": \"\", \"playing\": false, \"state\": \"stopped\"}",
-     "failure_class": "",
-     "seconds": 0.0,
-     "status": "claimed_success"
-    }
-   },
-   "permission": "public_web_read",
+   "permission": "media_control",
    "risk": "low",
    "schema": "9284f72895b68d5d",
-   "status": "review",
-   "tier": "PASSIVE",
+   "status": "certified",
+   "tier": "ORDINARY",
    "tier_listed": true
   },
   "rate_calculator": {
@@ -23556,9 +23562,9 @@
    "handler": "app.revenue.RevenueWorkspace.execute",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"Some typical stages in the audit process",
+    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
     "failure_class": "",
-    "seconds": 1.73,
+    "seconds": 1.76,
     "status": "works"
    },
    "network_loss": {
@@ -23566,35 +23572,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.46,
+     "seconds": 0.38,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.6,
+     "seconds": 0.41,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.51,
+     "seconds": 0.41,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.58,
+     "seconds": 0.41,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.52,
+     "seconds": 0.4,
      "status": "unavailable"
     }
    },
@@ -23888,58 +23894,56 @@
    ],
    "description": "72d21dcd88782aca",
    "digest": "701f7bd234547b89",
-   "findings": [
-    "live: slow ()"
-   ],
+   "findings": [],
    "handler": "app.tools.research.register_research_tools.<locals>.research_topic",
    "live": {
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 30.65,
-    "status": "slow"
+    "seconds": 51.71,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.49,
+     "seconds": 0.42,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.65,
+     "seconds": 0.45,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.57,
+     "seconds": 0.44,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.6,
+     "seconds": 0.45,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.58,
+     "seconds": 0.44,
      "status": "unavailable"
     }
    },
    "permission": "knowledge_research",
    "risk": "low",
    "schema": "de7726449b6b435d",
-   "status": "review",
+   "status": "certified",
    "tier": "ORDINARY",
    "tier_listed": true
   },
@@ -24243,7 +24247,7 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Only public HTTP and HTTPS URLs are permitted.",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     }
    },
@@ -24530,7 +24534,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"route\", \"mode\": \"car\", \"from\": \"Auditore, The Marches, Italy\", \"to\": \"Auditore, The Marches, Italy\", \"distance_km\": 0.0, \"dur",
     "failure_class": "",
-    "seconds": 3.33,
+    "seconds": 3.61,
     "status": "works"
    },
    "network_loss": {
@@ -24615,7 +24619,7 @@
     "crashed": false,
     "detail": "{\"learning\": {\"queued\": 0, \"topics\": [], \"skipped_private\": 0, \"authority\": \"BACKGROUND_LEARNER\", \"internet_learning\": true, \"verification_required\": true}, \"up",
     "failure_class": "",
-    "seconds": 6.31,
+    "seconds": 6.34,
     "status": "works"
    },
    "network_loss": {
@@ -24623,35 +24627,35 @@
      "crashed": false,
      "detail": "{\"learning\": {\"queued\": 0, \"topics\": [], \"skipped_private\": 0, \"authority\": \"BACKGROUND_LEARNER\", \"internet_learning\": true, \"verification_required\": true}, \"up",
      "failure_class": "",
-     "seconds": 1.71,
+     "seconds": 1.65,
      "status": "claimed_success"
     },
     "refused": {
      "crashed": false,
      "detail": "{\"learning\": {\"queued\": 0, \"topics\": [], \"skipped_private\": 0, \"authority\": \"BACKGROUND_LEARNER\", \"internet_learning\": true, \"verification_required\": true}, \"up",
      "failure_class": "",
-     "seconds": 2.05,
+     "seconds": 1.91,
      "status": "claimed_success"
     },
     "refused_again": {
      "crashed": false,
      "detail": "{\"learning\": {\"queued\": 0, \"topics\": [], \"skipped_private\": 0, \"authority\": \"BACKGROUND_LEARNER\", \"internet_learning\": true, \"verification_required\": true}, \"up",
      "failure_class": "",
-     "seconds": 2.02,
+     "seconds": 1.9,
      "status": "claimed_success"
     },
     "server_error": {
      "crashed": false,
      "detail": "{\"learning\": {\"queued\": 0, \"topics\": [], \"skipped_private\": 0, \"authority\": \"BACKGROUND_LEARNER\", \"internet_learning\": true, \"verification_required\": true}, \"up",
      "failure_class": "",
-     "seconds": 1.82,
+     "seconds": 1.67,
      "status": "claimed_success"
     },
     "timeout": {
      "crashed": false,
      "detail": "{\"learning\": {\"queued\": 0, \"topics\": [], \"skipped_private\": 0, \"authority\": \"BACKGROUND_LEARNER\", \"internet_learning\": true, \"verification_required\": true}, \"up",
      "failure_class": "",
-     "seconds": 1.79,
+     "seconds": 1.67,
      "status": "claimed_success"
     }
    },
@@ -24902,7 +24906,7 @@
    "handler": "app.intelligence.explore.Explore.satellite_pass",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"passes\", \"place\": \"near Washington, D.C.\", \"satellite\": \"ISS (ZARYA)\", \"passes\": [{\"rise\": \"2026-12-20T07:02:26+00:00\", \"set\"",
+    "detail": "{\"intelligence\": true, \"explore\": \"passes\", \"place\": \"near Washington, D.C.\", \"satellite\": \"ISS (ZARYA)\", \"passes\": [{\"rise\": \"2026-12-20T07:01:59+00:00\", \"set\"",
     "failure_class": "",
     "seconds": 0.02,
     "status": "works"
@@ -24940,7 +24944,7 @@
      "crashed": false,
      "detail": "ValueError: No orbital elements for the space stations: CelesTrak could not be read (UnsafeUrlError), and none of this group are held yet. Ask for it yourself (",
      "failure_class": "INVALID_INPUT",
-     "seconds": 0.01,
+     "seconds": 0.0,
      "status": "failed"
     }
    },
@@ -25306,7 +25310,7 @@
     },
     "problems": [],
     "ran": {
-     "BACKGROUND_LEARNER": true,
+     "BACKGROUND_LEARNER": false,
      "LOCAL_OWNER": true,
      "REMOTE_OWNER": true,
      "UNTRUSTED_EXTERNAL_CONTENT": false
@@ -25318,7 +25322,7 @@
     "network_loss"
    ],
    "description": "e0864b7f8b866b71",
-   "digest": "6cd0104e1a59906a",
+   "digest": "d969f9f11ab435d5",
    "findings": [],
    "handler": "app.video_workflow.VideoWorkflow.search_play",
    "live": {
@@ -25333,43 +25337,43 @@
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: www.youtube.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.71,
+     "seconds": 1.63,
      "status": "failed"
     },
     "refused": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: www.youtube.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.67,
+     "seconds": 1.55,
      "status": "failed"
     },
     "refused_again": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: www.youtube.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.68,
+     "seconds": 1.66,
      "status": "failed"
     },
     "server_error": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: www.youtube.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.72,
+     "seconds": 1.62,
      "status": "failed"
     },
     "timeout": {
      "crashed": false,
      "detail": "UnsafeUrlError: Host could not be resolved: www.youtube.com",
      "failure_class": "INVALID_INPUT",
-     "seconds": 1.6,
+     "seconds": 1.66,
      "status": "failed"
     }
    },
-   "permission": "web_search",
+   "permission": "media_playback",
    "risk": "medium",
    "schema": "0b2d19fbb5c596c6",
    "status": "certified",
-   "tier": "PASSIVE",
+   "tier": "ORDINARY",
    "tier_listed": true
   },
   "secret_broker_status": {
@@ -25958,7 +25962,7 @@
    "handler": "app.intelligence.explore.Explore.launches",
    "live": {
     "crashed": false,
-    "detail": "{\"intelligence\": true, \"explore\": \"launches\", \"mode\": \"upcoming\", \"query\": \"\", \"launches\": [{\"name\": \"Ariane 62 | Metop-SG B1\", \"provider\": \"Arianespace\", \"time",
+    "detail": "{\"intelligence\": true, \"explore\": \"launches\", \"mode\": \"upcoming\", \"query\": \"\", \"launches\": [{\"name\": \"Falcon 9 Block 5 | Starlink Group 15-21\", \"provider\": \"Spa",
     "failure_class": "",
     "seconds": 0.0,
     "status": "works"
@@ -26037,9 +26041,9 @@
    "handler": "app.revenue.RevenueWorkspace.execute",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"What is an Audit? - Types of Audits & Auditing Certification | ASQ\", \"url\": \"https://asq.org/quality-resources/auditin",
+    "detail": "{\"query\": \"audit\", \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspection, survey",
     "failure_class": "",
-    "seconds": 2.04,
+    "seconds": 1.75,
     "status": "works"
    },
    "network_loss": {
@@ -26047,35 +26051,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.4,
+     "seconds": 0.39,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.62,
+     "seconds": 0.42,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.49,
+     "seconds": 0.4,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.44,
+     "seconds": 0.4,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.52,
+     "seconds": 0.4,
      "status": "unavailable"
     }
    },
@@ -26394,7 +26398,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"plates\", \"place\": \"near Washington, D.C.\", \"plate\": {\"code\": \"NA\", \"name\": \"North America\"}, \"orogen\": null, \"boundaries\": [{",
     "failure_class": "",
-    "seconds": 7.98,
+    "seconds": 5.51,
     "status": "works"
    },
    "network_loss": {
@@ -26671,7 +26675,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"tides\", \"place\": \"near Washington, D.C.\", \"station\": {\"id\": \"8594900\", \"name\": \"WASHINGTON, Washington Channel, D.C.\", \"state",
     "failure_class": "",
-    "seconds": 5.09,
+    "seconds": 5.54,
     "status": "works"
    },
    "network_loss": {
@@ -26909,16 +26913,14 @@
    ],
    "description": "ad9fc014ea80e4dc",
    "digest": "edf8e921a95d4b30",
-   "findings": [
-    "live: hung (did not finish)"
-   ],
+   "findings": [],
    "handler": "app.tools.research.register_research_tools.<locals>.tor_web_research",
    "live": {
     "crashed": false,
-    "detail": "did not finish",
+    "detail": "",
     "failure_class": "",
-    "seconds": 60.0,
-    "status": "hung"
+    "seconds": 42.31,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
@@ -26960,7 +26962,7 @@
    "permission": "public_web_read",
    "risk": "low",
    "schema": "06f200ee1c297190",
-   "status": "review",
+   "status": "certified",
    "tier": "PASSIVE",
    "tier_listed": true
   },
@@ -27233,7 +27235,7 @@
     "crashed": false,
     "detail": "{\"intelligence\": true, \"explore\": \"reach\", \"place\": \"near Washington, D.C.\", \"latitude\": 38.88949, \"longitude\": -77.03524, \"mode\": \"walk\", \"minutes\": 15, \"area_",
     "failure_class": "",
-    "seconds": 2.3,
+    "seconds": 2.23,
     "status": "works"
    },
    "network_loss": {
@@ -27312,7 +27314,7 @@
     "crashed": false,
     "detail": "",
     "failure_class": "",
-    "seconds": 12.62,
+    "seconds": 11.38,
     "status": "empty"
    },
    "network_loss": {
@@ -27833,7 +27835,7 @@
     },
     "problems": [],
     "ran": {
-     "BACKGROUND_LEARNER": true,
+     "BACKGROUND_LEARNER": false,
      "LOCAL_OWNER": true,
      "REMOTE_OWNER": true,
      "UNTRUSTED_EXTERNAL_CONTENT": false
@@ -27844,14 +27846,14 @@
     "authority"
    ],
    "description": "0197f1d37d5e9cbf",
-   "digest": "62a12fdb0bc9baca",
+   "digest": "ff2a85c8a41cfe67",
    "findings": [],
    "handler": "app.video_workflow.VideoWorkflow.control_player",
-   "permission": "filesystem_read",
+   "permission": "media_control",
    "risk": "medium",
    "schema": "de0d0f0b8779cc94",
    "status": "certified",
-   "tier": "PASSIVE",
+   "tier": "ORDINARY",
    "tier_listed": true
   },
   "video_preview": {
@@ -28691,7 +28693,7 @@
     "crashed": false,
     "detail": "RobotsDisallowed: robots.txt disallows retrieval: https://nowcoast.noaa.gov/geoserver/observations/satellite/ows?service=WMS&version=1.3.0&request=GetMap&layers",
     "failure_class": "PERMISSION_DENIED",
-    "seconds": 1.82,
+    "seconds": 1.23,
     "status": "failed"
    },
    "network_loss": {
@@ -28847,9 +28849,9 @@
    "handler": "app.web3.Web3Data.defi",
    "live": {
     "crashed": false,
-    "detail": "{\"web3_view\": true, \"defi_view\": true, \"fetched_at\": \"2026-12-19T22:22:21+00:00\", \"total_tvl_usd\": 60683946856, \"chain_count\": 274, \"chains\": [{\"name\": \"Ethereu",
+    "detail": "{\"web3_view\": true, \"defi_view\": true, \"fetched_at\": \"2026-12-20T06:29:59+00:00\", \"total_tvl_usd\": 60468326257, \"chain_count\": 274, \"chains\": [{\"name\": \"Ethereu",
     "failure_class": "",
-    "seconds": 7.21,
+    "seconds": 6.52,
     "status": "works"
    },
    "network_loss": {
@@ -29005,10 +29007,10 @@
    "handler": "app.web3.Web3Data.networks",
    "live": {
     "crashed": false,
-    "detail": "{\"web3_view\": true, \"networks_view\": true, \"fetched_at\": \"2026-12-19T22:22:22+00:00\", \"networks\": [{\"key\": \"ethereum\", \"name\": \"Ethereum\", \"coin\": \"ETH\", \"gas_s",
+    "detail": "",
     "failure_class": "",
-    "seconds": 7.64,
-    "status": "works"
+    "seconds": 4.74,
+    "status": "empty"
    },
    "network_loss": {
     "changed_schema": {
@@ -29196,9 +29198,9 @@
    "handler": "app.tools.research.register_research_tools.<locals>.web_search",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"count\": 10, \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspe",
+    "detail": "{\"query\": \"audit\", \"count\": 10, \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"Some typical stages in the ",
     "failure_class": "",
-    "seconds": 2.35,
+    "seconds": 2.01,
     "status": "works"
    },
    "network_loss": {
@@ -29206,35 +29208,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.37,
+     "seconds": 0.36,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.39,
+     "seconds": 0.34,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.44,
+     "seconds": 0.37,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.4,
+     "seconds": 0.35,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.42,
+     "seconds": 0.36,
      "status": "unavailable"
     }
    },
@@ -29500,9 +29502,9 @@
    "handler": "app.tools.research.register_research_tools.<locals>.wide_web_search",
    "live": {
     "crashed": false,
-    "detail": "{\"query\": \"audit\", \"count\": 19, \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"An energy audit is an inspe",
+    "detail": "{\"query\": \"audit\", \"count\": 19, \"results\": [{\"title\": \"Audit - Wikipedia\", \"url\": \"https://en.wikipedia.org/wiki/Audit\", \"snippet\": \"Some typical stages in the ",
     "failure_class": "",
-    "seconds": 2.7,
+    "seconds": 1.93,
     "status": "works"
    },
    "network_loss": {
@@ -29510,35 +29512,35 @@
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.22,
+     "seconds": 0.19,
      "status": "unavailable"
     },
     "refused": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.23,
+     "seconds": 0.18,
      "status": "unavailable"
     },
     "refused_again": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.25,
+     "seconds": 0.19,
      "status": "unavailable"
     },
     "server_error": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.22,
+     "seconds": 0.2,
      "status": "unavailable"
     },
     "timeout": {
      "crashed": false,
      "detail": "",
      "failure_class": "",
-     "seconds": 0.25,
+     "seconds": 0.2,
      "status": "unavailable"
     }
    },

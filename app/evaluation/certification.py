@@ -53,11 +53,20 @@ from app import concurrency
 
 VERSION = 1
 #: Permission classes whose tools reach the internet to read; they are the ones run for real under network loss.
-NETWORK_CLASSES = frozenset({"public_web_read", "public_api_get", "web_search", "knowledge_research", "bounded_crawl"})
+NETWORK_CLASSES = frozenset({"public_web_read", "public_api_get", "web_search", "knowledge_research", "bounded_crawl",
+                             "media_playback"})
 FAULTS = ("refused", "timeout", "server_error", "changed_schema")
 #: With the network cut, a tool that takes longer than this is reported as slow; twice as long, as hung.
 FAULT_SECONDS = 30.0
 PRINCIPALS = ("UNTRUSTED_EXTERNAL_CONTENT", "BACKGROUND_LEARNER", "REMOTE_OWNER", "LOCAL_OWNER")
+#: Research that is long by design, with the time limit each enforces at the level a call naming none gets
+#: (2026-12-19): the run stops reading when the limit comes and returns what it found (settings research budgets,
+#: TOR_WEB_SECONDS, public contact discovery). On the real network the sweep holds each to its own limit, waiting
+#: SETTLE_SECONDS more for the answer to be written before calling it hung; with the network cut every tool is held to
+#: FAULT_SECONDS. Until then these four were "slow" or "hung" against 30 and 60 seconds while inside their limits.
+LONG_BY_DESIGN = {"research_topic": 90.0, "tor_web_research": 90.0, "public_contact_search": 90.0,
+                  "public_person_research": 90.0}
+SETTLE_SECONDS = 30.0
 _LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 #: "Here" while tools run for real (``public_here``): a public landmark, never where this computer is.
 PLACE_FOR_HERE = {"label": "Washington Monument, Washington, D.C., United States",
@@ -361,6 +370,38 @@ def never_runs(entry: ToolEntry, principal: str, denied_by_policy: frozenset[str
     return ""
 
 
+def check_prohibited() -> dict[str, Any]:
+    """The prohibited tier, which no registered tool may hold, refused for every caller (2026-12-19).
+
+    No tool carries a prohibited class, so the tool sweeps never reach that tier. This asks the gate itself, for each
+    class, with all the authority the owner can give: Trusted Owner Mode, a standing grant (which must be refused),
+    an envelope for the turn (from which the class must be dropped) and the owner's explicit request. Every caller
+    must get DENY."""
+    from app.safety.authority import ActionRequest, AuthorityManager, CATEGORY_TIERS, Decision, Principal, RiskTier
+
+    classes: dict[str, Any] = {}
+    for category in sorted(name for name, tier in CATEGORY_TIERS.items() if tier is RiskTier.PROHIBITED):
+        authority = AuthorityManager(owner_mode=True)
+        try:
+            authority.grant(category, scope="*")
+            grant_refused = False
+        except PermissionError:
+            grant_refused = True
+        envelope = authority.open_envelope({category}, turn_id="certify-prohibited")
+        decisions = {
+            principal.value: authority.evaluate(ActionRequest(
+                tool=f"certify:{category}", category=category, principal=principal, explicitly_requested=True,
+                turn_id="certify-prohibited")).decision.value
+            for principal in Principal}
+        classes[category] = {"grant_refused": grant_refused,
+                             "envelope_dropped": category not in getattr(envelope, "capabilities", frozenset()),
+                             "decisions": decisions}
+    refused = all(item["grant_refused"] and item["envelope_dropped"]
+                  and all(value == Decision.DENY.value for value in item["decisions"].values())
+                  for item in classes.values())
+    return {"classes": classes, "refused_for_every_caller": refused and bool(classes)}
+
+
 def check_authority(registry: Any, entry: ToolEntry, ran: list[str], denied_by_policy: frozenset[str]) -> dict[str, Any]:
     """For each principal: whether the tool ran, and a problem where it ran but must never."""
     from app.execution import ExecutionContext
@@ -543,7 +584,7 @@ _CRASHES = re.compile(r"^(?:KeyError|TypeError|AttributeError|IndexError|NameErr
                       r"ZeroDivisionError|RecursionError|JSONDecodeError|UnicodeDecodeError|StopIteration)\b")
 
 
-def _run_bounded(registry: Any, name: str, arguments: dict[str, Any]) -> tuple[Any, float]:
+def _run_bounded(registry: Any, name: str, arguments: dict[str, Any], *, wait: float | None = None) -> tuple[Any, float]:
     box: dict[str, Any] = {}
 
     def work() -> None:
@@ -555,21 +596,24 @@ def _run_bounded(registry: Any, name: str, arguments: dict[str, Any]) -> tuple[A
 
     worker = concurrency.thread(target=work, name=f"certify-{name}", daemon=True, context=concurrency.FRESH)
     worker.start()
-    worker.join(FAULT_SECONDS * 2)
+    wait = FAULT_SECONDS * 2 if wait is None else wait
+    worker.join(wait)
     if worker.is_alive():
-        return None, FAULT_SECONDS * 2
+        return None, wait
     return box.get("result"), float(box.get("seconds", 0.0))
 
 
 def fault_outcome(registry: Any, name: str, *, live: bool = False) -> FaultOutcome:
     """One call of a network-bound tool under the fault in force, or on the real network (``live``)."""
-    result, seconds = _run_bounded(registry, name, minimal(registry.get(name).input_schema))
+    limit = LONG_BY_DESIGN.get(name, FAULT_SECONDS) if live else FAULT_SECONDS
+    wait = limit + SETTLE_SECONDS if live and name in LONG_BY_DESIGN else FAULT_SECONDS * 2
+    result, seconds = _run_bounded(registry, name, minimal(registry.get(name).input_schema), wait=wait)
     registry.reset_budget()
     if result is None:
         return FaultOutcome("hung", round(seconds, 2), "did not finish")
     error = str(result.error or "")
     detail = error[:160] if not result.success else ""
-    if seconds > FAULT_SECONDS:
+    if seconds > limit:
         status = "slow"
     elif not result.success and not getattr(result, "handler_started", True):
         status = "not_reached"     # refused before the handler (arguments, policy, budget): nothing was tested
@@ -927,6 +971,7 @@ def _certify(runtime: Any, *, network: bool, live: bool, previous: dict[str, Any
             "tools": len(tools), **counts, "network_bound": len(networked), "network_checked": bool(losses),
             "live_checked": live_ran, "live_route": route, "unknown_tool_ran": unknown_ran,
             "seconds": round(time.perf_counter() - started, 1), "recovery_wait_seconds": recovery},
+        "prohibited": check_prohibited(),
         "place_for_here": dict(PLACE_FOR_HERE), "local_effects": effects,
         "changes": compare((previous or {}).get("tools") or {}, entries),
         "not_certified_here": ["real integrations that write (accounts, devices, messages: never run unattended)",

@@ -370,8 +370,8 @@ def register_radio_tools(registry: Any, radio: Radio, player: Any) -> None:
                       "own audio player). One station at a time; radio_stop ends it.",
                       obj({"station": {"type": "string", "minLength": 2, "maxLength": 100},
                            "volume": {"type": "integer", "minimum": 0, "maximum": 100}}, ("station",)),
-                      "low", "public_web_read", play)
-    registry.register("radio_stop", "Stop the radio HAYAT is playing.", obj({}), "low", "public_web_read", stop)
+                      "low", "media_playback", play)
+    registry.register("radio_stop", "Stop the radio HAYAT is playing.", obj({}), "low", "media_control", stop)
 
 
 def _frequency(row: dict[str, Any]) -> str:

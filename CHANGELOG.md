@@ -4,6 +4,63 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.5.0 — 19 December 2026
+
+Everything since v1.4.1, the same night. Nothing was removed; every tool and protection of v1.4.1 is still there.
+
+### Job search with your own free keys
+
+- **Jooble (the United States and India), Adzuna (19 countries) and USAJOBS (US federal jobs)** join job searches
+  once you save their free keys in Studios → Keys (a new Jobs group; Save & test runs one small search). HAYAT never
+  registers for you. Jooble India brings local, labour and skilled jobs; USAJOBS sends the email you registered with
+  to data.usajobs.gov only, as its terms ask.
+- **Keys stay out of every log.** Jooble takes its key in the web address and Adzuna in the query, which is why they
+  were not used before: keyed requests record the address with the key replaced by "…", and no error contains it.
+- **robots.txt is honoured:** Jooble's API is open and also feeds the automatic rounds; Adzuna's and USAJOBS's API
+  hosts close everything to automated readers, so HAYAT asks them only for searches you make, under your Research
+  access choice.
+- **Several sources, one list:** a posting Jooble or Adzuna republishes is noted on the original ("also listed on
+  Jooble") instead of stored twice; estimated salaries are left out; HAYAT keeps its own daily ceiling per API.
+
+### Safer permission tiers
+
+- **Playing sound or video is an effect, not an observation.** Radio playback, the chat players' controls and
+  `search_play_video` (which downloads the whole video) were passive reads, which the unattended background learner
+  may run. They now have their own ordinary classes, and your own camera's player is a camera class that privacy mode
+  blocks. Your own words, a button press and Trusted Owner Mode still play at once.
+- **The prohibited tier is checked by the certificate**: payments, purchases, credentials, changing Windows and
+  changing HAYAT's own permissions are refused for every caller, even with every authority you can give.
+
+### Research, faster and within its limits
+
+- Tor web research and person research no longer default to their deepest level; each Tor level has its own time
+  limit. Live through Tor in the certificate: topic research 52 s, Tor web research 42 s, person research 42 s,
+  contact search 34 s, each within its 90-second limit.
+- The market brief reads its parts side by side: 12 seconds instead of 40.
+- The certificate holds long research to the limit each enforces, and the tools left for review went from 12 to 5.
+
+### Seeing and finding
+
+- **HAYAT's own picture viewer:** a picture in the chat opens over HAYAT; Previous and Next step through every
+  picture of the conversation, with fit or actual size, Open in Photos and Show in folder.
+- **The chat's video player answers the usual keys:** Space or K, the arrows (5 seconds), J and L (10 seconds), up
+  and down for volume, M to mute.
+- **Find a layer in the atlas:** a box narrows the forty-odd layers as you type, and knows the words people use
+  (planes, FM, wifi, cables).
+- **The mind's stages say how far away they are:** a stage not reached shows what it still needs ("12 of the 20
+  verdicts it needs from you").
+
+### Checked
+
+- **The certificate for v1.5.0:** all 693 tools checked for who may run them and for approvals, and the prohibited
+  tier asked directly; the 147 that read the network also with the network cut (735 calls, none crashed) and 141 of
+  them once on the real network through Tor (none crashed): **688 certified for what was checked, 5 for review, 0
+  failing**. Seven tools left review; the five still there answer from this computer, explained in
+  [certification](docs/certification.md).
+- **Every tool that only reads local state runs for real** in the test sandbox with its smallest input (174 tools,
+  none crashed), so more tools have a test where their own code ran and succeeded. Unknown jobs and inventions are
+  answered in plain words instead of a raw error.
+
 ## v1.4.1 — 19 December 2026
 
 Everything since v1.4.0, the same day. Nothing was removed; every tool and protection of v1.4.0 is still there. The

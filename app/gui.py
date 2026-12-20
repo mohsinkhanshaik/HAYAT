@@ -288,6 +288,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         # references here keeps generated pictures on screen for the life of the
         # window.
         self._inline_images: list[Any] = []
+        # Every picture this conversation has shown, in order: HAYAT's viewer steps through them (app/gui_image_viewer.py).
+        self._chat_images: list[Any] = []
         self._video_cards: dict[str, Any] = {}
         self._video_link_cards: dict[str, Any] = {}
         self._evidence_cards: list[Any] = []
@@ -3697,7 +3699,11 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             self.chat.insert("end", "\n  Preview unavailable.", "stamp")
         self.chat.insert("end", "\n")
         self.chat.insert("end", f"  Open full size{detail} ↗", tag)
-        self._link_tag(tag, lambda p=path: self._open_file(p))
+        if path not in self._chat_images:
+            self._chat_images.append(path)
+            del self._chat_images[:-200]
+        self._link_tag(tag, lambda p=path: self._open_image_viewer(p))
+
         from app.gui_image_card import copy_image, generation_record, reveal
 
         actions = [("Show in folder", lambda p=path: reveal(p)),
@@ -3713,6 +3719,17 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             self.chat.insert("end", label, action_tag)
             self._link_tag(action_tag, command)
         self.chat.insert("end", "\n")
+
+    def _open_image_viewer(self, path: Any) -> None:
+        """A picture clicked in the chat opens in HAYAT's viewer, which steps through this conversation's pictures
+        (2026-12-19; the Windows viewer showed one at a time and is a button there now)."""
+        try:
+            from app.gui_image_viewer import open_viewer
+
+            open_viewer(self, list(self._chat_images), path)
+        except Exception as exc:
+            self._record_failure("Opening the picture viewer", exc, stage="image_viewer")
+            self._open_file(path)
 
     def _link_tag(self, tag: str, command: Any) -> None:
         """Style a text tag as a link and run `command` when it is clicked."""
@@ -6166,6 +6183,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         self.chat.configure(state="normal")
         self.chat.delete("1.0", "end")
         self._inline_images.clear()
+        self._chat_images.clear()
         for card in self._video_cards.values():
             card.close()
             card.destroy()

@@ -99,3 +99,18 @@ def test_development_questions_reach_the_tool():
     assert development_request("how developed are you")
     assert not development_request("what stage is the project in")
     assert direct_development_plan("how developed are you", ["cognitive_development"])[0]["tool"] == "cognitive_development"
+
+
+def test_a_stage_not_reached_says_how_far_away_it_is(tmp_path):
+    """2026-12-19: the next step named what to do but not how far there was to go."""
+    network = SimpleNamespace(status=lambda: {"memories": 10, "standing_alone": 7, "links": 4, "kinds": "purpose"})
+    rt = _runtime(tmp_path, memory_network=network)
+    for index in range(40):
+        rt.memory.record_message("s", "user", f"message {index}")
+    report = CognitiveDevelopment(lambda: rt, tmp_path / "memory" / "development.db").assess()
+    stages = {stage["name"]: stage for stage in report["stages"]}
+    assert stages["Observation"]["next_step"].endswith("Still needed: 40 of the 100 it needs.")
+    assert "Still needed: 30% of the 50% it needs." in stages["Association"]["next_step"]
+    metacognition = stages["Metacognition"]["next_step"]
+    assert "0 of the 20 verdicts it needs from you" in metacognition and "of the 1 it needs" not in metacognition
+    assert "Still needed" not in stages["Recognition"]["next_step"]  # passed: nothing more to say

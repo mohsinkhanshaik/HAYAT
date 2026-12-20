@@ -315,6 +315,10 @@ def research_onion(parent, query: str, level: str = 'deep'):
         fetcher.close()
 
 
+#: The time limit of each Tor web research level (seconds); the run returns what it found when it is reached.
+TOR_WEB_SECONDS = {'quick': 60, 'normal': 90, 'deep': 150}
+
+
 def research_tor_web(parent, query: str, level: str = 'deep', *, check=None):
     """Ordinary public-web research through Tor; never mislabeled as onion-only."""
     from app.privacy_masks import ROUTE
@@ -334,8 +338,9 @@ def research_tor_web(parent, query: str, level: str = 'deep', *, check=None):
     fetcher = TorRequiredFetcher('HAYAT-TorWebResearch/1.0', timeout=timeout, delay=.5, respect_robots=True, check=check)
     search = SearchProviderChain([DuckDuckGoHtmlSearch(timeout=timeout, require_tor=True),
                                   BingRssSearch(timeout=timeout, require_tor=True)])
+    # Each level has its own time limit (2026-12-19): quick and normal no longer inherit the deep run's 150 seconds.
     budget = ResearchBudget(searches=2, pages={'quick': 3, 'normal': 6, 'deep': 8}[level],
-                            max_seconds=150, max_bytes=8 * 1024 * 1024, min_sources=2, max_workers=2)
+                            max_seconds=TOR_WEB_SECONDS[level], max_bytes=8 * 1024 * 1024, min_sources=2, max_workers=2)
     try:
         with TemporaryDirectory(prefix='hayat-tor-web-') as scratch:
             # No second look: this budget keeps the load on Tor small on purpose (app/research/deepening.py).

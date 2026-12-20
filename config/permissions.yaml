@@ -91,6 +91,9 @@ permissions:
   camera_use: ALLOW
   application_discover: ALLOW
   application_launch: ALLOW
+  # Playing sound or video, and pausing or stopping it (2026-12-19): ordinary local effects.
+  media_playback: ALLOW
+  media_control: ALLOW
   delete_system_file: DENY
   modify_system: DENY
   financial_transaction: DENY

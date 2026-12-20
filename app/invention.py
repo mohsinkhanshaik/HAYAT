@@ -238,7 +238,8 @@ class InventionWorkbench:
         with self._db() as db:
             row = db.execute('SELECT payload FROM projects WHERE id=?', (project_id,)).fetchone()
         if row is None:
-            raise KeyError(project_id)
+            from app.errors import NotFound
+            raise NotFound(f"There is no invention project {project_id}. Say “list invention projects” to see them.")
         return json.loads(row['payload'])
 
     def list(self):

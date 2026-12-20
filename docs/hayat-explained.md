@@ -40,17 +40,17 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
   them; predictions are checked against what actually happened.
 - **Zero cost, enforced.** Paid APIs and cloud fallbacks are blocked in code, not just turned off.
 - **Plain answers.** Results are explained in words — never raw JSON or dictionaries.
-- **Huge but tested.** About 262,000 lines of Python across 843 modules, with 13,279 automated tests.
+- **Huge but tested.** About 263,000 lines of Python across 846 modules, with 13,308 automated tests.
 
 ## Working status and tests
 
-For release v1.4.1 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
+For release v1.5.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 
 | Check | Result |
 | --- | --- |
-| Automated tests in this repository | **13,279** (13,088 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
-| Full offline suite on a fresh public build, with no private data or runtime folder | **13,088 passed, 0 failed**, 191 skipped, in about 27 minutes |
-| Tool certification: all 693 tools against admission and approvals; the 148 network-bound tools also with the network cut (740 calls), and 142 of them once on the real network through Tor | **681 certified** for what was checked, 12 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Automated tests in this repository | **13,308** (13,117 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
+| Full offline suite on a fresh public build, with no private data or runtime folder | **13,117 passed, 0 failed**, 191 skipped, in about 29 minutes |
+| Tool certification: all 693 tools against admission and approvals, and the prohibited tier asked directly; the 147 network-bound tools also with the network cut (735 calls), and 141 of them once on the real network through Tor | **688 certified** for what was checked, 5 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
 | Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
 | Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
 | GitHub automatic checks on every change | Passing: lint and the core tests on a clean Windows machine |

@@ -33,6 +33,32 @@ def catalog() -> list[dict[str, Any]]:
             {"name": "HAYAT_KEY_WSDOT", "title": "WSDOT · Washington highway cameras (access code)", "group": "Cameras",
              "unlocks": "Washington State's HighwayCameras API, alongside the keyless WSDOT map catalog.",
              "signup": "https://wsdot.wa.gov/traffic/api/", "test": "feed:cameras_wsdot"}]
+    # Jobs (2026-12-19): each joins job searches once saved (app/jobs/keyed.py). USAJOBS asks for the email its key was
+    # registered with, sent only to data.usajobs.gov; Adzuna's country is used when a search names no place it knows.
+    keys += [
+        {"name": "HAYAT_KEY_JOOBLE", "title": "Jooble · jobs in the United States", "group": "Jobs",
+         "unlocks": "Jooble's job search for the United States (a key from jooble.org), in searches and automatic rounds.",
+         "signup": "https://jooble.org/api/about", "test": "jobs:jooble"},
+        {"name": "HAYAT_KEY_JOOBLE_IN", "title": "Jooble India · local, labour and skilled jobs", "group": "Jobs",
+         "unlocks": "Jooble's job search for India (a key from in.jooble.org): helper, driver, factory and office jobs.",
+         "signup": "https://in.jooble.org/api/about", "test": "jobs:jooble_in"},
+        {"name": "HAYAT_KEY_ADZUNA_ID", "title": "Adzuna · app ID", "group": "Jobs",
+         "unlocks": "Adzuna's jobs in 19 countries, for searches you make (with the app key below).",
+         "signup": "https://developer.adzuna.com/signup", "test": "jobs:adzuna"},
+        {"name": "HAYAT_KEY_ADZUNA_KEY", "title": "Adzuna · app key", "group": "Jobs",
+         "unlocks": "The second half of Adzuna's free sign-up.", "signup": "https://developer.adzuna.com/signup",
+         "test": "jobs:adzuna"},
+        {"name": "HAYAT_KEY_ADZUNA_COUNTRY", "title": "Adzuna · your country (in, us, gb, ...)", "group": "Jobs",
+         "unlocks": "Adzuna's country site to use when a search names no place: two letters, such as in or us.",
+         "signup": "https://developer.adzuna.com/docs/search", "test": "jobs:adzuna", "pattern": r"[A-Za-z]{2}"},
+        {"name": "HAYAT_KEY_USAJOBS", "title": "USAJOBS · US federal jobs (API key)", "group": "Jobs",
+         "unlocks": "Official US federal jobs from USAJOBS, for searches you make (with your registered email below).",
+         "signup": "https://developer.usajobs.gov/apirequest/", "test": "jobs:usajobs"},
+        {"name": "HAYAT_KEY_USAJOBS_EMAIL", "title": "USAJOBS · the email you registered with", "group": "Jobs",
+         "unlocks": "USAJOBS requires it with every request; it is sent only to data.usajobs.gov.",
+         "signup": "https://developer.usajobs.gov/apirequest/", "test": "jobs:usajobs",
+         "pattern": r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}"},
+    ]
     for name, host, title in KEYED_511:
         keys.append({"name": f"HAYAT_KEY_511_{name.upper()}", "title": f"{title} · traffic cameras", "group": "Cameras",
                      "unlocks": f"Every public camera on {title}.", "signup": f"https://{host}/developers/doc",
@@ -44,7 +70,10 @@ def _valid(name: str, value: str) -> str:
     if not _NAME.fullmatch(name) or name not in {item["name"] for item in catalog()}:
         raise ValueError("Unknown key name.")
     value = str(value or "").strip()
-    if not value or len(value) > 200 or not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", value):
+    pattern = next((item.get("pattern") for item in catalog() if item["name"] == name), None)
+    if pattern and (len(value) > 254 or not re.fullmatch(pattern, value)):
+        raise ValueError("That does not look like what this row asks for; check it and paste it again.")
+    if not pattern and (not value or len(value) > 200 or not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", value)):
         raise ValueError("Paste the key exactly as the provider shows it (letters, digits and - _ . only, no spaces).")
     return value
 
@@ -103,6 +132,9 @@ def test(name: str, runtime: Any) -> str:
     item = next((entry for entry in catalog() if entry["name"] == name), None)
     if item is None:
         raise ValueError("Unknown key name.")
+    if item["test"].startswith("jobs:"):
+        from app.jobs.keyed import test_provider
+        return test_provider(item["test"].split(":", 1)[1], runtime.jobs.fetcher)
     if item["test"] == "finnhub":
         quote = runtime.markets.exchange_quote("AAPL")
         if not quote:

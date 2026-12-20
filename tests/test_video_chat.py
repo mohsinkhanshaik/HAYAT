@@ -258,3 +258,39 @@ def test_real_isolated_libvlc_player_pause_seek_rate_and_audio_track(tmp_path):
         if process.poll() is None:
             process.kill()
         process.communicate(timeout=5)
+
+
+def test_the_chat_player_answers_the_usual_video_keys(shared_tk, tmp_path):
+    """2026-12-19: Space / K play and pause, ← → 5 s, J L 10 s, ↑ ↓ volume, M mute."""
+    from app.gui import HayatGUI
+    from app.gui_video_player import NativeVideoPreview
+    gui = SimpleNamespace(**{name: getattr(HayatGUI, name) for name in ('PANEL_2', 'LINE', 'WHITE', 'BLACK', 'MUTED')})
+    gui._open_file = gui._open_video_studio = gui._open_video_editor = Mock()
+    import tkinter as tk
+    window = tk.Toplevel(shared_tk)  # key events reach only a shown window
+    card = NativeVideoPreview(window, gui, tmp_path / 'x.mp4')
+    card.after_cancel(card._launch_timer)
+    card._launch_timer = None
+    card.pack()
+    window.update()
+    card.focus_force()
+    window.update()
+    calls = []
+    card.toggle = lambda: calls.append('toggle')
+    card.mute = lambda: calls.append('mute')
+    card.seek = lambda position: calls.append(('seek', position))
+    card._send = lambda *message: calls.append(('send',) + message)
+    card._position, card._duration = 30.0, 100.0
+    try:
+        for key in ('space', 'Right', 'Left', 'l', 'j', 'm', 'Up', 'k'):
+            card.event_generate(f'<KeyPress-{key}>')
+            shared_tk.update()
+        assert calls == ['toggle', ('seek', 35.0), ('seek', 25.0), ('seek', 40.0), ('seek', 20.0), 'mute',
+                         ('send', 'volume', 70), 'toggle']
+        assert round(card.volume.get()) == 70
+        card._position = 98.0
+        card.event_generate('<KeyPress-Right>')
+        shared_tk.update()
+        assert calls[-1] == ('seek', 100.0)  # never past the end
+    finally:
+        window.destroy()

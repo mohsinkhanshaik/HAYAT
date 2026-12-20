@@ -13,7 +13,8 @@ from email.utils import parsedate_to_datetime
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urljoin, urlsplit
+from typing import Any
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
@@ -412,6 +413,87 @@ class PublicFetcher:
                 self._request_route.snapshot = previous
         transfers().web(resource.final_url or url, purpose=self.purpose, size=len(resource.content or b""), ms=resource.elapsed_ms)
         return resource
+
+    def keyed_json(self, method: str, url: str, *, secrets: tuple[str, ...] = (), json_body: Any = None,
+                   request_headers: dict[str, str] | None = None, max_bytes: int = 4 * 1024 * 1024,
+                   timeout: float | None = None) -> Any:
+        """A JSON API the owner holds a free key for (2026-12-19): GET or POST, with the checks ``fetch`` makes (the
+        address, robots.txt, publisher cooldowns and rate limits, the route) and none of its redirects.
+
+        Some APIs take the key in the web address (Jooble's path, Adzuna's query), which kept them out of HAYAT: the
+        transfer log records every address. Here every value in ``secrets`` is replaced in the logged address and in
+        any error raised (the error keeps its type, status and headers, so cooldowns still work)."""
+        from app.models.streaming import check_cancelled
+        from app.transfers import transfers
+
+        method = method.upper()
+        if method not in {"GET", "POST"}:
+            raise ValueError("Keyed API calls are GET or POST.")
+        hidden = tuple(sorted({value for value in secrets if value and len(value) >= 4}, key=len, reverse=True))
+
+        def scrub(value: Any) -> str:
+            text = str(value)
+            for secret in hidden:
+                text = text.replace(secret, "…").replace(quote(secret, safe=""), "…")
+            return text
+
+        check_cancelled()
+        if not getattr(self, "request_allowed", lambda: True)():
+            raise PermissionError("External research requests are disabled.")
+        started = time.perf_counter()
+        previous = getattr(self._request_route, "snapshot", None)
+        self._request_route.snapshot = self._route()
+        content = b""
+        try:
+            from app.research.request_budget import request_timeout
+
+            current = self.validate_url(url)
+            if not self._allowed_by_robots(current):
+                raise self._robots_refusal(current)
+            host = urlsplit(current).hostname or ""
+            paused = self.cooldown(host)
+            if paused is not None:
+                raise PublisherCooldown(current, paused[0], reason=f"it answered {paused[1]} earlier")
+            limit = request_timeout(timeout if timeout is not None else self.timeout)
+            self._rate_limit(host, self._host_delay(current, host), limit, current)
+            with self.client.stream(method, current, headers=request_headers, json=json_body,
+                                    timeout=request_timeout(limit, kind="page_http")) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    raise httpx.TooManyRedirects("A keyed API answered with a redirect; it is not followed.")
+                if response.status_code >= 400:
+                    self._refuse(response, current)
+                response.raise_for_status()
+                if int(response.headers.get("content-length", "0") or 0) > max_bytes:
+                    raise ValueError(f"Response exceeds {max_bytes} byte limit.")
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"Response exceeds {max_bytes} byte limit.")
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+            value = json.loads(content)
+        except Exception as exc:
+            transfers().web(scrub(url), purpose=self.purpose, size=0, ms=int((time.perf_counter() - started) * 1000),
+                            status="failed", error=type(exc).__name__)
+            exc.args = tuple(scrub(item) if isinstance(item, str) else item for item in exc.args)
+            for name in ("url", "final_url", "requested_url"):
+                if isinstance(getattr(exc, name, None), str):
+                    try:
+                        setattr(exc, name, scrub(getattr(exc, name)))
+                    except AttributeError:
+                        pass
+            exc.__cause__ = exc.__context__ = None  # a chained httpx error would print the full address
+            exc.__suppress_context__ = True
+            raise exc
+        finally:
+            if previous is None:
+                del self._request_route.snapshot
+            else:
+                self._request_route.snapshot = previous
+        transfers().web(scrub(url), purpose=self.purpose, size=len(content), ms=int((time.perf_counter() - started) * 1000))
+        return value
 
     @property
     def purpose(self) -> str:

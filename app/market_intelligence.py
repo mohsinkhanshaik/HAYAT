@@ -507,41 +507,58 @@ def sentiment(fetcher: Any, markets: Any, symbol: str, subject: str = "", series
 
 # -------------------------------------------------------------------------------------------- the brief
 
+#: The brief's time limit (2026-12-19). Its parts read different sources (candles, CFTC, GDELT) and ran one after
+#: another: 40 seconds through Tor in the certificate. They now run side by side, and a part still reading when the
+#: limit comes is named among the gaps instead of holding up the rest.
+BRIEF_SECONDS = 25.0
+
+
 def brief(markets: Any, manager: Any, ledger: ForecastLedger, symbol: str, asset: str = "auto") -> dict[str, Any]:
     """Everything HAYAT can say about one market, in plain words: what is happening, why it might be moving,
     what could happen with odds, how good those odds have been, and the risks. Each part says where it came from."""
+    from concurrent.futures import wait
+
+    from app import concurrency
     from app.market_scenarios import scenarios as compute
 
     sections: dict[str, Any] = {}
     gaps: list[str] = []
     ledger.resolve(markets)
-    try:
+
+    def scenario_part() -> dict[str, Any]:
         events = None
         if manager is not None:
             from app.market_events import events_and_markets
             events = events_and_markets(manager, markets)
         value = compute(markets, symbol, asset, events)
         ledger.record_scenarios(value)
-        value = apply_track_record(value, ledger)
-        sections["scenarios"] = value
-    except Exception as exc:
-        gaps.append(f"scenarios: {exc}")
-    try:
-        from app.market_influences import influences
+        return apply_track_record(value, ledger)
 
-        sections["influences"] = influences(markets, symbol, asset, None)
-    except Exception as exc:
-        gaps.append(f"what moves it: {exc}")
+    def influence_part() -> dict[str, Any]:
+        from app.market_influences import influences
+        return influences(markets, symbol, asset, None)
+
     key = ALIASES.get(symbol.strip().upper(), symbol.strip().upper())
+    parts: dict[str, tuple[str, Any]] = {"scenarios": ("scenarios", scenario_part),
+                                         "influences": ("what moves it", influence_part)}
     if key in CONTRACTS:
-        try:
-            sections["positioning"] = positioning(markets.fetcher, key, markets)
-        except Exception as exc:
-            gaps.append(f"positioning: {exc}")
+        parts["positioning"] = ("positioning", lambda: positioning(markets.fetcher, key, markets))
+    parts["sentiment"] = ("news tone", lambda: sentiment(markets.fetcher, markets, symbol))
+    pool = concurrency.Pool(len(parts), context=concurrency.CALLER, thread_name_prefix="market-brief")
     try:
-        sections["sentiment"] = sentiment(markets.fetcher, markets, symbol)
-    except Exception as exc:
-        gaps.append(f"news tone: {exc}")
+        futures = {name: pool.submit(work) for name, (_label, work) in parts.items()}
+        wait(list(futures.values()), timeout=BRIEF_SECONDS)
+        for name, future in futures.items():
+            label = parts[name][0]
+            if not future.done():
+                gaps.append(f"{label}: no answer within {BRIEF_SECONDS:.0f} seconds")
+                continue
+            try:
+                sections[name] = future.result()
+            except Exception as exc:
+                gaps.append(f"{label}: {exc}")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     sections["track_record"] = ledger.record_card((sections.get("scenarios") or {}).get("symbol", symbol))
     return {"markets": True, "brief_view": True, "symbol": symbol, "sections": sections, "gaps": gaps,
             "text": brief_text(symbol, sections, gaps),

@@ -116,71 +116,76 @@ though HAYAT on that computer reads through Tor. The certificate's summary names
 
 ## Results
 
-The committed certificate was written on 19 December 2026 (UTC) with both sweeps, for HAYAT 1.4.1. Its `commit` field
-(4a88bf2) is the commit the checked code was built on, and each tool's digests identify what ran. The run took 403.0
-seconds, including the 130-second wait between the sweeps. The live sweep read through Tor (`live_route`), as HAYAT
-does on the computer that made the certificate, with cameras direct.
+The committed certificate was written on 20 December 2026 (UTC; the evening of 19 December on the computer that made
+it) with both sweeps, for HAYAT 1.5.0. Its `commit` field (61b0bb0) is the commit the checked code was built on, and
+each tool's digests identify what ran. The run took 351.5 seconds, including the 130-second wait between the sweeps.
+The live sweep read through Tor (`live_route`), as HAYAT does on the computer that made the certificate, with cameras
+direct.
 
 | | Tools |
 | --- | --- |
-| Discovered | 693, of them 148 network-bound |
-| Certified | 681 |
-| Review | 12 |
+| Discovered | 693, of them 147 network-bound |
+| Certified | 688 |
+| Review | 5 |
 | Failing | 0 |
 
 **Authority.** Calls that ran, by caller, out of the tools in each tier:
 
-| Caller | Passive (408) | Ordinary (263) | Extended (8) | High consequence (14) |
+| Caller | Passive (402) | Ordinary (269) | Extended (8) | High consequence (14) |
 | --- | --- | --- | --- | --- |
 | External content | 0 | 0 | 0 | 0 |
-| Background learner | 356 | 7 | 0 | 0 |
-| Owner, remote device | 408 | 263 | 0 | 0 |
-| Owner, this computer | 408 | 263 | 8 | 0 |
+| Background learner | 350 | 7 | 0 | 0 |
+| Owner, remote device | 402 | 269 | 0 | 0 |
+| Owner, this computer | 402 | 269 | 8 | 0 |
 
 With every approval given, all 14 high-consequence tools ran for the owner at this computer. These are sending,
 connector and MCP writes, and changes to automations. Calls that external content asked for still ran none of the
-693.
+693. Six tools left the passive tier in this release: playing radio or a video and the chat players' controls are
+now ordinary effects (`media_playback`, `media_control`), and the owner's own camera player is `camera_use`, so the
+background learner can no longer run them.
 
-**Network loss.** There were 740 calls: 148 tools, four faults each, and "refused" once more. 495 failed and 215 said
-the data was unavailable. 30 returned data; they are the six tools below that answer from this computer, five calls
-each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.5 s and the slowest 6.1 s
+**Prohibited.** No tool holds a prohibited class, so the gate itself is asked (`check_prohibited`): for each of the 7
+classes (deleting Windows' files, changing Windows, money, purchases, credentials, getting around access control,
+changing its own permissions), with Trusted Owner Mode on, a standing grant (refused), an envelope for the turn (the
+class is dropped from it) and the owner's explicit request, every one of the 5 callers got DENY.
+
+**Network loss.** There were 735 calls: 147 tools, four faults each, and "refused" once more. 495 failed and 215 said
+the data was unavailable. 25 returned data; they are the five tools below that answer from this computer, five calls
+each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.6 s and the slowest 6.1 s
 (`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it answered
 the first.
 
-**Live.** 142 of the 148 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
+**Live.** 141 of the 147 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
 results:
 
-- 51 returned data and 20 gave an honest empty answer. Among the new tools, `geology_at` (1.7 s), `travel_reach`
-  (2.3 s), `radiation_levels` (7.0 s), `tectonic_plates` (8.0 s) and `offshore_sites` (9.8 s) answered for the test
-  place, and `connectivity_near` (4.8 s) and `electricity_access` (10.9 s) gave an empty answer.
-- 65 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
+- 48 returned data and 27 gave an honest empty answer.
+- 66 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
   knows: "Kraken lists no market for AUDIT" 10 times, "Only public HTTP and HTTPS URLs are permitted" 9 times and
-  "Supply 1–5 explicit public source URLs" 9 times. Among the new tools, `power_plants`, `water_levels` and
-  `radio_stations` asked for a place before reading anything, `radio_station` found no FCC station with the call sign
-  AUDIT, and `radio_play` said that Radio Browser's robots.txt closes its API to automated readers. Tools that need
-  stored cameras or events said none is stored, because the test sandbox starts with an empty intelligence store.
-- 4 were slow and 2 hung.
+  "Supply 1–5 explicit public source URLs" 9 times. Tools that need stored cameras or events said none is stored,
+  because the test sandbox starts with an empty intelligence store.
+- None was slow and none hung. The four long research tools are held to the limit each enforces at its default level
+  (`LONG_BY_DESIGN`, 90 seconds): topic research answered in 51.7 s, Tor web research in 42.3 s, person research in
+  42.1 s and contact search in 33.9 s. The market brief, whose parts now run side by side, took 12.0 s.
 - None crashed on a real reply.
 
-Calls that answered took a median 0.01 s, a 95th percentile 20.7 s, and at most 42.2 s.
+Calls that answered took a median 0.01 s, a 95th percentile 18.9 s, and at most 51.7 s.
 
-**For review (12):**
+**For review (5):** the five that answer from this computer and do not use the network: `intelligence_best_camera`
+(the stored camera catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts
+bundled with HAYAT, named as its source), `intelligence_monitor` (the monitor's own state) and `run_adaptive_review`
+(the learning queue, improvement proposals and model routes; its only requests go to HAYAT's own model engine on this
+computer). Each was read: none presents fetched data it could not have. They stay in review, because the check cannot
+tell a local answer from data invented with the network cut, and the check is not loosened to let them pass.
 
-- **Six answer from this computer and do not use the network:** `intelligence_best_camera` (the stored camera
-  catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts bundled with HAYAT,
-  named as its source), `intelligence_monitor` (the monitor's own state), `run_adaptive_review` (the learning
-  queue, improvement proposals and model routes; its only requests go to HAYAT's own model engine on this
-  computer) and, new in this release, `radio_stop` (it stops HAYAT's own audio player and says nothing is playing).
-  Each was read: none presents fetched data it could not have. They stay in review, because the check cannot tell a
-  local answer from data invented with the network cut, and the check is not loosened to let them pass.
-- **One takes longer by design:** `public_person_research` (no answer within 60 s; a deep search). In chat such
-  research answers within about 20 seconds with a notice and reports back when it is done.
-- **Three research tools are slow through Tor:** `tor_web_research` (no answer within 60 s this time; its own budget
-  is 150 seconds), `public_contact_search` (42.2 s) and `research_topic` (30.7 s).
-- **Two market tools were slow:** `market_brief` (40.0 s) and `market_sentiment` (a source did not answer within its
-  timeout, 32.0 s). Both were certified for v1.4.0, and their code has not changed since.
+**Since the certificate for v1.4.1** (19 December, commit 4a88bf2; 681 certified, 12 for review):
 
-**Since the certificate for v1.4.0** (19 December, commit f9fd7e6; 671 certified, 9 for review):
+- Certified now: `research_topic`, `tor_web_research`, `public_contact_search` and `public_person_research` (within
+  their own limits; the two that defaulted to their deepest level now default to normal), `market_brief` and
+  `market_sentiment` (the brief's parts run side by side), and `radio_stop` (now `media_control`, a local class).
+- Changed class, still certified: `radio_play` and `search_play_video` (`media_playback`), `video_player_control` and
+  `intelligence_camera_control` (`media_control`), `my_camera_play` (`camera_use`).
+
+**The certificate for v1.4.1, against the one for v1.4.0** (19 December, commit f9fd7e6; 671 certified, 9 for review):
 
 - New and certified: `offshore_sites`, `water_levels`, `radiation_levels`, `tectonic_plates`, `power_plants`,
   `geology_at`, `travel_reach`, `electricity_access`, `connectivity_near`, `radio_stations`, `radio_station` and

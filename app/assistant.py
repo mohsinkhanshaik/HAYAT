@@ -1503,6 +1503,13 @@ class AssistantService:
         "clipboard": {"clipboard_read", "clipboard_write"},
         "display": {"computer_observe"},
     }
+    # "play BBC Radio 4", "listen to Radio Paradise", "pause the video", "stop the radio" (2026-12-19): playback and
+    # its controls are ordinary effects (media_playback, media_control), carried by the owner's own words.
+    _MEDIA_NOUNS = r"(?:radio|music|video|song|stream|station|camera|player|audio|sound|podcast|playback)"
+    _MEDIA_REQUEST = re.compile(
+        r"(?i)\b(?:play|replay|listen\s+to|tune\s+(?:in\s+)?to)\b"
+        r"|\b(?:stop|pause|resume|unpause|mute|unmute|skip|volume|louder|quieter)\b.{0,40}?\b" + _MEDIA_NOUNS + r"\b"
+        r"|\b" + _MEDIA_NOUNS + r"\b.{0,40}?\b(?:stop|pause|resume|mute|unmute|off)\b")
 
     # The owner telling HAYAT to send, submit or post is the approval for that
     # outward action in this one turn. Matched as a command -- at the start of
@@ -1569,6 +1576,9 @@ class AssistantService:
         outward = self._outward_capabilities(getattr(turn, "raw_input", "") or "")
         if outward:
             capabilities |= outward | {"browser_read", "browser_click", "browser_type", "computer_input", "computer_observe"}
+        from app.intent.local_files import request_words as media_words
+        if self._MEDIA_REQUEST.search(media_words(getattr(turn, "raw_input", "") or "")):
+            capabilities |= {"media_playback", "media_control"}
         if not capabilities:
             return None
 

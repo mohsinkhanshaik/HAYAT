@@ -451,6 +451,40 @@ $('location-status').addEventListener('click', locationDesk);
    One press closes one thing, the one you are in first, else the topmost: an open fold in the side panel,
    the video wall, the details panel, a map popup, then focus-map mode. Focus returns to what opened it.
    A native dialog closes itself, so Escape is left to it. */
+// Find a layer (2026-12-19): about forty layers in six groups. Typing narrows both layer lists to the names that
+// match, a group's title shows only while one of its layers does, and the words people use find the same layer.
+const LAYER_WORDS = {plane: 'flights aircraft', planes: 'flights aircraft', airplanes: 'flights', aviation: 'flights military',
+  fm: 'radio', am: 'radio', tv: 'radio', broadcast: 'radio', stations: 'radio', wifi: 'wi fi hotspots', hotspot: 'wi fi',
+  internet: 'wi fi network lines', cable: 'network lines', cables: 'network lines', pipelines: 'network lines',
+  electricity: 'power plants night lights', power: 'power plants night lights', quake: 'earthquakes', quakes: 'earthquakes',
+  boats: 'ships', vessels: 'ships', hurricane: 'storm', typhoon: 'storm', cyclone: 'storm', rocks: 'geology',
+  depth: 'ocean depths', bathymetry: 'ocean depths', trains: 'transit', train: 'transit', bus: 'transit', buses: 'transit',
+  space: 'iss aurora', wind: 'seas', turbines: 'seas', wrecks: 'seas', munitions: 'seas', cameras: 'camera', rain: 'radar'};
+function layerWords(text) { return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function filterLayers(query) {
+  const words = layerWords(query).split(' ').filter(Boolean);
+  let matches = 0;
+  for (const list of [$('layers'), $('event-layers')]) {
+    if (!list) continue;
+    let title = null, titleHasMatch = false;
+    const closeGroup = () => { if (title) title.hidden = !titleHasMatch; };
+    for (const node of list.children) {
+      if (node.classList.contains('layer-group-title')) { closeGroup(); title = node; titleHasMatch = false; continue; }
+      if (node.tagName !== 'LABEL') continue;
+      const text = layerWords(node.textContent);
+      const hit = !words.length || words.every(word => text.includes(word) || (LAYER_WORDS[word] || '').split(' ').some(other => other && text.includes(other)));
+      node.hidden = !hit;
+      if (hit) { matches += 1; titleHasMatch = true; }
+    }
+    closeGroup();
+  }
+  const empty = $('layer-filter-empty');
+  empty.hidden = !words.length || matches > 0;
+  empty.textContent = words.length && !matches ? `No layer matches “${query.trim().slice(0, 60)}”.` : '';
+  return matches;
+}
+$('layer-filter').addEventListener('input', event => filterLayers(event.target.value));
+
 function shown(el) { return !!el && !el.hidden && el.getClientRects().length > 0; }
 function focusInside(el) { return el.contains(document.activeElement) || document.activeElement === document.body; }
 function closeWallByKey() { const back = focusInside($('wall')); closeWall(); if (back) focusFirstVisible($('video-wall')); }
@@ -460,7 +494,8 @@ document.addEventListener('keydown', event => {
   const target = event.target instanceof Element ? event.target : null;
   const fold = target?.closest('.explorer details[open]');
   let handled = true;
-  if (fold) { fold.open = false; fold.querySelector('summary').focus(); }
+  if (target?.id === 'layer-filter' && target.value) { target.value = ''; filterLayers(''); }
+  else if (fold) { fold.open = false; fold.querySelector('summary').focus(); }
   else if (target?.closest('#wall') && shown($('wall'))) closeWallByKey();
   else if (target?.closest('#details-panel') && shown($('details-panel'))) closeDetailsByKey();
   else if (document.querySelector('.leaflet-popup')) map.closePopup();

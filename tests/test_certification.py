@@ -502,3 +502,61 @@ def test_a_tool_certified_before_is_still_certified(previous, certificate):
         if findings:
             regressed[name] = findings
     assert regressed == {}
+
+
+def test_the_prohibited_tier_is_refused_for_every_caller_whatever_authority_is_given():
+    """No tool holds a prohibited class, so the sweeps never reach that tier; the gate itself is asked (2026-12-19)."""
+    from app.evaluation.certification import check_prohibited
+    from app.safety.authority import CATEGORY_TIERS, Principal, RiskTier
+
+    result = check_prohibited()
+    assert set(result["classes"]) == {name for name, tier in CATEGORY_TIERS.items() if tier is RiskTier.PROHIBITED}
+    assert {"financial_transaction", "purchase", "credential_access", "modify_own_permissions"} <= set(result["classes"])
+    for item in result["classes"].values():
+        assert item["grant_refused"] and item["envelope_dropped"]
+        assert set(item["decisions"]) == {principal.value for principal in Principal}
+        assert set(item["decisions"].values()) == {"DENY"}
+    assert result["refused_for_every_caller"] is True
+
+
+def test_long_research_is_held_to_its_own_limit_live_and_to_thirty_seconds_with_the_network_cut(monkeypatch):
+    """LONG_BY_DESIGN (2026-12-19): research whose runs stop at a stated limit is slow only past that limit."""
+    import time
+    from types import SimpleNamespace
+
+    import app.evaluation.certification as certification
+
+    class Registry:
+        def get(self, name):
+            return SimpleNamespace(input_schema={"type": "object", "properties": {}, "required": []})
+
+        def execute(self, name, arguments):
+            time.sleep(0.3)
+            return SimpleNamespace(success=True, error="", output={"answer": "from three sources"},
+                                   handler_started=True, failure_class="")
+
+        def reset_budget(self):
+            pass
+
+    monkeypatch.setattr(certification, "FAULT_SECONDS", 0.2)
+    monkeypatch.setattr(certification, "SETTLE_SECONDS", 0.5)
+    monkeypatch.setattr(certification, "LONG_BY_DESIGN", {"long_research": 1.0})
+    registry = Registry()
+    assert certification.fault_outcome(registry, "long_research", live=True).status == "works"
+    assert certification.fault_outcome(registry, "quick_lookup", live=True).status == "slow"
+    assert certification.fault_outcome(registry, "long_research", live=False).status == "slow"
+    assert set(certification.LONG_BY_DESIGN) <= {"research_topic", "tor_web_research", "public_contact_search",
+                                                  "public_person_research", "long_research"}
+
+
+def test_the_long_research_limits_are_the_ones_the_runs_enforce():
+    from app.evaluation.certification import LONG_BY_DESIGN
+    from app.research.onion import TOR_WEB_SECONDS
+    import yaml
+    from app.config import PROJECT_ROOT
+
+    budgets = yaml.safe_load((PROJECT_ROOT / "config" / "settings.yaml").read_text(encoding="utf-8"))["research"]["budgets"]
+    assert LONG_BY_DESIGN["research_topic"] == budgets["normal"]["max_seconds"]
+    assert LONG_BY_DESIGN["public_person_research"] == budgets["normal"]["max_seconds"]
+    assert LONG_BY_DESIGN["tor_web_research"] == TOR_WEB_SECONDS["normal"]
+    assert LONG_BY_DESIGN["public_contact_search"] == 90.0  # public_contacts: 90 s unless depth=deep

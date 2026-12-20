@@ -133,11 +133,35 @@ whatever the search. Job search now reaches beyond any one board:
 - Measured live on 2026-11-08 for "python developer": Himalayas 18, Hacker News 6, Jobicy 1, plus
   Docplanner's Ashby board and Hugging Face's Workable board found from companies seen hiring.
 
+**With your own free keys** (Studios → Keys, since 19 December 2026; HAYAT never registers for you):
+
+| Source | Key | When it is asked |
+| --- | --- | --- |
+| Jooble, United States | a key from jooble.org | your searches and the automatic rounds |
+| Jooble India (helper, driver, factory and office jobs) | a key from in.jooble.org | your searches and the automatic rounds |
+| Adzuna (19 countries) | app ID and app key; optionally your default country (in, us, gb, ...) | only searches you make |
+| USAJOBS (official US federal jobs) | API key and the email you registered with | only searches you make |
+
+- **Keys stay out of every log.** Jooble takes its key in the web address and Adzuna in the query, which is why
+  they were not used before: the transfer log records every address. Keyed requests now record the address with
+  the key replaced by "…", and an error never contains it. USAJOBS's terms ask for your registered email with each
+  request; it goes to data.usajobs.gov and nowhere else.
+- **robots.txt is honoured.** Jooble's leaves its API open, so it joins the automatic rounds. Adzuna's API host and
+  USAJOBS's close everything to automated readers, so HAYAT asks them only for searches you make, and only when
+  Research access is set to "Skip robots.txt for my own requests". Jooble's job links lead to pages its robots.txt
+  closes: HAYAT shows them for you to open and never reads them.
+- **Several sources, one list.** When Jooble or Adzuna republish a posting another source already gave (same title,
+  company and place), the copy is not stored again: the posting notes "also listed on Jooble". One board's separate
+  requisitions are never merged.
+- **Free plans are not used up.** HAYAT keeps its own ceiling per API and day (Jooble 300, Adzuna 150, USAJOBS 500),
+  sends only the first three search terms, reads one page of 50 per term (two at deep, three at maximum depth), and
+  the automatic rounds reuse each source's answer for an hour. Adzuna's estimated salaries are left out: only pay
+  the employer published is shown as pay.
+- Remove a key to stop using its source. "Save & test" runs one small search with it.
+
 **Not used:**
 - **Remotive:** its robots.txt disallows `/api/`.
 - **SmartRecruiters:** its API's robots.txt allows only LinkedIn's crawler.
-- **Adzuna, Jooble and other keyed APIs:** they put the key in the web address, where HAYAT's web log
-  would record it. USAJOBS needs a key registered by you; HAYAT never registers keys for you.
 
 Background rounds reuse each source for an hour; explicit queries, GUI searches and deeper searches refresh it. Cross-board duplicates require strong shared evidence; distinct requisitions remain separate.
 

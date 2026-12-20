@@ -222,3 +222,46 @@ def test_the_tools_are_registered_with_read_only_permissions(tmp_path):
     assert all(tools[name]["permission"] == "public_api_get" for name in tools)
     result = registry.execute("market_track_record", {})
     assert result.success and result.output["cards"] == []
+
+
+def test_the_brief_answers_within_its_limit_and_names_a_part_still_reading(monkeypatch):
+    """The brief's parts run side by side (2026-12-19); one still reading at the limit is a gap, not a wait."""
+    import threading
+    import time
+
+    import app.market_intelligence as intelligence
+
+    release = threading.Event()
+
+    def slow_tone(fetcher, markets, symbol, subject=""):
+        release.wait(5)
+        raise ValueError("released")
+
+    class Ledger:
+        def resolve(self, markets):
+            pass
+
+        def record_scenarios(self, value):
+            pass
+
+        def record_card(self, symbol):
+            return {"summary": "No forecast has come due yet."}
+
+    def no_candles(*args, **kwargs):
+        raise ValueError("no candles")
+
+    monkeypatch.setattr(intelligence, "BRIEF_SECONDS", 1.0)
+    monkeypatch.setattr(intelligence, "sentiment", slow_tone)
+    monkeypatch.setattr("app.market_scenarios.scenarios", no_candles)
+    monkeypatch.setattr("app.market_influences.influences", no_candles)
+    monkeypatch.setattr(intelligence, "positioning", no_candles)
+    markets = type("Markets", (), {"fetcher": None})()
+    started = time.monotonic()
+    try:
+        result = intelligence.brief(markets, None, Ledger(), "BTC")
+    finally:
+        release.set()
+    assert time.monotonic() - started < 3.0
+    assert "news tone: no answer within 1 seconds" in result["gaps"]
+    assert "scenarios: no candles" in result["gaps"] and "what moves it: no candles" in result["gaps"]
+    assert "Not available this time:" in result["text"] and "news tone: no answer within 1 seconds" in result["text"]

@@ -197,7 +197,7 @@ def register_my_camera_tools(registry: Any, cameras: MyCameras) -> None:
                       obj({"camera_id": {"type": "string", "maxLength": 80}}, ["camera_id"]), "medium", "filesystem_write_project",
                       cameras.remove)
     registry.register("my_camera_play", "Play one of the owner's own registered cameras in HAYAT's local player.",
-                      obj({"event_id": {"type": "string", "maxLength": 80}}, ["event_id"]), "low", "filesystem_read", cameras.play)
+                      obj({"event_id": {"type": "string", "maxLength": 80}}, ["event_id"]), "low", "camera_use", cameras.play)
 
 
 def my_camera_report(tool: str, value: dict[str, Any]) -> str:

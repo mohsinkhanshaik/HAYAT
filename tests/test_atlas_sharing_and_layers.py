@@ -468,3 +468,39 @@ def test_ship_coverage_hint_matches_where_the_ship_source_answers():
         assert 'outside_coverage' not in value and len(calls) == 1
     finally:
         server.close()
+
+
+def test_find_a_layer_narrows_both_lists_and_knows_everyday_words(page):
+    """Find a layer (2026-12-19): about forty layers in six groups. Typing narrows the lists, a group's title shows only
+    while one of its layers does, other words people use find the same layer, and Escape clears the box first."""
+    page.locator('#open-layers').click()
+    find = page.locator('#layer-filter')
+    expect(find).to_be_visible()
+    titles = page.locator('#layers .layer-group-title')
+
+    find.fill('planes')
+    expect(page.get_by_role('checkbox', name='Flights', exact=True)).to_be_visible()
+    expect(page.get_by_role('checkbox', name='Ships', exact=True)).to_be_hidden()
+    expect(titles.filter(has_text='Moving now')).to_be_visible()
+    expect(titles.filter(has_text='Base maps and imagery')).to_be_hidden()
+
+    find.fill('wifi')
+    expect(page.locator('#wifi')).to_be_visible()
+    expect(page.locator('#radio')).to_be_hidden()
+    find.fill('FM')
+    expect(page.locator('#radio')).to_be_visible()
+    find.fill('undersea cables')
+    expect(page.locator('#netlines')).to_be_visible()
+    expect(page.locator('#layer-filter-empty')).to_be_hidden()
+
+    find.fill('zzzz')
+    expect(page.locator('#layer-filter-empty')).to_have_text('No layer matches “zzzz”.')
+    expect(titles.filter(has_text='Moving now')).to_be_hidden()
+
+    find.press('Escape')  # one thing at a time: the box empties, the desk stays open
+    expect(find).to_have_value('')
+    expect(page.get_by_role('checkbox', name='Ships', exact=True)).to_be_visible()
+    expect(page.locator('#layer-filter-empty')).to_be_hidden()
+    expect(page.locator('#layer-desk')).to_have_attribute('open', '')
+    find.press('Escape')
+    expect(page.locator('#layer-desk')).not_to_have_attribute('open', '')

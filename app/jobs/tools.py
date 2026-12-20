@@ -458,8 +458,9 @@ def report_lines(value: dict[str, Any]) -> list[str]:
     elif value.get("detail"):
         job, reading, match = value["job"], value["reading"], value["match"]
         posted = f" · posted {str(job['posted_at'])[:10]}" if job.get("posted_at") else ""
+        also = (" (also listed on " + ", ".join(job["also_listed"]) + ")") if job.get("also_listed") else ""
         lines.append(f"Job {job['number']}: {job['title']} at {job['company']} · {value['score']} ({value['verdict']}) · "
-                     f"{job['source_name']}{posted} · {job['url']}")
+                     f"{job['source_name']}{also}{posted} · {job['url']}")
         lines.append(reading["summary"])
         listing = value.get('listing_evidence') or {}
         if listing:

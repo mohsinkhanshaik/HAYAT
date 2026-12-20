@@ -35,6 +35,10 @@ body.map-focused main { flex: 1; min-height: 0; }
 #focus-map[aria-pressed=true] { background: var(--gold); color: #17232a; }
 @media (max-width: 760px) { body.map-focused { height: 100dvh; overflow: hidden; } body.map-focused .map-workspace { height: 100%; } }
 .saved-views input, .saved-views select { margin: 5px 0 8px; }
+/* Find a layer (2026-12-19): about forty layers in six groups. */
+#layer-filter { display: block; width: 100%; margin: 2px 0 10px; padding: 7px 10px; border: 1px solid #ffffff18; border-radius: 7px; background: #ffffff08; font-size: 12px; }
+#layer-filter-empty { margin: 0 0 8px; }
+#layers [hidden], #event-layers [hidden] { display: none !important; }  /* .check sets display, which would win over hidden */
 .saved-views label { margin-top: 8px; }
 .saved-views #save-atlas-view { width: 100%; }
 /* Keep every action inside the map, including narrow and focused layouts. */

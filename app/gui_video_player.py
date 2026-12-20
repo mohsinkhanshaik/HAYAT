@@ -226,6 +226,22 @@ class NativeVideoPreview(tk.Frame):
             ttk.Button(actions, text='Edit / result link', command=lambda: gui._open_video_editor(
                 str(self.path), self._position, self._duration)).pack(side='left', padx=5)
             ttk.Button(actions, text='Open file', command=lambda: gui._open_file(self.path)).pack(side='right')
+        # Keys (2026-12-19), once the player has the focus (a click on it gives it): Space or K plays and pauses, ← →
+        # jump 5 seconds and J L 10, ↑ ↓ change the volume by 10, M mutes. A live camera has no timeline to jump in.
+        self.configure(takefocus=1)
+        for widget in (self, heading, self.title_label, self.screen):
+            widget.bind('<Button-1>', lambda _event: self.focus_set(), add='+')
+        keys = (('<space>', lambda: self.toggle()), ('<KeyPress-k>', lambda: self.toggle()),
+                ('<KeyPress-K>', lambda: self.toggle()), ('<Left>', lambda: self._jump(-5)),
+                ('<Right>', lambda: self._jump(5)), ('<KeyPress-j>', lambda: self._jump(-10)),
+                ('<KeyPress-l>', lambda: self._jump(10)), ('<Up>', lambda: self._loudness(10)),
+                ('<Down>', lambda: self._loudness(-10)), ('<KeyPress-m>', lambda: self.mute()),
+                ('<KeyPress-M>', lambda: self.mute()))
+        targets = [self, self.play_button, self.mute_button] + [child for child in controls.winfo_children()
+                                                                if isinstance(child, ttk.Button)]
+        for widget in dict.fromkeys(targets):
+            for sequence, action in keys:
+                widget.bind(sequence, lambda _event, act=action: (act(), 'break')[1])
         self.bind('<Destroy>', lambda event: self.close() if event.widget is self else None, add='+')
         self._launch_timer = self.after(60, self._launch)
         self._drain()
@@ -300,7 +316,12 @@ class NativeVideoPreview(tk.Frame):
                     arguments = {'event_id': self.camera['event_id'], 'live_only': False,
                                  'refresh': generation == self._retry_generation,
                                  **({'still_only': True} if self._still_fallback else {})} if self.camera else {'path': str(self.path)}
-                result = self.gui.runtime.registry.execute(tool, arguments)
+                # The owner opened this player: their request, as a button press is (media and camera classes
+                # are ordinary effects since 2026-12-19, and a call without a scope would wait for an approval).
+                from app.execution import execution_scope
+                from app.safety.authority import Principal
+                with execution_scope(principal=Principal.LOCAL_OWNER.value, explicitly_requested=True):
+                    result = self.gui.runtime.registry.execute(tool, arguments)
                 if not result.success:
                     raise ValueError(result.error)
                 if self.camera:
@@ -469,6 +490,18 @@ class NativeVideoPreview(tk.Frame):
 
     def _still_mode(self):
         return bool(self.camera and self.camera.get('mode') == 'still')
+
+    def _jump(self, seconds):
+        """← → J L: a few seconds back or ahead, within the video (a live camera has no timeline)."""
+        if self.camera or not self._duration:
+            return
+        self.seek(min(self._duration, max(0.0, self._position + seconds)))
+
+    def _loudness(self, step):
+        """↑ ↓: the volume by ten, shown on the volume slider."""
+        level = max(0, min(100, round(float(self.volume.get())) + step))
+        self.volume.set(level)
+        self._send('volume', level)
 
     def toggle(self):
         if not self._ready:

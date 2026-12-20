@@ -98,6 +98,9 @@ class JobCenter:
         if not terms:
             raise ValueError("Tell me what to look for first: “find python jobs”, or read your CV with “read my CV from C:\\path\\cv.pdf”.")
         sources = [name for name in preferences["sources"] if name in FEEDS] + preferences["companies"]
+        # The owner's keyed APIs, last: an aggregator's copy of a posting a board already gave is then the one dropped.
+        from app.jobs import keyed
+        sources += [name for name in keyed.usable_sources() if name not in sources]
         state = self.store.source_state()
         cooldowns = self.store.source_cooldowns()
         deferred = [{"source": name, **{key: value for key, value in cooldowns[name.split(':', 1)[0]].items() if key != "name"}}
@@ -126,9 +129,10 @@ class JobCenter:
         if "company_boards" in sources:
             sources.remove("company_boards")
             sources.extend(discovery["boards"] if discovery else [])
-        found = ({"jobs": [], "sources": []} if not due else
-                 collect(self.fetcher, due, terms) if depth == "normal" and check is None and progress is None else
-                 collect(self.fetcher, due, terms, depth, check, progress))
+        with keyed.searching(location, depth):
+            found = ({"jobs": [], "sources": []} if not due else
+                     collect(self.fetcher, due, terms) if depth == "normal" and check is None and progress is None else
+                     collect(self.fetcher, due, terms, depth, check, progress))
         if discovery is not None:
             # Employers that just showed up hiring for these terms on other feeds may list more roles on their own board.
             from app.jobs.discovery import probe_companies
@@ -157,6 +161,13 @@ class JobCenter:
         for row in found["jobs"]:
             identity = (row["title"].casefold().strip(), row["company"].casefold().strip())
             peers = identities.setdefault(identity, [])
+            original = next((saved for saved in peers if keyed.republished(row, saved)), None)
+            if original is not None:
+                # Jooble or Adzuna republishing a posting another source gave: noted on it, not stored twice.
+                also = original.setdefault("also_listed", [])
+                if row["source_name"] not in also:
+                    also.append(row["source_name"])
+                continue
             if not any(same_posting(row, saved) for saved in peers) and not self.store.duplicate(row):
                 unique.append(row)
                 peers.append(row)
@@ -223,7 +234,8 @@ class JobCenter:
                 "mode": reading.get("mode", ""), "score": row.get("score"), "verdict": row.get("verdict"), "posted_at": row["posted_at"],
                 "expires_at": row.get("expires_at"), "last_seen": row.get("last_seen"),
                 "listing_evidence": row.get("listing_evidence") or {},
-                "source_name": row["source_name"], "url": row["url"], "pay": pay_text(reading.get("salary")) if reading.get("salary") else "",
+                "source_name": row["source_name"], "also_listed": row.get("also_listed") or [],
+                "url": row["url"], "pay": pay_text(reading.get("salary")) if reading.get("salary") else "",
                 "matched": match.get("matched", [])[:6], "missing_required": match.get("missing_required", [])[:6],
                 "blocked": match.get("blocked", []), "warnings": reading.get("warnings", []), "application": row.get("application")}
 
