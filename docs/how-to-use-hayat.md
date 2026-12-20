@@ -279,6 +279,7 @@ Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit
 - “Nuclear power plants in France”
 - “What rock is under Edinburgh?”
 - “How far can I walk in 15 minutes from Alexanderplatz?”
+- “What is the air quality in Delhi right now?”
 
 **Window:** Global intelligence
 

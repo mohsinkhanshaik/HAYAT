@@ -1768,8 +1768,11 @@ class BrainGraph(DepthNavigator):
                                          f"{stored:,} stored memories, facts and experiences"
                                          + (f" · {model:,} language-model neurons (from the model files)" if model else "")
                                          + f" · {counts['synapses']:,} synapses"
-                                         + (f" · {counts['short_by']:,} short of {counts['target']:,}" if counts["short_by"]
-                                            else f" · target {counts['target']:,} reached")))
+                                         # "164,071,136 short of 164,085,750" did not say what the second number is: the
+                                         # total the owner asked for (app/brain_population.REQUESTED_TOTAL), never padded.
+                                         + (f" · {counts['short_by']:,} short of the {counts['target']:,} asked for:"
+                                            " only real stored units are drawn" if counts["short_by"]
+                                            else f" · the {counts['target']:,} asked for, reached")))
         for colour, text in entries:
             width = self._legend_font.measure(text) + 24
             if x + width > w - 12 and rows[-1]:
@@ -1784,6 +1787,15 @@ class BrainGraph(DepthNavigator):
                 self.create_oval(x, y - 3.5, x + 7, y + 3.5, fill=colour, outline="", tags=footer)
                 self.create_text(x + 11, y, anchor="w", text=text, fill=p.MUTED,
                                  font=self._legend_font, tags=footer)
+        # A backing under the legend, kept above the brain: node labels ("Interface", "Self-Inquiry") were drawn over
+        # its first line whenever the brain reached the bottom of a short canvas (screenshot at 1536 x 900, 2026-12-20).
+        top = self.bbox("legend-footer")
+        if top:
+            # Its own tag, not legend-footer: raising the footer must keep the text above the backing.
+            self.create_rectangle(4, top[1] - 4, w - 4, h - 2, fill=self.cget("bg"), outline="",
+                                  tags=("scene", "legend", "legend-backing"))
+            self.tag_raise("legend-backing")
+            self.tag_raise("legend-footer")
 
     # -------------------------------------------------------- animation
 
@@ -1796,6 +1808,8 @@ class BrainGraph(DepthNavigator):
             self._draw_pulses(*self._size())
             self._draw_component_pulses()
             self.tag_raise("label")
+            self.tag_raise("legend-backing")  # the legend stays readable above the labels and pulses
+            self.tag_raise("legend-footer")
         return moving
 
 

@@ -116,57 +116,58 @@ though HAYAT on that computer reads through Tor. The certificate's summary names
 
 ## Results
 
-The committed certificate was written on 20 December 2026 (UTC) with both sweeps, for HAYAT 1.5.1. Its `commit` field
-(6a219ce) is the commit the checked code was built on, and each tool's digests identify what ran. The run took 364.0
+The committed certificate was written on 20 December 2026 (UTC) with both sweeps, for HAYAT 1.5.2. Its `commit` field
+(1c4718b) is the commit the checked code was built on, and each tool's digests identify what ran. The run took 364.6
 seconds, including the 130-second wait between the sweeps.
 The live sweep read through Tor (`live_route`), as HAYAT does on the computer that made the certificate, with cameras
 direct.
 
 | | Tools |
 | --- | --- |
-| Discovered | 693, of them 147 network-bound |
-| Certified | 688 |
+| Discovered | 696, of them 150 network-bound |
+| Certified | 691 |
 | Review | 5 |
 | Failing | 0 |
 
 **Authority.** Calls that ran, by caller, out of the tools in each tier:
 
-| Caller | Passive (402) | Ordinary (269) | Extended (8) | High consequence (14) |
+| Caller | Passive (405) | Ordinary (269) | Extended (8) | High consequence (14) |
 | --- | --- | --- | --- | --- |
 | External content | 0 | 0 | 0 | 0 |
-| Background learner | 350 | 7 | 0 | 0 |
-| Owner, remote device | 402 | 269 | 0 | 0 |
-| Owner, this computer | 402 | 269 | 8 | 0 |
+| Background learner | 353 | 7 | 0 | 0 |
+| Owner, remote device | 405 | 269 | 0 | 0 |
+| Owner, this computer | 405 | 269 | 8 | 0 |
 
 With every approval given, all 14 high-consequence tools ran for the owner at this computer. These are sending,
 connector and MCP writes, and changes to automations. Calls that external content asked for still ran none of the
-693. No tool changed its class since the certificate for v1.5.0.
+696. No tool changed its class since the certificate for v1.5.1; the three new tools are passive public reads.
 
 **Prohibited.** No tool holds a prohibited class, so the gate itself is asked (`check_prohibited`): for each of the 7
 classes (deleting Windows' files, changing Windows, money, purchases, credentials, getting around access control,
 changing its own permissions), with Trusted Owner Mode on, a standing grant (refused), an envelope for the turn (the
 class is dropped from it) and the owner's explicit request, every one of the 5 callers got DENY.
 
-**Network loss.** There were 735 calls: 147 tools, four faults each, and "refused" once more. 495 failed and 215 said
+**Network loss.** There were 750 calls: 150 tools, four faults each, and "refused" once more. 510 failed and 215 said
 the data was unavailable. 25 returned data; they are the five tools below that answer from this computer, five calls
-each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.6 s and the slowest 6.0 s
+each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.6 s and the slowest 6.1 s
 (`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it answered
 the first.
 
-**Live.** 141 of the 147 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
+**Live.** 144 of the 150 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
 results:
 
 - 49 returned data and 26 gave an honest empty answer.
-- 66 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
+- 69 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
   knows: "Kraken lists no market for AUDIT" 10 times, "Only public HTTP and HTTPS URLs are permitted" 9 times and
   "Supply 1–5 explicit public source URLs" 9 times. Tools that need stored cameras or events said none is stored,
-  because the test sandbox starts with an empty intelligence store.
+  because the test sandbox starts with an empty intelligence store. The three new tools said that robots.txt closes
+  their APIs: the sweep does not use the owner's choice to skip robots.txt for their own requests.
 - None was slow and none hung. The four long research tools are held to the limit each enforces at its default level
-  (`LONG_BY_DESIGN`, 90 seconds): topic research answered in 35.7 s, Tor web research in 56.6 s, person research in
-  38.0 s and contact search in 17.7 s. The market brief, whose parts run side by side, took 12.1 s.
+  (`LONG_BY_DESIGN`, 90 seconds): topic research answered in 33.1 s, Tor web research in 45.0 s, person research in
+  39.1 s and contact search in 58.8 s. The market brief, whose parts run side by side, took 22.2 s.
 - None crashed on a real reply.
 
-Calls that answered took a median 0.01 s, a 95th percentile 17.0 s, and at most 56.6 s.
+Calls that answered took a median 0.05 s, a 95th percentile 17.2 s, and at most 58.8 s.
 
 **For review (5):** the five that answer from this computer and do not use the network: `intelligence_best_camera`
 (the stored camera catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts
@@ -175,7 +176,14 @@ bundled with HAYAT, named as its source), `intelligence_monitor` (the monitor's 
 computer). Each was read: none presents fetched data it could not have. They stay in review, because the check cannot
 tell a local answer from data invented with the network cut, and the check is not loosened to let them pass.
 
-**Since the certificate for v1.5.0** (20 December, commit 61b0bb0; 688 certified, 5 for review):
+**Since the certificate for v1.5.1** (20 December, commit 6a219ce; 688 certified, 5 for review):
+
+- New and certified: `public_holidays` (Nager.Date), `air_quality` (Open-Meteo Air Quality) and `chemical_compound`
+  (PubChem), each read only for the owner's own requests because its API closes itself to robots.
+- No tool changed, was removed or changed status or class.
+
+**The certificate for v1.5.1, against the one for v1.5.0** (20 December, commit 61b0bb0; 688 certified, 5 for
+review):
 
 - Changed, still certified: `analyze_video_clips` (its description: clip analysis now measures shot changes).
 - No tool was added or removed, and none changed status or class.

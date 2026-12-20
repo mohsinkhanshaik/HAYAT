@@ -184,9 +184,14 @@ class ControlStudio(tk.Toplevel):
         footer.pack(side="bottom", fill="x")
         table = tk.Frame(page, bg=self.palette.BLACK)
         table.pack(fill="both", expand=True)
-        self.models = ttk.Treeview(table, columns=("state", "size", "vram"), show="tree headings", selectmode="browse")
+        # "Used for": the job each model has in HAYAT's settings (config/models.yaml). The list named models without
+        # saying which one is HAYAT's brain, which reads memory and which is a rollback copy (2026-12-20).
+        self.models = ttk.Treeview(table, columns=("role", "state", "size", "vram"), show="tree headings",
+                                   selectmode="browse")
         self.models.heading("#0", text="Model")
-        self.models.column("#0", width=340, minwidth=180)
+        self.models.column("#0", width=300, minwidth=180)
+        self.models.heading("role", text="Used for")
+        self.models.column("role", width=280, minwidth=160, stretch=True)
         for key, title in (("state", "State"), ("size", "Disk GiB"), ("vram", "VRAM GiB")):
             self.models.heading(key, text=title)
             self.models.column(key, width=100, minwidth=75, stretch=False)
@@ -197,13 +202,15 @@ class ControlStudio(tk.Toplevel):
         self.model_detail = DisplayVar(self, "Select a row to see its full model name.")
         tk.Label(footer, textvariable=self.model_detail, bg=self.palette.BLACK, fg=self.palette.HOLO,
                  wraplength=680, justify="left", anchor="w", font=("Segoe UI", 9)).pack(fill="x", pady=(8, 0))
-        self.models.bind("<<TreeviewSelect>>", lambda event: self.model_detail.set(
-            self.models.item(self.models.selection()[0], "text") if self.models.selection() else "Select a model."))
+        self.models.bind("<<TreeviewSelect>>", lambda event: self._model_selected())
         row = tk.Frame(footer, bg=self.palette.BLACK)
         row.pack(fill="x", pady=12)
+        self.model_buttons = {}
         for title, action in (("Refresh models", self.refresh_models), ("Load selected", lambda: self.change_model(True)),
                               ("Unload selected", lambda: self.change_model(False))):
-            ttk.Button(row, text=title, style="Hayat.TButton", command=action).pack(side="left", padx=3)
+            self.model_buttons[title] = ttk.Button(row, text=title, style="Hayat.TButton", command=action)
+            self.model_buttons[title].pack(side="left", padx=3)
+        self._model_selected()
         self.label(footer, "Load and unload run only when you click them.")
         from app.models.colibri_service import ColibriService
         if not hasattr(self.gui.runtime, 'colibri_service'):
@@ -226,8 +233,9 @@ class ControlStudio(tk.Toplevel):
         order = sorted(PROFILES, key=lambda name: (not installed.get(name), name != 'foundation'))
         self._colibri_profiles = {PROFILES[name]['label']: name for name in order}
         self.colibri_profile = StringVar(self, PROFILES[order[0]]['label'])
+        # Wide enough for its longest choice: at 38 it read "HAYAT's own brain weights (GGUF read in pla".
         ttk.Combobox(row, textvariable=self.colibri_profile, values=tuple(self._colibri_profiles), state='readonly',
-                     width=38).pack(side='left')
+                     width=max(38, max((len(label) for label in self._colibri_profiles), default=0) + 2)).pack(side='left')
         self.colibri_backend = StringVar(self, 'cpu')
         ttk.Combobox(row, textvariable=self.colibri_backend, values=tuple(ENGINES), state='readonly',
                      width=7).pack(side='left', padx=(4, 0))
@@ -270,6 +278,38 @@ class ControlStudio(tk.Toplevel):
         from app.models.desktop import DesktopModels
         self.run_job("Checking installed and loaded models", DesktopModels(self.gui.runtime).inventory, self.paint_models)
 
+    def model_uses(self, name):
+        """What HAYAT's settings use this model for, in plain words (app/capability_constellation.MODEL_ROLES)."""
+        from app.capability_constellation import model_inventory
+
+        def same(configured):
+            configured = str(configured or "")
+            return configured == name or (":" not in configured and f"{configured}:latest" == name)
+
+        config = getattr(getattr(self.gui.runtime, "router", None), "config", None) or {}
+        uses = [row["purpose"] for row in model_inventory(config) if same(row["model"])]
+        if name.startswith("hayat:rollback-"):
+            uses.append("Rollback copy of HAYAT's brain, kept to go back")
+        return uses
+
+    @staticmethod
+    def _uses_label(uses):
+        if "Default answer writer" in uses:
+            return "HAYAT's brain: answers, reasoning, code, research"
+        return "; ".join(uses) if uses else "Not used by HAYAT's settings"
+
+    def _model_selected(self):
+        selected = self.models.selection()
+        for title in ("Load selected", "Unload selected"):
+            self.model_buttons[title].configure(state="normal" if selected else "disabled")
+        if not selected:
+            self.model_detail.set("Select a row to see its full model name and what HAYAT uses it for.")
+            return
+        name = self.models.item(selected[0], "text")
+        uses = self.model_uses(name)
+        self.model_detail.set(f"{name} · used for: " + (", ".join(uses) if uses else "nothing in HAYAT's settings")
+                              + " (config/models.yaml)")
+
     def paint_models(self, rows):
         selected = self.models.selection()
         name = self.models.item(selected[0], "text") if selected else ""
@@ -277,9 +317,11 @@ class ControlStudio(tk.Toplevel):
         self.models.delete(*self.models.get_children())
         for i, row in enumerate(rows):
             iid = self.models.insert("", "end", iid=str(i), text=row["name"], values=(
-                "Loaded" if row["loaded"] else "Installed", f"{row['size']/1024**3:.2f}", f"{row['vram']/1024**3:.2f}"))
+                self._uses_label(self.model_uses(row["name"])), "Loaded" if row["loaded"] else "Installed",
+                f"{row['size']/1024**3:.2f}", f"{row['vram']/1024**3:.2f}"))
             if row["name"] == name:
                 self.models.selection_set(iid)
+        self._model_selected()
         self.set_status(f"{len(rows)} installed · {sum(row['loaded'] for row in rows)} loaded · refreshed now", "models")
         from app.gui_empty import show_empty
         show_empty(self.models, "No models installed in HAYAT's folder yet. Run setup (python -m scripts.setup) to download the brain.",

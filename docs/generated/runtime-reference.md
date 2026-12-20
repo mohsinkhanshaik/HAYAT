@@ -112,7 +112,7 @@ Commands:
 - `MENTOR`
 - `INCIDENT`
 
-## Model-independent tools (693)
+## Model-independent tools (696)
 
 > A configured vision provider adds the conditional `describe_screen` and `describe_image` tools at normal startup, and an installed and registered Serena adds `serena_symbols`, `serena_find_symbol`, `serena_references`.
 
@@ -130,6 +130,7 @@ Commands:
 | `affiliate_conversion_tracker` | low | `filesystem_write_project` | Track actual affiliate clicks, conversions, commissions and refunds by campaign. action record/report. key: campaign ID. data: clicks, conversions, commissions, refunds, source_url; unknowns stay unknown. |
 | `affiliate_opportunity_finder` | low | `public_web_read` | Find public affiliate program candidates in a supplied niche; terms require verification. goal: actual niche, query or location. data.limit: optional result limit. Returns public search candidates with sources and gaps. |
 | `ai_automation_audit` | low | `filesystem_write_project` | Map supplied business processes to feasible automations, evidence needs, human review points and operating costs. goal: actual brief/job description. context: actual profile, previous work/messages. data: documented facts, measurements and source URLs. Returns a saved local Markdown draft and ZIP. |
+| `air_quality` | low | `public_api_get` | Air quality at a place now and over the next twelve hours: the US and European air quality index in words, fine and coarse particles, ozone and nitrogen dioxide (Open-Meteo's CAMS forecast, not a street sensor; for your own requests). |
 | `aircraft_info` | low | `public_web_read` | Aircraft type and registration by ICAO hex or registration, or a flight's usual route by callsign (adsbdb). Registered owners are not shown. photo: also a credited Planespotters.net thumbnail of the aircraft (needs the owner's research contact). |
 | `airport_weather` | low | `public_web_read` | An airport's latest weather report (METAR) and forecast (TAF) from NOAA's Aviation Weather Center, decoded into plain words: wind, visibility, clouds and ceiling, temperature, pressure and the flight category (VFR, MVFR, IFR, LIFR). Airports worldwide, by ICAO or IATA code or name. |
 | `airspace_check` | low | `public_web_read` | Is a US place inside, or near, prohibited or restricted airspace or a temporary flight restriction (VIP, stadium, fire, security)? FAA data: altitudes, times of use, controlling agency, NOTAM link. US only; not a flight briefing. |
@@ -216,6 +217,7 @@ Commands:
 | `check_package` | low | `dependency_inspect` | Check whether a package exists and is safe to install, without installing it. |
 | `check_public_source_change` | low | `public_web_read` | Re-fetch an explicitly tracked public page and report whether its content hash changed. |
 | `checkout_funnel_builder` | low | `filesystem_write_project` | Build local funnel pages using a supplied real checkout URL or a visibly unconfigured checkout placeholder. goal: concrete build brief. context/data: actual requirements, facts, records and API documentation; optional data.path to read a source file. Returns actual local files and a ZIP; no execution/deployment. |
+| `chemical_compound` | low | `public_api_get` | A chemical compound by name: molecular formula, molecular weight, IUPAC name, SMILES and its PubChem page (for your own requests). |
 | `churn_risk` | low | `filesystem_read` | Score observed disengagement and service issues; an ordinal risk signal is not a calibrated churn prediction. data: disengagement, complaints, payment_delay (observed 0–100). |
 | `client_add` | low | `filesystem_write_project` | Add a client (or update an existing one) with email, hourly rate and currency. |
 | `client_list` | low | `filesystem_read` | List clients with their hourly rates and total invoiced. |
@@ -631,6 +633,7 @@ Commands:
 | `public_data_sources` | low | `system_read` | List registered DataCite, Crossref, Europe PMC and World Bank public API capabilities and official documentation. Does not fetch data or establish provider readiness. |
 | `public_document_learning_status` | low | `filesystem_read` | Show downloaded-document counts, extracted characters, recall chunks, supported inert formats, and safety limits. |
 | `public_download` | medium | `public_download` | Download a permitted public file to quarantine without executing it. |
+| `public_holidays` | low | `public_api_get` | A country's public holidays for a year, with the next one to come and which apply only to some regions (Nager.Date, about 200 countries; for your own requests). |
 | `public_indicator_read` | low | `public_web_read` | Retrieve at most 100 annual World Bank observations for one country/aggregate and indicator code, with source date, metadata, units if reported, footnotes and missing/conflicting-value flags. No gap filling or forecast. |
 | `public_person_research` | low | `knowledge_research` | Research public professional background and published work from a supplied name, @GitHub handle or GitHub profile URL, plus optional work context/profile URL. Keeps same-name source matches separate; excludes private contact, family and sensitive personal details. No face identification or person tracking. Does not save a person dossier to knowledge. |
 | `public_source_profile` | low | `public_web_read` | Profile one public source: article text, source-reported author/date, linked domains, retrieval time and content fingerprint. |

@@ -4,6 +4,44 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.5.2 — 20 December 2026
+
+Everything since v1.5.1, the same day: every window looked at again at 1536 × 900, more tools tested for real, and
+three new free sources. Nothing was removed; every tool and protection of v1.5.1 is still there, and the language
+model and its settings are unchanged.
+
+### New
+
+- **Public holidays, air quality and chemical compounds.** "Public holidays in Germany next year" (Nager.Date, about
+  200 countries; it says when a country is not covered), "air quality in Delhi now" (the US and European index in
+  words, fine and coarse particles, ozone and nitrogen dioxide, and the worst and best hour of the next twelve, from
+  Open-Meteo's CAMS forecast) and "molecular weight of caffeine" (PubChem: formula, weight, IUPAC name and its page).
+  Their APIs close themselves to robots, so HAYAT reads them only for what you ask, under your Research access choice.
+- **The Mind window shows the way.** The development stage being worked on opens with what moves it and a button to
+  where you can help it: the chat, Topics, Forecasts, Scorecard or Memory & learning.
+- **The Models tab says what each model is for:** HAYAT's brain, memory search, seeing pictures, or a rollback copy.
+
+### Fixed
+
+- **Plate recognition no longer downloads its detector model when you open the window**; it loads the first time you
+  read a plate.
+- **Brain 5D's neuron legend** says what its target is ("short of the 164,085,750 asked for: only real stored units
+  are drawn") and stays readable above the brain's labels.
+- The Mind window's status line follows the tab, topic and model buttons work only with a row chosen, and the
+  monitor reads "paused" everywhere.
+
+### Checked
+
+- **More tools tested for real:** 182 tools run in the test sandbox, with realistic input where a placeholder is
+  rightly refused; 156 give a result (120 before). In the public build's run, 307 of the 696 tools have a test in
+  which their own code ran and succeeded (282 of 693 in v1.5.1).
+- **The certificate for v1.5.2:** all 696 tools checked for who may run them and for approvals, and the prohibited
+  tier asked directly; the 150 that read the network also with the network cut (750 calls, none crashed) and 144 of
+  them once on the real network through Tor (none crashed): **691 certified for what was checked, 5 for review, 0
+  failing**. The three new tools are certified; on the real network each said that robots.txt closes its API, as it
+  should without your choice to skip it. The five in review answer from this computer, explained in
+  [certification](docs/certification.md).
+
 ## v1.5.1 — 20 December 2026
 
 Everything since v1.5.0, the same day: HAYAT's windows looked at one by one at 1536 × 900, and what was wrong in them

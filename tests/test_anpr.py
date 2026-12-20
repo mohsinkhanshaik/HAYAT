@@ -198,6 +198,23 @@ class FixedOcr:
         return OcrResult(self.texts[min(self.calls - 1, len(self.texts) - 1)], .88, self.name)
 
 
+def test_the_detector_loads_on_first_use_not_when_the_window_opens(store, tmp_path, monkeypatch):
+    """Building the pipeline made the YOLO detector, which downloads its model the first time: opening the Plate
+    recognition window downloaded a model before anything was asked of it (2026-12-20)."""
+    import app.anpr.pipeline as pipeline_module
+
+    made = []
+    monkeypatch.setattr(pipeline_module, "make_detector", lambda *arguments: made.append(arguments) or ContourPlateDetector())
+    pipeline = AnprPipeline(store, tmp_path / "models")
+    assert made == []
+    status = pipeline.status()
+    assert status["detector"] == "loads on first use" and status["detector_device"] == "—" and made == []
+    first = pipeline.detector
+    assert len(made) == 1 and made[0][0] == tmp_path / "models" / "detector"
+    assert pipeline.detector is first and len(made) == 1  # made once
+    assert pipeline.status()["detector"] == first.name
+
+
 def test_an_image_gives_one_stored_plate_with_its_crop(store, tmp_path):
     truth = write_samples(tmp_path / "samples")
     pipeline = AnprPipeline(store, tmp_path / "models", detector=PlateBoxDetector(), ocr=FixedOcr(["MH12A81234"]))

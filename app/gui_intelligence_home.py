@@ -126,7 +126,7 @@ class IntelligenceHomeCard(tk.Frame):
                 self._restore_pack()
         selected = [source for source in value['sources'] if not preferences['layer'] or source['key'] == preferences['layer']]
         ready = sum(not source['stale'] for source in selected)
-        monitor = 'monitor running' if value['monitor']['running'] else 'monitor stopped'
+        monitor = 'monitor running' if value['monitor']['running'] else 'monitor paused'  # as the Global intelligence window says
         self.headline.set(f"Global intelligence · {preferences['region']} · {value['total_matching']} items")
         summary = f"{monitor} · {ready}/{len(selected)} selected feeds current · {value['alert_total_matching']} matching retained alerts"
         if preferences['home_detail'] == 'detailed':

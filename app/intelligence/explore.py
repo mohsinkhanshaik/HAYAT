@@ -1257,6 +1257,11 @@ def register_explore_tools(registry: Any, explore: Explore) -> None:
         explore.radio_player = RadioPlayer(validate=getattr(getattr(explore, "fetcher", None), "validate_url", None))
     register_radio_tools(registry, explore.radio, explore.radio_player)
     register_utility_tools(registry, explore.utilities)
+    # Seventh (2026-12-20): public holidays, air quality and chemical compounds, read only for the owner's own requests
+    # (their APIs close themselves to robots).
+    from app.intelligence.everyday import Everyday, register_everyday_tools
+    explore.everyday = Everyday(explore)
+    register_everyday_tools(registry, explore.everyday)
 
 
 # ---------------------------------------------------------------------- chat

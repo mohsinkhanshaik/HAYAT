@@ -268,6 +268,34 @@ def test_the_population_is_drawn_in_one_image_and_counted_in_the_legend(graph):
     assert (time.perf_counter() - started) < 2.0 and widget._population_ms > 0
 
 
+def test_the_legend_says_what_the_target_is_and_stays_above_the_brain(graph):
+    """"164,071,136 short of 164,085,750" did not say what the second number was, and node labels were drawn over the
+    legend's first line on a short canvas (screenshot at 1536 x 900, 2026-12-20)."""
+    widget, _chosen = graph
+    widget.redraw()
+    legend = " ".join(widget.itemcget(item, "text") for item in widget.find_withtag("legend-footer")
+                      if widget.type(item) == "text")
+    counts = widget.population.counts()
+    if counts["short_by"]:
+        assert f"short of the {counts['target']:,} asked for: only real stored units are drawn" in legend
+    else:
+        assert f"the {counts['target']:,} asked for, reached" in legend
+
+    def order():
+        stack = list(widget.find_all())
+        backing = stack.index(widget.find_withtag("legend-backing")[0])
+        texts = [stack.index(item) for item in widget.find_withtag("legend-footer")]
+        labels = [stack.index(item) for item in widget.find_withtag("label")]
+        return backing, texts, labels
+
+    for redrawn in (True, False):
+        if not redrawn:
+            widget._overlay(redrawn=False)  # an animation frame raises the labels again
+        backing, texts, labels = order()
+        assert all(backing < index for index in texts)
+        assert all(index < backing for index in labels)
+
+
 def test_hover_and_click_a_neuron(graph):
     widget, chosen = graph
     sx, sy, z = widget._population_screen

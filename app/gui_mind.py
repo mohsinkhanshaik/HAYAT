@@ -30,6 +30,26 @@ def _fmt(value: Any) -> str:
 
 class MindWindow(tk.Toplevel):
     TABS = ("Topics", "Goals & facts", "Development", "Scorecard", "Forecasts", "Memory & learning", "System")
+    #: The status line says what the tab in view is for. It used to keep the last message of any tab: the Topics tab
+    #: opened under "A stage counts only when it and every earlier stage pass ..." from the Development tab.
+    TAB_HINTS = {
+        "Topics": "Select a topic to make it current or merge it; select a message to see why it was placed there.",
+        "Goals & facts": "What you told HAYAT to aim for and to keep, and the answers it refused.",
+        "Development": "A stage counts only when it and every earlier stage pass their measured threshold. "
+                       "Select a stage to see what moves it.",
+        "Scorecard": "Measured results; Run the gate to keep only changes that do not make anything worse.",
+        "Forecasts": "Predictions HAYAT made and how they turned out; your verdicts count.",
+        "Memory & learning": "What HAYAT keeps, what it is learning, and why a memory was recalled.",
+        "System": "Read again every few seconds while this tab is in view.",
+    }
+    #: Where the owner can help each development stage: the place its measure is made from (app/cognitive_development.py).
+    STAGE_HELP = {
+        1: ("Talk in chat", "chat"), 2: ("Open Topics", "Topics"), 3: ("Open Memory & learning", "Memory & learning"),
+        4: ("Open Memory & learning", "Memory & learning"), 5: ("Give it a task in chat", "chat"),
+        6: ("Open Scorecard", "Scorecard"), 7: ("Open Scorecard", "Scorecard"), 8: ("Open Forecasts", "Forecasts"),
+        9: ("Open Memory & learning", "Memory & learning"), 10: ("Rate its answers in chat", "chat"),
+        11: ("Open Memory & learning", "Memory & learning"), 12: ("Open Scorecard", "Scorecard"),
+    }
     #: How often the System tab re-reads while it is the tab in view (never while hidden).
     SYSTEM_REFRESH_MS = 4000
 
@@ -167,8 +187,9 @@ class MindWindow(tk.Toplevel):
                                             ("status", "Status", 90), ("updated", "Last talked about", 150),
                                             ("words", "Its words", 230)), height=7)
         self.topic_tree.bind("<<TreeviewSelect>>", lambda _event: self._show_topic())
-        self._buttons(page, (("Make current", self.make_current, True),
-                             ("Merge into the current topic", self.merge_into_current, False)))
+        topic_row = self._buttons(page, (("Make current", self.make_current, True),
+                                         ("Merge into the current topic", self.merge_into_current, False)))
+        self.make_button, self.merge_button = topic_row.winfo_children()
         self.topic_messages = self._note(page, 5)
         tk.Label(page, text="Recent messages and how each was placed", bg=self.palette.BLACK, fg=self.palette.WHITE,
                  font=("Segoe UI Semibold", 10), anchor="w").pack(fill="x", pady=(6, 0))
@@ -176,8 +197,12 @@ class MindWindow(tk.Toplevel):
                                                ("topic", "Topic", 300), ("confidence", "Sure", 60)), height=6)
         self.decision_tree.bind("<<TreeviewSelect>>", lambda _event: self._show_decision())
         self.decisions: dict[str, dict[str, Any]] = {}
-        self._buttons(page, (("Separate this message", self.separate_message, False),
-                             ("Same topic as before", self.join_message, False)))
+        message_row = self._buttons(page, (("Separate this message", self.separate_message, False),
+                                           ("Same topic as before", self.join_message, False)))
+        self.separate_button, self.join_button = message_row.winfo_children()
+        self.decision_tree.bind("<<TreeviewSelect>>", lambda _event: self._topic_buttons(), add="+")
+        self.topic_tree.bind("<<TreeviewSelect>>", lambda _event: self._topic_buttons(), add="+")
+        self._topic_buttons()
 
     def _session_id(self) -> str:
         return str(getattr(getattr(self.runtime, "session", None), "session_id", "") or "")
@@ -205,6 +230,18 @@ class MindWindow(tk.Toplevel):
         for item in self.decisions.values():
             self.decision_tree.insert("", "end", iid=f"m{item['id']}", text=item["text"], values=(
                 item["relation"].replace("_", " "), item["topic"] or "", f"{float(item['confidence'] or 0):.0%}"))
+        from app.gui_empty import show_empty
+
+        show_empty(self.topic_tree, "No topics yet. Each conversation's subjects appear here as you talk.", self.palette)
+        show_empty(self.decision_tree, "Your messages appear here with the topic each was placed in.", self.palette)
+        self._topic_buttons()
+
+    def _topic_buttons(self) -> None:
+        """The topic and message buttons work only on a selected row: they were live with nothing to act on."""
+        topic, message = bool(self._selected(self.topic_tree)), bool(self._selected(self.decision_tree))
+        for button, ready in ((self.make_button, topic), (self.merge_button, topic),
+                              (self.separate_button, message), (self.join_button, message)):
+            button.configure(state="normal" if ready else "disabled")
 
     def _selected(self, tree: ttk.Treeview) -> str:
         chosen = tree.selection()
@@ -282,7 +319,10 @@ class MindWindow(tk.Toplevel):
                                             ("value", "Now", 110), ("needs", "Needs", 80), ("passed", "Passed", 70)),
                                      height=12)
         self.stage_tree.bind("<<TreeviewSelect>>", lambda _event: self._show_stage())
-        self._buttons(page, (("Measure now", self.measure_development, True),))
+        stage_row = self._buttons(page, (("Measure now", self.measure_development, True),
+                                         ("Select a stage to see where to help it", self.help_stage, False)))
+        self.help_button = stage_row.winfo_children()[1]
+        self.help_button.configure(state="disabled")
         self.stage_detail = self._note(page, 5)
         self.stages: dict[str, dict[str, Any]] = {}
 
@@ -303,12 +343,32 @@ class MindWindow(tk.Toplevel):
         self.stage_summary.configure(text=f"Stage reached: {report['stage_reached']} of {len(report['stages'])} "
                                           f"({report['stage_name']})"
                                           + (f" · working on {report['working_on']}" if report["working_on"] else ""))
-        self._say(report["rule"])
+        self.TAB_HINTS = {**self.TAB_HINTS, "Development": report["rule"] + " Select a stage to see what moves it."}
+        self._say(self._hint())
+        working = next((stage for stage in report["stages"] if not stage["passed"]), None)
+        if working is not None and not self.stage_tree.selection():
+            self.stage_tree.selection_set(str(working["number"]))  # the stage being worked on, with what moves it
+            self.stage_tree.see(str(working["number"]))
+            self._show_stage()
 
     def _show_stage(self) -> None:
         stage = self.stages.get(self._selected(self.stage_tree))
         if stage:
             self._write(self.stage_detail, f"{stage['detail']}\n\nFrom: {stage['source']}\nWhat moves it: {stage['next_step']}")
+            label, _target = self.STAGE_HELP.get(int(stage["number"]), ("", ""))
+            self.help_button.configure(text=label or "Nothing to open for this stage", state="normal" if label else "disabled")
+
+    def help_stage(self) -> None:
+        """Go where the selected stage's measure is made: a tab here, or the chat."""
+        stage = self.stages.get(self._selected(self.stage_tree))
+        if not stage:
+            return
+        _label, target = self.STAGE_HELP.get(int(stage["number"]), ("", ""))
+        if target == "chat":
+            self.gui.show_view("chat")
+            self._say("The chat is open: what you ask and how you rate the answers is what this stage measures.")
+        elif target in self.pages:
+            self.tabs.select(self.pages[target])
 
     # ---------------------------------------------------------------- scorecard
 
@@ -527,9 +587,16 @@ class MindWindow(tk.Toplevel):
         except tk.TclError:
             return False
 
+    def _hint(self) -> str:
+        try:
+            return self.TAB_HINTS.get(self.tabs.tab(self.tabs.select(), "text"), "")
+        except tk.TclError:
+            return ""
+
     def _tab_changed(self) -> None:
         if self._closed:
             return
+        self._say(self._hint())
         if self._system_timer is not None:
             self.after_cancel(self._system_timer)
             self._system_timer = None

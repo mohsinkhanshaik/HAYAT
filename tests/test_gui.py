@@ -2496,6 +2496,35 @@ def test_studio_controls_fit_and_background_results_keep_their_page(gui, monkeyp
         gui.root.withdraw()
 
 
+def test_the_models_list_says_what_each_model_is_used_for(gui, monkeypatch):
+    """The list named models without saying which is HAYAT's brain, which reads memory and which is a rollback copy;
+    Load and Unload were live with nothing selected (2026-12-20)."""
+    from app.models.desktop import DesktopModels
+
+    monkeypatch.setattr(DesktopModels, "inventory", lambda self: [])
+    gui._open_control_studio("models")
+    studio = gui._control_studio
+    _wait_for_window(gui, studio)
+    try:
+        studio.models.selection_remove(*studio.models.selection())
+        rows = [{"name": name, "size": 2 * 1024 ** 3, "loaded": False, "vram": 0, "quantization": "Q4"}
+                for name in ("hayat:latest", "nomic-embed-text:latest", "hayat:rollback-bdbaea1c59ba", "someone:else")]
+        studio.paint_models(rows)
+        uses = {studio.models.item(item, "text"): studio.models.set(item, "role") for item in studio.models.get_children()}
+        assert uses["hayat:latest"] == "HAYAT's brain: answers, reasoning, code, research"
+        assert uses["nomic-embed-text:latest"] == "Memory search (embeddings)"
+        assert uses["hayat:rollback-bdbaea1c59ba"] == "Rollback copy of HAYAT's brain, kept to go back"
+        assert uses["someone:else"] == "Not used by HAYAT's settings"
+        assert str(studio.model_buttons["Load selected"].cget("state")) == "disabled"
+        studio.models.selection_set("0")
+        studio.update()
+        assert str(studio.model_buttons["Load selected"].cget("state")) == "normal"
+        detail = studio.model_detail.get()
+        assert detail.startswith("hayat:latest · used for: Default answer writer") and "config/models.yaml" in detail
+    finally:
+        studio.withdraw()
+
+
 def test_the_brain_explains_itself_step_by_step(gui):
     from app.brain_mesh import BrainMesh
     from app.gui_brain import TOUR

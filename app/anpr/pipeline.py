@@ -34,8 +34,10 @@ class AnprPipeline:
         self.store = store
         self.model_dir = Path(model_dir)
         settings = store.settings()
-        self.detector = detector or make_detector(self.model_dir / "detector",
-                                                  "yolo" if settings["detector"] == "yolo" else "contour", settings["use_gpu"])
+        self._detector = detector
+        self._detector_kind = "yolo" if settings["detector"] == "yolo" else "contour"
+        self._use_gpu = settings["use_gpu"]
+        self._detector_lock = threading.Lock()
         self._ocr = ocr
         self._second: Any = None
         self._second_tried = ocr is not None  # injected engines (tests) get no second opinion
@@ -64,9 +66,27 @@ class AnprPipeline:
                         log_swallowed(_log, "loading EasyOCR as the second plate reader")
             return self._second
 
+    @property
+    def detector(self) -> Any:
+        """The plate detector, made on first use. Making the YOLO detector downloads its model the first time, and the
+        pipeline used to make it when built: opening the Plate recognition window downloaded a model before anything
+        was asked of it (found by the suite's guard in a fresh copy, 2026-12-20). Like the OCR engine, it now loads
+        when the first picture or video is read."""
+        with self._detector_lock:
+            if self._detector is None:
+                self._detector = make_detector(self.model_dir / "detector", self._detector_kind, self._use_gpu)
+            return self._detector
+
+    @detector.setter
+    def detector(self, value: Any) -> None:
+        with self._detector_lock:
+            self._detector = value
+
     def status(self) -> dict[str, Any]:
         engine = self._ocr.name if self._ocr is not None else "loads on first use"
-        return {"detector": self.detector.name, "detector_device": getattr(self.detector, "device", "CPU"), "ocr": engine,
+        detector = self._detector  # never loaded just to be named
+        return {"detector": detector.name if detector is not None else "loads on first use",
+                "detector_device": getattr(detector, "device", "CPU") if detector is not None else "—", "ocr": engine,
                 "ocr_device": getattr(self._ocr, "device", "CPU") if self._ocr is not None else "—"}
 
     # ------------------------------------------------------------------ one frame

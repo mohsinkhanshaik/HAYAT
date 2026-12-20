@@ -267,7 +267,7 @@ class AnprDashboard(tk.Toplevel):
             elif kind == 'done':
                 self._set_running(False)
                 self.progress.set(value)
-                self._show_status()  # the OCR engine loads on first use
+                self._show_status()  # the detector and the OCR engine load on first use
                 self.refresh_tables()
             elif kind == 'error':
                 self._set_running(False)

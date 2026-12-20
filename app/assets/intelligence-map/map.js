@@ -278,7 +278,7 @@ async function load() {
     const ready = sources.filter(s => s.status === 'ok' && !s.stale).length;
     $('loaded-count').textContent = `${total.toLocaleString()} records loaded`;
     $('source-count').textContent = `${ready} / ${sources.length}`;
-    message(`${data.cameras.toLocaleString()} public cameras and ${(rows.length - data.cameras).toLocaleString()} events worldwide · ${data.monitor.running ? 'monitor running' : 'monitor stopped'} · media loads on request`);
+    message(`${data.cameras.toLocaleString()} public cameras and ${(rows.length - data.cameras).toLocaleString()} events worldwide · ${data.monitor.running ? 'monitor running' : 'monitor paused'} · media loads on request`);
     draw();
   } catch (error) {
     if (token === loading && error.name !== 'AbortError') {
