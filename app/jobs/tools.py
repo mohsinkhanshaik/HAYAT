@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
+from app.jobs.kinds import KINDS, SAID
 from app.jobs.store import STATUSES
 from app.jobs.understand import pay_text
+from app.localtime import day as local_day, minute as local_minute
 
 TOOL_NAMES = ("job_search", "job_matches", "job_detail", "job_hide", "job_profile", "job_application_prepare", "job_application_send",
               "job_open", "job_applications", "job_sources", "job_insight", "job_cv_review", "job_learning_plan",
@@ -35,23 +38,28 @@ def register_job_tools(registry: Any, center: Any, watcher: Any = None) -> None:
                            "query": {"type": "string", "maxLength": 120}, "location": {"type": "string", "maxLength": 120},
                            "scan": {"type": "boolean"}, "engine": {"enum": ["Auto", "Google", "Bing", "DuckDuckGo"]},
                            "resume": {"type": "boolean"}}), "low", "application_launch", center.browser_search)
-    registry.register("job_search", "Search public job boards (Remote OK, Jobicy, Himalayas, Working Nomads, The Muse, Arbeitnow, and company "
-                      "boards the owner follows on Greenhouse, Lever and Ashby) for the owner's search terms or a query, read each posting, "
+    registry.register("job_search", "Search public job feeds (Remote OK, Himalayas, We Work Remotely, Hacker News and more; NHS Jobs, Job Bank "
+                      "Canada, Teaching Vacancies and other national ones when the place fits), employers' own boards on eleven systems "
+                      "(Greenhouse, Lever, Personio, ...) and the job APIs the owner has keys for, for the owner's search terms or a query, read each posting, "
                       "and score it against the owner's CV and preferences. Explicit queries and deeper searches refresh sources; "
                       "background rounds use hourly caching. Depth normal/deep/maximum has bounded pagination, not exhaustive coverage. "
-                      "Blank or Worldwide location means no location restriction; any city/country text or semicolon-separated alternatives work.",
+                      "Blank or Worldwide location means no location restriction; any city/country text or semicolon-separated alternatives work. "
+                      "kind keeps only postings that say they are part-time, contract (freelance too), temporary, an internship or full-time.",
                       obj({"query": {"type": "string", "maxLength": 120}, "location": {"type": "string", "maxLength": 60},
+                           "kind": {"enum": list(KINDS)},
                            "remote": {"type": "boolean"}, "force": {"type": "boolean"},
                            "depth": {"enum": ["normal", "deep", "maximum"]},
                            "limit": {"type": "integer", "minimum": 1, "maximum": 500}}), "low", "public_api_get", center.search)
-    registry.register("job_matches", "The owner's best job matches so far, with score, verdict, matched and missing skills, and the source.",
+    registry.register("job_matches", "The owner's best job matches so far, with score, verdict, matched and missing skills, and the source. "
+                      "more=true gives the next jobs of the list shown last (after a job search or this tool).",
                       obj({"min_score": {"type": "integer", "minimum": 0, "maximum": 100}, "limit": {"type": "integer", "minimum": 1, "maximum": 500},
                            "offset": {"type": "integer", "minimum": 0},
                            "include_blocked": {"type": "boolean"}, "query": {"type": "string", "maxLength": 80},
                            "location": {"type": "string", "maxLength": 60},
                            "sort_by": {"enum": ["score", "newest", "pay"]}, "remote_only": {"type": "boolean"},
-                           "sponsorship": {"enum": ["all", "offered", "not stated", "not offered", "conflicting"]}}),
-                      "low", "filesystem_read", center.matches)
+                           "sponsorship": {"enum": ["all", "offered", "not stated", "not offered", "conflicting"]},
+                           "more": {"type": "boolean"}}),
+                      "low", "filesystem_read", lambda more=False, **filters: center.more() if more else center.matches(**filters))
     registry.register("job_detail", "One job in depth: what the posting asks for (required and nice-to-have skills, years, level, work mode, "
                       "where you must be, languages, pay, warning signs) and every part of its match score.",
                       obj({"number": number}, ("number",)), "low", "filesystem_read", center.detail)
@@ -59,7 +67,10 @@ def register_job_tools(registry: Any, center: Any, watcher: Any = None) -> None:
                       "low", "filesystem_write_project", center.hide)
 
     def profile(action: str = "show", path: str = "", preferences: dict[str, Any] | None = None, skill: str = "",
-                company: str = "") -> dict[str, Any]:
+                company: str = "", source: str = "") -> dict[str, Any]:
+        if action in ("use_source", "pause_source"):  # one feed; "sources" in preferences stays the full list
+            from app.jobs.sources import source_named
+            return center.switch_source(source_named(source) or source, action == "use_source")
         if action == "read_cv":
             return center.read_cv(path)
         if action == "import_sponsors":
@@ -78,10 +89,13 @@ def register_job_tools(registry: Any, center: Any, watcher: Any = None) -> None:
                       "(target_titles, search_terms, locations, countries_ok, remote_only, min_salary, salary_currency, level, job_types, "
                       "exclude_companies, exclude_words, sources, auto_prepare, notify_score, notice_period, work_authorization, "
                       "salary_expectation, willing_to_relocate, work_status); import_sponsors reads a local USCIS-style employer-history CSV; "
-                      "add or remove a skill; follow or unfollow a company board (greenhouse:name, lever:name, ashby:name).",
-                      obj({"action": {"enum": ["show", "read_cv", "set", "import_sponsors", "add_skill", "remove_skill", "follow", "unfollow"]},
+                      "add or remove a skill; follow or unfollow a company board (greenhouse:name, personio:name, ...); use or pause one "
+                      "job source (use_source or pause_source with its name in source).",
+                      obj({"action": {"enum": ["show", "read_cv", "set", "import_sponsors", "add_skill", "remove_skill", "follow", "unfollow",
+                                               "use_source", "pause_source"]},
                            "path": {"type": "string", "maxLength": 400}, "preferences": {"type": "object"},
-                           "skill": {"type": "string", "maxLength": 60}, "company": {"type": "string", "maxLength": 80}}),
+                           "skill": {"type": "string", "maxLength": 60}, "company": {"type": "string", "maxLength": 80},
+                           "source": {"type": "string", "maxLength": 60}}),
                       "low", "filesystem_write_project", profile)
     registry.register("job_sponsorship", "Research STEM OPT, H-1B and employer sponsorship for a job number or company: posting evidence, "
                       "exact legal-name history from a locally imported USCIS-style CSV, recruiter checklist and official sources. "
@@ -135,7 +149,7 @@ def register_job_tools(registry: Any, center: Any, watcher: Any = None) -> None:
             return center.source_access(source)
         from app.jobs.center import source_catalog
         preferences = center.profile.load()["preferences"]
-        return {"jobs_view": True, "sources_view": True, "catalog": source_catalog(), "enabled": preferences["sources"],
+        return {"jobs_view": True, "sources_view": True, "catalog": source_catalog(preferences), "enabled": preferences["sources"],
                 "companies": preferences["companies"], "state": center.store.source_state(), "cooldowns": center.store.source_cooldowns(),
                 "watcher": {"last_round": getattr(watcher, "last_round", None), "every_hours": round(getattr(watcher, "interval", 0) / 3600, 1)},
                 "basis": "Keyless public APIs are attempted through the fetcher's robots and public-address checks. Current access can change; "
@@ -148,7 +162,8 @@ def register_job_tools(registry: Any, center: Any, watcher: Any = None) -> None:
                       "submission-time fit when known. A conditional 14-day interview-response count forecast requires at least ten "
                       "complete observation windows and reports a predictive range and assumptions. Never predicts an employer's hiring decision.",
                       obj({}), "low", "filesystem_read", center.prospects)
-    registry.register("job_discover_company", "Find a company's own public careers board (Greenhouse, Lever or Ashby) from its name, public HTTPS "
+    registry.register("job_discover_company", "Find a company's own public careers board (Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, "
+                      "Breezy, Pinpoint, Teamtailor, Rippling or BambooHR) from its name, public HTTPS "
                       "ATS board URL or employer careers page linking to a board, and "
                       "list its open roles — the jobs that often never reach the big boards. Public keyless boards only, no login or "
                       "gated pages. follow=true also adds the board to the owner's searches.",
@@ -167,10 +182,13 @@ def _c(pattern: str) -> re.Pattern[str]:
 
 
 _FIND = _c(r"(?:find|search(?:\s+for)?|look\s+for|get|show|any)\s+(?:me\s+)?(?:some\s+|new\s+|a\s+|more\s+)?(?P<remote>remote\s+)?"
-           r"(?P<what>[\w+#./&-]+(?:\s+[\w+#./&-]+){0,4}?\s+)??(?:jobs?|job\s+openings|openings|vacancies|positions)"
+           r"(?P<what>[\w+#./&-]+(?:\s+[\w+#./&-]+){0,4}?\s+)??(?P<noun>jobs?|job\s+openings|openings|vacancies|positions|internships?|apprenticeships?)"
            r"(?:\s+(?:in|at|near)\s+(?P<where>[\w ,.-]{2,40}?))?(?:\s+for\s+me)?(?:\s+(?:today|now|online))?")
 _MATCHES = _c(r"(?:show\s+(?:me\s+)?|list\s+|what\s+are\s+)?(?:my\s+)?(?:best\s+|top\s+|new\s+|latest\s+)?job\s+matches|"
               r"what\s+jobs\s+(?:match|suit|fit)\s+me|(?:best|top)\s+jobs\s+for\s+me|jobs\s+(?:that\s+)?match(?:ing)?\s+(?:me|my\s+(?:cv|resume|profile))")
+#: The next jobs of the list shown last. "More python jobs" is a new search, and "more" alone belongs to the talk before it.
+_MORE = _c(r"(?:show\s+(?:me\s+)?|list\s+|give\s+me\s+|see\s+)?(?:some\s+|the\s+)?(?:more|next(?:\s+(?:ten|10|page\s+of))?)\s+"
+           r"(?:of\s+(?:these|those|the)\s+)?(?:job\s+)?(?:jobs?|job\s+matches|matches|job\s+results|vacancies|openings)")
 _DETAIL = _c(r"(?:show(?:\s+me)?|explain|tell\s+me\s+about|details?\s+(?:of|for|on))\s+job\s+" + _N + r"|why\s+(?:is|was)\s+job\s+"
              + _N.replace("<n>", "<n2>") + r"\s+(?:a\s+)?(?:good|bad|strong|weak|poor)?\s*(?:match|fit)|job\s+" + _N.replace("<n>", "<n3>")
              + r"\s+details|(?:does|do)\s+job\s+" + _N.replace("<n>", "<n4>") + r"\s+(?:fit|suit|match)\s+me")
@@ -180,7 +198,7 @@ _PROFILE = _c(r"(?:show\s+(?:me\s+)?)?my\s+(?:job|cv|resume|career)\s+profile|wh
               r"what\s+(?:skills|experience)\s+(?:did\s+you\s+find|do\s+you\s+see)\s+(?:in|on)\s+my\s+(?:cv|resume)")
 _ADD = _c(r"add\s+(?P<skill>[\w+#./ -]{1,40}?)\s+to\s+my\s+(?:job\s+)?(?:skills|profile)")
 _REMOVE = _c(r"remove\s+(?P<skill>[\w+#./ -]{1,40}?)\s+from\s+my\s+(?:job\s+)?(?:skills|profile)")
-_WANT = _c(r"i\s+(?:want|am\s+looking\s+for|'m\s+looking\s+for|need|would\s+like)\s+(?:a\s+|an\s+)?(?P<remote>remote\s+)?"
+_WANT = _c(r"i(?:\s+(?:want|am\s+looking\s+for|need|would\s+like)|['’]m\s+looking\s+for|['’]d\s+like)\s+(?:a\s+|an\s+)?(?P<remote>remote\s+)?"
            r"(?P<title>[\w+#./&-]+(?:\s+[\w+#./&-]+){0,4}?)\s+(?:jobs?|roles?|positions?)(?:\s+in\s+(?P<where>[\w ,.-]{2,40}?))?")
 _REMOTE_ONLY = _c(r"(?:i\s+)?(?:only\s+want\s+remote(?:\s+jobs)?|only\s+remote\s+jobs|remote\s+jobs\s+only|remote\s+only)")
 #: "I'm willing to relocate" / "I can move for work" / "I won't relocate" → the willing_to_relocate preference.
@@ -191,7 +209,12 @@ _SALARY = _c(r"my\s+minimum\s+(?:salary|pay)\s+is\s+(?P<amount>\d[\d,]*)\s*(?P<k
              r"(?:\s+(?:a|per)\s+year)?")
 _AUTO = _c(r"(?P<off>stop\s+|don't\s+|do\s+not\s+)?(?:auto[\s-]?prepare|prepar(?:e|ing))\s+(?:job\s+)?applications\s+(?:automatically|for\s+strong\s+matches)"
            r"|(?:turn|switch)\s+(?P<state>on|off)\s+auto[\s-]?prepare(?:d)?(?:\s+applications)?")
-_FOLLOW = _c(r"(?P<verb>follow|unfollow|stop\s+following)\s+(?P<co>[a-z0-9][a-z0-9-]{0,60})\s+on\s+(?P<ats>greenhouse|lever|ashby)")
+_FOLLOW = _c(r"(?P<verb>follow|unfollow|stop\s+following)\s+(?P<co>[a-z0-9][a-z0-9-]{0,60})\s+on\s+(?P<ats>[a-z]+(?:\s?hr)?)")
+#: "pause NHS Jobs", "stop using Remote OK for jobs", "use 4 Day Week again": only when the name is one of the feeds.
+_SOURCE_SWITCH = _c(r"(?:(?P<off>pause|stop\s+(?:using|reading|searching)|do\s*n['’]?o?t\s+(?:use|read|search)|turn\s+off|switch\s+off|disable)"
+                    r"|(?P<on>use|resume|turn\s+on|switch\s+on|enable|start\s+(?:using|reading|searching)))\s+(?:the\s+)?(?P<source>[\w .:?'-]{2,40}?)"
+                    r"(?:\s+again)?(?:\s+(?:for\s+(?:my\s+)?jobs?(?:\s+search(?:es)?)?|in\s+(?:my\s+)?job\s+searches|as\s+a\s+job\s+source|job\s+source))?"
+                    r"(?:\s+again)?")
 #: "what are my chances", "how likely am I to hear back", "my response rate", "my job prospects/odds".
 _PROSPECTS = _c(r"(?:what\s+are\s+my\s+(?:chances|odds|prospects)|how\s+likely\s+(?:am\s+i|is\s+it)\s+(?:to\s+)?"
                 r"(?:hear\s+back|get\s+(?:a\s+)?(?:reply|interview|response))|my\s+(?:job\s+)?(?:prospects|odds|chances|"
@@ -243,9 +266,13 @@ def _n(match: re.Match[str]) -> int:
 
 
 def job_request(text: str) -> dict[str, Any] | None:
+    from app.jobs.sources import board_named, source_named
+
     raw = " ".join(str(text or "").split())
     if not raw or len(raw) > 300:
         return None
+    # "Find me a job as a nurse in Leeds" is "find me a nurse job in Leeds".
+    raw = re.sub(r"(?i)(?<!to )\b(?:jobs?|work|employment|(?:a\s+)?(?:position|role))\s+as\s+(?:an?\s+)?(?P<title>[\w+#./&-]+(?:\s+[\w+#./&-]+){0,3}?)(?=\s+(?:in|at|near|for)\b|[\s?.!]*$)", r"\g<title> job", raw)
     if re.fullmatch(_LEAD + r"(?:show\s+)?(?:my\s+)?(?:career\s+radar|job\s+search\s+strategy|job\s+skill\s+scenario)" + _END, raw, re.I):
         return {"tool": "job_career_radar", "arguments": {}}
     if match := re.fullmatch(_LEAD + r"what\s+if\s+i\s+learn\s+(?P<skills>.+?)\s+(?:for\s+(?:these\s+)?jobs|for\s+my\s+career)" + _END, raw, re.I):
@@ -295,6 +322,8 @@ def job_request(text: str) -> dict[str, Any] | None:
         return {"tool": "job_hide", "arguments": {"number": _n(match)}}
     if match := _DETAIL.match(raw):
         return {"tool": "job_detail", "arguments": {"number": _n(match)}}
+    if _MORE.match(raw):
+        return {"tool": "job_matches", "arguments": {"more": True}}
     if _MATCHES.match(raw):
         return {"tool": "job_matches", "arguments": {}}
     if _APPLICATIONS.match(raw):
@@ -307,9 +336,11 @@ def job_request(text: str) -> dict[str, Any] | None:
         return {"tool": "job_profile", "arguments": {"action": "add_skill", "skill": match["skill"].strip()}}
     if match := _REMOVE.match(raw):
         return {"tool": "job_profile", "arguments": {"action": "remove_skill", "skill": match["skill"].strip()}}
-    if match := _FOLLOW.match(raw):
+    if (match := _FOLLOW.match(raw)) and (system := board_named(match["ats"])):
         action = "follow" if match["verb"].lower() == "follow" else "unfollow"
-        return {"tool": "job_profile", "arguments": {"action": action, "company": f"{match['ats'].lower()}:{match['co'].lower()}"}}
+        return {"tool": "job_profile", "arguments": {"action": action, "company": f"{system}:{match['co'].lower()}"}}
+    if (match := _SOURCE_SWITCH.match(raw)) and (source := source_named(match["source"])):
+        return {"tool": "job_profile", "arguments": {"action": "pause_source" if match["off"] else "use_source", "source": source}}
     if _REMOTE_ONLY.match(raw):
         return {"tool": "job_profile", "arguments": {"action": "set", "preferences": {"remote_only": True}}}
     if match := _RELOCATE.match(raw):
@@ -348,6 +379,8 @@ def job_request(text: str) -> dict[str, Any] | None:
         arguments: dict[str, Any] = {}
         if depth:
             arguments["depth"] = depth
+        if match["noun"].lower().startswith(("intern", "apprentice")):
+            what = f"{what} internship".strip()
         if what and what.lower() not in ("a", "new", "some", "good"):
             arguments["query"] = what
         if match["remote"]:
@@ -367,18 +400,30 @@ def direct_plan(text: str, names: Any) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------- replies
+def _short_place(place: str) -> str:
+    """A posting's place in a few words: six countries become "Australia, Brazil, Canada and 3 more"."""
+    if len(place) <= 40:
+        return place
+    parts = [part.strip() for part in re.split(r"[,;]", place) if part.strip()]
+    if len(parts) > 4:
+        return f"{', '.join(parts[:3])} and {len(parts) - 3} more"
+    return place[:60].rsplit(" ", 1)[0].rstrip(" ,;") + "…" if len(place) > 60 else place
+
+
 def _row_line(row: dict[str, Any], location_filter: str = "") -> str:
     parts = [f"#{row['number']} {row['title']} at {row['company']}", f"{row['score']} ({row['verdict']})"]
     if row.get("mode") and row["mode"] != "unknown":
         parts.append(row["mode"])
+    parts += [kind for kind in row.get("kinds") or [] if kind != "full-time"]       # full-time is what a job is unless it says otherwise
     if row.get("location"):
-        place = row["location"][:40]
+        place = _short_place(row["location"])
         # "Python Developer · remote · United States" under an India filter looked like a wrong result:
         # the board listed the US, the employer's text said "work remotely - anywhere from India".
         from app.jobs.sources import listed_in_location
         if (location_filter and location_filter.casefold() not in {"remote", "worldwide", "whole world", "all locations", "global", "anywhere", "world"}
-                and not listed_in_location(row["location"], location_filter)):
-            place += " (listed; filter matched stated eligibility)"
+                and not listed_in_location(row["location"], location_filter)
+                and re.sub(r"(?i)remote|worldwide|anywhere|global(?:ly)?|fully|work from home|[^a-z]", "", row["location"])):
+            place += f" (can be done from {location_filter})"
         parts.append(place)
     if row.get("pay"):
         parts.append(row["pay"])
@@ -395,7 +440,109 @@ def _row_line(row: dict[str, Any], location_filter: str = "") -> str:
     return line
 
 
+def _the(country: str) -> str:
+    return f"the {country}" if country in {"UK", "US", "UAE", "Netherlands", "Philippines", "EU"} else country
+
+
+def _why_not_read(item: dict[str, Any]) -> str:
+    """Why one source gave nothing, in a few words."""
+    status, retry = item.get("access_status") or item.get("reason"), str(item.get("retry_at") or "")
+    try:
+        when = datetime.fromisoformat(retry).astimezone().strftime("%H:%M") if retry else ""
+    except ValueError:
+        when = ""
+    if status == "robots_disallowed":
+        return "its robots.txt closes that address to automated readers"
+    if status == "rate_limited":
+        return "it asked HAYAT to wait" + (f" until {when}" if when else "")
+    if status == "access_denied":
+        return "it refused the request" + (f"; HAYAT asks again after {when}" if when else "")
+    error = str(item.get("error") or "")
+    return ("no answer in time" if "Timeout" in error.split(":")[0] else
+            "it could not be reached" if re.match(r"(?:Connect|Read|RemoteProtocol)Error|temporarily", error or str(status)) or status == "temporarily_unavailable"
+            else error[:120] or "unknown reason")
+
+
+def _reading_lines(value: dict[str, Any]) -> list[str]:
+    """Where the jobs of a search came from: sources that gave some, sources that could not be read and why."""
+    from app.jobs.sources import source_title
+
+    lines, read = [], [item for item in value["read"] if not item.get("error")]
+    seconds = (value.get("coverage") or {}).get("seconds")
+    if read:
+        gave = sorted((item for item in read if item["kept"]), key=lambda item: -item["kept"])
+        named = ", ".join(f"{source_title(item['source'])} {item['kept']}" for item in gave[:8])
+        more = len(gave) - 8
+        lines.append(f"Read {sum(item['read'] for item in read):,} postings on {len(read)} source{'s' if len(read) != 1 else ''}"
+                     + (f" in {seconds:g} s" if seconds else "") + (f"; about these words: {named}" if named else "; none was about these words")
+                     + (f" and {more} more" if more > 0 else "") + ".")
+    if value["skipped_recent"]:
+        lines.append(f"Read within the last hour, so not asked again: {', '.join(source_title(name) for name in value['skipped_recent'][:8])}"
+                     + (f" and {len(value['skipped_recent']) - 8} more" if len(value["skipped_recent"]) > 8 else "") + ".")
+    missing = [(item["source"], _why_not_read(item)) for item in value["read"] if item.get("error")]
+    missing += [(item["source"], _why_not_read(item)) for item in value.get("deferred_sources", [])]
+    if missing:
+        reasons: dict[str, list[str]] = {}
+        for name, why in missing:
+            reasons.setdefault(why, []).append(source_title(name))
+        lines.append("Could not read " + "; ".join(f"{', '.join(names)} ({why})" for why, names in reasons.items()) + ".")
+    coverage = value.get("coverage") or {}
+    if str(coverage.get("stop_reason", "")).startswith(("stopped", "time", "request", "20,000")):
+        lines.append(f"The search ended early: {coverage['stop_reason']}.")
+    if coverage.get("depth") == "normal" and any(item.get("stop_reason") == "page limit reached" for item in value["read"]):
+        lines.append("Some sources have more pages: “deep search for " + f"{value['terms'][0]} jobs” reads further.")
+    return lines
+
+
+def _list_lines(value: dict[str, Any]) -> list[str]:
+    """A list of jobs: how many fit, the best ones, and for a search where they came from."""
+    rows, criteria, lines = value["matches"], value.get("criteria") or {}, []
+    total, place, offset = value.get("matching_total", len(rows)), criteria.get("location") or "", value.get("offset", 0)
+    kind = criteria.get("kind") or ""
+    if value.get("search"):
+        lines.append(f"Searched for {', '.join(value['terms'])}" + (f" ({kind})" if kind else "") + (f" in {place}" if place else "") + f": {total:,} job{'s fit' if total != 1 else ' fits'}"
+                     + (f", {value['new']:,} new to HAYAT." if value["new"] else "."))
+    elif value.get("more"):
+        lines.append(f"Jobs {offset + 1}–{offset + len(rows)} of {total:,}:" if rows else f"That was the whole list: {total:,} job{'s' if total != 1 else ''}.")
+    else:
+        lines.append(f"{total:,} saved {kind + ' ' if kind else ''}job{'s match' if total != 1 else ' matches'}" + (f" in {place}" if place else "") + ".")
+    if rows:
+        if not value.get("more"):
+            lines.append("Best matches:" if criteria.get("sort_by", "score") == "score" else f"Sorted by {criteria['sort_by']}:")
+        # One posting put up again for every country it is open to: one line, with the numbers of the others.
+        first: dict[tuple[str, str], dict[str, Any]] = {}
+        others: dict[int, list[int]] = {}
+        for row in rows:
+            same = first.setdefault((str(row["title"]).casefold(), str(row["company"]).casefold()), row)
+            if same is not row:
+                others.setdefault(same["number"], []).append(row["number"])
+        for row in first.values():
+            again = others.get(row["number"], [])
+            lines.append(_row_line(row, place) + (f"\n      the same posting for other places: {', '.join(f'#{number}' for number in again[:12])}"
+                                                  + (f" and {len(again) - 12} more" if len(again) > 12 else "") if again else ""))
+        more = f" These are {offset + 1}–{offset + len(rows)}; “show more jobs” gives the next ones." if offset + len(rows) < total else ""
+        lines.append("Say “show job N” for the details, “prepare an application for job N” or “hide job N”." + more)
+    elif not value.get("more"):
+        lines.append(value.get("empty_reason") or "No saved jobs match these filters. Broaden the role, location or work-mode filters, "
+                                                  "or search additional public boards.")
+    if silent := value.get("kind_not_said"):
+        lines.append(f"{silent:,} more fit{'s' if silent == 1 else ''} the words but {'does' if silent == 1 else 'do'}n't say whether "
+                     f"{'it is' if silent == 1 else 'they are'} {SAID[kind][silent != 1]}: “find {', '.join(value['terms'])} jobs{f' in {place}' if place else ''}” lists {'it' if silent == 1 else 'them'} too.")
+    for country, count in (value.get("wider") or {}).items():
+        lines.append(f"{count:,} more {'is' if count == 1 else 'are'} elsewhere in {_the(country)}: search there to see {'it' if count == 1 else 'them'}.")
+    if value.get("search"):
+        lines += _reading_lines(value)
+    if not value["profile_ready"]:
+        lines.append("Your profile has no skills yet, so scores lean on titles only. Say “read my CV from C:\\path\\cv.pdf”.")
+    lines.append("Scores are HAYAT's reading of each posting against your profile, not the employer's decision; the posting's own page says "
+                 "whether it is still open." if value.get("search") else value["basis"])
+    return lines
+
+
 def report_lines(value: dict[str, Any]) -> list[str]:
+    from app.jobs.center import SOURCE_GROUPS
+    from app.jobs.sources import SOURCES
+
     lines: list[str] = []
     if value.get("source_access_view"):
         lines = [("Opened official site: " if value.get("source_opened") else "Source access: ") + value["source"],
@@ -420,41 +567,7 @@ def report_lines(value: dict[str, Any]) -> list[str]:
         return [f"Imported {value['rows']} employer-history rows for {value['employers']} employers from {value['file']}.",
                 value["provenance"], "Historical decisions do not establish current sponsorship or a job opening."]
     if value.get("search") or value.get("matches_list"):
-        if value.get("search"):
-            read = ", ".join(f"{item['source']} {item['kept']}/{item['read']}" + (" (failed)" if item.get("error") else "") for item in value["read"])
-            lines.append(f"Searched for {', '.join(value['terms'])}: {value['new']} new job{'s' if value['new'] != 1 else ''}"
-                         + (f" · read {read}" if read else "") + (f" · read within the hour, not again: {', '.join(value['skipped_recent'])}"
-                                                                   if value["skipped_recent"] else ""))
-            for item in value['read']:
-                if item.get('error'):
-                    lines.append(f"Source unavailable: {item['source']} — {item['error']}")
-                    if item.get("retry_at"):
-                        lines.append(f"Retry after: {item['retry_at']} ({item['access_status']}).")
-                if item.get("limited"):
-                    lines.append(f"Coverage limit: {item['source']} — {item.get('pages', 0)} page(s); {item.get('stop_reason', 'partial results')}.")
-            for item in value.get("deferred_sources", []):
-                lines.append(f"Source cooling down: {item['source']} — {item['reason']}; retry after {item['retry_at']}. Saved jobs remain available.")
-        criteria = value.get('criteria') or {}
-        if criteria.get('location'):
-            lines.append('Location filter: ' + criteria['location'])
-        if 'matching_total' in value:
-            offset = value.get("offset", 0)
-            lines.append(f"Showing {len(value['matches'])} of {value['matching_total']} matching saved postings."
-                         + (f" Results {offset + 1}–{offset + len(value['matches'])}." if value['matches'] else ""))
-            if value.get("next_offset") is not None:
-                lines.append(f"More saved matches: use job_matches with offset {value['next_offset']} and the same filters, or page through Jobs → Matches.")
-        if coverage := value.get("coverage"):
-            lines.append(f"Search depth: {coverage.get('depth', 'normal')}; {coverage.get('requests', 'unknown')} API requests. "
-                         + coverage.get("stop_reason", "Configured source snapshots checked") + ". Coverage is not exhaustive.")
-        if not value["profile_ready"]:
-            lines.append("Your profile has no skills yet, so scores lean on titles only. Say “read my CV from C:\\path\\cv.pdf”.")
-        if value["matches"]:
-            lines.append("Best matches:")
-            lines += [_row_line(row, criteria.get("location") or "") for row in value["matches"]]
-            lines.append("Say “show job N” for the details, “prepare an application for job N”, or “hide job N”.")
-        else:
-            lines.append(value.get('empty_reason') or 'No saved jobs match these filters. Broaden the role, location or work-mode filters, or search additional public boards.')
-        lines.append(value["basis"])
+        lines += _list_lines(value)
     elif value.get("detail"):
         job, reading, match = value["job"], value["reading"], value["match"]
         posted = f" · posted {str(job['posted_at'])[:10]}" if job.get("posted_at") else ""
@@ -492,6 +605,12 @@ def report_lines(value: dict[str, Any]) -> list[str]:
         if record:
             lines.append(f"Application: {record['status']}" + (f" · folder {record['folder']}" if record.get("folder") else ""))
         lines.append(value["basis"])
+    elif value.get("source_switched"):
+        switched = value["source_switched"]
+        lines.append(f"{switched['title']} is paused: job searches leave it out until you say “use {switched['title']} again”." if not switched["on"]
+                     else f"{switched['title']} needs your free key first: add it in Studios → Keys." if switched["used"] == "needs_key"
+                     else f"{switched['title']} is on: HAYAT reads it in {switched['when']}." if switched["used"] != "fits"
+                     else f"{switched['title']} is on: HAYAT reads it for {switched['when']}.")
     elif value.get("profile_view"):
         lines.append(f"Job profile{' from ' + value['cv_file'] if value['cv_file'] else ' (no CV read yet)'}:")
         if value["name"]:
@@ -538,26 +657,29 @@ def report_lines(value: dict[str, Any]) -> list[str]:
         lines.append(value["next_step"])
     elif value.get("status_changed"):
         lines.append(f"Job {value['number']} ({value['title']} at {value['company']}) is now marked {value['status']}."
-                     + (f" HAYAT will remind you to follow up on {value['follow_up_at'][:10]} if you hear nothing." if value["status"] == "applied"
+                     + (f" HAYAT will remind you to follow up on {local_day(value['follow_up_at'])} if you hear nothing." if value["status"] == "applied"
                         and value.get("follow_up_at") else ""))
     elif value.get("applications_view"):
         rows = value["applications"]
         if not rows:
             lines.append("No applications yet. Say “show my job matches”, then “prepare an application for job N”.")
         for row in rows[:20]:
-            lines.append(f"  #{row['number']} {row['title']} at {row['company']} · {row['status']} · updated {row['updated_at'][:10]}"
-                         + (f" · applied {row['applied_at'][:10]}" if row.get("applied_at") else "")
-                         + (f" · follow up {row['follow_up_at'][:10]}" if row["status"] == "applied" and row.get("follow_up_at") else ""))
+            lines.append(f"  #{row['number']} {row['title']} at {row['company']} · {row['status']} · updated {local_day(row['updated_at'])}"
+                         + (f" · applied {local_day(row['applied_at'])}" if row.get("applied_at") else "")
+                         + (f" · follow up {local_day(row['follow_up_at'])}" if row["status"] == "applied" and row.get("follow_up_at") else ""))
     elif value.get("sources_view"):
         state = value["state"]
-        lines.append("Job sources (keyless, robots.txt allows reading; each credited and applied to on its own page):")
-        for item in value["catalog"]:
-            if item["kind"] != "feed":
-                continue
-            seen = state.get(item["name"]) or {}
-            lines.append(f"  {item['title']} ({item['site']}): {item['about']} · " + ("on" if item["name"] in value["enabled"] else "off")
-                         + (f" · last read {str(seen.get('fetched_at'))[:16].replace('T', ' ')} UTC, kept {seen.get('kept')}" if seen.get("fetched_at") else "")
-                         + (f" · error: {seen['error']}" if seen.get("error") else ""))
+        lines.append("Job sources (robots.txt is checked on every read; each job credits its source and is applied to on its own page):")
+        for group, heading in SOURCE_GROUPS:
+            members = [item for item in value["catalog"] if item["kind"] == "feed" and item["used"] in group]
+            if members:
+                lines.append(f"{heading} ({len(members)}):")
+            for item in members:
+                seen = state.get(item["name"]) or {}
+                lines.append(f"  {item['title']}: {item['about']}" + (f" · for {item['when']}" if item["used"] == "fits" else "")
+                             + (f" · last read {local_minute(seen.get('fetched_at'))}, kept {seen.get('kept')}" if seen.get("fetched_at") else "")
+                             + (f" · error: {seen['error']}" if seen.get("error") else ""))
+        lines.append("Pause or use one: “pause NHS Jobs”, “use NHS Jobs again”.")
         lines.append("  Company boards followed: " + (", ".join(value["companies"]) or "none (say “follow stripe on greenhouse”)"))
         lines.append(value["basis"])
     elif value.get("career_radar"):
@@ -574,10 +696,11 @@ def report_lines(value: dict[str, Any]) -> list[str]:
     elif value.get("discover_view"):
         boards = value.get("boards") or []
         if not boards:
-            lines.append(f"No public careers board found for {value['company']} on Greenhouse, Lever or Ashby. "
+            lines.append(f"No public careers board found for {value['company']} on the eleven systems HAYAT can read "
+                         "(Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Breezy, Pinpoint, Teamtailor, Rippling, BambooHR). "
                          "It may use another system or advertise only on the big boards.")
         for board in boards:
-            lines.append(f"{value['company']} posts on {board['ats'].title()} ({board['follow']}): "
+            lines.append(f"{value['company']} posts on {SOURCES[board['ats']]['name']} ({board['follow']}): "
                          f"{board['jobs']} open role{'s' if board['jobs'] != 1 else ''}.")
             lines += [f"  • {title}" for title in board.get("samples", [])]
             if board.get("evidence"):

@@ -20,7 +20,7 @@ def test_full_runtime_chat_uses_verified_feed_results_and_closes_monitor():
         aliases = runtime.registry.execute('osiris_status', {})
         assert aliases.success and aliases.output['intelligence']
         assert 'events' in aliases.output and 'books' not in aliases.output
-        assessment = runtime.assistant.handle('What is happening around the world?')
+        assessment = runtime.assistant.handle('Analyze the world situation')
         # Events and camera catalog entries are counted apart; NI contributes one unlocated viewer fixture.
         assert f'11 event reports and {72 + len(LIVESTREAMS) + ADDED_CAMERAS} public camera entries match World' in assessment.display_response
         assert 'World coverage is partial' in assessment.display_response

@@ -514,3 +514,48 @@ def test_quick_create_invoice_prefills_chat_without_sending(studio):
     studio.gui.use_example = calls.append
     studio.create_invoice()
     assert calls == ["Create an invoice for CLIENT for AMOUNT for DESCRIPTION"] and "press Send" in studio.status_var.get()
+
+
+def test_my_details_go_on_the_open_invoices(studio):
+    number = studio.invoices.get_children()[0]
+    form = studio.details_form()
+    assert form.title().endswith("My details") and form.values["default_currency"].get() == "USD"
+    form.values["business_name"].set("Studio Nine")
+    form.values["payment_instructions"].set("Bank transfer to account of Studio Nine")
+    assert form.save()
+    assert studio.status_var.get() == f"Your details are saved. They are now on {number}."
+    assert studio.ledger.profile()["business_name"] == "Studio Nine"
+    again = studio.details_form()
+    assert again.values["business_name"].get() == "Studio Nine" and again.save() and studio.status_var.get() == "Your details are saved."
+
+
+def test_do_this_step_opens_what_the_step_needs(launch_studio, monkeypatch):
+    tab = launch_studio.launch_tab
+    assert tab.do_step() == "" and launch_studio._form_dialog.title().endswith("Start a business")     # nothing to do before there is a business
+    launch_studio._form_dialog.destroy()
+    launch_studio.gui.runtime.launch.start("Studio", "Logos for small shops")
+    launch_studio.refresh()
+    asked = []
+    monkeypatch.setattr(launch_studio, "ask_hayat", lambda request, note: asked.append(request))
+    tab.steps.selection_set("research")
+    assert tab.do_step() == "research" and "Logos for small shops" in asked[0]
+    for step, title in (("profile", "My details"), ("payment", "My details"), ("price", "Add a service"), ("withdrawal", "Set up withdrawal")):
+        tab.steps.selection_set(step)
+        assert tab.do_step() == step and launch_studio._form_dialog.title().endswith(title), launch_studio._form_dialog.title()
+        launch_studio._form_dialog.destroy()
+    tab.steps.selection_set("leads")
+    tab.do_step()
+    assert launch_studio.current_tab == "Leads"
+    tab.steps.selection_set(())
+    assert tab.do_step() == next(row for row in tab.steps.get_children() if "next" in tab.steps.item(row, "tags"))
+    assert not {step for step in tab.steps.get_children() if step not in ("offer",)} - {"research", "legal", "price", "profile", "payment", "website", "marketing", "leads", "outreach", "first_invoice", "withdrawal"}
+
+
+def test_every_launch_step_has_an_action():
+    import inspect
+
+    from app.gui_launch import LaunchTab
+    from app.tools.launch import PRODUCT_STEPS, SERVICE_STEPS
+
+    source = inspect.getsource(LaunchTab.do_step)
+    assert not [key for key, *_rest in (*SERVICE_STEPS, *PRODUCT_STEPS) if f'"{key}"' not in source]

@@ -19,7 +19,8 @@ from typing import Any, Callable
 
 from app.jobs.match import score
 from app.jobs.profile import Profile, default_terms
-from app.jobs.sources import FEEDS, SOURCES, collect, matches_location, relevant, same_posting
+from app.jobs.open_feeds import FITS
+from app.jobs.sources import FEEDS, SOURCES, collect, cooldown_key, matches_location, relevant, same_posting
 from app.jobs.store import JobStore
 from app.jobs.text import skills_in, slug
 from app.jobs.understand import pay_text, understand
@@ -41,29 +42,33 @@ class JobCenter:
         from app.jobs.discovery import BoardDirectory
         self.search_provider: Any = None
         self.boards = BoardDirectory(self.folder / "boards.json")
+        #: The last list of jobs shown, in its order, and how many of them were told: for "show more jobs".
+        self._listed: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ searching and matching
     def source_access(self, source: str) -> dict[str, Any]:
         """Report observed access state; never treat a local setting as publisher permission."""
-        from app.jobs.sources import BOARD, SOURCES
+        from app.jobs.sources import BOARD, SOURCES, board_home
         name = source.strip()
         board = BOARD.fullmatch(name)
         if name in FEEDS:
             url = SOURCES[name]["site"]
         elif board:
-            roots = {"lever": "https://jobs.lever.co/", "greenhouse": "https://job-boards.greenhouse.io/",
-                     "ashby": "https://jobs.ashbyhq.com/", "workable": "https://apply.workable.com/"}
-            url = roots[board[1]] + board[2]
+            url = board_home(board[1], board[2])
         else:
-            raise ValueError("Choose a known public feed or a board such as lever:company, greenhouse:company or ashby:company.")
+            raise ValueError("Choose a known public feed or a board such as lever:company, greenhouse:company or personio:company.")
         preferences = self.profile.load()["preferences"]
-        enabled = name in preferences["sources"] or name in preferences["companies"]
+        used = next((item for item in source_catalog(preferences) if item["name"] == name), None)
+        enabled = name in preferences["companies"] or bool(used and used["used"] not in ("paused", "off", "needs_key"))
         state = self.store.source_state().get(name, {})
-        cooldown = self.store.source_cooldowns().get(name.split(":", 1)[0], {})
+        cooldown = self.store.source_cooldowns().get(cooldown_key(name), {})
         status = (cooldown.get("reason") or ("last_request_failed" if state.get("error") else
                   "last_request_succeeded" if state.get("fetched_at") else "not_checked"))
         instruction = ("Automatic requests are deferred until the displayed retry time; other public sources remain available." if cooldown else
+                       "This source needs your free key: add it in Studios → Keys." if used and used["used"] == "needs_key" else
                        "This source is paused in your preferences." if not enabled else
+                       f"HAYAT reads this source for {used['when']}. Its current robots rules and access controls are checked during retrieval."
+                       if used and used["used"] == "fits" else
                        "HAYAT may attempt its public API. The provider's current robots rules and access controls are checked during retrieval.")
         return {"jobs_view": True, "source_access_view": True, "source": name, "official_url": url, "enabled": enabled,
                 "access_status": status, "retry_at": cooldown.get("retry_at"), "last_error": state.get("error") or "",
@@ -85,26 +90,42 @@ class JobCenter:
 
     def search(self, query: str = "", location: str = "", remote: bool | None = None, force: bool = False,
                depth: str = "normal", limit: int = 100, check=None, progress=None,
-               include_remote: bool = True) -> dict[str, Any]:
-        """Refresh explicit queries; reuse the hourly cache for background rounds, then filter all saved matches."""
+               include_remote: bool = True, kind: str = "") -> dict[str, Any]:
+        """Refresh explicit queries; reuse the hourly cache for background rounds, then filter all saved matches.
+
+        ``kind`` is part-time, contract, ... (app/jobs/kinds.py); it is also read from the query itself ("part-time nurse")."""
+        from app.jobs import kinds
         from app.jobs.search_depth import DEPTHS
         if depth not in DEPTHS:
             raise ValueError("Choose normal, deep or maximum job search depth.")
         limit = max(1, min(int(limit), 500))
+        if kind and kind not in kinds.KINDS:
+            raise ValueError("The kind of work can be " + ", ".join(kinds.KINDS) + ".")
+        if not kind:
+            kind, query = kinds.asked(query)
         data = self.profile.load()
         preferences = data["preferences"]
         terms = [term.strip() for term in re.split(r"\s*(?:,|\bor\b)\s*", query, flags=re.IGNORECASE) if term.strip()] if query else \
             (preferences["search_terms"] or default_terms(data))
+        if not terms and kind:
+            raise ValueError(f"Tell me the work as well: “find {kind} design jobs”, or read your CV with “read my CV from C:\\path\\cv.pdf” and I search for what fits it.")
         if not terms:
             raise ValueError("Tell me what to look for first: “find python jobs”, or read your CV with “read my CV from C:\\path\\cv.pdf”.")
-        sources = [name for name in preferences["sources"] if name in FEEDS] + preferences["companies"]
-        # The owner's keyed APIs, last: an aggregator's copy of a posting a board already gave is then the one dropped.
         from app.jobs import keyed
-        sources += [name for name in keyed.usable_sources() if name not in sources]
+        from app.jobs.open_feeds import fitting
+        from app.jobs.places import country_for, split_places
+        paused = set(preferences["paused_sources"])
+        sources = [name for name in preferences["sources"] if name in FEEDS and name not in paused] + preferences["companies"]
+        # National and single-trade sources join the searches they are for: NHS Jobs in the UK, Job Bank in Canada, ...
+        asked = split_places(location)
+        joined = [name for name in fitting(terms, asked or preferences["locations"])
+                  if name not in sources and name not in paused]
+        sources += joined
+        sources += [name for name in keyed.usable_sources() if name not in sources and name not in paused]
         state = self.store.source_state()
         cooldowns = self.store.source_cooldowns()
-        deferred = [{"source": name, **{key: value for key, value in cooldowns[name.split(':', 1)[0]].items() if key != "name"}}
-                    for name in dict.fromkeys(sources) if name.split(":", 1)[0] in cooldowns]
+        deferred = [{"source": name, **{key: value for key, value in cooldowns[cooldown_key(name)].items() if key != "name"}}
+                    for name in dict.fromkeys(sources) if cooldown_key(name) in cooldowns]
         deferred_names = {item["source"] for item in deferred}
         fresh = datetime.now(UTC) - timedelta(minutes=REFRESH_MINUTES)
         def stale(name):
@@ -115,7 +136,7 @@ class JobCenter:
                 return stamp.tzinfo is None or stamp < fresh
             except (ValueError, TypeError):
                 return True
-        due = [name for name in dict.fromkeys(sources) if name not in deferred_names and (force or query or depth != "normal" or stale(name))]
+        due = [name for name in dict.fromkeys(sources) if name not in deferred_names and (force or query or kind or depth != "normal" or stale(name))]
         # "Company boards" is not one address: search finds employers' boards for these terms (app/jobs/discovery.py),
         # and each board found is read like a followed company.
         discovery = None
@@ -125,26 +146,29 @@ class JobCenter:
             discovery = boards_for_round(self.boards, self.search_provider, terms)
             # Without a web search the known boards and the company check still work: that is not a failure.
             self.store.record_source("company_boards", len(discovery["found"]), len(discovery["boards"]), "")
-            due.extend(name for name in discovery["boards"] if name not in due and name.split(":", 1)[0] not in cooldowns)
+            due.extend(name for name in discovery["boards"] if name not in due and cooldown_key(name) not in cooldowns)
         if "company_boards" in sources:
             sources.remove("company_boards")
             sources.extend(discovery["boards"] if discovery else [])
-        with keyed.searching(location, depth):
+        # An internship is advertised as one: "marketing intern" is asked for beside "marketing".
+        words = [*(f"{term} intern" for term in terms[:2]), *terms] if kind == "internship" else terms
+        with keyed.searching(location, depth, kind):
             found = ({"jobs": [], "sources": []} if not due else
-                     collect(self.fetcher, due, terms) if depth == "normal" and check is None and progress is None else
-                     collect(self.fetcher, due, terms, depth, check, progress))
+                     collect(self.fetcher, due, words) if depth == "normal" and check is None and progress is None else
+                     collect(self.fetcher, due, words, depth, check, progress))
         if discovery is not None:
             # Employers that just showed up hiring for these terms on other feeds may list more roles on their own board.
             from app.jobs.discovery import probe_companies
             companies = [row["company"] for row in found["jobs"] if "@" not in row["source"] and row.get("company")]
             probed = probe_companies(self.fetcher, self.boards, companies, terms)
-            fresh_boards = [name for name in probed if name not in due and name.split(":", 1)[0] not in cooldowns]
+            fresh_boards = [name for name in probed if name not in due and cooldown_key(name) not in cooldowns]
             if fresh_boards:
                 more = collect(self.fetcher, fresh_boards, terms)
                 found["jobs"] = found["jobs"] + more["jobs"]
                 found["sources"] = found["sources"] + more["sources"]
                 discovery["boards"] = discovery["boards"] + fresh_boards
                 sources.extend(fresh_boards)
+                due.extend(fresh_boards)  # they were read just now, not "within the last hour"
             discovery["new"] = discovery["new"] + probed
             discovery["from_companies"] = probed
             discovery["directory"] = self.boards.summary()["boards"]
@@ -157,6 +181,8 @@ class JobCenter:
             if item.get("retry_at"):
                 self.store.defer_source(item["source"], item["retry_at"], item["access_status"])
         # Keep collected roles for future filters. A location view must not discard the other locations from the cache.
+        # An employer's own posting goes first, so that of two copies the republished one is noted on it and dropped.
+        found["jobs"].sort(key=lambda row: row["source"] in keyed.AGGREGATORS)
         unique, identities = [], {}
         for row in found["jobs"]:
             identity = (row["title"].casefold().strip(), row["company"].casefold().strip())
@@ -173,16 +199,30 @@ class JobCenter:
                 peers.append(row)
         new = self.store.upsert(unique)
         self.rescore()  # Existing postings can change pay, requirements or sponsorship on a later fetch.
-        matches = [row for row in self.store.iter_matches() if relevant(row, terms) and matches_location(row, location, include_remote=include_remote)
-                   and (remote is None or (row["reading"].get("mode") == "remote" if remote else
-                                          row["reading"].get("mode") in ("on-site", "hybrid")))]
+        about = [row for row in self.store.iter_matches() if relevant(row, terms)
+                 and (remote is None or (row["reading"].get("mode") == "remote" if remote else
+                                         row["reading"].get("mode") in ("on-site", "hybrid")))]
+        # Part-time, contract, ...: what says so is shown, what doesn't say is counted.
+        silent = 0
+        if kind:
+            says = {row["number"]: kinds.stated(row) for row in about}
+            silent = sum(not says[row["number"]] and matches_location(row, location, include_remote=include_remote) for row in about)
+            about = [row for row in about if kind in says[row["number"]]]
+        matches = [row for row in about if matches_location(row, location, include_remote=include_remote)]
+        self._place_first(matches, location)
+        # "Python jobs in Leeds" found two and eight more elsewhere in the UK: said, not mixed in.
+        kept = {row["number"] for row in matches}
+        countries = list(dict.fromkeys(filter(None, map(country_for, asked))))
+        wider = {country: count for country in countries
+                 if (count := sum(row["number"] not in kept and matches_location(row, country) for row in about))}
+        self._remember(matches, 0, limit)
         failed = sum(bool(item.get("error")) for item in found["sources"])
         summary = {"attempted": len(found["sources"]), "succeeded": len(found["sources"]) - failed, "failed": failed,
                    "cached": len(set(sources) - set(due) - deferred_names)}
         empty_reason = ""
         if not matches:
-            empty_reason = ("No eligible saved jobs match these terms and location/work-mode filters. "
-                            "Try broader role terms, clear a location filter, or include blocked roles in saved matches.")
+            empty_reason = ((f"No job I found says it is {kinds.SAID[kind][0]}. " if kind else "No eligible saved jobs match these terms and location/work-mode filters. ")
+                            + "Try broader role terms, clear a location filter, or include blocked roles in saved matches.")
             if failed:
                 empty_reason += " Some sources failed; inspect the source errors and retry later. This is not a complete search of the market."
             if deferred:
@@ -194,8 +234,9 @@ class JobCenter:
                 "new": len(new), "matches": [self.brief(row) for row in matches[:limit]], "matching_total": len(matches),
                 "offset": 0, "limit": limit, "next_offset": limit if len(matches) > limit else None,
                 "coverage": found.get("coverage", {"depth": depth, "exhaustive": False}),
-                "criteria": {"query": query, "terms": terms, "location": location, "remote": remote},
+                "criteria": {"query": query, "terms": terms, "location": location, "remote": remote, "kind": kind}, "kind_not_said": silent, "wider": wider,
                 "source_summary": summary, "empty_reason": empty_reason, "counts": self.store.counts(),
+                "joined_sources": [{"source": name, "title": SOURCES[name]["name"], "when": FITS[name]["when"]} for name in joined],
                 "company_boards": {key: discovery.get(key) for key in ("boards", "found", "new", "from_companies", "directory", "searched")}
                 if discovery else None,
                 "profile_ready": bool(self.profile.skills(data)),
@@ -226,12 +267,34 @@ class JobCenter:
         return learned_from(pursued, hidden)
 
     @staticmethod
+    def _place_first(rows: list[dict[str, Any]], location: str) -> None:
+        """Jobs at the place asked for come before the remote ones that can be done from there; each part keeps its order."""
+        if location.strip():
+            rows.sort(key=lambda row: not matches_location(row, location))
+
+    def _remember(self, rows: list[dict[str, Any]], offset: int, limit: int) -> None:
+        self._listed = {"numbers": [row["number"] for row in rows], "told": offset + limit}
+
+    def more(self, count: int = 50) -> dict[str, Any]:
+        """The next jobs of the last list, in the same order; the best matches when nothing was listed yet."""
+        if not self._listed:
+            return self.matches(limit=count)
+        numbers, start = self._listed["numbers"], self._listed["told"]
+        rows = [self.store.job(number) for number in numbers[start:start + count]]
+        self._listed["told"] = start + len(rows)
+        return {"jobs_view": True, "matches_list": True, "more": True, "matches": [self.brief(row) for row in rows],
+                "matching_total": len(numbers), "offset": start, "limit": count, "counts": self.store.counts(),
+                "next_offset": start + len(rows) if start + len(rows) < len(numbers) else None,
+                "criteria": {}, "profile_ready": bool(self.profile.skills()), "basis": "The next jobs of the same list, in the same order."}
+
+    @staticmethod
     def brief(row: dict[str, Any]) -> dict[str, Any]:
+        from app.jobs.kinds import stated
         reading, match = row.get("reading") or {}, row.get("match") or {}
         return {"number": row["number"], "title": row["title"], "company": row["company"], "location": row["location"],
                 "revision": hashlib.sha256(json.dumps([reading, match, row.get("description"), row.get("application")],
                                                      sort_keys=True, default=str).encode("utf-8")).hexdigest(),
-                "mode": reading.get("mode", ""), "score": row.get("score"), "verdict": row.get("verdict"), "posted_at": row["posted_at"],
+                "mode": reading.get("mode", ""), "kinds": list(stated(row)), "score": row.get("score"), "verdict": row.get("verdict"), "posted_at": row["posted_at"],
                 "expires_at": row.get("expires_at"), "last_seen": row.get("last_seen"),
                 "listing_evidence": row.get("listing_evidence") or {},
                 "source_name": row["source_name"], "also_listed": row.get("also_listed") or [],
@@ -244,7 +307,11 @@ class JobCenter:
                 offset: int = 0, include_remote: bool = True) -> dict[str, Any]:
         if sort_by not in ("score", "newest", "pay") or sponsorship not in ("all", "offered", "not stated", "not offered", "conflicting"):
             raise ValueError("Choose score, newest or pay; sponsorship can be all, offered, not stated, not offered or conflicting.")
+        from app.jobs import kinds
         rows = list(self.store.iter_matches(min_score, include_blocked))
+        kind, query = kinds.asked(query)
+        if kind:
+            rows = [row for row in rows if kind in kinds.stated(row)]
         if query.strip():
             terms = [term.strip() for term in re.split(r"\s*(?:,|\bor\b)\s*", query, flags=re.IGNORECASE) if term.strip()]
             rows = [row for row in rows if relevant(row, terms) or any(term.casefold() in row["company"].casefold() for term in terms)]
@@ -262,18 +329,22 @@ class JobCenter:
                 yearly = _yearly(row["reading"].get("salary"))
                 return yearly[1] if yearly and yearly[0] == currency else -1
             rows.sort(key=lambda row: (pay_key(row), row["score"]), reverse=True)
+        if sort_by == "score":
+            self._place_first(rows, location)
         total = len(rows)
         limit, offset = max(1, min(int(limit), 500)), max(0, int(offset))
+        self._remember(rows, offset, limit)
         rows = rows[offset:offset + limit]
         return {"jobs_view": True, "matches_list": True, "matches": [self.brief(row) for row in rows], "counts": self.store.counts(),
                 "matching_total": total, "offset": offset, "limit": limit,
                 "next_offset": offset + limit if offset + limit < total else None,
-                "criteria": {"query": query, "location": location, "remote_only": remote_only,
+                "criteria": {"query": query, "location": location, "remote_only": remote_only, "kind": kind,
                                                        "sort_by": sort_by, "sponsorship": sponsorship, "min_score": min_score,
                                                        "include_blocked": include_blocked},
                 "profile_ready": bool(self.profile.skills()),
-                "basis": f"Sorted by {sort_by} across all saved matches after filtering. Pay sorting uses annualized midpoint in {currency}; "
-                         "other currencies and unknown pay stay last. Hourly pay assumes 2,080 hours/year; daily 260 days, weekly 52 weeks. "
+                "basis": f"Sorted by {sort_by} across all saved matches after filtering"
+                         + (", those at the place before remote ones" if sort_by == "score" and location.strip() else "")
+                         + f". Pay sorting uses annualized midpoint in {currency}; other currencies and unknown pay stay last. Hourly pay assumes 2,080 hours/year; daily 260 days, weekly 52 weeks. "
                          "Not-eligible jobs are left out unless asked for; sponsorship is what the posting states, not employer verification."}
 
     def sponsorship(self, number: int | None = None, company: str = "") -> dict[str, Any]:
@@ -364,7 +435,8 @@ class JobCenter:
                 self.profile.set_preferences({"companies": companies + [board]})
                 followed = board
         return {"jobs_view": True, "discover_view": True, "company": company, "boards": boards, "followed": followed,
-                "basis": "Public keyless ATS boards (Greenhouse, Lever, Ashby), including links from a provided public HTTPS careers page. "
+                "basis": "Public keyless employer boards (Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Breezy, Pinpoint, Teamtailor, "
+                         "Rippling, BambooHR), including links from a provided public HTTPS careers page. "
                          "No login or gated pages. A name-based slug is only a lead: verify the employer identity. "
                          "A company not found here may use another system; unpublished jobs cannot be guaranteed."}
 
@@ -415,6 +487,21 @@ class JobCenter:
 
     def show_profile(self) -> dict[str, Any]:
         return {"jobs_view": True, "profile_view": True, **self.profile_summary()}
+
+    def switch_source(self, name: str, on: bool) -> dict[str, Any]:
+        """Use or pause one feed. A national or single-trade source goes back to the searches it is for, not to every search."""
+        if name not in FEEDS:
+            raise ValueError(f"No job source called {name!r}. See “job sources” for the names.")
+        preferences = self.profile.load()["preferences"]
+        sources = [item for item in preferences["sources"] if item != name]
+        paused = [item for item in preferences["paused_sources"] if item != name]
+        if not on:
+            paused.append(name)
+        elif name not in FITS and not SOURCES[name].get("keyed"):
+            sources.append(name)
+        saved = self.set_preferences({"sources": sources, "paused_sources": paused})
+        now = next(item for item in source_catalog(self.profile.load()["preferences"]) if item["name"] == name)
+        return {**saved, "source_switched": {"source": name, "title": now["title"], "on": on, "when": now["when"], "used": now["used"]}}
 
     def set_preferences(self, changes: dict[str, Any]) -> dict[str, Any]:
         data = self.profile.set_preferences(changes)
@@ -675,6 +762,34 @@ def write_docx(path: Path, text: str) -> None:
     document.save(str(path))
 
 
-def source_catalog() -> list[dict[str, str]]:
-    return [{"name": name, "title": item["name"], "site": item["site"], "about": item["about"],
-             "kind": "feed" if "reader" in item else "company board"} for name, item in SOURCES.items()]
+#: The groups the sources are listed in, by what ``source_catalog`` calls "used".
+SOURCE_GROUPS = ((("every",), "In every search"), (("fits",), "When the search fits"), (("key",), "With your own keys"),
+                 (("needs_key",), "Free with a key of your own (Studios → Keys)"), (("paused", "off"), "Paused or off"))
+
+
+def source_catalog(preferences: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    """Every source, and when a search reads it: "every" (all searches), "fits" (the searches it is for), "key" (with
+    the owner's saved key), "needs_key", "paused" (the owner's choice) or "off". ``when`` says it in words."""
+    from app.jobs import keyed
+
+    preferences = preferences or {}
+    chosen, paused = set(preferences.get("sources") or ()), set(preferences.get("paused_sources") or ())
+    out = []
+    for name, item in SOURCES.items():
+        used, when = "off", "off"
+        if "reader" not in item:
+            used, when = "board", "when you follow a company, or a search finds its board"
+        elif name in paused:
+            used, when = "paused", "paused by you"
+        elif name in chosen:
+            used, when = "every", "every search"
+        elif name in FITS:
+            used, when = "fits", FITS[name]["when"]
+        elif item.get("keyed"):
+            ready = keyed.configured(name)
+            used = "key" if ready else "needs_key"
+            when = ("needs your free key (Studios → Keys)" if not ready else "every search" if keyed.PROVIDERS[name].robots_open
+                    else "searches you make")
+        out.append({"name": name, "title": item["name"], "site": item["site"], "about": item["about"], "used": used, "when": when,
+                    "kind": "feed" if "reader" in item else "company board"})
+    return out

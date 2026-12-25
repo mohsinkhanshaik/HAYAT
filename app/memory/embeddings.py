@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 
+from app.http_trust import verify_for
 from app.logging import log_swallowed
 from app.policy.cost import is_local_endpoint, require_local_endpoint
 
@@ -136,14 +137,14 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         twice a chat turn; hard-tested 2026-10-17), for a plain-HTTP call to this computer."""
         client = getattr(self, "_http", None)
         if client is None or client.is_closed:
-            client = self._http = httpx.Client(timeout=60, trust_env=False)
+            client = self._http = httpx.Client(timeout=60, trust_env=False, verify=verify_for(self.base_url))
         return client
 
     def _inspect(self) -> None:
         if not self.model or not is_local_endpoint(self.base_url) or self.model.lower().endswith("cloud"):
             return
         try:
-            response = httpx.post(self.base_url + "/api/show", json={"model": self.model}, timeout=5, trust_env=False)
+            response = httpx.post(self.base_url + "/api/show", json={"model": self.model}, timeout=5, trust_env=False, verify=verify_for(self.base_url))
             response.raise_for_status()
             data = response.json()
             capabilities = set(data.get("capabilities") or [])
@@ -185,7 +186,7 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
             raise RuntimeError("Embedding endpoint is disabled; ZERO-COST permits only local embeddings.")
         started = time.perf_counter()
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        response = httpx.post(self.base_url + "/embeddings", headers=headers, json={"model": self.model, "input": texts}, timeout=timeout or 60, trust_env=False)
+        response = httpx.post(self.base_url + "/embeddings", headers=headers, json={"model": self.model, "input": texts}, timeout=timeout or 60, trust_env=False, verify=verify_for(self.base_url))
         response.raise_for_status()
         rows = sorted(response.json().get("data", []), key=lambda row: int(row.get("index", 0)))
         vectors = [[float(value) for value in row["embedding"]] for row in rows]

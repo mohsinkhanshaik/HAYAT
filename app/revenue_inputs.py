@@ -37,7 +37,7 @@ GUIDES = {
     'profit_tracker': 'data: period (this month, last month, YYYY-MM, YYYY, all); optional allocated_costs by client.',
     'revenue_dashboard': 'data: period (this month, last month, YYYY-MM, YYYY, all); optional allocated_costs by client.',
     'next_sales_action': 'data: lead_id (existing tracked lead).',
-    'find_freelance_jobs': 'goal: skills/niche/location. data: platforms (upwork, contra, linkedin, fiverr, job_boards), limit (1–50). Public candidates require job-page verification.',
+    'find_freelance_jobs': 'goal: skills/niche/location. data: track (true adds the postings to the leads), location, remote, platforms (upwork, contra, linkedin, fiverr, job_boards), limit (1–50). Public candidates require job-page verification.',
     'outreach_campaign': 'action create/list/approve/pause/cancel/send_next. data: messages: [{to, subject, body, due_at: timezone-aware ISO timestamp}] on create; campaign_id otherwise. Review exact content before sending.',
     'posting_scheduler': 'action create/list/due/record_published. key: stable post ID. data: content, platform, due_at (timezone-aware ISO); receipt_url when publication is reported. Local calendar only.',
     'service_marketplace_manager': 'action create/list/record_published. key: stable listing ID. data: content, platform, due_at; receipt_url for owner-reported publication.',

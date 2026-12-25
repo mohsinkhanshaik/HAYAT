@@ -256,15 +256,17 @@ def say_time(minutes: int, style: str = "12") -> str:
 _MARKERS = {
     "en": ("the", "and", "is", "are", "you", "to", "of", "that", "it", "for", "with", "have", "this", "your"),
     "es": ("el", "los", "las", "es", "por", "pero", "muy", "también", "tienes", "tengo", "son", "cuántos", "ahora",
-           "si", "entonces", "quedan", "lápices", "caramelos", "y", "tendrías", "tendrás", "te"),
+           "si", "entonces", "quedan", "lápices", "caramelos", "y", "tendrías", "tendrás", "te", "con", "una", "del", "hay"),
     "fr": ("le", "les", "des", "est", "et", "pour", "vous", "tu", "avec", "il", "ai", "as", "maintenant", "donc",
-           "reste", "crayons", "bonbons", "si", "en", "auras", "aurais", "te"),
+           "reste", "crayons", "bonbons", "si", "en", "auras", "aurais", "te", "une", "sont", "du", "chaque", "dans", "sur"),
     "de": ("der", "die", "das", "und", "ist", "nicht", "ein", "eine", "mit", "für", "du", "hast", "jetzt", "dann",
-           "noch", "bleistifte", "kekse", "wenn", "also", "hättest", "dir"),
+           "noch", "bleistifte", "kekse", "wenn", "also", "hättest", "dir", "von", "zu", "sind", "auf", "im", "dem"),
     "pt": ("não", "você", "uma", "são", "também", "muito", "tem", "tenho", "agora", "então", "ficam", "lápis",
-           "biscoitos", "se", "os", "teria", "terá", "ficaria"),
+           "biscoitos", "se", "os", "teria", "terá", "ficaria", "com", "um", "eu", "do", "da", "dos", "ao", "seu"),
 }
-_LATIN_SIGNS = {"es": "ñ¿¡", "fr": "çèêàù", "de": "ßüöä", "pt": "ãõç"}
+#: Letters only one of them writes. ç, ê and à stand in French and Portuguese alike: counted for French alone, "Você
+#: começa com 25 biscoitos ..." was graded as French (2026-12-21).
+_LATIN_SIGNS = {"es": "ñ¿¡", "fr": "èùœ", "de": "ßüöä", "pt": "ãõ"}
 _URDU_ONLY = set("ٹڈڑںےۓہھگپچژکی")
 
 

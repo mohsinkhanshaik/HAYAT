@@ -11,6 +11,13 @@ follows the model's ``num_batch``, read from the server), so a checkpoint lands 
 keep that checkpoint (only checkpoints past the point where two prompts differ are erased) and read only their own
 part: 2,392 tokens reused and 2.0 s of reading instead of 0 and 5.1 s. A request with a different start (a review, a
 background job) erases it, so priming runs again after the brain has been idle for a second, never during a request.
+
+Since 2026-12-21 the conversation is kept read too. The prompt puts it before everything that belongs to one message
+alone, and after each reply `follow` has the server read it, that reply included, while the owner reads the reply: at
+the owner's Deep setting a turn read 2,500 to 7,000 tokens again, 5 to 15 seconds before the first word. Where the
+server can show the prompt it would make (Ollama's render-only switch), the exact text up to the point where the next
+message's own notes begin is sent as it is, so the checkpoint lands there without any padding; the padded chat request
+stays for servers that cannot.
 """
 from __future__ import annotations
 
@@ -18,9 +25,11 @@ import logging
 import os
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.http_trust import verify_for
 from app.logging import log_swallowed
 from app import concurrency
 
@@ -50,13 +59,33 @@ def _show_batch(base_url: str, model: str) -> int | None:
     from app.policy.cost import require_local_endpoint
 
     require_local_endpoint(base_url)
-    response = httpx.post(f"{base_url}/api/show", json={"model": model}, timeout=10, trust_env=False)
+    response = httpx.post(f"{base_url}/api/show", json={"model": model}, timeout=10, trust_env=False, verify=verify_for(base_url))
     response.raise_for_status()
     found = _NUM_BATCH.search(str(response.json().get("parameters") or ""))
     return int(found.group(1)) if found else None
+
+
+def _rendered(base_url: str, payload: dict[str, Any]) -> str | None:
+    """The prompt text the server makes of a chat request, without running the model; None when it cannot say."""
+    import httpx
+
+    from app.policy.cost import require_local_endpoint
+
+    require_local_endpoint(base_url)
+    response = httpx.post(f"{base_url}/api/chat", json={**payload, "_debug_render_only": True}, timeout=30,
+                          trust_env=False, verify=verify_for(base_url))
+    if response.status_code >= 400:
+        return None
+    text = ((response.json() or {}).get("_debug_info") or {}).get("rendered_template")
+    return text if isinstance(text, str) and text else None
+
+
 #: The rules every conversation turn follows (app/agent/conversation.py), word for word the same on each turn.
 STANDING_MARK = "How to answer every message:"
-#: What only this message needs (its subject rules, a length hint, the clock): the first part that changes.
+#: The runtime state that stays the same from message to message, after the rules.
+STATE_MARK = "Authoritative runtime state (SYSTEM_STATE)"
+#: What only this message needs (its subject rules, a length hint, the clock): the first part that changes. It follows
+#: the conversation so far.
 TURN_MARK = "For this turn:"
 
 
@@ -77,7 +106,7 @@ def conversation_start(messages: list[dict[str, Any]]) -> list[dict[str, Any]] |
     if not system(0, "You are "):
         return None
     standing = 2 if system(1, "What you can do on this machine") else 1
-    if system(standing, STANDING_MARK) and system(standing + 1, TURN_MARK):
+    if system(standing, STANDING_MARK) and (system(standing + 1, STATE_MARK) or system(standing + 1, TURN_MARK)):
         return [{"role": "system", "content": message["content"]} for message in messages[:standing + 1]]
     return None
 
@@ -87,7 +116,11 @@ class _State:
     start: list[dict[str, Any]] | None = None
     options: dict[str, Any] = field(default_factory=dict)
     keep_alive: Any = None
+    think: Any = False
     primed: bool = False
+    #: What the next message's prompt will begin with (the start and the conversation so far), and whether it is read.
+    follow: Callable[[], list[dict[str, Any]]] | None = None
+    followed: bool = False
     in_flight: int = 0
     #: Bumped by every request that erases the checkpoints; a priming that overlapped one does not count.
     epoch: int = 0
@@ -95,7 +128,7 @@ class _State:
 
 
 class PromptPrimer:
-    def __init__(self, poster=None, batch_reader=None) -> None:
+    def __init__(self, poster=None, batch_reader=None, renderer=None) -> None:
         self._lock = threading.Lock()
         self._states: dict[tuple[str, str], _State] = {}
         self._poster = poster
@@ -103,7 +136,12 @@ class PromptPrimer:
         #: that fakes the server's replies (``poster``) keeps Ollama's default unless it gives a reader too.
         self._batch_reader = batch_reader if batch_reader is not None else (_show_batch if poster is None else None)
         self._batches: dict[tuple[str, str], int] = {}
+        #: How the server's own prompt text is had; a test that fakes the server keeps the padded request.
+        self._renderer = renderer if renderer is not None else (_rendered if poster is None else None)
+        #: The server and model that read the latest conversation prompt, until `follow` has asked for it.
+        self._answered: tuple[str, str] | None = None
         self.primes = 0
+        self.follows = 0
 
     def batch(self, base_url: str, model: str) -> int:
         """The model's batch size, asked once per server and model (Ollama's default if it cannot be read)."""
@@ -137,8 +175,11 @@ class PromptPrimer:
                 state.start = start
                 state.options = {"num_ctx": (payload.get("options") or {}).get("num_ctx")}
                 state.keep_alive = payload.get("keep_alive")
+                state.think = payload.get("think", False)
+                state.follow, state.followed = None, False  # the conversation goes on: the next reply says how far
+                self._answered = key
             else:
-                state.primed = False  # another prompt start erases every checkpoint past its first token
+                state.primed = state.followed = False  # another prompt start erases every checkpoint past its first token
                 state.epoch += 1
 
     def after(self, base_url: str, payload: dict[str, Any]) -> None:
@@ -146,49 +187,113 @@ class PromptPrimer:
         with self._lock:
             state = self._state(key)
             state.in_flight = max(0, state.in_flight - 1)
-            if state.primed or state.start is None or state.in_flight or not enabled():
-                return
-            state.timer = concurrency.timer(IDLE_SECONDS, self._prime, args=(base_url, key), context=concurrency.FRESH)
-            state.timer.daemon = True
-            state.timer.start()
+            self._schedule(base_url, key, state)
+
+    def follow(self, build: Callable[[], list[dict[str, Any]]]) -> bool:
+        """Have the server that answered last read the conversation as far as it goes, once the brain is idle.
+
+        ``build`` gives what the next message's prompt will begin with; it is asked when the reading starts, so what
+        was added to the conversation meanwhile is in it. False when no local server read this conversation (the reply
+        came from somewhere else): there is nothing to keep ready then."""
+        with self._lock:
+            key, self._answered = self._answered, None
+            if key is None:
+                return False
+            state = self._state(key)
+            state.follow, state.followed = build, False
+            self._schedule(key[0], key, state)
+        return True
+
+    def reloaded(self, base_url: str, model: str) -> None:
+        """The server loaded the model anew (after a rest, or a restart): what it had read before is gone."""
+        key = (base_url, model)
+        with self._lock:
+            state = self._states.get(key)
+            if state is not None:
+                state.primed = False
+                self._schedule(base_url, key, state)
+
+    def _schedule(self, base_url: str, key: tuple[str, str], state: _State) -> None:
+        """Read what is not read yet after a second without a request (called with the lock held)."""
+        waiting = not state.primed or (state.follow is not None and not state.followed)
+        if state.start is None or state.in_flight or not waiting or not enabled():
+            return
+        if state.timer is not None:
+            state.timer.cancel()
+        state.timer = concurrency.timer(IDLE_SECONDS, self._prime, args=(base_url, key), context=concurrency.FRESH)
+        state.timer.daemon = True
+        state.timer.start()
 
     def _prime(self, base_url: str, key: tuple[str, str]) -> None:
-        padding = padding_words(self.batch(base_url, key[1]))
-        with self._lock:
-            state = self._state(key)
-            if state.primed or state.in_flight or state.start is None:
-                return
-            state.in_flight += 1
-            epoch = state.epoch
-            payload = {
-                "model": key[1], "stream": False, "think": False, "keep_alive": state.keep_alive,
-                "options": {**{k: v for k, v in state.options.items() if v is not None}, "num_predict": 1,
-                            "temperature": 0},
-                "messages": state.start + [{"role": "system", "content": TURN_MARK},
-                                           {"role": "user", "content": " ".join(["ok"] * padding)}],
-            }
-        ok = False
-        try:
-            post = self._poster
-            if post is None:
-                import httpx
-
-                from app.policy.cost import require_local_endpoint
-
-                require_local_endpoint(base_url)
-                post = lambda url, body: httpx.post(url, json=body, timeout=120, trust_env=False)  # noqa: E731
-            response = post(f"{base_url}/api/chat", payload)
-            ok = int(getattr(response, "status_code", 200) or 200) < 400
-        except Exception:
-            log_swallowed(_log, "keeping the conversation prompt ready in the model server")
-        finally:
+        """Read the shared start, then the conversation so far, whichever is not read yet; stop when a request comes."""
+        while True:
             with self._lock:
                 state = self._state(key)
-                state.in_flight = max(0, state.in_flight - 1)
-                # Primed only if nothing else ran meanwhile (that request would have reset it).
-                if ok and state.start == payload["messages"][:len(state.start)] and state.epoch == epoch:
-                    state.primed = True
-                    self.primes += 1
+                if state.in_flight or state.start is None:
+                    return
+                build = None
+                if state.primed:
+                    if state.follow is None or state.followed:
+                        return
+                    build = state.follow
+                state.in_flight += 1
+                epoch, start = state.epoch, state.start
+                payload = {
+                    "model": key[1], "stream": False, "think": state.think, "keep_alive": state.keep_alive,
+                    "options": {**{k: v for k, v in state.options.items() if v is not None}, "num_predict": 1,
+                                "temperature": 0}}
+            ok = False
+            try:
+                messages = start if build is None else build()
+                ok = bool(messages) and self._read(base_url, key, payload, messages)
+            except Exception:
+                log_swallowed(_log, "keeping the conversation prompt ready in the model server")
+            finally:
+                with self._lock:
+                    state = self._state(key)
+                    state.in_flight = max(0, state.in_flight - 1)
+                    # Counts only if nothing else ran meanwhile (that request would have reset it).
+                    undisturbed = state.epoch == epoch
+                    if build is not None:
+                        if state.follow is build and undisturbed:
+                            state.followed = True          # read, or not readable: not tried again until something changes
+                            self.follows += int(ok)
+                    elif ok and undisturbed and state.start == start:
+                        state.primed = True
+                        self.primes += 1
+            if not ok:
+                return
+
+    def _read(self, base_url: str, key: tuple[str, str], payload: dict[str, Any], messages: list[dict[str, Any]]) -> bool:
+        """Have the server read ``messages`` and keep a checkpoint where they end."""
+        post = self._poster
+        if post is None:
+            import httpx
+
+            from app.policy.cost import require_local_endpoint
+
+            require_local_endpoint(base_url)
+            post = lambda url, body: httpx.post(url, json=body, timeout=120, trust_env=False, verify=verify_for(url))  # noqa: E731
+        text = ""
+        if self._renderer is not None:
+            try:
+                # The exact text any next prompt begins with, whether notes of HAYAT's follow (the next message) or a
+                # message of the owner's (the reading after that). The server keeps a checkpoint a few tokens before
+                # a prompt's end; past that point the two differ, and a checkpoint there would serve only one of them.
+                text = os.path.commonprefix([self._renderer(base_url, {
+                    **payload, "messages": [*messages, {"role": role, "content": TURN_MARK}]}) or ""
+                    for role in ("system", "user")])
+            except Exception:
+                log_swallowed(_log, "reading how the model server lays a prompt out")
+        if text:
+            body = {name: value for name, value in payload.items() if name != "think"}
+            response = post(f"{base_url}/api/generate", {**body, "raw": True, "prompt": text})
+        else:
+            padding = padding_words(self.batch(base_url, key[1]))
+            response = post(f"{base_url}/api/chat", {**payload, "messages": [
+                *messages, {"role": "system", "content": TURN_MARK},
+                {"role": "user", "content": " ".join(["ok"] * padding)}]})
+        return int(getattr(response, "status_code", 200) or 200) < 400
 
     def prime_start(self, base_url: str, model: str, start: list[dict[str, Any]], *, num_ctx: int | None = None,
                     keep_alive: Any = None) -> bool:
@@ -214,7 +319,8 @@ class PromptPrimer:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            return {f"{url} {model}": {"primed": state.primed, "known_start": state.start is not None}
+            return {f"{url} {model}": {"primed": state.primed, "known_start": state.start is not None,
+                                       "conversation_read": state.followed}
                     for (url, model), state in self._states.items()}
 
 

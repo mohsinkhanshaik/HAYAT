@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from app.logging import log_swallowed
+from app.localtime import day as local_day
 
 _log = logging.getLogger(__name__)
 
@@ -560,7 +561,7 @@ class DialogueState:
             for goal in goals:
                 due = f", by {goal['horizon']}" if goal.get("horizon") else ""
                 lines.append(f"- “{goal['statement'][:200]}” (amount {_money(goal.get('amount'))}{due}; said "
-                             f"{goal['times']} time(s), last on {str(goal['last_at'])[:10]})")
+                             f"{goal['times']} time(s), last on {local_day(goal['last_at'])})")
         facts = self.facts()
         if facts[PERMANENT]:
             lines.append("Permanent facts about him (do not change):")
@@ -707,7 +708,7 @@ def format_report(report: dict[str, Any]) -> str:
     refused = report.get("refused") or []
     if refused:
         lines += ["", "Answers you refused (I won't send these again):"]
-        lines += [f"- {row['rejected_as']}: “{row['reply'][:110]}…” on {str(row['rejected_at'])[:10]}" for row in refused]
+        lines += [f"- {row['rejected_as']}: “{row['reply'][:110]}…” on {local_day(row['rejected_at'])}" for row in refused]
     measures = report.get("measures") or {}
     if measures.get("replies"):
         lines += ["", f"Last {measures['days']} days: {measures['replies']} replies, "

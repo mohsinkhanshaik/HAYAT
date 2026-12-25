@@ -63,7 +63,8 @@ CAPABILITY_HOME = {
     "reverse_engineer": "tools", "privacy_masks": "network", "email_check": "network", "money": "tools",
     "portfolio": "tools", "growth": "tools", "languages": "learning", "software": "tools",
     "connect": "network", "automation": "planner", "health": "observability", "learning": "learning",
-    "research_lab": "research",
+    "research_lab": "research", "charts": "tools", "tables": "tools", "calendar": "planner", "scam_check": "authority", "computer_safety": "authority",
+    "radio_connectivity": "network", "avatar": "interface",
 }
 
 #: Runtime services that back a capability area: they are part of that area's neuron.

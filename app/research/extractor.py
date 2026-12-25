@@ -14,12 +14,15 @@ from pypdf import PdfReader
 from app.research.fetcher import FetchedResource
 from app.research.injection import detect_prompt_injection
 from app.research.models import SourceDocument
+from app.research.page_text import (author_of, is_whole_page_form, main_part, moved_to, published_of, reading_text, shown_after_a_click,
+                                    text_in_data, updated_of, without_side_parts)
 from app.research.ranking import classify_source
 from app.research.sources import score_source
 
 
 class ContentExtractor:
-    HTML_VERSION = 4
+    HTML_VERSION = 6
+
     def extract(self, resource: FetchedResource, query: str = "") -> tuple[SourceDocument, int]:
         started = time.perf_counter()
         content_type = resource.headers.get("content-type", "application/octet-stream").split(";", 1)[0].lower()
@@ -41,8 +44,9 @@ class ContentExtractor:
             soup = BeautifulSoup(decoded, "html.parser")
             # Hidden UI, dialogs and navigation must not outrank the actual
             # article or leak their repeated links into the crawl frontier.
+            folded = shown_after_a_click(soup)
             for node in soup.select('[hidden], [aria-hidden="true"], [style]'):
-                if node.parent is not None and (node.has_attr("hidden") or node.get("aria-hidden") == "true"
+                if node.parent is not None and id(node) not in folded and (node.has_attr("hidden") or node.get("aria-hidden") == "true"
                         or re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", str(node.get("style", "")), re.I)):
                     node.decompose()
             base_node = soup.find("base", href=True)
@@ -54,9 +58,13 @@ class ContentExtractor:
             if canonical_node and canonical_node.get("href"):
                 canonical = urljoin(resource.final_url, str(canonical_node["href"]))
             description = self._meta(soup, "description") or self._property(soup, "og:description") or ""
-            published = self._property(soup, "article:published_time") or self._meta(soup, "date") or self._json_ld_date(soup, "datePublished")
-            updated = self._property(soup, "article:modified_time") or self._meta(soup, "last-modified") or self._json_ld_date(soup, "dateModified") or resource.headers.get("last-modified")
-            author = self._meta(soup, "author") or self._json_ld_date(soup, "author")
+            data = self._json_ld(soup)
+            published = published_of(soup, data)
+            updated = updated_of(soup, data)
+            if not updated and resource.headers.get("last-modified"):
+                # The file's date on the server; for a page made on request, the moment it was asked for.
+                updated, metadata["updated_from"] = resource.headers["last-modified"], "server"
+            author = author_of(soup, data)
             structured_tables: list[dict[str, Any]] = []
             for table_index, table in enumerate(soup.select("table")[:25], 1):
                 rows: list[list[str]] = []
@@ -74,12 +82,19 @@ class ContentExtractor:
                     unit_matches = re.findall(r"\(([^)]*(?:%|USD|EUR|GBP|million|billion|thousand|ms|seconds?|bytes?|GB|MB)[^)]*)\)", " ".join(header_cells), re.I)
                     footnotes = [self._clean(node.get_text(" ", strip=True)) for node in table.select("tfoot, .footnote, [role=note]")[:20]]
                     structured_tables.append({"table": table_index, "caption": caption, "headers": header_cells, "rows": rows[1:] if header_cells and rows else rows, "units": unit_matches, "footnotes": footnotes})
-            metadata["json_ld"] = self._json_ld(soup)
+            metadata["json_ld"] = data
             metadata["embedded_json"] = self._embedded_json(soup)
             metadata["structured_tables"] = structured_tables
-            for node in soup.select("script,style,noscript,template,svg,nav,footer,form"):
+            forwards = moved_to(soup)
+            for node in soup.select("script,style,noscript,template,svg,nav,footer"):
                 node.decompose()
-            main = soup.select_one("main,[role=main]") or soup.select_one("article") or soup.body or soup
+            forms = soup.find_all("form")
+            words = len((soup.body or soup).get_text(" ").split()) if forms else 0
+            for node in forms:
+                if node.parent is not None:
+                    node.unwrap() if is_whole_page_form(node, words) else node.decompose()
+            main = main_part(soup)
+            published = published or published_of(soup, data, main)
             headings = [self._clean(node.get_text(" ", strip=True)) for node in main.select("h1,h2,h3")[:100]]
             seen_links = set()
             for anchor in main.select("a[href]")[:1000]:
@@ -89,19 +104,16 @@ class ContentExtractor:
                     links.append({"text": self._clean(anchor.get_text(" ", strip=True))[:300], "url": href})
                     seen_links.add(href)
             metadata["code_blocks"] = [node.get_text()[:10_000] for node in main.select("pre")[:20]]
-            # Inline tags are not sentence boundaries. Separating every text
-            # node by a newline split claims at links/emphasis, while source
-            # line wrapping split them again. Preserve only block boundaries.
-            from bs4 import Comment, NavigableString
-            for comment in main.find_all(string=lambda value: isinstance(value, Comment)):
-                comment.extract()
-            for node in list(main.find_all(string=True)):
-                node.replace_with(NavigableString(' '.join(str(node).split())))
-            for node in main.find_all(['p', 'li', 'div', 'section', 'article', 'h1', 'h2', 'h3',
-                                       'h4', 'h5', 'h6', 'tr', 'pre', 'br']):
-                node.insert_before(NavigableString('\n'))
-                node.insert_after(NavigableString('\n'))
-            text = self._clean(main.get_text(' ', strip=False))[:500_000]
+            without_side_parts(main)
+            text = reading_text(main)
+            if len(text.split()) < 40:
+                # A page that builds itself with scripts often carries its article in the data it gives search engines.
+                carried = self._clean(text_in_data(data))
+                if len(carried.split()) > len(text.split()):
+                    text = carried
+                if forwards:
+                    metadata["forwards_to"] = urljoin(base_url, forwards)
+            text = text[:500_000]
             metadata['html_extraction_version'] = self.HTML_VERSION
         elif content_type == "application/pdf" or resource.content.startswith(b"%PDF"):
             reader = PdfReader(io.BytesIO(resource.content))
@@ -193,14 +205,3 @@ class ContentExtractor:
             serialized = json.dumps(payload, ensure_ascii=False)
             values.append({"id": node.get("id"), "bytes": len(serialized.encode("utf-8")), "data": payload if len(serialized) <= 100_000 else None})
         return values
-
-    def _json_ld_date(self, soup: BeautifulSoup, key: str) -> str | None:
-        def walk(value: Any) -> str | None:
-            if isinstance(value, dict):
-                if value.get(key):
-                    return str(value[key])
-                return next((found for item in value.values() if (found := walk(item))), None)
-            if isinstance(value, list):
-                return next((found for item in value if (found := walk(item))), None)
-            return None
-        return walk(self._json_ld(soup))

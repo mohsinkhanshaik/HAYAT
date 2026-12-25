@@ -44,7 +44,7 @@ def test_reported_contact_requests_get_a_truthful_boundary_without_a_model(runti
 
 def test_unknown_ability_context_does_not_dump_the_whole_toolbox(runtime):
     note = tool_reference(runtime.registry, runtime.registry.understanding, 'Can you connect us with Alien?')
-    assert 'No tool matches the complete' in note
+    assert note.startswith("None of HAYAT's tools does what this message asks for")
     assert 'tool(s) registered' not in note
 
 
@@ -66,9 +66,10 @@ def test_unknown_general_ability_uses_semantic_reply_without_recording_it_twice(
         runtime.memory.record_message(runtime.session.session_id, 'assistant', 'Only as fiction.')
         return 'Only as fiction.'
     monkeypatch.setattr(runtime.assistant, '_conversation_reply', reply)
-    before = len(runtime.memory.conversation_history(runtime.session.session_id))
+    # All of them: the last 30 stay 30 once the conversation is that long.
+    before = len(runtime.memory.conversation_history(runtime.session.session_id, limit=100_000))
     runtime.assistant.handle(question)
-    after = len(runtime.memory.conversation_history(runtime.session.session_id))
+    after = len(runtime.memory.conversation_history(runtime.session.session_id, limit=100_000))
     assert after - before == 2
 
 
@@ -216,3 +217,16 @@ def test_two_sentence_scientific_answer_does_not_trigger_spurious_continuation(t
                 'energy or external source. Is that physically established? Answer in two sentences.')
     assert chat.reply(question, modes=['DEEP', 'ADVERSARIAL']) == answer
     assert len(model.calls) == 1
+
+
+def test_two_denials_in_a_row_end_in_the_guides_words_and_not_in_a_list_of_tools(runtime, monkeypatch):
+    """"What song is playing in the café downstairs?" was once answered with "These registered tools may help: public_web_fetch …"."""
+    from app.tools import introspection
+
+    asked = []
+    monkeypatch.setattr(runtime.conversation, "reply", lambda text, *_args, **_more: asked.append(text) or "I can't look that up online.")
+    said = runtime.assistant._correct_capability_denial("who won the match yesterday?", "I don't have internet access.", capability="conversation")
+    assert said.startswith("Yes") and "Search the internet" in said and "registered tools" not in said and "Registration" not in said
+    assert len(asked) == 1 and "Search the internet" in asked[0]
+    from app import capabilities
+    assert set(introspection.AREA_OF_ABILITY) == {ability for ability, *_rest in introspection._DENIED_ABILITIES} and set(introspection.AREA_OF_ABILITY.values()) <= set(capabilities.BY_KEY)

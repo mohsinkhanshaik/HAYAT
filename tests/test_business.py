@@ -301,3 +301,21 @@ def test_wallet_requests_plan_directly(books, goal, tool, arguments):
                                   "cancel the meeting"])
 def test_wallet_words_do_not_capture_other_requests(text):
     assert not _business_command(text)
+
+
+def test_an_invoice_made_before_the_owners_details_gets_them_later(tmp_path):
+    """It said "(set your business details with business_profile_set)" where the sender stands, to the client (2026-12-22)."""
+    permissions = PermissionManager({"default": "ALLOW"}, tmp_path)
+    ledger = BusinessLedger(tmp_path / "business.db", tmp_path / "business", permissions)
+    ledger.add_client("Acme Ltd", hourly_rate="40")
+    paid = ledger.create_invoice("Acme Ltd", [{"description": "Old work", "unit_price": "10"}])
+    ledger.record_payment(paid["number"])
+    invoice = ledger.create_invoice("Acme Ltd", [{"description": "Work", "unit_price": "100"}])
+    assert "business_profile" not in pdf_text(invoice["path"]) and "(" not in pdf_text(invoice["path"])
+    assert "Your own name is not on it yet" in invoice["next_step"] and "Business → My details" in invoice["next_step"]
+    assert ledger.set_profile(payment_instructions="Bank transfer").get("renewed") is None          # still nobody's name
+    saved = ledger.set_profile(business_name="Studio Nine", address="12 High Street, Leeds")
+    assert saved["renewed"] == [invoice["number"]]                                                  # what is paid stays as it was sent
+    assert "Studio Nine" in pdf_text(invoice["path"]) and "12 High Street" in pdf_text(invoice["path"]) and "Studio Nine" not in pdf_text(paid["path"])
+    assert "renewed" not in ledger.set_profile(business_name="Studio Ten")                           # and what carries a name keeps it
+    assert "not on it yet" not in ledger.create_invoice("Acme Ltd", [{"description": "More", "unit_price": "1"}])["next_step"]

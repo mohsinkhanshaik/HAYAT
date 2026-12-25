@@ -42,9 +42,30 @@ or write business artifacts.
 Natural requests include:
 
 - Find freelance jobs for Python automation.
+- Find freelance gigs for logo design and track them as leads.
+- Find freelance translation work in Berlin.
+- Search Upwork for logo design jobs.
 - Show my revenue dashboard.
 - Show my sales pipeline.
 - Prepare a proposal from this job description and my actual experience.
+
+**Freelance work** (rebuilt 23 December 2026, [app/freelance.py](../app/freelance.py)). HAYAT looks in three places at once:
+
+1. The job feeds of [job search](jobs.md), for postings that say they are contract or freelance work. The brain names up to
+   two other titles the work is advertised under: for logo design it also searches for graphic designers and brand designers.
+2. Upwork, Contra, LinkedIn and the remote job boards, through a web search. Single jobs are listed with the postings; pages
+   that only list jobs are named as such. Fiverr shows what sellers offer, so it is searched only when you name it.
+3. Your leads, when you ask to track what is found. Each posting becomes one lead with its link, date and place. Asking
+   again adds only new ones.
+
+After the list, say which ones to keep: "save the first two to my leads", "add number 3 to my leads", "save them all as leads".
+Nothing is searched again for that.
+
+HAYAT can't see what a platform shows after signing in, and a posting found through a web search may be closed.
+Freelancer.com is left out: its API terms don't allow its listings to be shown together with those of other sites.
+
+A live search for logo design found 20 contract postings from the last week, each with its date. The version before it
+answered with pages that list jobs.
 
 Named tools also accept explicit JSON arguments. The workspace and
 `revenue_tool_catalog` explain each workflow. `goal` is the brief/query/reply,

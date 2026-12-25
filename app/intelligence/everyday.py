@@ -15,9 +15,14 @@ rounds. Each answer names its source and says what kind of figure it is.
 """
 from __future__ import annotations
 
+import logging
 from datetime import date
 from typing import Any
 from urllib.parse import quote, urlencode
+
+from app.logging import log_swallowed
+
+_log = logging.getLogger(__name__)
 
 HOLIDAYS = "https://date.nager.at/api/v3/PublicHolidays/{year}/{country}"
 COUNTRIES = "https://date.nager.at/api/v3/AvailableCountries"
@@ -97,7 +102,17 @@ class Everyday:
                      "nationwide": bool(row.get("global", True)), "regions": list(row.get("counties") or [])}
                     for row in rows if isinstance(row, dict) and row.get("date")]
         upcoming = next((row for row in holidays if row["date"] >= today.isoformat()), None)
-        return {"country": name, "country_code": code, "year": year, "holidays": holidays, "count": len(holidays),
+        if upcoming is None and year == today.year:     # after this year's last one, the next is in next year's list
+            try:
+                following = self._read(f"holidays-{year + 1}-{code}", HOLIDAYS.format(year=year + 1, country=code),
+                                       HOLIDAY_TTL, "Nager.Date")
+                first = next((row for row in following if isinstance(row, dict) and row.get("date")), None)
+                upcoming = first and {"date": first["date"], "name": first.get("name") or first.get("localName"),
+                                      "local_name": first.get("localName"), "types": list(first.get("types") or []),
+                                      "nationwide": bool(first.get("global", True)), "regions": list(first.get("counties") or [])}
+            except Exception:                           # the list that was asked for is still right without it
+                log_swallowed(_log, "reading next year's public holidays")
+        return {"explore": "holidays", "today": today.isoformat(), "country": name, "country_code": code, "year": year, "holidays": holidays, "count": len(holidays),
                 "next": upcoming, "source": CREDITS["holidays"],
                 "basis": "Official public holidays as Nager.Date lists them; regional ones say where they apply. "
                          "Days off can still be moved by a government at short notice."}
@@ -122,7 +137,7 @@ class Everyday:
         best = min(ahead, key=lambda item: item[1]) if ahead else None
         pollutants = {key: {"value": now.get(key), "unit": units.get(key, "μg/m³")}
                       for key in ("pm2_5", "pm10", "ozone", "nitrogen_dioxide") if now.get(key) is not None}
-        return {"place": where["name"], "latitude": lat, "longitude": lon, "local_time": now.get("time"),
+        return {"explore": "air", "place": where["name"], "latitude": lat, "longitude": lon, "local_time": now.get("time"),
                 "timezone": data.get("timezone"), "us_aqi": now.get("us_aqi"), "us_category": band(now.get("us_aqi"), US_BANDS),
                 "european_aqi": now.get("european_aqi"), "european_category": band(now.get("european_aqi"), EU_BANDS),
                 "pollutants": pollutants,
@@ -156,13 +171,85 @@ class Everyday:
         except (TypeError, ValueError):
             weight = None
         cid = row.get("CID")
-        return {"name": text, "cid": cid, "formula": row.get("MolecularFormula"), "molecular_weight_g_per_mol": weight,
+        return {"explore": "compound", "name": text, "cid": cid, "formula": row.get("MolecularFormula"), "molecular_weight_g_per_mol": weight,
                 "iupac_name": row.get("IUPACName"), "smiles": row.get("SMILES"),
                 "other_matches": len(rows) - 1,
                 "url": f"https://pubchem.ncbi.nlm.nih.gov/compound/{cid}" if cid else "",
                 "source": CREDITS["compound"],
                 "basis": "PubChem's computed properties for the best match of the name; a name can stand for more than "
                          "one compound, so check the formula and the PubChem page."}
+
+
+#: What the US EPA advises at each level of its index (AirNow, "Air Quality Guide for Particle Pollution").
+ADVICE = {"unhealthy for sensitive groups": "People with asthma, heart or lung disease, children and older people should "
+                                            "cut back on long or heavy effort outdoors.",
+          "unhealthy": "Everyone should cut back on long or heavy effort outdoors; people at higher risk should avoid it.",
+          "very unhealthy": "Everyone should avoid long or heavy effort outdoors; people at higher risk should stay inside.",
+          "hazardous": "Everyone should avoid all physical activity outdoors."}
+_POLLUTANTS = {"pm2_5": "fine particles (PM2.5)", "pm10": "coarse particles (PM10)", "ozone": "ozone",
+               "nitrogen_dioxide": "nitrogen dioxide"}
+
+
+def _day(value: str) -> str:
+    day = date.fromisoformat(str(value)[:10])
+    return f"{day:%a} {day.day} {day:%b %Y}"
+
+
+def _clock(value: Any) -> str:
+    return str(value or "").replace("T", " ")[-5:]
+
+
+def _the(country: str) -> str:
+    """The country's name as a sentence says it: "in the United States"."""
+    return f"the {country}" if country.startswith(("United ", "Netherlands", "Philippines", "Bahamas", "Gambia", "Dominican Rep",
+                                                   "Central African", "Faroe", "Isle of")) else country
+
+
+def _named(row: dict[str, Any]) -> str:
+    local = row.get("local_name")
+    where = "" if row.get("nationwide", True) else f" (only {', '.join(row.get('regions') or []) or 'some regions'})"
+    return str(row.get("name")) + (f" ({local})" if local and local != row.get("name") else "") + where
+
+
+def report_lines(value: dict[str, Any]) -> list[str]:
+    """The reply for each kind, written from the figures alone."""
+    kind = value["explore"]
+    if kind == "holidays":
+        today, upcoming = date.fromisoformat(value["today"]), value.get("next")
+        lines = []
+        if value["year"] == today.year:
+            now = [row for row in value["holidays"] if row["date"] == value["today"]]
+            lines.append(f"Today, {_day(value['today'])}, is " + (f"a public holiday in {_the(value['country'])}: {_named(now[0])}."
+                                                                  if now else f"not a public holiday in {_the(value['country'])}."))
+        if upcoming and upcoming["date"] > value["today"]:
+            gap = (date.fromisoformat(upcoming["date"]) - today).days
+            lines.append(f"Next: {_day(upcoming['date'])}, {_named(upcoming)}, in {gap} day{'s' if gap != 1 else ''}.")
+        lines.append(f"Public holidays in {_the(value['country'])} in {value['year']} ({value['count']}):")
+        lines += [f"• {_day(row['date'])}: {_named(row)}" for row in value["holidays"]]
+    elif kind == "air":
+        lines = [f"Air quality in {value['place']} at {_clock(value.get('local_time'))} there: "
+                 + "; ".join(filter(None, (
+                     f"US index {value['us_aqi']}, {value['us_category']}" if value.get("us_aqi") is not None else "",
+                     f"European index {value['european_aqi']}, {value['european_category']}"
+                     if value.get("european_aqi") is not None else ""))) + "."]
+        if value.get("us_category") in ADVICE:
+            lines.append(ADVICE[value["us_category"]] + " (US EPA advice for this level)")
+        if value.get("pollutants"):
+            lines.append("In the air: " + ", ".join(f"{_POLLUTANTS.get(key, key)} {row['value']:g} {row['unit']}"
+                                                    for key, row in value["pollutants"].items()) + ".")
+        ahead = value.get("next_12_hours")
+        if ahead:
+            worst, best = ahead["worst"], ahead["best"]
+            lines.append(f"Next 12 hours: worst {worst['us_aqi']} ({worst['category']}) at {_clock(worst['time'])}, best "
+                         f"{best['us_aqi']} ({best['category']}) at {_clock(best['time'])}, local time.")
+    else:
+        weight = value.get("molecular_weight_g_per_mol")
+        lines = [f"{str(value['name'])[:1].upper()}{str(value['name'])[1:]}: formula {value['formula']}"
+                 + (f", {weight:g} g/mol" if weight is not None else "") + "."]
+        lines += [f"{label}: {value[key]}" for label, key in (("IUPAC name", "iupac_name"), ("SMILES", "smiles")) if value.get(key)]
+        if value.get("url"):
+            lines.append(f"PubChem CID {value['cid']}: {value['url']}")
+    return lines                                        # explore_report adds the source and what kind of figure it is
 
 
 def register_everyday_tools(registry: Any, everyday: Everyday) -> None:

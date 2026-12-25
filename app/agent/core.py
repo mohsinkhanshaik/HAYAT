@@ -10,6 +10,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agent import repair
 from app.agent.context import AgentContext
 from app.agent.executor import Executor
 from app.agent.planner import Planner
@@ -41,6 +42,10 @@ OWNER_INPUT_ERRORS = re.compile(
     r"(?i)\bnot set up\b|\bnot configured\b|\bisn't connected\b|\bis not connected\b|"
     # A file the antivirus refuses: no other way of reading it would be right, and it may be gone a moment later.
     r"\bMicrosoft Defender reports it as a virus\b|"
+    # The one page the owner asked about could not be read. page_read has tried what may be tried and says why and what the
+    # owner can do; opening the page in the browser instead would only go round its publisher's refusal (live, 2026-12-22:
+    # Wikipedia's robot policy, 148 s of other ways and then no reason given).
+    r"^PageUnread:|"
     # "No Gmail or Outlook account is connected": only the owner can connect one (live, 2026-12-09).
     r"\bno\s+[\w\s'-]{1,40}?\s(?:is|are)\s+connected\b|"
     r"\bdon't have [\w\s'-]{1,40} in your contacts\b|\bno contact (?:named|called)\b")
@@ -99,19 +104,14 @@ def still_missing(step, error: str) -> bool:
     return bool(found) and not (step.arguments or {}).get(found["name"])
 
 
-def _step_key(tool: Any, arguments: Any) -> tuple[str, str]:
-    import json
-
-    return str(tool), json.dumps(arguments or {}, sort_keys=True, default=str)
-
-
 def _compact_history(history: list[dict[str, Any]], limit: int = 1500, *, goal: str = "",
-                     room: int = 1500) -> list[dict[str, Any]]:
+                     room: int = 1500, now: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Each step's tool, arguments, outcome and output, cut to fit a planning prompt; no environment snapshots.
 
     Of a text that was read, the parts that bear on the goal, within `room` tokens for all the texts together: shown
     only its first 1,500 characters, the planner ordered the rest of a file read again and again, and saw no more of it
-    (live, 2026-12-09). A program's output keeps its end, where the error stands."""
+    (live, 2026-12-09). A program's output keeps its end, where the error stands. ``now`` names the files whose text as
+    it is now goes into the plan beside this (repair.files_now): what was read of them before is not shown again."""
     import json
 
     from app import reading
@@ -133,11 +133,14 @@ def _compact_history(history: list[dict[str, Any]], limit: int = 1500, *, goal: 
     again = {index for index in texts if any(
         later > index and path_of(history[later]) == path_of(history[index])
         and texts[later].get("first_line") is None for later in texts)}
-    share = max(300, room // max(1, len(texts) - len(again)))
+    old = {index for index, event in enumerate(history) if now and event.get("tool") in reading.READS and path_of(event).casefold() in now}
+    share = max(300, room // max(1, len(set(texts) - again - old)))
     rows = []
     for index, event in enumerate(history):
         result = event.get("result") or {}
-        if index in again:
+        if index in old:
+            returned = "(changed since; files_as_they_are_now holds its text)"
+        elif index in again:
             returned = "(the whole file was read again later)"
         elif index in texts:
             output = texts[index]
@@ -343,14 +346,14 @@ class Agent:
             return []
         return [place.name for place in self._before]
 
-    def _last_failing_run(self, working: Any) -> tuple[str, str] | None:
-        """The path and the end of the error output of the last program or test run, when it failed."""
-        runs = [event for event in working.history if event.get("tool") in self._RUNS]
-        if not runs or (runs[-1].get("verification") or {}).get("passed"):
+    def _last_failing_run(self, working: Any, goal: str = "") -> tuple[str, str] | None:
+        """The path and the end of the error output of the program or test whose run still stands as failed."""
+        event = repair.standing(working.history, goal)
+        if event is None:
             return None
-        output = (runs[-1].get("result") or {}).get("output") or {}
+        output = (event.get("result") or {}).get("output") or {}
         error = str(output.get("stderr") or output.get("stdout") or "")
-        return str((runs[-1].get("arguments") or {}).get("path") or "the program"), " ".join(error.split())[-400:]
+        return str((event.get("arguments") or {}).get("path") or "the program"), " ".join(error.split())[-400:]
 
     def _ran_and_failed(self, step: Any, result: Any, goal: str) -> bool:
         """A program or test that ran and failed: its output is the next step's evidence.
@@ -464,7 +467,7 @@ class Agent:
         files = {place: mark for place, mark in found.items() if place.is_file()}
         return files or found
 
-    def _history_for_planning(self, goal: str, working: Any) -> list[dict[str, Any]]:
+    def _history_for_planning(self, goal: str, working: Any, now: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
         """What ran so far, for the planner. Work that changes files needs their text to write the change; a question
         needs only enough of it to see what is still missing."""
         from app.intent.local_files import local_work_request
@@ -472,7 +475,7 @@ class Agent:
 
         window = model_context_limit(getattr(self.planner, "model", None)) or 8192
         changes = not (local_work_request(goal) or {}).get("read_only")
-        return _compact_history(working.history, goal=goal, room=min(9000, max(1200, (window - 4000) // 3)) if changes else 1500)
+        return _compact_history(working.history, goal=goal, room=min(9000, max(1200, (window - 4000) // 3)) if changes else 1500, now=now)
 
     def _next_phase(self, plan: list, goal: str, working: Any, memories: list, lessons: list, intent: Any,
                     task_id: str, logger: Any, *, ok: bool, executed: int) -> bool:
@@ -491,11 +494,17 @@ class Agent:
         # Code whose test has just passed is done: asked to go on, the planner added a second edit of text it had already
         # replaced, which failed, and a working fix was reported "I couldn't ..." (benchmark, 2026-11-21).
         last = working.history[-1] if working.history else {}
-        if (self._coding(goal) and last.get("tool") in self._RUNS and (last.get("verification") or {}).get("passed")
+        if (self._coding(goal) and last.get("tool") in self._RUNS and (last.get("verification") or {}).get("passed") and repair.standing(working.history, goal) is None
                 and not unchanged and not [path for path in self._missing_paths(goal) if path in self._outputs]):
             return False
+        # A run that failed and is HAYAT's to mend: the next plan gets the error and the changed files as they are now, and a
+        # few rounds more than usual, while the error changes (app/agent/repair.py).
+        mending = repair.to_mend(working.history, goal) if went_on and repair.may_mend(goal, working.history) else {}
+        if mending and repair.in_vain(working.history, goal) >= repair.IN_VAIN:
+            self._unfinished = f"{mending['last_run_failed']['program']} still fails with the same error after {repair.IN_VAIN} corrections"
+            return False
         # From here the plan asked to go on: anything that stops it leaves the task unfinished, never "done".
-        if self._phases >= getattr(self.planner, "PLAN_PHASES", 3) or executed >= self.max_steps:
+        if self._phases >= getattr(self.planner, "PLAN_PHASES", 3) + (repair.MORE_ROUNDS if mending else 0) or executed >= self.max_steps:
             self._unfinished = "the plan needed more steps than its budget allows; the rest was not planned or run"
             return False
         self._phases += 1
@@ -507,26 +516,26 @@ class Agent:
                   "and the goal asks for a change. Make it now (edit_file with the exact old text, or write_file with the whole "
                   "corrected file), then run the code or its test if it is code. Only if nothing needs changing, plan no steps "
                   "and say why in response.") if unchanged else ""
-        context = AgentContext(goal, {"named_paths_not_on_disk_yet": self._missing_paths(goal),
+        now = repair.places_now(working.history) if mending else frozenset()
+        context = AgentContext(goal, {"named_paths_not_on_disk_yet": self._missing_paths(goal), **mending,
                                       **({"still_to_do": change} if change else {})}, memories[:3],
-                               self._history_for_planning(goal, working), lessons[:3], self._talk)
+                               self._history_for_planning(goal, working, now), lessons[:3], self._talk)
         if change and not went_on:
             self._reasked += 1
-        done = {_step_key(event.get("tool"), event.get("arguments")) for event in working.history
-                if (event.get("result") or {}).get("success") and (event.get("verification") or {}).get("passed")}
+        done = repair.known(working.history)
         try:
-            more = self._continue(goal, context, intent, done)
+            more = repair.worth_running(self._continue(goal, context, intent, done), working.history)
         except Exception as exc:
             logger.log("continuation_failed", error=f"{type(exc).__name__}: {exc}")
             self._unfinished = f"planning the remaining steps failed ({type(exc).__name__}: {exc})"
             return False
-        if not more or all(_step_key(step.tool, step.arguments) in done for step in more):
+        if not more or all(repair.step_key(step.tool, step.arguments) in done for step in more):
             # Files the request asks for that were not there when it started, and still are not: the planner called
             # "read scores.txt, calculate 85.6" finished with report.md never written (live, 2026-11-21). It is asked
             # once more, by name; if it still plans nothing the task is unfinished, not done.
             wanted = [path for path in self._missing_paths(goal) if path in self._outputs]
             # The same for code whose test still fails: the plan read the file to edit, then planned nothing.
-            failing = self._last_failing_run(working) if self._coding(goal) else None
+            failing = self._last_failing_run(working, goal) if self._coding(goal) and repair.may_mend(goal, working.history) else None
             # And code work told to run its test that has run nothing: it read the files and called itself done.
             unrun = self._unrun(goal, working)
             # And a change the goal asks to save, with only reads and calculations run (W11).
@@ -545,13 +554,13 @@ class Agent:
                         "content to the file now, from the values in task_history_untrusted (a value worked out "
                         "from the file's data is computed and written by one python_execute_code program).")
                 logger.log("plan_continued", phase=self._phases, steps=[], note=f"asked again: {todo[:160]}")
-                context.observation = {"named_paths_not_on_disk_yet": wanted, "still_to_do": todo}
+                context.observation = {"named_paths_not_on_disk_yet": wanted, **(mending if failing else {}), "still_to_do": todo}
                 try:
-                    more = self._continue(goal, context, intent, done)
+                    more = repair.worth_running(self._continue(goal, context, intent, done), working.history)
                 except Exception as exc:
                     logger.log("continuation_failed", error=f"{type(exc).__name__}: {exc}")
                     more = []
-                if more and not all(_step_key(step.tool, step.arguments) in done for step in more):
+                if more and not all(repair.step_key(step.tool, step.arguments) in done for step in more):
                     return self._extend(plan, more, executed, logger, task_id, working)
             if wanted:
                 self._unfinished = f"{', '.join(wanted)} {'was' if len(wanted) == 1 else 'were'} never created"
@@ -565,11 +574,10 @@ class Agent:
 
     def _extend(self, plan: list, more: list, executed: int, logger: Any, task_id: str, working: Any) -> bool:
         """Append a continuation's steps; a write identical to one that succeeded is not run twice."""
-        done = {_step_key(event.get("tool"), event.get("arguments")) for event in working.history
-                if (event.get("result") or {}).get("success") and (event.get("verification") or {}).get("passed")}
+        done = repair.known(working.history)
         finding = getattr(self.planner, "FINDING_TOOLS", frozenset())
         # A write identical to one that succeeded is not run twice; a test run again after an edit is.
-        more = [step for step in more if step.tool in finding or _step_key(step.tool, step.arguments) not in done]
+        more = [step for step in more if step.tool in finding or repair.step_key(step.tool, step.arguments) not in done]
         if not more:
             return False
         if len(more) > self.max_steps - executed:
@@ -638,7 +646,7 @@ class Agent:
         executed = 0
         needs_user_input = False
         owner_must_act = False
-        last_error = ''
+        last_error = failed_apart = ''
 
         index = 0
         # Results of independent read-only steps started together (app/agent/parallel.py), keyed by the step
@@ -805,6 +813,17 @@ class Agent:
                 if self._stopping():
                     all_passed = False
                     break
+                if (step.expected or {}).get("apart") and index + 1 < len(plan):
+                    # Two questions in one message (app/two_questions.py): the other one is still answered.
+                    failed_apart = last_error
+                    index += 1
+                    continue
+                if (step.expected or {}).get("final"):
+                    # The router took the sentence for exactly this tool (app/plain_requests.py): what it says is the
+                    # answer, also when it could not. Planned anew, "how much sugar do people eat in Brazil?" went from a
+                    # statistic that doesn't exist to the price of sugar, for more than two minutes (live, 2026-12-22).
+                    all_passed = False
+                    break
                 if self._ran_and_failed(step, result, goal):
                     # A test that fails is what the next edit is planned from, not the end of the task: "run it to
                     # confirm it fails" ended every code task there (benchmark, 2026-11-21). Whether the last run
@@ -857,6 +876,8 @@ class Agent:
                 break
             index += 1
 
+        if failed_apart:
+            all_passed, last_error = False, failed_apart
         if prefetched:
             # Started together with steps that ran, but the task stopped before reaching them. They only read,
             # and the registry's event log has each call; the task log says they were not used.
@@ -865,9 +886,7 @@ class Agent:
             logger.log("parallel_results_unused", tools=[step.tool for step in plan if id(step) in prefetched])
         goal_verification = self.verifier.check_goal(criteria, working.history) if criteria else Verification(True, "No separate goal criteria were supplied.", {})
         cancelled = self._stopping()
-        runs = [event for event in working.history if event.get("tool") in self._RUNS]
-        if (not self._unfinished and not owner_must_act and runs and self._coding(goal)
-                and not (runs[-1].get("verification") or {}).get("passed")):
+        if not self._unfinished and not owner_must_act and self._coding(goal) and repair.standing(working.history, goal) is not None:
             self._unfinished = "the last run of the program or its test still fails"
         if not self._unfinished and self._unrun(goal, working):
             self._unfinished = "the program or test it was asked to run was never run"

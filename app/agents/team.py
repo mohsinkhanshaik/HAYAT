@@ -48,6 +48,7 @@ from typing import Any, Callable
 
 from app.agents.team_groups import LEAD_SCHEMA, TeamGroup, condense, distinct_coverage, lead_prompt, norm_url, parse_lead
 from app.logging import log_swallowed
+from app.models.base import HELPER
 from app import concurrency
 
 _log = logging.getLogger(__name__)
@@ -427,7 +428,7 @@ class WorkerTeam:
                                              "depends_on": {"type": "array", "items": {"type": "string"}}},
             "required": ["name", "focus"]}}}, "required": ["groups"]}
         try:
-            reply = self.model.generate([{"role": "user", "content": prompt}], temperature=0.1,
+            reply = self.model.generate([HELPER, {"role": "user", "content": prompt}], temperature=0.1,
                                         response_schema=schema, max_tokens=120 * count + 200)
             rows = json.loads(str(getattr(reply, "content", "") or "{}")).get("groups")
         except Exception:
@@ -479,7 +480,7 @@ class WorkerTeam:
                                              "depends_on": {"type": "array", "items": {"type": "string"}}},
             "required": ["role", "mission", "tools"]}}}, "required": ["workers"]}
         try:
-            reply = self.model.generate([{"role": "user", "content": prompt}], temperature=0.1,
+            reply = self.model.generate([HELPER, {"role": "user", "content": prompt}], temperature=0.1,
                                         response_schema=schema, max_tokens=110 * size + 200)
             rows = json.loads(str(getattr(reply, "content", "") or "{}")).get("workers")
         except Exception:
@@ -585,7 +586,7 @@ class WorkerTeam:
                                              "depends_on": {"type": "array", "items": {"type": "string"}}},
             "required": ["role", "mission", "tools"]}}}, "required": ["workers"]}
         try:
-            reply = self.model.generate([{"role": "user", "content": prompt}], temperature=0.1,
+            reply = self.model.generate([HELPER, {"role": "user", "content": prompt}], temperature=0.1,
                                         response_schema=schema, max_tokens=900)
             data = json.loads(str(getattr(reply, "content", "") or "{}"))
         except Exception:
@@ -823,7 +824,7 @@ class WorkerTeam:
             from app.agents.capacity import LEAD_ANSWER_TOKENS
             try:
                 with ACTIVITY.track("task", f"{group.name} lead", f"Condensing {len(found)} workers' findings"):
-                    reply = self.model.generate([{"role": "user", "content": prompt + "\n\n" + UNTRUSTED_DATA_NOTICE}],
+                    reply = self.model.generate([HELPER, {"role": "user", "content": prompt + "\n\n" + UNTRUSTED_DATA_NOTICE}],
                                                 temperature=0.1, response_schema=LEAD_SCHEMA,
                                                 max_tokens=LEAD_ANSWER_TOKENS)
                 data = parse_lead(str(getattr(reply, "content", "") or ""))

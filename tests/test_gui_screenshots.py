@@ -177,19 +177,17 @@ def test_capture_every_studio_window():
     from tests.test_gui import _build_window
 
     window = _build_window()
-    menu = window._studios_menu
+    lines = [(menu, index) for menu in (window._studios_menu, *window._studio_sections.values()) for index in range(menu.index("end") + 1) if menu.type(index) == "command"]
     failures = []
     try:
         window.root.deiconify()
         window.root.geometry("1536x900+0+0")
         _pump(window, 1)
-        for index in range(menu.index("end") + 1):
-            if menu.type(index) != "command":
-                continue
-            label = menu.entrycget(index, "label")
+        for index, (menu, line) in enumerate(lines):
+            label = menu.entrycget(line, "label")
             before = set(window.root.winfo_children())
             try:
-                menu.invoke(index)
+                menu.invoke(line)
             except Exception as exc:  # a window that fails to open is itself a finding
                 failures.append(f"{label}: {type(exc).__name__}: {exc}")
                 continue
@@ -420,6 +418,52 @@ def test_capture_trade_center_3d_and_signals(tmp_path):
         return symbol, "stock" if symbol in stocks else "crypto", series[interval]
     markets.candles = candles
     capture_trade_center_views(markets)
+
+
+def test_capture_world_prices(tmp_path):
+    """Trade Center → World prices, large and small. Written figures; with HAYAT_LIVE=1 the real ones from the public sources."""
+    from app.gui_markets import TradeCenter
+    from app.markets import MarketData
+    from tests.test_gui import _build_window
+    from tests.test_markets_live import StockFetcher
+    from tests.test_world_prices import rates
+
+    markets = MarketData(StockFetcher(), tmp_path / "markets.db")
+    markets.rates = rates()
+    if os.environ.get("HAYAT_LIVE") == "1":
+        from app.money_rates import MoneyRates
+        from app.research.fetcher import PublicFetcher
+        fetcher = PublicFetcher(user_agent="AI-Research/1.0 (+local personal assistant)")
+        markets.rates = MoneyRates(lambda: fetcher)
+    window = _build_window()
+    try:
+        window.root.deiconify()
+        window.runtime = _Overlay(window.runtime, markets=markets, intelligence=None)
+        center = TradeCenter(window)
+        center.geometry("1536x860+0+0")
+        center.open_page("world")
+        panel = center.world_panel
+
+        def settle(key):
+            end = time.time() + 60
+            while time.time() < end and not (panel.line and panel.line["key"] == key):
+                _pump(window, .2)
+            _pump(window, .5)
+        settle("metal:gold")
+        x, _y = panel.chart.placed[len(panel.chart.placed) // 3]
+        panel.chart.event_generate("<Motion>", x=int(x), y=60)
+        _grab(window, "28-world-prices", center)
+        panel.select("goods:coffee")
+        panel.choose_span(4)
+        settle("goods:coffee")
+        _pump(window, 1.5)
+        _grab(window, "28-world-prices-coffee-5-years", center)
+        center.geometry("900x640+0+0")
+        _pump(window, 1)
+        _grab(window, "28-world-prices-small", center)
+        center.close()
+    finally:
+        _release(window)
 
 
 def test_capture_invention_simulation(tmp_path):

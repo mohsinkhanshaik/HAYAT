@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import httpx
 
+from app.http_trust import verify_for
 from app.config import PROJECT_ROOT
 
 
@@ -56,7 +57,7 @@ class HayatModelManager:
         if self.name in installed:
             try:
                 response = httpx.post(
-                    self.base_url + "/api/show", json={"model": self.name}, timeout=5,
+                    self.base_url + "/api/show", json={"model": self.name}, timeout=5, verify=verify_for(self.base_url, env=True),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -121,7 +122,7 @@ class HayatModelManager:
                 raise RuntimeError((completed.stderr or completed.stdout or "Ollama build failed")[-2000:])
             if self.name not in self._installed_models():
                 raise RuntimeError("Ollama reported success but HAYAT is absent from this server's inventory.")
-            shown = httpx.post(self.base_url + "/api/show", json={"model": self.name}, timeout=10)
+            shown = httpx.post(self.base_url + "/api/show", json={"model": self.name}, timeout=10, verify=verify_for(self.base_url, env=True))
             shown.raise_for_status()
             if not self._same_system(str(shown.json().get("system") or "")):
                 raise RuntimeError("The installed HAYAT system instructions do not match the updated package.")
@@ -168,7 +169,7 @@ class HayatModelManager:
 
     def _installed_models(self) -> set[str]:
         try:
-            response = httpx.get(self.base_url + "/api/tags", timeout=5)
+            response = httpx.get(self.base_url + "/api/tags", timeout=5, verify=verify_for(self.base_url, env=True))
             response.raise_for_status()
             return {str(item.get("name")) for item in response.json().get("models", [])}
         except Exception:

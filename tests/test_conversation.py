@@ -246,7 +246,10 @@ def test_unrelated_followup_does_not_get_a_spurious_injection(tmp_path):
     chat.reply("What's the weather like on Mars?")
 
     second_call_messages = _turn_calls(model, "What's the weather like on Mars?")
-    assert second_call_messages[-2].role != "system"
+    assert not any("The user's message is a short follow-up" in item.content for item in second_call_messages)
+    # What belongs to this message alone stands between the conversation and the message (2026-12-21).
+    assert [item.role for item in second_call_messages[-4:]] == ["user", "assistant", "system", "user"]
+    assert second_call_messages[-2].content.startswith("For this turn:")
 
 
 class GreetingThenAnswer(ModelProvider):
@@ -288,7 +291,7 @@ class CountingAnswer(ModelProvider):
         return [self.name]
 
     def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None):
-        self.calls += 1
+        self.calls += response_schema is None            # the check of what the brain remembers (app/from_memory.py) writes no answer
         return ModelResponse("Python was created by Guido van Rossum.", self.name, self.name)
 
 
@@ -404,7 +407,7 @@ def test_complete_cached_answer_restores_its_own_assessment(tmp_path):
 def test_transient_greeting_failure_does_not_become_a_cached_answer(tmp_path):
     class RecoveringModel(CountingAnswer):
         def generate(self, messages, **kwargs):
-            self.calls += 1
+            self.calls += kwargs.get("response_schema") is None
             text = "Hello!" if self.calls <= 2 else "Python was created by Guido van Rossum."
             return ModelResponse(text, self.name, self.name)
 
@@ -779,6 +782,14 @@ def test_disclaimers_repeats_and_pulls_back_to_work_are_trimmed_from_chat():
         "Try Tycho's Awake. It's calm."
     assert casual_finish("Ouch. That sting lasts longer than any mistake you made. Did he say why?",
                          "That sting lasts longer than the words do, doesn't it?", "M") == "Ouch. Did he say why?"
+    # What can't be done stays, though "set up" stands in it and the reply before began the same way (live, 2026-12-24).
+    no_bank = "I can't see your bank account directly — no bank connector is set up right now. If you tell me which bank you use, I can explain where to look."
+    assert casual_finish(no_bank, "", "M") == no_bank and casual_finish(no_bank, "I can't see your bank balance.", "M") == no_bank
+    # Asked whether it can do something, what it can do instead is the useful half; and a question about an offer that went goes with it.
+    mars = "Not with any tool I've got. But I can look up current Mars missions, or draw you Olympus Mons. Want me to do any of those?"
+    assert casual_finish(mars, "", "M", asked_what_it_can=True) == mars and casual_finish(mars, "", "M") == "Not with any tool I've got."
+    kids = "I can't be there, but I can help with the evening: set reminders or find a film. What do you need tonight?"
+    assert casual_finish(kids, "", "M", asked_what_it_can=True) == kids and casual_finish(kids, "", "M") == kids
     assert casual_finish("I'll take that as a win. Glad it's landing. What are we working on next?", "", "M") == \
         "I'll take that as a win. Glad it's landing."
 

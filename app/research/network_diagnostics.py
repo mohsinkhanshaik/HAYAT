@@ -47,7 +47,7 @@ def failed_search_guidance(error: str, *, tor_required: bool = False) -> str:
         observed = 'A network connection was refused; this does not establish whether matching information exists.'
     elif '[network_timeout;' in text or 'connecttimeout:' in text or 'readtimeout:' in text:
         observed = 'The network request timed out before usable search evidence was retrieved.'
-    elif '[dns_failure;' in text:
+    elif any(marker in text for marker in ('[dns_failure;', 'getaddrinfo failed', 'name or service not known', 'could not be resolved')):
         observed = 'A destination name could not be resolved; no conclusion about matching information is available.'
     elif '[tls_verification_failed;' in text:
         observed = 'A secure connection could not be verified. Check the system clock and trusted certificates.'

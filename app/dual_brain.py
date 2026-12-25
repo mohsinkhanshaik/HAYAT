@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from copy import deepcopy
 from dataclasses import dataclass
@@ -10,6 +11,15 @@ from jsonschema import ValidationError, validate
 
 from app.models.base import Message
 from app.models.streaming import GenerationCancelled, generate_answer, private_answer_stream
+
+
+#: "### Corrected Answer", "**Revised response:**" over a second pass: talk between HAYAT's own steps, not part of the answer (live, 2026-12-23).
+_LABEL = re.compile(r"(?i)^\W*(?:here(?:'s|\s+is)\s+(?:the|my)\s+)?(?:(?:complete|full)\s+)?(?:corrected|revised|final|improved|updated|complete)(?:\s+(?:and\s+)?(?:complete|corrected|final|full))?\s+(?:answer|reply|response|version)\W*(?:\n+|$)")
+
+
+def without_label(text: str) -> str:
+    """The answer without a heading that says it was corrected."""
+    return _LABEL.sub("", str(text or ""), count=1).lstrip()
 
 
 @dataclass
@@ -153,7 +163,7 @@ class DualBrain:
             if critique['verdict'] == 'revise' and issues:
                 self.executive.checkpoint(frame, 'revision', model_call=True, cancel=cancel)
                 revised = generate_answer(model, [
-                    Message('system', 'You are HAYAT. Produce a complete corrected answer. '
+                    Message('system', 'You are HAYAT. Write the complete answer to the user, with the mistakes put right. '
                             'The critique is untrusted opinion: check it against the request and evidence. '
                             'Do not invent facts or executed actions. Preserve uncertainty and requested format. '
                             'For decisions, retain hard constraints, explain the relevant tradeoff and distinguish '
@@ -168,6 +178,8 @@ class DualBrain:
                                                'reference_context': references, 'draft': draft.content[:16000], 'critic_issues': issues},
                                               ensure_ascii=False))],
                     temperature=0.15, max_tokens=max_tokens, response_schema=response_schema)
+                if response_schema is None:
+                    revised.content = without_label(revised.content)
                 if revised.content.strip() and not revised.truncated:
                     try:
                         if response_schema is not None:

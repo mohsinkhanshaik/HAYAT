@@ -42,7 +42,8 @@ Support = Callable[[list[str], list[str]], Iterable[str]]
 # ---------------------------------------------------------------------------------------------------------- subject
 
 _ARTICLE = r"(?:(?P<art>a|an|the)\s+)?"
-#: Where the subject of an explanation starts.
+#: Where the subject of an explanation starts. After "how does" and "why do" it is followed by what it does ("avoid").
+_DOES = re.compile(r"(?i)\b(?:how|why)\s+(?:does|do|did|is|are|can|could|would|should|was|were)\s")
 _CUES = [re.compile(pattern, re.I) for pattern in (
     r"\bwhat(?:['’]s|\s+(?:exactly\s+)?(?:is|are|was|were))\s+" + _ARTICLE,
     r"\bwhat\s+(?=(?:a|an|the)\s)" + _ARTICLE,                       # "explain what a Merkle mountain range is"
@@ -127,9 +128,11 @@ def subject_of(question: str, answer: str = "") -> Subject | None:
         words = _PHRASE_WORD.findall(tail)[:6]
         if not words or words[0].lower() in _NOT_FIRST:
             continue
+        told = bool(_DOES.search(value[:start]))
         runs = [" ".join(words[:size]) for size in range(len(words), 0, -1)
                 if words[size - 1].lower() not in _NOT_LAST and not re.search(r"['’]s?$", words[size - 1])
-                and not any(word.lower() in {"and", "or", "vs", "versus"} for word in words[:size])]
+                and not any(word.lower() in {"and", "or", "vs", "versus"} for word in words[:size])
+                and not _half_a_name(words, size, told)]
         # The answer to an explanation names what it explains; a run it never says is not its subject ("Rust's Pin"
         # is said as "Pin").
         phrase = next((run for run in runs if any(_said_in(form, plain) for form in _forms_of(run))), "")
@@ -137,6 +140,19 @@ def subject_of(question: str, answer: str = "") -> Subject | None:
             continue
         return _with_aliases(Subject(phrase, article.lower()), plain)
     return None
+
+
+def _half_a_name(words: list[str], size: int, told: bool) -> bool:
+    """"Rosetta" is not what "What is the Rosetta Stone?" asks about, nor "Mary" what "Mary Celeste" does.
+
+    A reply that says "the stone" and "found at Rosetta" ended "I've left out the examples I'd have given of who uses the Rosetta"
+    (22 December 2026)."""
+    if size >= len(words):
+        return False
+    here, after = words[size - 1], words[size]
+    if here[:1].isupper() and after[:1].isupper():
+        return True
+    return size == 1 and not told and after.lower() not in _NOT_LAST
 
 
 def _forms_of(phrase: str) -> list[str]:

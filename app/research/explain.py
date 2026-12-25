@@ -13,20 +13,27 @@ lists or headings, a disagreement between sources named, an unsupported premise 
 stated as true and a forecast never stated as the value nobody can know yet. Those two notes themselves stay the
 fixed sentences research has always led with. A figure given for the question's own subject must come from a source
 that speaks of that subject: "first met in Canberra in 1901" was put together from pages about the 1901 parliament,
-which sat in Melbourne. An explanation that fails a check goes back to the brain once with what is wrong. One that
-fails again loses only the sentences that failed, as long as its direct answer and most of it stand; otherwise the
-verified list is shown instead, as before, so the explanation is never less grounded than the list it replaces.
+which sat in Melbourne. The sentences that fail a check go back to the brain once with what is wrong with each; the
+rest passed and stays as it is. (Until 23 December 2026 the whole answer was written again: eight to ten seconds more
+for a word or two.) Only an explanation wrong as a whole is written anew. One that fails again loses only the
+sentences that failed, as long as its direct answer and most of it stand; otherwise the verified list is shown
+instead, as before, so the explanation is never less grounded than the list it replaces.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from app.models.base import Message
+from app.research.freshness import comes_next, is_over
 from app.research.sentences import split_sentences
+from app.research.text import folded
 
-MAX_WORDS = 260
+#: How long an answer is asked to be at most, and how long one may be before it is written again. At 260, one answer in eight went back for
+#: a few words too many: eight more seconds, and what came back had lost half of what the pages said (23 December 2026).
+ASKED_WORDS, MAX_WORDS = 180, 330
 MAX_EVIDENCE = 12
 
 _CITE = re.compile(r"\[(\d{1,3})\]")
@@ -82,12 +89,14 @@ class Explanation:
 
 
 def prompt(question: str, statements: list[Statement], *, premise: str = "", future: bool = False,
-           rule: str = "") -> list[Message]:
+           rule: str = "", today: date | None = None, last_word: str = "") -> list[Message]:
     lines = []
     for item in statements[:MAX_EVIDENCE]:
         marks = "".join(f"[{number}]" for number in item.sources)
         lines.append(f"{marks} {item.text}" + ("  (other sources contradict this)" if item.disputed else ""))
     special = []
+    if today and comes_next(question):
+        special.append("“Next” means the first one that comes after today: one whose dates are over is not it, even where a page still calls it the next.")
     if premise:
         special.append(f"The question assumes “{premise}”, which none of the evidence supports; the owner is told so "
                        "just before your answer. Never state it as true: explain what the evidence does show.")
@@ -110,11 +119,30 @@ def prompt(question: str, statements: list[Statement], *, premise: str = "", fut
         "part of the question, say the sources you read do not say.",
         "Plain sentences, like explaining to a friend: no bullet points, no headings, no links, no list of sources.",
         f"A simple fact question gets two to four sentences; a how or why question at most two short paragraphs "
-        f"(under {MAX_WORDS - 80} words). Answer in the language of the question.",
+        f"(under {ASKED_WORDS} words). Answer in the language of the question.",
+        # Without the date the brain said the evidence did "not clearly establish which year is 'this year'", or told of
+        # last year's winner as this year's (22 December 2026).
+        f"Today is {spoken_date(today)}: “now”, “latest”, “current” and “this year” are meant from today. Of an older and "
+        "a newer state give the newer one, and never tell a plan or a forecast as if it had happened." if today else "",
         *special,
     ]))
-    user = f"Question: {question}\n\nEvidence:\n" + "\n".join(lines)
+    user = f"Question: {question}\n\nEvidence:\n" + "\n".join(lines) + (f"\n\n{last_word}" if last_word else "")
     return [Message("system", system), Message("user", user)]
+
+
+_SAYS_NOTHING = re.compile(
+    r"(?i)\bnot\s+there\b|\b(?:do(?:es)?\s+not|don't|doesn't|did\s+not|didn't|cannot|can't|could\s+not|couldn't)\s+(?:\w+\s+){0,2}"
+    r"(?:say|give|state|mention|specify|tell|provide|list|name|show|contain|include|confirm|answer|find|establish|cover|address)\b|"
+    r"\bnot\s+(?:\w+\s+)?(?:specified|stated|given|mentioned|provided|listed|available|clear|covered)\b|\bno\s+(?:information|mention|details?)\b")
+
+
+def says_nothing(text: str) -> bool:
+    """Whether an answer begins by saying that its pages don't answer the question."""
+    return bool(_SAYS_NOTHING.search(next(iter(split_sentences(_CITE.sub("", str(text or "")))), "")))
+
+
+def spoken_date(day: date) -> str:
+    return f"{day:%A} {day.day} {day:%B %Y}"
 
 
 def _sentences(text: str) -> list[str]:
@@ -138,8 +166,22 @@ def _numbers(text: str) -> set[str]:
 
 
 def _content(text: str) -> set[str]:
-    return {word.lower().strip("'’-") for word in _WORD.findall(text)
+    return {folded(word).strip("'’-") for word in _WORD.findall(text)
             if len(word) >= 4 and word.lower() not in _STOP}
+
+
+_SMALL = dict(zip("three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(3, 20)))
+_TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+_SPELLED = re.compile(rf"(?i)\b(?:(?P<ten>{'|'.join(_TENS)})(?:[-\s](?P<one>one|two|{'|'.join(_SMALL)}))?|(?P<small>{'|'.join(_SMALL)}))\b")
+
+
+def _spelled_numbers(text: str) -> dict[str, str]:
+    """Numbers written as words, from three on, with their digits: "twenty-five" -> "25". One and two are said of anything."""
+    found = {}
+    for word in _SPELLED.finditer(text):
+        one = {"one": 1, "two": 2, **_SMALL}.get((word["one"] or "").lower(), 0)
+        found[word.group().lower()] = str(_SMALL[word["small"].lower()] if word["small"] else _TENS[word["ten"].lower()] + (one if one < 10 else 0))
+    return found
 
 
 def _bare(name: str) -> str:
@@ -148,12 +190,12 @@ def _bare(name: str) -> str:
 
 
 def _stem(name: str) -> str:
-    return _bare(name).lower()[:5]
+    return folded(_bare(name))[:5]
 
 
 def _named_in(name: str, known_text: str) -> bool:
-    """Whether the evidence or the question has this name, whatever its ending ("NOAA's", "Nobel Prizes")."""
-    value = _bare(name).lower()
+    """Whether the evidence or the question (``folded``) has this name, whatever its ending ("NOAA's", "Nobel Prizes") or accents."""
+    value = folded(_bare(name))
     return value in known_text or (len(value) > 4 and value.endswith("s") and value[:-1] in known_text)
 
 
@@ -161,7 +203,7 @@ def _subject_of(question: str, pages: dict[int, str]) -> str:
     """The question's proper name that fewest of the sources speak of ("Canberra", not "Australia"; the later one when
     equally few do), or "" when every source does or none does (then nothing in the evidence can be tied to it)."""
     names = {_bare(word) for word in _CAPITALIZED.findall(question)}
-    held = {name: sum(_stem(name) in page.lower() for page in pages.values()) for name in names
+    held = {name: sum(_stem(name) in folded(page) for page in pages.values()) for name in names
             if len(name) >= 4 and name not in _COMMON and name.lower() not in _STOP}
     held = {name: count for name, count in held.items() if 0 < count < len(pages)}
     return min(held, key=lambda name: (held[name], -question.rfind(name))) if held else ""
@@ -175,8 +217,10 @@ def check(text: str, question: str, statements: list[Statement], source_count: i
 
 
 def _faults(text: str, question: str, statements: list[Statement], source_count: int, *, premise: str = "",
-            future: bool = False, titles: list[str] | None = None) -> list[tuple[str, str]]:
-    """What is wrong, each with the sentence it is in ("" when it is the answer as a whole)."""
+            future: bool = False, titles: list[str] | None = None, known: str = "") -> list[tuple[str, str]]:
+    """What is wrong, each with the sentence it is in ("" when it is the answer as a whole).
+
+    ``known``: what the answer may say besides the evidence and the question, such as today's date."""
     problems: list[tuple[str, str]] = []
     value = text.strip()
     if not value:
@@ -193,8 +237,9 @@ def _faults(text: str, question: str, statements: list[Statement], source_count:
     if not cited:
         problems.append(("", "cites nothing"))
     evidence = " ".join(item.text for item in statements)
-    known_numbers = _numbers(evidence) | _numbers(question)
-    known_text = (evidence + " " + question).lower()
+    known_numbers = _numbers(evidence) | _numbers(question) | _numbers(known)
+    known_text = folded(f"{evidence} {question} {known}")
+    known_numbers |= set(_spelled_numbers(known_text).values())
     by_source: dict[int, set[str]] = {}
     for item in statements:
         for number in item.sources:
@@ -205,6 +250,10 @@ def _faults(text: str, question: str, statements: list[Statement], source_count:
         for number in _numbers(plain) - known_numbers:
             if not any(number in found or found in number for found in known_numbers if "." in number + found):
                 problems.append((sentence, f"figure {number} is not in the evidence"))
+        # "Four Academy Awards, three for Best Director plus two in Best Documentary": the page said four, and nothing of three (23 December 2026).
+        for word, number in _spelled_numbers(plain).items():
+            if number not in known_numbers:
+                problems.append((sentence, f"figure {word} is not in the evidence"))
         words = _CAPITALIZED.findall(plain)
         first = _WORD.search(plain)
         for word in words:
@@ -213,6 +262,8 @@ def _faults(text: str, question: str, statements: list[Statement], source_count:
             name = _bare(word)
             if name in _COMMON or _named_in(word, known_text):
                 continue
+            if "-" in name and all(part in _COMMON or part[:1].islower() or _named_in(part, known_text) for part in name.split("-") if part):
+                continue                                  # "Gregorian-calendar", "Paris-based": put together from words that are there
             problems.append((sentence, f"name {name} is not in the evidence"))
         cites = {int(number) for number in _CITE.findall(sentence)}
         if any(number < 1 or number > source_count for number in cites):
@@ -234,11 +285,11 @@ def _faults(text: str, question: str, statements: list[Statement], source_count:
     if subject:
         for sentence in sentences:
             plain = _CITE.sub(" ", sentence)
-            if _stem(subject) not in plain.lower() or _NEGATION.search(plain):
+            if _stem(subject) not in folded(plain) or _NEGATION.search(plain):
                 continue
             for number in sorted(_numbers(plain) - question_numbers):
                 holders = [item for item in statements if number in _numbers(item.text)]
-                if holders and not any(_stem(subject) in pages[source].lower() for item in holders
+                if holders and not any(_stem(subject) in folded(pages[source]) for item in holders
                                        for source in item.sources):
                     problems.append((sentence, f"no source that gives {number} speaks of {subject}"))
     for sentence in sentences:
@@ -281,31 +332,81 @@ def without_failed_sentences(text: str, faults: list[tuple[str, str]]) -> tuple[
     return "\n\n".join(kept), left_out
 
 
+#: More failed sentences than this and the whole answer is written again.
+MOST_AGAIN = 4
+_AGAIN = ("Checked against the evidence, these sentences of your answer have a problem:\n{rows}\nWrite each of them again, on a line of its own after its number, "
+          "with only what the evidence says, its names and figures as written there, and its source numbers. Put a dash after the number of one that the evidence "
+          "does not hold. Write nothing else.")
+_NUMBERED = re.compile(r"^\W*(\d{1,2})\s*[.):]\s*(.*)$")
+
+
+def _failed_sentences_again(model: Any, messages: list[Message], text: str, faults: Any) -> tuple[str, list[str]]:
+    """The answer with its failed sentences put right by the brain and those left out that could not be; ("", []) when it can't stand so."""
+    wrong: dict[str, list[str]] = {}
+    for sentence, problem in faults(text):
+        wrong.setdefault(sentence, []).append(problem)
+    if not wrong or "" in wrong or len(wrong) > MOST_AGAIN or len(wrong) * 2 > len(_sentences(text)):
+        return "", []
+    rows = "\n".join(f"{number}: {sentence} ({'; '.join(dict.fromkeys(problems))})" for number, (sentence, problems) in enumerate(wrong.items(), 1))
+    reply = model.generate([*messages, Message("assistant", text), Message("user", _AGAIN.format(rows=rows))], temperature=0.0, max_tokens=60 + 90 * len(wrong))
+    said = {int(row[1]): row[2].strip() for row in map(_NUMBERED.match, _tidied(reply).splitlines()) if row}
+    instead = {sentence: said.get(number, "") for number, sentence in enumerate(wrong, 1)}
+    for sentence, new in instead.items():
+        if not re.search(r"\w", new):
+            continue                                        # a dash, or no line for it: it is left out below
+        if _CITE.search(sentence) and not _CITE.search(new):
+            marks = "".join(dict.fromkeys(f"[{number}]" for number in _CITE.findall(sentence)))
+            new = re.sub(r"\s*([.!?]?)$", lambda end, marks=marks: f" {marks}{end[1] or '.'}", new, count=1)
+        text = "\n\n".join(" ".join(new if part == sentence else part for part in _sentences(paragraph)) for paragraph in re.split(r"\n+", text.strip()))
+    missing = [(sentence, "") for sentence, new in instead.items() if not re.search(r"\w", new)]
+    left = [*missing, *faults(text)]
+    return (text, []) if not left else without_failed_sentences(text, left)
+
+
 def explain(model: Any, question: str, statements: list[Statement], source_count: int, *, premise: str = "",
             future: bool = False, rule: str = "", max_tokens: int = 600,
-            titles: list[str] | None = None) -> Explanation:
+            titles: list[str] | None = None, today: date | None = None, needs_answer: bool = False,
+            also: Any = None, last_word: str = "") -> Explanation:
     """The brain's explanation of the evidence, with what is wrong with it (``usable`` only when nothing is).
 
-    One that fails a check goes back once, with what is wrong named; the evidence is already in the brain's context,
-    so a second version costs only its own words.
+    One that fails a check goes back once, with what is wrong named: its failed sentences, or all of it when they are many or it is
+    wrong as a whole. The evidence is already in the brain's context, so that costs only the new words. ``needs_answer``: one that
+    begins by saying the evidence doesn't answer the question comes back as it is (``says_nothing``), for a caller who can look elsewhere.
+    ``also``: a caller's own check, from the text to (sentence, what is wrong with it) pairs. ``last_word``: what the brain reads right
+    before it writes, where a limit is kept that it forgets when it stands before the evidence.
     """
     if model is None or not statements:
         return Explanation("", problems=["no model" if model is None else "no evidence"])
-    messages = prompt(question, statements, premise=premise, future=future, rule=rule)
+    messages = prompt(question, statements, premise=premise, future=future, rule=rule, today=today, last_word=last_word)
+    known = spoken_date(today) if today else ""
 
     def faults(text: str) -> list[tuple[str, str]]:
-        return _faults(text, question, statements, source_count, premise=premise, future=future, titles=titles)
+        found = _faults(text, question, statements, source_count, premise=premise, future=future, titles=titles, known=known)
+        opening = next(iter(_sentences(text)), "")
+        if today and comes_next(question) and is_over(_CITE.sub(" ", opening), today):
+            found.append((opening, "what it calls the next one was over before today"))
+        return found + list(also(text)) if also else found
 
     def checked(response: Any) -> Explanation:
-        text = _tidied(response)
+        text, left_out = _as_prose(_tidied(response)), []
         if getattr(response, "truncated", False):
-            return Explanation(text, problems=["cut off"])
+            whole = _sentences(text)[:-1]
+            if sum(len(sentence.split()) for sentence in whole) <= ASKED_WORDS:
+                return Explanation(text, problems=["cut off"])
+            text = text[:text.rfind(whole[-1]) + len(whole[-1])]          # long enough without the sentence it was cut in
+        if len(text.split()) > MAX_WORDS:
+            shorter, left_out = _shorter(text)
+            text = shorter or text
         return Explanation(text, {int(n) for n in _CITE.findall(text)},
-                           list(dict.fromkeys(problem for _, problem in faults(text))))
+                           list(dict.fromkeys(problem for _, problem in faults(text))), left_out=left_out)
 
     first = checked(model.generate(messages, temperature=0.0, max_tokens=max_tokens))
-    if first.usable or not first.text:
+    if first.usable or not first.text or (needs_answer and says_nothing(first.text)):
         return first
+    if "cut off" not in first.problems:
+        text, left_out = _failed_sentences_again(model, messages, first.text, faults)
+        if text and not faults(text):
+            return Explanation(text, {int(n) for n in _CITE.findall(text)}, [], first.problems, left_out)
     wrong = ["too long" if item == "cut off" else item for item in first.problems[:6]]
     second = checked(model.generate([*messages, Message("assistant", first.text), Message("user", (
         "Checked against the evidence, that answer has these problems: " + "; ".join(wrong) + ". Write the whole "
@@ -322,6 +423,45 @@ def explain(model: Any, question: str, statements: list[Statement], source_count
             if text and not faults(text):
                 return Explanation(text, {int(n) for n in _CITE.findall(text)}, [], first.problems, left_out)
     return second
+
+
+_HEADING = re.compile(r"^\s*(?:#{1,6}\s+\S.*|\*\*[^*\n.\[\]]{1,60}\*\*:?\s*|[-–—*_]{3,}\s*)$")
+_ITEM = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+(?=\S)")
+_WHOLE_SENTENCE = re.compile(r"(?:[.!?]|\[\d{1,3}\])[\s\"”’*]*$")
+
+
+def _as_prose(text: str) -> str:
+    """The text without headings, and a list of whole sentences as sentences.
+
+    Both were asked against and came all the same; writing the answer again for its looks took about ten seconds (23 December 2026)."""
+    lines = [line for line in text.splitlines() if not _HEADING.match(line)]
+    items = [line for line in lines if _ITEM.match(line)]
+    if items and all(_WHOLE_SENTENCE.search(line) for line in items):
+        rows: list[str] = []
+        in_list = False
+        for line in lines:
+            if _ITEM.match(line):
+                line = _ITEM.sub("", line, count=1).strip()
+                rows[-1:] = [f"{rows[-1]} {line}"] if in_list else [*rows[-1:], line]
+                in_list = True
+            elif line.strip():
+                rows.append(line)
+                in_list = False
+            elif not in_list:
+                rows.append(line)
+        lines = rows
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _shorter(text: str) -> tuple[str, list[str]]:
+    """An answer over the limit without its last details, and what was left out; its opening and its conclusion stay. ("", []) when it can't be done so."""
+    dropped: list[tuple[str, str]] = []
+    for sentence in reversed(_sentences(text)[1:-1]):
+        dropped.append((sentence, "too long"))
+        left, left_out = without_failed_sentences(text, dropped)
+        if not left or len(left.split()) <= MAX_WORDS:
+            return left, left_out
+    return "", []
 
 
 def _tidied(response: Any) -> str:

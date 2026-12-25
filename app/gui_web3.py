@@ -13,6 +13,7 @@ from a background thread, refreshed only for the tab on screen.
 """
 from __future__ import annotations
 
+import logging
 import queue
 import time
 import tkinter as tk
@@ -26,16 +27,38 @@ from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
 from app import concurrency
+from app.localtime import minute as local_minute
+from app.logging import log_swallowed
+
+_log = logging.getLogger(__name__)
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 BTC_COLOUR, ETH_COLOUR = '#F7931A', '#8B9CFF'
 REFRESH = {'networks': 30, 'blocks': 20, 'defi': 600, 'watch': 120}
+#: What each job reads, for the line that says it could not.
+READS = {'networks': 'The networks', 'blocks': 'The newest blocks', 'defi': 'The DeFi figures'}
 EVM_CHAINS = (('ethereum', 'Ethereum'), ('optimism', 'Optimism'), ('zksync', 'zkSync'))
 SHORTCUTS = 'Ctrl+1–5 tabs · Ctrl+L explorer search · Alt+← / Alt+→ back and forward · F5 refresh'
 EXAMPLES = ('vitalik.eth', 'bitcoin block 900000', 'ethereum block 20000000')
 SITES = ('stripe.com', 'github.com', 'nytimes.com')
 READ_ONLY = ('Read-only. HAYAT reads public chain data and public website files. It has no wallet, never signs, never sends a '
              'transaction and never logs in.')
+
+
+def newest_blocks(web3: Any, chains: tuple[str, ...]) -> dict[str, Any]:
+    """The newest blocks of each chain, or why one could not be read. Read as one, Ethereum's explorer refusing left
+    Bitcoin's strip at "Reading blocks…" too (seen on 24 December 2026)."""
+    read: dict[str, Any] = {}
+    first: Exception | None = None
+    for chain in chains:
+        try:
+            read[chain] = web3.blocks(chain, 12)['blocks']
+        except Exception as exc:
+            log_swallowed(_log, f"reading the newest blocks of {chain}")
+            read[chain], first = f"{type(exc).__name__}: {exc}", first or exc
+    if first is not None and all(isinstance(found, str) for found in read.values()):
+        raise first
+    return read
 
 
 def ago(moment: Any) -> str:
@@ -74,12 +97,14 @@ class Web3Center(tk.Toplevel):
         self._results: queue.Queue = queue.Queue()
         self._pending: set[str] = set()
         self._due = {key: 0.0 for key in REFRESH}
+        self._unread = ''                              # the job whose failure the footer names
         self.networks_data: dict | None = None
         self.block_data: dict[str, list] = {'bitcoin': [], 'ethereum': [], 'optimism': [], 'zksync': []}
         self.evm_chain = StringVar(self, 'ethereum')
         self.watch_data: dict | None = None
         self.site_history: list = []
         self._seen_blocks: dict[str, int] = {}
+        self._block_notes: dict[str, str] = {}                  # why a chain's blocks could not be read
         self.fee_history: list[tuple[float, float | None, float | None]] = []
         self.history: list[str] = []
         self.position = -1
@@ -133,6 +158,7 @@ class Web3Center(tk.Toplevel):
                                           "the sites' own public files", bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), anchor='w',
                                padx=14, pady=5)
         self.footer.pack(side='bottom', fill='x')
+        self._sources = self.footer.cget('text')
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill='both', expand=True, padx=16, pady=8)
         self.tabs.add(self._build_networks(self.tabs), text='Networks & blocks')
@@ -365,7 +391,7 @@ class Web3Center(tk.Toplevel):
         if tab == 0:
             jobs['networks'] = web3.networks
             evm = self.evm_chain.get()
-            jobs['blocks'] = lambda: {chain: web3.blocks(chain, 12)['blocks'] for chain in ('bitcoin', evm)}
+            jobs['blocks'] = lambda: newest_blocks(web3, ('bitcoin', evm))
         if tab == 2:
             jobs['defi'] = lambda: web3.defi(20)
         if tab == 4 and getattr(web3, 'path', None):
@@ -386,8 +412,13 @@ class Web3Center(tk.Toplevel):
                 if kind in ('lookup', 'inspect', 'watch'):
                     getattr(self, 'failed_' + kind)(error)
                 else:
-                    self.footer.configure(text=f'{kind}: {error[:200]} · retrying at the next refresh', fg=DOWN)
+                    from app.research.jobs import plain_source_errors
+                    self._unread = kind
+                    self.footer.configure(text=f"{READS.get(kind, 'This part')} could not be read now. {plain_source_errors([('', error)])[:240]} HAYAT tries again by itself.", fg=DOWN)
                 continue
+            if self._unread == kind:
+                self._unread = ''
+                self.footer.configure(text=self._sources, fg=self.p.MUTED)
             getattr(self, 'show_' + kind)(value)
         self._tick_id = self.after(200, self._tick)
 
@@ -494,6 +525,11 @@ class Web3Center(tk.Toplevel):
 
     def show_blocks(self, value: dict) -> None:
         for chain, rows in value.items():
+            if isinstance(rows, str):
+                from app.research.jobs import plain_source_errors
+                self._block_notes[chain], rows = plain_source_errors([('', rows)]) + ' HAYAT tries again by itself.', []
+            else:
+                self._block_notes.pop(chain, None)
             previous = self._seen_blocks.get(chain)
             self.block_data[chain] = rows
             fresh = {row['height'] for row in rows if previous is not None and row['height'] > previous}
@@ -513,7 +549,7 @@ class Web3Center(tk.Toplevel):
         width = max(300, canvas.winfo_width())
         rows = self.block_data.get(chain) or []
         if not rows:
-            canvas.create_text(width / 2, 43, text='Reading blocks…', fill=p.MUTED, font=('Segoe UI', 9))
+            canvas.create_text(width / 2, 43, text=self._block_notes.get(chain) or 'Reading blocks…', width=width - 40, fill=p.MUTED, font=('Segoe UI', 9))
             return
         tile = 150
         colour = BTC_COLOUR if chain == 'bitcoin' else ETH_COLOUR
@@ -884,7 +920,7 @@ class Web3Center(tk.Toplevel):
                         + ('  ● changed' if entry['address'] in changed else ''),
                         values=(entry['chain'], amount(entry.get('balance'), unit),
                                 f'{change:+,.8f} {unit}' if change else ('—' if not entry.get('error') else entry['error']),
-                                str(entry.get('checked_at') or '')[:16].replace('T', ' ')))
+                                local_minute(entry.get('checked_at'))))
         if changed:
             self.footer.configure(text=f"{len(changed)} watched address{'es' if len(changed) != 1 else ''} changed balance", fg=self.p.GOLD)
             self.bell()

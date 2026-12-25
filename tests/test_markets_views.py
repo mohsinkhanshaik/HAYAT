@@ -168,7 +168,7 @@ def test_the_alert_watcher_reports_reached_alerts_and_reads_nothing_while_none_w
     assert watcher.check_once() == [] and markets.fetcher.calls == []
     markets.alerts("add", "BTC", direction="below", price=90000)
     reached = watcher.check_once()
-    assert len(reached) == 1 and "BTC is below $90,000.00" in told[0] and "nothing was bought or sold" in told[0]
+    assert len(reached) == 1 and "BTC below $90,000.00 (now $83,000.00)" in told[0] and "nothing was bought or sold" in told[0]
     calls = len(markets.fetcher.calls)
     assert watcher.check_once() == [] and len(markets.fetcher.calls) == calls  # none waiting any more
     assert watcher.interval == 30.0  # never faster than every 30 s

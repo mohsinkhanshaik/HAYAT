@@ -246,3 +246,12 @@ def test_a_follow_up_that_finds_an_unrelated_page_leaves_the_answer_as_it_was(tm
     assert look["kept_first_pass"] and look["unused_new_sources"] == ["https://bp.example.com/"]
     assert all("bp.example.com" not in source.final_url for source in first.sources)
     assert "packaging" not in first.answer
+
+
+def test_a_follow_up_says_no_word_twice():
+    from app.research.deepening import plan_second_look
+
+    claims = [SimpleNamespace(text="Casinos may ask a player to leave.", status="SUPPORTED")]
+    plan = plan_second_look("Is card counting legal in New Jersey casinos?", "card counting legal in New Jersey casinos", claims, [], min_sources=1, independent_sources=1,
+                            used_queries=["card counting legal in New Jersey casinos"], mode="NORMAL")
+    assert plan.queries and all(len(words := query.lower().split()) == len(set(words)) for query in plan.queries)

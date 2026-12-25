@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 import math
+import re
 
 
 @dataclass(frozen=True)
@@ -228,8 +229,10 @@ EVENT_FEEDS = (
          'https://www.bbc.co.uk/news/world', 'rss'),
     Feed('news_aljazeera', 'Al Jazeera · All news', 'https://www.aljazeera.com/xml/rss/all.xml', 900,
          'https://www.aljazeera.com/', 'rss'),
-    Feed('news_un', 'UN News · All', 'https://news.un.org/feed/subscribe/en/news/all/rss.xml', 1800,
-         'https://news.un.org/en/', 'rss'),
+    # UN News (news.un.org) has closed its feeds to automated readers: "Disallow: */news/" in its robots.txt, seen 2026-12-24.
+    # The UN's press releases and meeting reports are open.
+    Feed('news_un', 'United Nations · Press releases', 'https://press.un.org/en/rss.xml', 1800,
+         'https://press.un.org/en', 'rss'),
     # GDELT asks for at most one request every five seconds; once an hour is far inside that.
     Feed('gdelt_security', 'GDELT news index · conflict and security reporting',
          'https://api.gdeltproject.org/api/v2/doc/doc?query=%28airstrike%20OR%20explosion%20OR%20%22missile%20strike%22'
@@ -367,12 +370,19 @@ def text(value, limit=2000):
     return str(value or '')[:limit]
 
 
+def story_link(url):
+    """A story's own address, without the tail a feed adds to count its readers: Al Jazeera's robots.txt closes "?traffic_source=rss"
+    to readers, so the story behind such a link could not be read (2026-12-24). Any other address stays as it is."""
+    from app.research.deduplication import canonicalize_url
+    return canonicalize_url(url) if re.search(r'[?&](?:utm_\w+|traffic_source|at_medium|at_campaign)=', url) else url
+
+
 def event(feed, identifier, title, kind, observed, url='', point=None, **details):
     lat, lon = coordinates(point)
     # Missing geography is unknown; never invent a (0, 0) location.
     return {'id': f'{feed.key}:{text(identifier, 180)}', 'feed': feed.key,
             'title': text(title, 500), 'kind': text(kind, 120), 'observed_at': observed,
-            'latitude': lat, 'longitude': lon, 'url': text(url or feed.url),
+            'latitude': lat, 'longitude': lon, 'url': story_link(text(url or feed.url)),
             'details': details, 'trust': 'untrusted_external_data'}
 
 

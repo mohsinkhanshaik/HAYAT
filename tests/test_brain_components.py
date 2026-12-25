@@ -68,8 +68,8 @@ def test_components_come_only_from_supplied_facts():
     assert counts["policy"] == 5                                  # one per RiskTier
     from app.intent.models import IntentKind
     assert counts["intent"] == len(IntentKind)
-    # The total is about six times the 21 subsystems, and every one is a distinct real thing.
-    assert 100 <= len(components) <= 140
+    # The total is about seven times the 21 subsystems, and every one is a distinct real thing.
+    assert 100 <= len(components) <= 160
 
 
 def test_capability_neurons_carry_their_registered_tools_and_window():

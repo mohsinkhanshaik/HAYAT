@@ -217,11 +217,13 @@ def test_the_window_opens_on_the_globe_with_the_same_markers(globe_window):
     assert depth > .9 and window.marker_at(x, y) == 'natural_events:n1'
     assert 'earthquakes:q1' not in {window.map.gettags(item)[1] for item in window.map.find_withtag('event')}  # far side
     _click(window, x, y)
-    deadline = time.monotonic() + 4
-    while not window.selected_record and time.monotonic() < deadline:  # the record loads on a worker thread
+    def chosen():
+        return (window.selected_record or {}).get('event', {}).get('id')
+    deadline = time.monotonic() + 8
+    while chosen() != 'natural_events:n1' and time.monotonic() < deadline:  # it loads on a worker thread, after the one shown at the start
         time.sleep(.02)
         window.update()
-    assert window.selected_record and window.selected_record['event']['id'] == 'natural_events:n1'
+    assert chosen() == 'natural_events:n1'
 
 
 def test_the_selection_pulse_is_drawn_where_the_globe_shows_the_event(globe_window):
@@ -345,6 +347,47 @@ def test_go_to_place_finds_countries_and_local_towns(globe_window, monkeypatch):
     assert window._globe_earth.countries[window.selected_country]['name'] == 'France'
 
 
+def test_the_chat_can_send_the_globe_to_a_country_or_a_town(globe_window):
+    """"Show me Peru on the map" and "show me Nairobi on the map" (app/windows/open_by_name.py)."""
+    from app import gui_places
+
+    window = globe_window
+    window.notebook.select(window.tabs['events'])
+    gui = SimpleNamespace(_open_intelligence=lambda: None, _intelligence_window=window)
+    gui_places.open_globe_at(gui, {'code': 'PER', 'name': 'Peru'})
+    settle(window)
+    assert window.notebook.select() == str(window.tabs['map']) and -84 < window.globe_camera.longitude < -66 and -20 < window.globe_camera.latitude < 2
+    gui_places.open_globe_at(gui, {'name': 'Nairobi', 'region': '', 'country': 'Kenya', 'latitude': -1.28, 'longitude': 36.82})
+    settle(window)
+    assert abs(window.globe_camera.longitude - 36.82) < .01 and window._globe_pin == (36.82, -1.28, 'Nairobi')
+    assert window.feedback.get() == 'Showing Nairobi, Kenya (-1.280, 36.820) from the place search.'
+    assert gui_places.on_the_globe('PER') and not gui_places.on_the_globe('MLT')
+
+
+def test_a_place_asked_for_in_the_chat_is_not_covered(globe_window):
+    """"Show me Nairobi on the map" opened the window with the town under "No matching located observations" in half a map (2026-12-24)."""
+    from app import gui_places
+
+    window = globe_window
+    gui = SimpleNamespace()
+    gui._open_intelligence = lambda: setattr(gui, '_intelligence_window', window)
+    gui_places.open_globe_at(gui, {'name': 'Nairobi', 'region': '', 'country': 'Kenya', 'latitude': -1.28, 'longitude': 36.82})
+    settle(window)
+    room = lambda: window.map.winfo_width() * window.map.winfo_height()
+    all_of_it = room()
+    assert window._map_focus and window.map_focus_button.cget('text') == 'Show details'
+    window.map.delete('empty-map')
+    window.draw_map_empty([])
+    x0, top, x1, _bottom = window.map.bbox('empty-map')
+    assert top > window.map.winfo_height() / 2 + 20 and x0 >= 0 and x1 <= window.map.winfo_width()
+    window.toggle_map_focus()
+    settle(window)
+    assert not window._map_focus and window.cards_frame.winfo_ismapped() and .2 * all_of_it < room() < .9 * all_of_it, (room(), all_of_it)
+    gui_places.open_globe_at(gui, {'code': 'PER', 'name': 'Peru'})                    # the window is open by now: its layout is the owner's
+    settle(window)
+    assert not window._map_focus
+
+
 def test_saved_views_carry_the_globe(globe_window):
     window = globe_window
     window.globe_focus(-74, 40.7, 6.0, remember=False)
@@ -379,3 +422,56 @@ def test_with_motion_off_nothing_turns_by_itself(globe_window):
     window.globe_option_changed()
     settle(window)
     assert window._globe_motion is None  # motion is off in this fixture: no spin loop
+
+
+def test_the_countries_can_be_coloured_by_a_world_bank_figure(globe_window):
+    """45 figures of the World Bank in the Globe menu, read when one is chosen; a clicked country shows its own (2026-12-24)."""
+    from app.country_figures import FIGURES, _countries
+
+    window = globe_window
+    earth = window._globe_earth
+    asked = []
+
+    class Figures:
+        fails = False
+
+        def newest(self, key, year=0):
+            asked.append(key)
+            if self.fails:
+                raise OSError('no answer')
+            return [{'code': code, 'name': row[0], 'year': 2024, 'value': 50.0 + number % 40} for number, (code, row) in enumerate(sorted(_countries().items()))]
+
+    def wait_for(done):
+        deadline = time.monotonic() + 10
+        while not done() and time.monotonic() < deadline:
+            window.update()
+            time.sleep(.02)
+        settle(window)
+
+    names = [window.globe_figure_menu.entrycget(number, 'label') for number in range(window.globe_figure_menu.index('end') + 1)]
+    assert names == ['People', 'Economy', 'Health', 'Energy and air', 'Society']
+    window.manager.country_figures = Figures()
+    try:
+        window.globe_layer.set('figure:life_expectancy')
+        window.globe_option_changed()
+        wait_for(lambda: 'figure:life_expectancy' in earth.figure_layers)
+        texts = ' '.join(window.map.itemcget(item, 'text') for item in window.map.find_withtag('layer-legend') if window.map.type(item) == 'text')
+        assert 'Life expectancy · 2024' in texts and 'SP.DYN.LE00.IN' in texts and 'estimates' not in texts and asked == ['life_expectancy']
+        assert 'countries and territories' in window.feedback.get() and not window.map.find_withtag('empty-map')
+        window.globe_focus(20, 10, 2.0, remember=False)
+        settle(window)
+        x, y, _depth = window.globe_camera.project(17, 15, *window.size())
+        _click(window, x, y)
+        card = ' '.join(window.map.itemcget(item, 'text') for item in window.map.find_withtag('country-card') if window.map.type(item) == 'text')
+        assert 'Life expectancy: ' in card and '(2024), number ' in card
+        assert window.manager.preferences()['preferences']['globe']['layer'] == 'figure:life_expectancy'
+        window.request_draw()
+        settle(window)
+        assert asked == ['life_expectancy']                                  # read once
+        window.manager.country_figures.fails = True
+        window.globe_layer.set('figure:gdp')
+        window.globe_option_changed()
+        wait_for(lambda: window.globe_layer.get() == '')
+        assert 'could not be read just now' in window.feedback.get() and FIGURES['gdp'].name == 'GDP'
+    finally:
+        earth.figure_layers.clear()

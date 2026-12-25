@@ -244,3 +244,15 @@ def test_a_yes_to_the_offer_after_a_failure_tells_what_the_record_shows(tmp_path
     rt.session.pending_offer = {"kind": "diagnose"}
     assert "another program has it open" in rt.assistant.handle("look into it").display_response
     assert "sales.csv" in seen[0] and "open in another program" in seen[0]
+
+
+@pytest.mark.parametrize("goal, starts", [
+    ("what's the cheapest book on https://books.example?", "I couldn't find that out: "), ("which holidays are on https://gov.example?", "I couldn't find that out: "),
+    ("does the page mention refunds", "I couldn't find that out: "), ("scrape the prices from https://books.example", "I couldn't scrape the prices from https://books.example: "),
+    ("can you open the page", "I couldn't can you open the page: "[:9]),
+])
+def test_a_question_that_failed_is_not_said_back_as_something_to_do(goal, starts):
+    from app.observed_reply import explain_failure
+
+    said = explain_failure(goal, [{"tool": "page_data", "arguments": {}, "result": {"success": False, "error": "ConnectionError: the site did not answer"}, "verification": {"passed": False}}])
+    assert said.startswith(starts) and "couldn't what" not in said and "couldn't which" not in said and "couldn't does" not in said

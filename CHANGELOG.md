@@ -4,6 +4,150 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.6.0 — 25 December 2026
+
+Everything since v1.5.2. HAYAT was used the way people use an assistant, with short questions, follow-ups, their own
+papers and their own money, and what it got wrong or took too long for was changed. Nothing was removed: every tool and
+protection of v1.5.2 is still there, and the language model and its settings are unchanged. 34 tools and 5 areas are new.
+
+### New: answers from a source or a calculation, not from memory
+
+- **One fact, one checked sentence.** "Who is the mayor of Lisbon?" is answered from a few pages in about 7 to 10 seconds,
+  with the sources. The full research runs only when that doesn't settle it.
+- **Prices and rates.** "100 dollars in rupees", "gold price in Dubai", "is the euro up this week?", oil, farm goods, share
+  indexes and the opening hours of eight exchanges, with "and in pounds?", "per gram" or "chart it" right after.
+- **The day's news.** "What's in the news?" gives the headlines of BBC News and Al Jazeera with links in a second or two (20
+  before), and "more about 2" reads that story.
+- **Weather the way people ask it:** "Lisbon weather", "7-day forecast for Lisbon as a picture", or just "weather".
+- **Figures about countries and towns.** 63 World Bank series for 217 countries, the people of a town (Wikidata and
+  GeoNames), and what else is counted in the world (Our World in Data). "Show me a world map of life expectancy" draws it.
+- **The calendar and the sky.** About 110 holidays and feasts, clock changes, sunrise, prayer times, Moon phases and
+  eclipses are worked out on your computer. The eclipses were compared with NASA's lists from 2021 to 2040.
+- **Your spreadsheets.** A question about an Excel, CSV or JSON table is worked out on every row: 45 of 45 questions right on
+  two sets of files HAYAT had not seen.
+- **Studies.** "Which studies show that ...?" is answered from the studies themselves (OpenAlex), also from those that found
+  the opposite.
+- **Two questions in one message** get two answers: "What's the time in Nairobi and how many people live there?"
+- **Charts in the chat** from your figures, a file, the last answer or a page's table, and graphs of functions.
+
+### New: your work and your money
+
+- **Your books in everyday words.** "Who owes me money?", "I spent 38.50 on ink yesterday", "create an invoice for Harbour
+  Cafe for 6 hours at 45 pounds", quotes and payment reminders. An invoice took 57 seconds and takes under one now. Nothing
+  is written into your books without your yes.
+- **"How likely is it?"** plays the first year of your business plan 4,000 times and says how often it covers its costs and
+  what decides it. It knows shops too: "I want to open a small bakery: 3 euros a loaf, 90 loaves a day, flour 0.80, rent
+  1,200, wages 2,100, ovens 18,000" tells what a month leaves and when the ovens are paid back, and "what if the rent is
+  900?" goes on from there.
+- **"How risky is my portfolio?"** counts what a bad day or one falling holding would do to it. Neither is a forecast or
+  advice.
+- **World prices**, a second page of the Trade Center: 45 metals, fuels, farm goods, currencies and share indexes, each with
+  a chart.
+- **Jobs from eighteen more public sources** and five more job APIs for which you can add your own key, read side by side.
+  Freelance postings are found and kept as leads.
+
+### New: your safety and your computer
+
+- **"Is my computer safe?"** asks Windows about virus protection, firewall, updates, encryption and ways in, and only reads.
+- **"Is this a scam?"** and "where does this link lead?": in a sealed test 23 of 24 scam messages were called and all 24
+  honest ones left alone. Also a check for leaked passwords that never sends the password, and what to do after a scam.
+- **Secrets stay out of memory.** HAYAT no longer keeps passwords, PINs, card numbers or recovery phrases, even when asked.
+- **Tor for one page.** "Read https://... through Tor" sends only that page through Tor. When Tor fails, nothing is read.
+- **Files, programs, sites and settings pages by name**, a word when a download is finished, buttons found on the screen by
+  their text, and a clipboard you can talk about.
+- **Reminders the way people speak:** "at half past seven", "every hour from 9 to 5", and right after one is set "make it 8"
+  or "cancel that". When several fit, HAYAT asks which one.
+
+### New: memory and learning
+
+- **Memory by meaning.** Of 30 questions put in other words than the record, 27 find it first (9 before). What you said in
+  earlier chats is found the same way.
+- **Learn 24/7** is a switch: "keep learning 24/7", "stop learning", "learn about tidal energy while I sleep". It only reads
+  public pages, and you come first.
+
+### New in the windows
+
+- **Global intelligence:** the globe's countries can be coloured by 45 World Bank figures, "show me Nairobi on the map"
+  turns it there, and times are told on your own clock.
+- **Brain 5D** has one row of controls and draws the brain about twice as large in a low window.
+- **HAYAT's windows open by the names people use:** "open the brain in 3D", "open my invoices", "open the business plan".
+  "Opened" is said only when the window is there.
+- **Security** has four more pages, the Scientific Workbench an Ask page, Business a plan played 4,000 times. The Studios menu
+  is sorted, and a window named in a reply is a link that opens it.
+
+### Faster
+
+- HAYAT's brain keeps what it has already read: the wait for the first word fell from 6.3 to 1.8 seconds in a timed chat of
+  twelve messages.
+- 24 everyday questions took 716 seconds with 16 right; they take 194 seconds now, with all 24 right. On 24 others, kept
+  sealed until the end, 21 were right.
+
+### Fixed
+
+- The findings of the live audit of 20 December: a wrong weekday, questions about HAYAT itself sent to the web, new sources
+  that were never asked, days shown in UTC.
+- About 150 tools whose results were reported with "it returned nothing to show you" are read out in words.
+- "Is the camera on?" no longer switches the camera on. "Open bbc.com through Tor" no longer opens the ordinary browser.
+- Coding tasks are mended until their test passes, and the report is held to what really ran. "Merge overlapping intervals,
+  with tests" took 416 seconds and takes 51.
+- "Create a 4-week workout program" was taken for software and ended in an error; the plan is written now.
+- "Draw that as a bar chart", "translate that" and "put that in a PDF" stay with the answer they are about.
+- No verdict about the law where nobody asked for one, and the Mind window no longer says "right 100% of the time" when nothing
+  was checked.
+- "Answer only YES or NO" gets that one word, and a look-up that never ran is no longer written into a reply.
+- A true limit stays as it was said: "I can't hear that café from here" was taken for a denied ability, and the second try made things up.
+- What HAYAT cannot do, it says at once and with what does work instead: "turn off the lights" took 29 seconds. It no longer offers to
+  connect a bank or a fitness band, which it can't.
+- Questions only you can answer ("my heart rate right now", "is my front door locked?") are not sent to a search engine any more.
+- The guide "What can HAYAT do?" begins with talking, looking things up, memory and files; one of its buttons was cut off.
+- The Trade Center shows its bid and ask in full, and a table that isn't found is named as you named it.
+- A private remark is never searched on the web: "news" took the message before it as its subject.
+- A bill is only called paid when a payment was noted, and a computer only protected when Windows reported its antivirus and
+  its firewall.
+- **A place is the one people mean.** The weather "in Florida" was asked for in a town in Colombia, "in Goa" in Genoa and "at Lake
+  Como" in New Jersey. States, regions, islands, lakes and old city names (Bombay, Peking) are found now, and the answer
+  says which place it took.
+- **The time in any town** is looked up instead of remembered ("what time is it in Nashville?", then "and in Leeds?"). Towns near a
+  time-zone border have the right clock, and for Siberia HAYAT asks which town, because several clocks count there.
+- "Which country will win the 2034 World Cup?" no longer begins with a program's forecast: nobody can know it yet, and that comes first.
+- **"Ok, what's the weather in Leeds?"**, "thanks! open calculator" and "never mind, what time is it in Oslo?" reach the same tool as the
+  request alone. Of 50 such openings before seven plain requests, 244 of 350 went to the brain or a web search; 2 do now.
+- **"Can you tell me what the weather is in Leeds?"**, "do you know how much 100 dollars is in euros?", "set a timer for 10 minutes, thanks" and
+  "would you mind opening the calculator?": of 306 such polite sentences 187 missed the tool of the plain request; 16 do now. "Can you set
+  a timer for 10 minutes?" was answered with a description of the timer.
+- "Can you remember my sister's name?" looks the name up. The question itself was saved as a memory.
+- "What is the date of the Battle of Hastings?" was answered with the time on your computer.
+- "What's the time difference between Oslo and Tokyo?" is worked out on your computer, with the day on which it changes in that place.
+- "What should I cook tonight?" is answered as advice instead of being researched on 19 websites for a minute.
+- "Forget that I like tea" really looks for that memory and says what it removed, or that there was none. "Forget it, what's the
+  weather in Leeds?" no longer makes HAYAT forget what you told it about Leeds.
+- "Measure your speed" measures it, and "how fast are you?" gives the measured reading and writing speed.
+- The brain's own thinking about you is never shown as an answer. "Stop please" stops, and "ok, thanks" needs no brain.
+- The Trade Center says in plain words what could not be read, and only on the page it belongs to.
+- "Open Trade Center → Outlook" shows that page also while the signals, the 3D view or the world prices are on view.
+- A website that refuses or closes a page to robots is named in plain words instead of with a developers' error line.
+- In the Web3 window, one explorer that refuses no longer hides the blocks of the other networks.
+- Ctrl+F shows its search bar in every size of the window; where the row of tabs is folded away it stayed invisible.
+- "Around me" shows its answer at once. It shared one reader with the small radar in the main window, which could take the answer away and
+  keep it: the window said "Reading…", and a look at another city could be reported as being near you.
+- Closing HAYAT a few seconds after opening it leaves no error in the log any more.
+
+### Checked
+
+- **The certificate for v1.6.0:** all 730 tools checked for who may run them and for approvals, and the prohibited tier
+  asked directly; the 167 that read the network also with the network cut (835 calls, none crashed, none slow) and 161 of
+  them once on the real network through Tor (none crashed): **721 certified for what was checked, 9 for review, 0 failing**.
+  Six of the nine answer from your own computer, which the check cannot tell from an invented answer; three were slow that
+  evening. The certificate's first run found that some research tools took half a minute to say that the internet was off;
+  that was mended before the release.
+- **The public build ran the whole offline suite** before it was published: 19,042 tests, **18,827 passed,
+  215 skipped, 0 failed**. The skipped ones are opt-in live checks and checks that need models or files a fresh copy
+  does not have.
+- **More tools tested for real:** in that run, 351 of the 730 tools have a test in which their own code ran and
+  succeeded (307 of 696 in v1.5.2).
+- **Every window looked at:** the 45 studios with their pages, and the pages of the main window, were opened over made-up
+  data and photographed. The faults seen that way are mended above.
+
 ## v1.5.2 — 20 December 2026
 
 Everything since v1.5.1, the same day: every window looked at again at 1536 × 900, more tools tested for real, and

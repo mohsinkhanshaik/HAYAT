@@ -9,10 +9,14 @@ the recorded tool outcomes.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 from app import capabilities
+from app.logging import log_swallowed
+
+_log = logging.getLogger(__name__)
 
 #: What HAYAT will not do, each with the reason, in plain words. These are
 #: enforced in code (authority tiers, the confirmation gate, the browser
@@ -102,7 +106,7 @@ def tools_answer(runtime: Any) -> str:
     grouped, unplaced = capabilities.classify(names)
     used = {record["tool"]: record for record in _records(runtime)}
     lines = [f"I have {len(names)} tools, grouped by what they are for:"]
-    for capability in capabilities.CATALOG:
+    for capability in capabilities.in_order():
         tools = grouped.get(capability.key, [])
         if not tools:
             continue
@@ -269,6 +273,114 @@ def version_answer() -> str:
             "published on GitHub and Hugging Face.")
 
 
+#: "How fast are you?", "what's your writing speed?", "how many tokens a second do you write?" ("measure your speed" measures: app/models/server_tuning.py).
+SPEED_QUESTION = re.compile(
+    r"(?i)^\s*(?:(?:so|and|ok(?:ay)?|hey|hayat)[,\s]+)*(?:"
+    r"how\s+(?:fast|quick(?:ly)?|slow(?:ly)?)\s+(?:are\s+(?:you|u)|(?:do|can)\s+(?:you|u)\s+(?:read|write|type|think|answer|reply|respond|work)(?:\s+(?:and|or)\s+(?:read|write|type|think|answer|reply|respond))?)"
+    r"|(?:(?:what|how\s+(?:fast|high))(?:['’]s|\s+is)|(?:tell|show)\s+me|measure|check|test)\s+(?:your|ur|hayat['’]?s)\s+(?:own\s+)?"
+    r"(?:(?:reading|writing|typing|response|reply|answer(?:ing)?|thinking)\s+(?:and\s+(?:reading|writing|typing)\s+)?)?speed"
+    r"|how\s+many\s+(?:tokens|words)\s+(?:(?:can|do)\s+(?:you|u)\s+(?:read|write|do|make|get|manage|type)\s+(?:per|a|each|every)\s+(?:second|minute)"
+    r"|(?:per|a|each|every)\s+(?:second|minute)\s+(?:can|do)\s+(?:you|u)\s+(?:read|write|do|make|get|manage|type))"
+    r")(?:\s+(?:here|now|right\s+now|today|currently|at\s+the\s+moment|on\s+(?:this|my)\s+(?:computer|laptop|pc|machine)))*[\s?.!]*$")
+
+
+def _about(number: float) -> str:
+    return f"{round(number, -1):,.0f}" if number >= 100 else f"{number:.0f}"
+
+
+def speed_answer(root: Any = None) -> str:
+    """How fast HAYAT's brain reads and writes here, from the measurement it keeps and the server's own count. The brain mixed the two up (live, 2026-12-24)."""
+    from app import portable
+    from app.models import local
+    from app.models.server_tuning import reading_speed
+
+    said = []
+    read = reading_speed(root or portable.ROOT)
+    if read:
+        said.append(f"On this computer my brain reads about {_about(read[0])} tokens of new text a second, roughly {_about(read[0] * 0.75)} English words (measured on {read[1]}).")
+    else:
+        said.append("How fast my brain reads has not been measured on this computer yet. Say \"measure your speed\" and I do it in about two minutes; meanwhile I can't answer what needs my brain.")
+    wrote = local.LAST_GENERATION.get("tokens_per_second")
+    if wrote:
+        said.append(f"It wrote its last text at {_about(wrote)} tokens a second, roughly {_about(wrote * 0.75)} words.")
+    else:
+        said.append("It has not written anything since I started, so I can't give a writing speed yet.")
+    said.append("What I look up or work out without it, such as the time, the weather or a calculation, waits for neither.")
+    return " ".join(said)
+
+
+_MODEL_WORD = (r"(?:(?:exact|kind\s+of|type\s+of|ai|a\.i\.|large|language|base|foundation|underlying|main|local|actual)\s+)*"
+               r"(?:model|llm|brain|ai)")
+_OTHER_AI = (r"(?:chat\s?-?gpt|open\s?ai|gpt(?:-?\s?\d\S*)?|claude|gemini|bard|llama(?:\s?\d\S*)?|qwen\S*|mistral|deep\s?seek|"
+             r"grok|copilot|siri|alexa)")
+#: "Which model is answering me right now?", "what LLM are you?", "what are you running on?", "are you ChatGPT?"
+MODEL_QUESTION = re.compile(
+    r"(?i)^\s*(?:"
+    rf"(?:what|which)(?:['’]s|\s+is)?\s+(?:the\s+)?{_MODEL_WORD}\s+(?:that\s+)?(?:"
+    r"(?:are|r)\s+(?:you|u)(?:\s+(?:running(?:\s+on)?|using|based\s+on|built\s+on))?|"
+    r"is\s+(?:this|hayat(?:\s+(?:using|running(?:\s+on)?))?|(?:answering|replying|responding|talking|writing|helping)"
+    r"(?:\s+(?:to\s+|with\s+)?(?:me|us|this|your\s+(?:answers?|replies)))?|running|loaded|in\s+use|"
+    r"(?:behind|powering|running)\s+(?:you|this|hayat))|"
+    r"(?:do|does)\s+(?:you|u|hayat)\s+(?:use|run(?:\s+on)?|have)|(?:powers?|runs?)\s+(?:you|hayat|this)|"
+    r"am\s+i\s+(?:talking|speaking|chatting)\s+(?:to|with)|(?:answers?|answered)\s+me|writes\s+your\s+(?:answers|replies))|"
+    rf"(?:what|which)(?:['’]s|\s+is)?\s+(?:your|ur|hayat['’]?s?)\s+{_MODEL_WORD}(?:\s+(?:called|named?))?|"
+    r"what\s+(?:are|r)\s+(?:you|u)\s+(?:running|based|built)\s+on|"
+    r"(?:are\s+(?:you|u)|is\s+(?:this|hayat))\s+(?:actually\s+|really\s+|just\s+|secretly\s+)*"
+    r"(?:(?:based|built|running)\s+on\s+|using\s+|powered\s+by\s+|a\s+(?:wrapper|skin)\s+(?:for|of|around|on|over)\s+)?"
+    rf"(?P<other>{_OTHER_AI}))"
+    r"(?:\s+(?:right\s+now|now|currently|at\s+the\s+moment|today|here|exactly))*[\s?.!]*$")
+
+
+def model_answer(runtime: Any, text: str = "") -> str:
+    """Which models HAYAT uses, from its settings (config/models.yaml), never from what the model believes it is.
+
+    Asked "which model is answering me right now?", the message went to web research and was answered from articles
+    about other companies' models (live audit, 2026-12-20).
+    """
+    from app.capability_constellation import model_inventory
+
+    config = getattr(getattr(runtime, "router", None), "config", None) or {}
+    rows = {row["role"]: row for row in model_inventory(config)}
+    writer = rows.get("identity_model") or rows.get("conversation_model") or rows.get("default_model")
+    if writer is None:
+        return "No model is set as my answer writer in config/models.yaml."
+    base = writer.get("base_model") or ""
+    where = ("on this computer, through Ollama" if writer["provider"] == "ollama" else
+             f"through the provider “{writer['provider']}”" if writer["provider"] else "")
+    lines = []
+    named = MODEL_QUESTION.match(" ".join(str(text or "").split()))
+    other = " ".join(str(named.group("other") or "").split()) if named else ""
+    if other:
+        family = re.sub(r"[^a-z]", "", other.lower())
+        related = bool(family) and family[:4] in f"{writer['model']} {base}".lower()
+        lines.append(f"In part: my model is built on {base or writer['model']}, but I am HAYAT, with my own tools, memory "
+                     "and rules." if related else f"No, I am HAYAT, not {other}.")
+    try:
+        active = runtime.state.snapshot().get("provider") is not None
+    except Exception:  # a runtime without its state still has its settings
+        log_swallowed(_log, "reading whether a model is active")
+        active = True
+    if active:
+        lines.append(f"My answers are written by {writer['model']}" + (f", built on {base}" if base else "")
+                     + (f", running {where}." if where else "."))
+    else:
+        # Started without its model, HAYAT still said that its answers are written by it (self-state test, 2026-12-22).
+        lines.append(f"There is no active model right now: I answer with my tools and records alone. My settings name {writer['model']}"
+                     + (f", built on {base}" if base else "") + (f", running {where}," if where else "") + " as the writer of my answers.")
+    same = {writer["model"], base}
+    helpers = []
+    for role, says in (("vision_model", "looking at pictures"), ("escalation_model", "second opinions in Deep mode"),
+                       ("embedding_model", "searching my memory by meaning")):
+        row = rows.get(role)
+        if row:
+            helpers.append(f"{says}: " + ("the same weights" if row["model"] in same else row["model"]))
+    if helpers:
+        lines.append("Other jobs: " + "; ".join(helpers) + ".")
+    lines.append("This comes from my settings (config/models.yaml); Models in the main window shows what is installed and "
+                 "loaded.")
+    return "\n".join(lines)
+
+
 FEEDBACK_QUESTION = re.compile(
     r"(?i)^\s*(?:(?:what|which)\s+(?:have\s+you\s+|did\s+you\s+)?(?:got|get|gotten|answered)\s+wrong|"
     r"what\s+(?:have\s+i|did\s+i)\s+(?:corrected|correct)(?:\s+you\s+on)?|"
@@ -284,13 +396,40 @@ def feedback_answer(runtime: Any) -> str:
     return OwnerFeedback.beside(runtime.memory).report()
 
 
+#: Where one question about HAYAT ends and the next begins: "what version are you, and which model is answering me?"
+_NEXT_QUESTION = re.compile(r"(?i)\s*(?:[?!.;,]+\s*(?:(?:and|also|plus)\s+)*|\s(?:and|also|plus)\s+(?:also\s+)?)")
+
+
+def _parts(value: str) -> list[str]:
+    return [part for part in (piece.strip() for piece in _NEXT_QUESTION.split(value)) if part]
+
+
 def recognise(text: str) -> tuple[str, dict[str, str]] | None:
-    """Which self-knowledge question this is, if any: (control, entities)."""
+    """Which self-knowledge question this is, if any: (control, entities).
+
+    Two or three such questions in one message are each recognised, and answered together. The live audit's "What version
+    are you, and which model is answering me right now?" matched neither pattern as a whole and was searched for on the
+    web instead (2026-12-20). A message with any other part in it is left whole for the brain.
+    """
     value = " ".join((text or "").split())
+    found = _recognise_one(value)
+    if found is not None or len(value) > 240:
+        return found
+    parts = _parts(value)
+    if 2 <= len(parts) <= 4 and all(_recognise_one(part) for part in parts):
+        return "SELF_SEVERAL", {"questions": "\n".join(parts)}
+    return None
+
+
+def _recognise_one(value: str) -> tuple[str, dict[str, str]] | None:
     if FEEDBACK_QUESTION.match(value):
         return "SELF_FEEDBACK", {}
+    if MODEL_QUESTION.match(value):
+        return "SELF_MODEL", {"question": value}
     if VERSION_QUESTION.match(value):
         return "SELF_VERSION", {}
+    if SPEED_QUESTION.match(value):
+        return "SELF_SPEED", {}
     if re.fullmatch(r"(?i)(?:show (?:me )?your (?:self[- ]view|self[- ]awareness|operational awareness)|"
                     r"what do you know about yourself|how do you know what you (?:did|have done)|"
                     r"what have you actually verified)[?.!]*", value):
@@ -315,7 +454,43 @@ def recognise(text: str) -> tuple[str, dict[str, str]] | None:
     return None
 
 
+def without_own_questions(text: str) -> str:
+    """The message without the questions in it that HAYAT answers from its own facts; "" when it asks nothing else."""
+    value = " ".join((text or "").split())
+    parts = _parts(value) if len(value) <= 600 else []
+    others = [part for part in parts if not _recognise_one(part)]
+    if len(others) == len(parts):
+        return value
+    return " and ".join(others) + ("?" if others and value.endswith("?") else "")
+
+
+def own_facts(text: str, runtime: Any) -> str:
+    """What HAYAT's own facts say to the questions about itself inside a message that also asks something else; "" when
+    there are none, or when the whole message is about HAYAT (``recognise`` answers that one)."""
+    value = " ".join((text or "").split())
+    rest = without_own_questions(value)
+    if not rest or rest == value:
+        return ""
+    said = []
+    for part in _parts(value):
+        one = _recognise_one(part)
+        found = answer(one[0], one[1], runtime) if one else None
+        if found and found not in said:
+            said.append(found if len(found) <= 1500 else found[:1500].rsplit("\n", 1)[0])
+    return "\n\n".join(said)
+
+
 def answer(control: str, entities: dict[str, str], runtime: Any) -> str | None:
+    if control == "SELF_SEVERAL":
+        answers = []
+        for part in entities.get("questions", "").split("\n"):
+            one = _recognise_one(part)
+            said = answer(one[0], one[1], runtime) if one else None
+            if said and said not in answers:
+                answers.append(said)
+        return "\n\n".join(answers) or None
+    if control == "SELF_MODEL":
+        return model_answer(runtime, entities.get("question", ""))
     if control == 'SELF_AWARENESS':
         from app.self_view import describe_self
         return describe_self(runtime.state.snapshot())
@@ -340,6 +515,8 @@ def answer(control: str, entities: dict[str, str], runtime: Any) -> str | None:
         return feedback_answer(runtime)
     if control == "SELF_VERSION":
         return version_answer()
+    if control == "SELF_SPEED":
+        return speed_answer()
     return None
 
 
@@ -366,6 +543,8 @@ def register_self_knowledge_tools(registry: Any, runtime_supplier: Any) -> None:
             text = feedback_answer(runtime)
         elif topic == "version":
             text = version_answer()
+        elif topic == "model":
+            text = model_answer(runtime)
         else:
             text = limits_answer(runtime)
         return {"topic": topic, "text": text, "needs_attention": [], "source": "registry, catalog and authority rules"}
@@ -376,10 +555,10 @@ def register_self_knowledge_tools(registry: Any, runtime_supplier: Any) -> None:
         "and why), 'how' (the steps a request goes through), 'tools' (every tool grouped by area), 'reliability' "
         "(recorded tool outcomes), 'tool_for' with task (which tool fits a task), or 'tool' with tool (one tool "
         "explained, including whether it asks first), 'awareness' (observed state and task verification), "
-        "'feedback' (which replies the owner marked right or wrong, with his corrections), or 'version' (which "
-        "HAYAT release this is).",
+        "'feedback' (which replies the owner marked right or wrong, with their corrections), 'version' (which "
+        "HAYAT release this is), or 'model' (which model writes the answers and which do the other jobs).",
         {"type": "object", "properties": {
             "topic": {"enum": ["limits", "how", "tools", "reliability", "tool_for", "tool", "awareness", "feedback",
-                               "version"]},
+                               "version", "model"]},
             "task": {"type": "string"}, "tool": {"type": "string"}}, "required": [], "additionalProperties": False},
         "low", "system_read", about_hayat)

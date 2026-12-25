@@ -143,6 +143,10 @@ def test_an_exact_future_value_is_framed_as_not_yet_knowable():
     assert note.startswith("Note: this cannot yet be known")
     assert ResearchManager._future_value_note("What was Bitcoin's price in 2021?", today=date(2026, 10, 31)) is None
     assert ResearchManager._future_value_note("What will the weather be tomorrow?", today=date(2026, 10, 31)) is None
+    for known in ("Which country will host the 2034 World Cup?", "When will the next total solar eclipse in 2027 be?", "On which date will Easter fall in 2030?", "Where will the 2032 Olympics take place, and who will open them?"):
+        assert ResearchManager._future_value_note(known, today=date(2026, 10, 31)) is None, known
+    for open_yet in ("Which country will win the 2034 FIFA World Cup final?", "Who will be the president of France in 2028?", "Will the euro fall in 2028?", "How much will gold be worth in 2030?"):
+        assert ResearchManager._future_value_note(open_yet, today=date(2026, 10, 31)), open_yet
 
 
 @pytest.mark.parametrize("prompt", [
@@ -174,7 +178,7 @@ def test_a_server_error_from_the_model_is_retried_once_and_its_reason_kept(monke
 
     calls = []
 
-    def post(url, json=None, timeout=None, trust_env=None):
+    def post(url, json=None, timeout=None, trust_env=None, **_):
         calls.append(url)
         request = httpx.Request("POST", url)
         if len(calls) == 1:
@@ -187,7 +191,7 @@ def test_a_server_error_from_the_model_is_retried_once_and_its_reason_kept(monke
     assert provider.generate([Message("user", "hi")]).content == "ok" and len(calls) == 2
     calls.clear()
 
-    def always_500(url, json=None, timeout=None, trust_env=None):
+    def always_500(url, json=None, timeout=None, trust_env=None, **_):
         calls.append(url)
         return httpx.Response(500, json={"error": "out of memory"}, request=httpx.Request("POST", url))
 

@@ -70,7 +70,7 @@ class ColibriProvider(OpenAICompatibleProvider):
         super().__init__("colibri", base_url, model, api_key, timeout)
         self.context_length = context_length
 
-    def generate_vision(self, prompt, image_path, temperature=None):
+    def generate_vision(self, prompt, image_path, temperature=None, max_tokens=None):
         from app.models.base import ModelError
         raise ModelError("HAYAT's Colibri connection is text-only; use the configured vision provider.",
                          provider=self.name, model=self.model)

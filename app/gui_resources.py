@@ -22,7 +22,7 @@ class TkCollectionGuard:
         global _collection_was_enabled
         self.root = weakref.ref(root)
         self.owner = threading.get_ident()
-        self.closed, self.ticks = False, 0
+        self.closed, self.ticks, self.asked = False, 0, False
         if not _COLLECTION_GUARDS:
             _collection_was_enabled = gc.isenabled()
             gc.disable()
@@ -36,7 +36,8 @@ class TkCollectionGuard:
         if threading.get_ident() != self.owner:
             raise RuntimeError("Tk cyclic collection must run on the interpreter's owner thread.")
         self.ticks += 1
-        gc.collect(2 if self.ticks % 30 == 0 else 0)
+        everything, self.asked = self.asked or self.ticks % 30 == 0, False
+        gc.collect(2 if everything else 0)
         root = self.root()
         if root is not None:
             self.timer = root.after(1000, self.collect)
@@ -58,6 +59,20 @@ class TkCollectionGuard:
         _COLLECTION_GUARDS.discard(self)
         if not _COLLECTION_GUARDS and _collection_was_enabled:
             gc.enable()
+
+
+def collect_unused() -> int:
+    """gc.collect() for any thread: with a window open, its own thread does the work within a second (then 0 is returned).
+
+    "Release memory" collected on a worker thread. An old window's Tk objects among the garbage end the whole program there
+    ("Tcl_AsyncDelete: async handler deleted by the wrong thread").
+    """
+    others = [guard for guard in list(_COLLECTION_GUARDS) if guard.owner != threading.get_ident()]
+    if not others:
+        return gc.collect()
+    for guard in others:
+        guard.asked = True
+    return 0
 
 
 def manage_tk_collection(root):

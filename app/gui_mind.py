@@ -16,6 +16,7 @@ from app.gui_fonts import DISPLAY
 from app.gui_windows import place_over
 from app.logging import log_swallowed
 from app import concurrency
+from app.localtime import day as local_day, minute as local_minute
 
 _log = logging.getLogger(__name__)
 
@@ -215,17 +216,17 @@ class MindWindow(tk.Toplevel):
             self.topic_stats.configure(text="Topic tracking isn't available in this runtime.")
             return
         stats = topics.stats()
-        checked = stats.get("owner_checked_accuracy")
+        # What was not corrected was not checked either: no "right 100% of the time by your checks" (2026-12-24).
+        some = lambda key, word: f"{stats[key]:,} {word}{'' if stats[key] == 1 else 's'}"
         self.topic_stats.configure(text=(
-            f"{stats['decisions']} messages placed in {stats['topics']} topics across {stats['conversations']} "
-            f"conversations · {stats['anchored_follow_ups']} follow-ups read in their topic · "
-            f"{stats['topics_returned_to']} topics returned to · you corrected {stats['flagged_wrong']} placements"
-            + (f" (right {checked:.0%} of the time by your checks)" if checked is not None else "")))
+            f"{some('decisions', 'message')} placed in {some('topics', 'topic')} across {some('conversations', 'conversation')} · "
+            f"{some('anchored_follow_ups', 'follow-up')} read in their topic · {some('topics_returned_to', 'topic')} returned to · "
+            f"you corrected {some('flagged_wrong', 'placement') if stats['flagged_wrong'] else 'none'}"))
         for item in topics.topics(None, 40):
             mark = "● " if item["current"] else ""
             self.topic_tree.insert("", "end", iid=item["topic_id"], text=mark + item["title"], values=(
                 item["messages"], item["status"] + (" · work running" if item["open_task"] else ""),
-                str(item["updated_at"])[:16].replace("T", " "), ", ".join(item["words"])))
+                local_minute(item["updated_at"]), ", ".join(item["words"])))
         self.decisions = {f"m{item['id']}": item for item in topics.recent_decisions(None, 30)}
         for item in self.decisions.values():
             self.decision_tree.insert("", "end", iid=f"m{item['id']}", text=item["text"], values=(
@@ -393,7 +394,7 @@ class MindWindow(tk.Toplevel):
         for name, value in snapshot["metrics"].items():
             self.score_tree.insert("", "end", iid=name, text=name.replace("_", " "),
                                    values=(_fmt(value), _fmt(before.get(name)) if before else "—"))
-        self._say(f"Measured {snapshot['measured_at'][:16].replace('T', ' ')} UTC from your records.")
+        self._say(f"Measured {local_minute(snapshot['measured_at'])} from your records.")
 
     def run_gate(self) -> None:
         from app.cognitive_scorecard import benchmarks, compare, load_baseline
@@ -439,7 +440,7 @@ class MindWindow(tk.Toplevel):
         self.forecasts = {str(item["id"]): item for item in ledger.recent(60)}
         for key, item in self.forecasts.items():
             self.forecast_tree.insert("", "end", iid=key, text=item["question"][:160], values=(
-                item["made_at"][:10], item["check_on"], item["verdict"] or "waiting"))
+                local_day(item["made_at"]), item["check_on"], item["verdict"] or "waiting"))
 
     def _show_forecast(self) -> None:
         item = self.forecasts.get(self._selected(self.forecast_tree))
@@ -473,6 +474,9 @@ class MindWindow(tk.Toplevel):
         ttk.Button(ask, text="Explain", style="Hayat.TButton", command=self.explain_recall).pack(side="left")
         self.memory_detail = self._note(page, 8)
         self.learner_text = self._note(page, 7)
+        learning = self._buttons(page, (("Learn 24/7", self.toggle_always, True), ("Start learning now", self.toggle_learning, False),
+                                        ("What it wants to learn next", self.show_curiosity, False)))
+        self.always_button, self.learning_button = learning.winfo_children()[:2]
 
     def refresh_memory(self) -> None:
         retention = getattr(self.runtime, "retention", None)
@@ -499,13 +503,47 @@ class MindWindow(tk.Toplevel):
         except Exception:
             log_swallowed(_log, "reading the learner's limits for the Mind window")
             return
+        switch = getattr(self.runtime, "learning_switch", None)
+        always, running = bool(switch and switch.always), bool(learner.running) and not learner.stopped_because
+        self.always_button.configure(text="Learn 24/7: on" if always else "Learn 24/7: off", state="normal" if switch else "disabled")
+        self.learning_button.configure(text="Stop learning" if running else "Start learning now", state="normal" if switch else "disabled")
         self._write(self.learner_text, (
-            f"Background learning: {'may run now' if allowed else 'waiting'} ({reason}).\n"
+            ("Learning on its own: on" + (", and it starts with HAYAT every time" if always else ", until HAYAT closes")
+             + f". {'It may read now' if allowed else 'It is waiting'} ({reason}).\n" if running else
+             "Learning on its own: off" + (" for now; it starts with HAYAT" if always else
+                                           ". \"Learn 24/7\" reads public pages about what HAYAT could not answer, whenever HAYAT is open and "
+                                           "you have left the computer alone") + ".\n") +
             f"Limits: {budget['max_cycles_per_hour']} cycles and {budget['max_requests_per_hour']} web requests an hour, "
             f"{budget['max_seconds_per_cycle']:g} s a cycle, {budget['max_bytes_per_day'] / 1024**3:.1f} GB a day, "
             f"CPU under {budget['max_cpu_percent']:g}%, at least {budget.get('min_free_ram_gb', 2):g} GB RAM free, "
             f"at least {budget.get('min_obtainable_vram_gb', 0):g} GB VRAM obtainable. Change them in "
             "config/settings.yaml (learning → budget)."))
+
+    def toggle_always(self) -> None:
+        """The owner's word about round-the-clock learning, kept between starts."""
+        switch = self.runtime.learning_switch
+        turn_on = not switch.always
+        self._background(lambda: switch.obey({"do": "always" if turn_on else "stop"}), self._switched, "Changing round-the-clock learning…")
+
+    def toggle_learning(self) -> None:
+        learner, switch = self.runtime.learner, self.runtime.learning_switch
+        if learner.running and not learner.stopped_because:
+            self._background(switch.stop, lambda _was: self._switched("Learning on my own has stopped for now."), "Stopping…")
+        else:
+            self._background(lambda: switch.obey({"do": "start"}), self._switched, "Starting to learn…")
+
+    def _switched(self, said: str) -> None:
+        self.refresh_memory()
+        self._say(said)
+
+    def show_curiosity(self) -> None:
+        """The open questions on the learner's own list, and where each came from."""
+        switch = getattr(self.runtime, "learning_switch", None)
+        if switch is None:
+            self._say("Learning on its own isn't available in this runtime.")
+            return
+        self._background(lambda: switch.curious(12), lambda said: (self._write(self.memory_detail, said), self._say(
+            "These are the questions really on HAYAT's list.")), "Reading the learning list…")
 
     def review_memories(self) -> None:
         retention = getattr(self.runtime, "retention", None)
@@ -532,9 +570,11 @@ class MindWindow(tk.Toplevel):
     def _show_recall(self, rows: list[dict[str, Any]]) -> None:
         self._write(self.memory_detail, "\n\n".join(
             f"#{row['memory_id']} ({row['type']}, score {row['score']}): {row['text']}\n   because: "
-            + ("; ".join(row["because"]) or "no single part stood out") for row in rows)
+            + ("; ".join(row["because"]) or "no single part stood out")
+            + ("" if row.get("given", True) else "\n   left out of the reply: not near enough to the question") for row in rows)
             or "Nothing would be recalled for that.")
-        self._say(f"{len(rows)} memories would be recalled; each line shows the ranking's own score parts.")
+        given = sum(bool(row.get("given", True)) for row in rows)
+        self._say(f"{len(rows)} nearest memories, {given} of them near enough to be given to the reply; each line shows the ranking's own score parts.")
 
     def show_forgetting(self) -> None:
         retention = getattr(self.runtime, "retention", None)

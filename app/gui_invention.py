@@ -24,6 +24,7 @@ from tkinter import ttk
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app import concurrency
+from app.localtime import minute as local_minute
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 STATE_COLOURS = {'TESTED': UP, 'TEST_FAILED': DOWN, 'BLOCKED': DOWN, 'NEEDS_VALIDATION': '#E8C46A', 'RUNNING': '#60A5FA',
@@ -857,7 +858,7 @@ class InventionPanel(tk.Frame):
             return
         record = next(item for item in self.data['rounds'] if str(item['round']) == selection[0])
         candidate, measured, review = record['candidate'], record['measurement'], record.get('review') or {}
-        parts = [(f"Round {record['round']} · {candidate['title']}\n", 'h'), (f"{str(record.get('at', ''))[:16]} UTC\n", 'muted'),
+        parts = [(f"Round {record['round']} · {candidate['title']}\n", 'h'), (f"{local_minute(record.get('at'))}\n", 'muted'),
                  ('Hypothesis\n', 'label'), (candidate['hypothesis'] + '\n', None), ('Design\n', 'label'), (candidate['design'] + '\n', None),
                  ('Formula\n', 'label'), ((candidate['formula'] or '(none)') + '\n', 'mono')]
         if record.get('method') == 'fit':
@@ -981,7 +982,7 @@ class InventionPanel(tk.Frame):
         same = research == snapshot
         parts = [('Imported from Searches\n', 'h'),
                  (f"Research run {origin.get('run_id') or 'not recorded'} · imported "
-                  f"{str(origin.get('imported_at') or 'at an unrecorded time')[:16].replace('T', ' ')} UTC\n", None),
+                  f"{local_minute(origin['imported_at']) if origin.get('imported_at') else 'at an unrecorded time'}\n", None),
                  (f"Evidence fingerprint {str(origin.get('evidence_hash') or '')[:16]}… · "
                   f"{len(snapshot.get('sources') or [])} sources · {len(snapshot.get('claims') or [])} claims\n", 'mono'),
                  ('The research below is the evidence you reviewed.\n' if same else

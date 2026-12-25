@@ -10,6 +10,36 @@ _CODE_TASK = re.compile(
     r"(?is)\b(?:write|create|generate|produce|provide|implement|build|give me|show me)\b"
     r".{0,160}\b(?:python|program|script|source code)\b"
 )
+#: What people also call a program or a script: a workout, a loyalty scheme, the words of a video or a phone call. "Create a 4-week workout program for
+#: beginners" ended after two minutes with "could not complete and validate the requested code answer" (live, 2026-12-24).
+_NO_SOFTWARE = re.compile(
+    r"(?i)\b(?:work-?out|training|exercise|fitness|gym|running|swimming|cycling|strength|yoga|pilates|stretching|diet|meal|nutrition|weight[- ]loss|loyalty(?:\s+card)?|rewards?|bonus|referral|affiliate|partner|"
+    r"mentor(?:ing|ship)?|exchange|degree|study|school|teaching|reading|rehab\w*|therapy|volunteer(?:ing)?|internship|trainee|onboarding|wellness|summer|holiday|tv|television|radio|theat(?:re|er)|concert|"
+    r"conference|church|wedding|party|outreach|safety|savings?|recovery|detox|apprentice(?:ship)?|graduate|leadership)\s+program(?:me)?s?\b"
+    r"|\b(?:phone|telephone|sales|calls?|calling|voicemail|video|youtube|tiktok|instagram|reels?|movie|film|play|podcast|speech|voice-?over|comedy|sitcom|skit|sketch|commercial|advert\w*|ad|tv|radio|interview|"
+    r"drama|scene|dialogue|explainer|webinar|meditation|puppet|theat(?:re|er)|sermon|speaking|wedding)\s+scripts?\b"
+    r"|\bprogram(?:me)?s?\s+for\s+(?:an?|my|the|our|this|his|her|their)\s+(?:[\w'’-]+\s+){0,3}?(?:wedding|ceremony|funeral|concert|party|conference|festival|service|birthday|graduation|dog|puppy|horse|marathon|recital)\b"
+    r"|\bscripts?\s+(?:about\b|for\s+(?:an?|my|the|our|this|his|her|their)\s+(?:[\w'’-]+\s+){0,4}?(?:videos?|tiktok|reel|movie|film|play|podcast|speech|voicemail|commercial|advert\w*|ad|calls?|pitch|interview|"
+    r"scene|wedding|funeral|party|presentation|meeting|webinar|sermon|episode|trailer|audio\s?book)\b)")
+#: Words that make it software all the same: "a training program in Python". What a video is about doesn't count.
+_SOFTWARE = re.compile(r"(?i)\b(?:python|source\s+code|code|coding|software|functions?|algorithms?|modules?|csv|json|api|terminal|command[- ]line|powershell|bash|batch|javascript|typescript|java|html|css|sql|c\+\+|c#|rust|"
+                       r"debug\w*|compil\w+|run\s+(?:it|them))(?!\w)|```")
+#: "A program that prints primes" is one that does something; "a program for beginners" may be anything.
+_DOES = re.compile(r"(?i)\b(?:program|script)s?\s+(?:that|which|to)\b")
+#: Code asked for without Python's name: "write a function that adds two numbers", "an SQL query that finds duplicates". Only with what it does or its
+#: language beside it: "a discount code for Nike", "a QR code for my site" and "the function of the liver" are none.
+_LANGUAGES = r"(?:java(?:script)?|typescript|c\+\+|c#|rust|golang|kotlin|php|ruby|bash|powershell|html|css|sql|matlab)(?![\w+#])"
+_CODE_WANTED = re.compile(
+    r"(?is)\b(?:write|create|generate|implement|build|make|code|develop)\s+(?:me\s+|us\s+)?(?:(?:an?|the|some|one|two|three|another)\s+)?(?:"
+    r"(?:(?!about\b|of\b|for\b|on\b|with\b|and\b)[\w+#-]+\s+){0,3}?(?:functions?|algorithms?)\s+(?:that|which|to|for|in|named|called|with|taking|`)"
+    r"|(?:[\w+#-]+\s+){0,2}?(?:sql\s+(?:query|statement)|regex|regexp|regular\s+expression|unit\s+tests?)\b"
+    r"|(?:(?!about\b|of\b|for\b|on\b|with\b|and\b)[\w+#-]+\s+){0,3}?programs?\s+(?:that|which)\b"
+    r"|(?:short\s+|simple\s+|small\s+)?code\s+(?:that|which|to)\b"
+    rf"|{_LANGUAGES})"
+    r"|\b(?:write|implement)\s+(?:me\s+)?an?\s+(?:[\w-]+\s+){0,2}?class\s+(?:that|which|named|called)\b"
+    rf"|\b(?:write|implement|build|code|solve)\b[^.?!\n]{{1,120}}\bin\s+{_LANGUAGES}"
+    r"|\b(?:you\s+|please\s+)code\s+(?:me\s+)?an?\s+\w+")
+_OTHER_CODE = re.compile(r"(?i)\b(?:qr|bar|zip|post(?:al)?|area|dress|discount|promo\w*|gift|voucher|coupon|access|pin|door|morse|secret|country|error|referral|invit\w+|colou?r|building|tax)[- ]?codes?\b")
 _MAX_LINES = re.compile(r"(?i)\b(?:max(?:imum)?|at most|no more than)\s+(\d+)\s+lines?\b")
 #: Code asked for in the reply itself. "Write `transform(s)` ... Reply with the complete Python code in one ```python
 #: block" named Python 300 characters after "Write", so it went to the coding agent, which tried to save
@@ -32,10 +62,27 @@ _ABOUT_CODE = re.compile(r"(?i)\b(?:fix|debug|repair|correct|bug|broken|wrong|er
 _FENCED = re.compile(r"```.*?(?:```|$)", re.S)
 
 
+def _software(question: str) -> bool:
+    """Whether the words speak of programming at all, not only of a "program" or a "script"."""
+    return bool(_SOFTWARE.search(re.split(r"(?i)\babout\b", question, maxsplit=1)[0]))
+
+
+def names_code(question: str) -> bool:
+    """Whether code itself is what is to be written: "write code that sorts a list", "a function that adds two numbers"."""
+    return bool(_CODE_WANTED.search(question or "")) and not _OTHER_CODE.search(question or "") and not other_program(question)
+
+
+def other_program(question: str) -> bool:
+    """A workout program, a loyalty program, the script of a video: words, not software."""
+    return bool(_NO_SOFTWARE.search(question or "")) and not _software(question or "")
+
+
 def code_task(question: str) -> bool:
     question = question or ""
+    if other_program(question):
+        return False
     # The request is in the words around the code: "run" inside pasted code ("subprocess.run(...)") asks for nothing.
-    return bool(_CODE_TASK.search(question) or _CODE_IN_REPLY.search(question)
+    return bool(_CODE_TASK.search(question) or _CODE_IN_REPLY.search(question) or names_code(question)
                 or (_PASTED_CODE.search(question) and _ABOUT_CODE.search(_FENCED.sub(" ", question))))
 
 
@@ -148,6 +195,8 @@ def code_issue(answer: str, question: str = "") -> tuple[str, str]:
             source = body.strip().strip("`").strip()
             if source and "\n" not in source:
                 return code_issue("```python\n" + source + "\n```", question)
+        if not _CODE_TASK.search(question) or not (_software(question) or _DOES.search(question)):   # "create a program for beginners" was answered in words: they are the answer
+            return "", ""
         return "missing_program", "the requested program was not supplied"
     if strict and len(fences) != 2:
         return "block_count", "the request requires exactly one Python code block"

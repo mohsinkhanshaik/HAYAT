@@ -5,7 +5,8 @@ HAYAT's own reasoning without claiming consciousness. This is it, and it is deli
 
 * It runs after every reply, in about a millisecond, with no model call: it reads only what was recorded
   about the turn (how the words were read and routed, the memories the reply was built from, the research
-  run and its sources and claims, the claim check, the self-questioning and skeptical review, standing rules).
+  run and its sources and claims, how sure the brain was of its own statements when it went over them, the
+  self-questioning and skeptical review, standing rules).
 * It answers five questions: what triggered the reply; what was assumed; which memories and evidence
   influenced it; how reliable it is, and why; whether it should be revised, and how.
 * It learns. Each review is kept (data/memory/self-review.db). When the owner says a reply was right or wrong,
@@ -36,6 +37,10 @@ _log = logging.getLogger(__name__)
 #: Starting reliability by where the answer came from, before the evidence adjusts it.
 BASE = {"exact": .95, "money_guard": .9, "standing_instruction": .9, "research_audit": .8, "research": .72, "brain": .55}
 RULES_BASE = .82   # any other deterministic rule
+#: A reply told from memory whose statements the brain went over (app/from_memory.py): from the first figure when it stands by none of them
+#: to both together when it is certain of all. In 39 sentences marked by hand 13 of 19 false ones and 2 of 20 true ones were below 30%; where
+#: nine statements in ten are true, that makes about 57% of the doubted ones right and 96% of the others.
+OWN_LEAST, OWN_SPAN = .45, .45
 LEVELS = ((.75, "high"), (.5, "medium"), (0.0, "low"))
 #: How many of the owner's verdicts it takes for them to count as much as the evidence-based estimate.
 PRIOR_WEIGHT = 5
@@ -90,7 +95,7 @@ def review(*, request: str, intent: str = "", confidence: float | None = None, r
            answer_source: str = "", spelling: list | None = None, meaning_assumed: str = "",
            recalled: list[dict] | None = None, research: dict | None = None, inquiry: dict | None = None,
            dual_review: dict | None = None, claims_labelled: Any = None, standing: dict | None = None,
-           now: datetime | None = None) -> dict[str, Any]:
+           own: dict | None = None, now: datetime | None = None) -> dict[str, Any]:
     """The self-review of one reply, from recorded facts only."""
     now = now or datetime.now(UTC)
     source = answer_source or "brain"
@@ -101,6 +106,21 @@ def review(*, request: str, intent: str = "", confidence: float | None = None, r
     assumptions: list[str] = []
     revise_how: list[str] = []
     influences: list[str] = []
+    checked = int((own or {}).get("checked") or 0) if source == "brain" and not research else 0
+    if checked:
+        lowest = _probability(own.get("lowest"))
+        if own.get("doubted") or own.get("marked"):
+            score = OWN_LEAST - .1
+            reasons.append("Going over its own reply, the brain did not stand by " + ("the answer." if own.get("doubted") else "part of it."))
+            revise_how.append("Look the question up.")
+        elif lowest is not None:
+            score = OWN_LEAST + OWN_SPAN * lowest
+            reasons.append(f"Asked again about {'its one statement' if checked == 1 else f'each of its {checked} statements'} of fact, the brain was "
+                           f"{'' if checked == 1 else 'at least '}{lowest:.0%} sure.")
+            if lowest < .6:
+                revise_how.append("Look up the statement it is least sure of.")
+        if own.get("left_out"):
+            reasons.append(f"{len(own['left_out'])} doubtful detail{'s were' if len(own['left_out']) != 1 else ' was'} left out before you saw it.")
 
     # What triggered it.
     trigger = f"Your message “{' '.join(str(request).split())[:160]}”"
@@ -182,7 +202,7 @@ def review(*, request: str, intent: str = "", confidence: float | None = None, r
         reasons.append(f"{labelled} statement{'s' if labelled != 1 else ''} had no backing and "
                        f"{'were' if labelled != 1 else 'was'} labelled unverified in the reply.")
         revise_how.append("Look up the unverified statements.")
-    if source == "brain" and not research and not recalled:
+    if source == "brain" and not research and not recalled and not checked:
         reasons.append("Nothing was looked up and no memory was used: it rests on the model's own knowledge.")
     if inquiry and inquiry.get("state") == "examined" and inquiry.get("open_points"):
         score -= min(.15, .05 * int(inquiry["open_points"]))
@@ -371,6 +391,40 @@ class SelfReviewLog:
         """Coverage and squared prediction error against feedback (Brier, lower is better)."""
         return self._statistics()[1]
 
+    def discrimination(self) -> dict[str, Any]:
+        """Whether its confidence tells a right reply from a wrong one: the chance that a reply the owner found right
+        had been given the higher score (the area under the ROC curve; 0.5 is a coin), with a 95% interval.
+
+        Comparing the levels' rates said "higher self-confidence went with more replies you found right" when none had
+        been found right at any level (live audit, 2026-12-20): equal rates are not a relation.
+        """
+        right: list[float] = []
+        wrong: list[float] = []
+        if self.path.is_file():
+            with self._lock, closing(sqlite3.connect(f"file:{self.path.as_posix()}?mode=ro", uri=True, timeout=5)) as db:
+                for verdict, score, payload, reply_hash in db.execute(
+                        "SELECT verdict, score, review_json, reply_hash FROM reviews WHERE verdict IN (-1, 1)"):
+                    if not reply_hash or reply_hash == self.digest(""):
+                        continue
+                    try:
+                        saved = json.loads(payload)
+                    except (ValueError, TypeError):
+                        saved = None
+                    shown = _probability(saved.get("calibrated_score", saved.get("score"))) if isinstance(saved, dict) else None
+                    shown = _probability(score) if shown is None else shown
+                    if shown is not None:
+                        (right if verdict == 1 else wrong).append(shown)
+        result: dict[str, Any] = {"right": len(right), "wrong": len(wrong), "auroc": None, "low": None, "high": None}
+        if right and wrong:
+            wins = sum((good > bad) + 0.5 * (good == bad) for good in right for bad in wrong)
+            area = wins / (len(right) * len(wrong))
+            # Hanley and McNeil (1982): the standard error of the area from its size and the two counts.
+            first, second = area / (2 - area), 2 * area * area / (1 + area)
+            spread = math.sqrt(max(0.0, area * (1 - area) + (len(right) - 1) * (first - area * area)
+                                   + (len(wrong) - 1) * (second - area * area)) / (len(right) * len(wrong)))
+            result.update(auroc=area, low=max(0.0, area - 1.96 * spread), high=min(1.0, area + 1.96 * spread))
+        return result
+
     def calibrate(self, item: dict[str, Any]) -> dict[str, Any]:
         """Pull the estimate toward how often the owner found answers at this level right."""
         level = self.calibration().get(item["level"]) or {}
@@ -438,7 +492,8 @@ def for_turn(runtime: Any, request: str, reply: Any, turn_started: str) -> dict[
             recalled=list(getattr(conversation, "last_recalled", None) or []),
             research=research_signal(knowledge, turn_started), inquiry=getattr(conversation, "last_inquiry", None),
             dual_review=getattr(conversation, "last_dual_review", None),
-            claims_labelled=None, standing=getattr(session, "standing_instruction", None))
+            claims_labelled=None, standing=getattr(session, "standing_instruction", None),
+            own=facts.record() if (facts := getattr(conversation, "last_facts", None)) is not None and getattr(facts, "statements", None) else None)
         memory = getattr(runtime, "memory", None)
         private = bool(getattr(getattr(runtime, "authority", None), "privacy_mode", False))
         if memory is not None and getattr(memory, "path", None) and not private:  # privacy mode keeps no record

@@ -5,6 +5,7 @@ import math
 import re
 import sqlite3
 import time
+from array import array
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,8 +14,9 @@ from typing import Any, Iterable
 
 from app.config import PROJECT_ROOT, load_settings
 from app.linguistics import expand_query
-from app.memory.database import cosine_similarity, text_vector, tokenize
+from app.memory.database import FEATURE_CACHE_LIMIT, FRAME_WORDS, _FEATURES, _cached, cosine_similarity, text_vector, tokenize
 from app.memory.embeddings import EmbeddingProvider, content_hash, normalized_content, optional_embedding
+from app.memory.meaning import MeaningIndex, share
 
 
 SECRET_PATTERN = re.compile(r"(?i)(?:api[_-]?key|password|passwd|secret|token|private[_-]?key|authorization)\s*[:=]\s*\S+")
@@ -31,6 +33,7 @@ class RetrievalIndex:
         self.database = database
         self.provider = provider
         self.project_root = project_root
+        self.meaning = MeaningIndex(database.connect, "retrieval_object_vectors", "object_id")
         self.reranker_enabled = bool(load_settings().get("memory_retrieval", {}).get("reranker_enabled", False))
         self.initialize()
 
@@ -58,6 +61,9 @@ class RetrievalIndex:
                     created_at TEXT NOT NULL, vector_json TEXT NOT NULL,
                     FOREIGN KEY(object_id) REFERENCES retrieval_objects(id) ON DELETE CASCADE
                 );
+                CREATE INDEX IF NOT EXISTS idx_retrieval_vectors_model ON retrieval_object_vectors(model, created_at);
+                CREATE INDEX IF NOT EXISTS idx_retrieval_objects_importance ON retrieval_objects(importance DESC, updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_retrieval_objects_recent ON retrieval_objects(updated_at DESC);
                 """
             )
             try:
@@ -181,17 +187,20 @@ class RetrievalIndex:
         if limit <= 0 or not query.strip():
             return []
         expansion = expand_query(query)
-        query_tokens = set(tokenize(expansion.text)); query_vector = text_vector(expansion.text)
+        query_tokens = set(tokenize(expansion.text))
+        telling = (query_tokens - FRAME_WORDS) or query_tokens
+        query_vector = text_vector(" ".join(token for token in tokenize(expansion.text) if token in telling))
         candidate_limit = max(
             100, int(load_settings().get("memory_retrieval", {}).get("candidate_limit", 500))
         )
-        rows = self._candidates(query_tokens, candidate_limit)
         neural_query = optional_embedding(lambda: self.provider.embed_query(query)) if strategy != "lexical" and self.provider and self.provider.available else None
+        near = [object_id for object_id, _cosine in self.meaning.nearest(neural_query, max(40, limit * 2), self.provider.model)] if neural_query else []
+        rows = self._candidates(query_tokens, candidate_limit, near)
         ranked = []
         for row in rows:
-            tokens = set(tokenize(expand_query(row["content"] + " " + row["title"]).text))
-            lexical = len(query_tokens & tokens) / max(1, len(query_tokens))
-            hashed = cosine_similarity(query_vector, text_vector(row["content"]))
+            tokens, held = self._features(row)
+            lexical = len(telling & tokens) / max(1, len(telling))
+            hashed = cosine_similarity(query_vector, held)
             compatible = (neural_query is not None and bool(row["vector_json"])
                           and row["vector_provider"] == self.provider.name and row["vector_model"] == self.provider.model
                           and row["vector_version"] == self.provider.version and row["vector_hash"] == row["content_hash"]
@@ -209,7 +218,7 @@ class RetrievalIndex:
             usage = (row["successful_uses"] + 1) / (row["successful_uses"] + row["failed_uses"] + 2)
             if strategy == "lexical": score = lexical
             elif strategy == "semantic": score = neural
-            else: score = neural * .45 + lexical * .25 + hashed * .08 + project_score * .08 + row["confidence"] * .06 + row["importance"] * .05 + usage * .03
+            else: score = (share(neural) if compatible else neural) * .45 + lexical * .25 + hashed * .08 + project_score * .08 + row["confidence"] * .06 + row["importance"] * .05 + usage * .03
             item = {key: row[key] for key in row.keys() if not key.startswith("vector_")}
             item["relevance"] = round(float(score), 6)
             item["retrieval"] = {"strategy": strategy, "neural_available": bool(compatible), "neural": round(float(neural), 4), "lexical": round(lexical, 4), "hashed": round(hashed, 4), "project": project_score, "query_concepts": list(expansion.concepts)}
@@ -220,8 +229,16 @@ class RetrievalIndex:
             item["retrieval"]["latency_ms"] = elapsed_ms
         return self._rerank(query, result) if self.reranker_enabled else result
 
-    def _candidates(self, tokens: set[str], candidate_limit: int) -> list[sqlite3.Row]:
-        """Use full-text hits plus small importance/recency safety nets.
+    def _features(self, row: sqlite3.Row) -> tuple[frozenset[str], array]:
+        """A record's words and hashed vector, worked out once for its content (as for the memories, app/memory/database.py)."""
+        content = str(row["content"])
+        found = _cached(_FEATURES, FEATURE_CACHE_LIMIT, (f"{self.database.path}#objects", int(row["id"]), str(row["content_hash"] or "") + str(row["title"])),
+                        lambda: (frozenset(tokenize(expand_query(content + " " + str(row["title"])).text)), array("d", text_vector(content))),
+                        words=lambda item: len(item[0]))
+        return found[0], found[1]
+
+    def _candidates(self, tokens: set[str], candidate_limit: int, near: list[int] | None = None) -> list[sqlite3.Row]:
+        """Use what is near in meaning and full-text hits, plus small importance/recency safety nets.
 
         This index contains memories, research claims, learned notes, project
         documents and skills. Scanning the newest 1,000 rows made an older
@@ -273,6 +290,8 @@ class RetrievalIndex:
                     f"{select} WHERE {clause} ORDER BY o.importance DESC LIMIT ?",
                     [*values, candidate_limit],
                 ).fetchall())
+            if near:
+                absorb(db.execute(f"{select} WHERE o.id IN ({','.join('?' * len(near))})", near).fetchall())
             safety_limit = max(50, candidate_limit // 4)
             absorb(db.execute(
                 f"{select} ORDER BY o.importance DESC,o.updated_at DESC LIMIT ?",

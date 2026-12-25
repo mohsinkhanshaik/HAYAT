@@ -10,7 +10,7 @@ video, track markets and jobs, and remember what matters — with a local langua
 [![Release](https://img.shields.io/github/v/release/mohsinkhanshaik/HAYAT)](https://github.com/mohsinkhanshaik/HAYAT/releases/latest)
 [![Checks](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml/badge.svg)](https://github.com/mohsinkhanshaik/HAYAT/actions/workflows/checks.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-13%2C344-brightgreen)
+![Tests](https://img.shields.io/badge/tests-19%2C042-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Cost](https://img.shields.io/badge/API%20cost-%240-success)
@@ -27,6 +27,13 @@ video, track markets and jobs, and remember what matters — with a local langua
 
 ---
 
+> **New in v1.6.0:** answers taken from a source or worked out, not remembered: one fact in seconds with its sources,
+> prices and exchange rates, figures of 217 countries (also as a map, and on the 3D globe), dates, the Moon and eclipses,
+> studies, and questions about your own spreadsheets worked out on every row. Your books in everyday words: "who owes me
+> money?", "create an invoice for Harbour Cafe for 6 hours at 45 pounds". "Is my computer safe?" and "is this a scam?".
+> Charts in the chat, eighteen more job sources, memory that finds what you mean, a switch for 24/7 learning, and a brain
+> that starts to answer after 1.8 seconds instead of 6.3. 34 new tools; nothing was removed.
+>
 > **New in v1.5.2:** public holidays for about 200 countries, air quality in plain words and chemical compound facts,
 > for what you ask; a Mind window that opens on the stage being worked on, with a way to help it; a Models tab that
 > says what each model is for; no surprise download when Plate recognition opens; a clearer neuron legend; and 36 more
@@ -35,23 +42,23 @@ video, track markets and jobs, and remember what matters — with a local langua
 > **New in v1.5.1:** status questions that answer at once; the 3D globe's selection drawn where the event is; a
 > readable Trade Center chart; clips that open on their cuts for videos without speech; Excel and JSON tables in the
 > Scientific Workbench, with a check of whether a correlation could be chance; making a team from a goal you type; and
-> each tool's certificate where you look it up.
->
-> **New in v1.5.0:** job search with your own free keys for Jooble (the US and India), Adzuna and USAJOBS, with the
-> keys kept out of every log; HAYAT's own picture viewer and video keys in the chat; finding a layer in the atlas;
-> safer permission tiers (playback is no longer a passive read, and the prohibited tier is checked); research that
-> answers within its limits and a market brief in 12 seconds; and mind stages that say how far away they are. Read the
-> [changelog](CHANGELOG.md) or the [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
+> each tool's certificate where you look it up. Read the [changelog](CHANGELOG.md) or the
+> [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
 
-### How v1.5.2 compares
+### How v1.6.0 compares
 
-| | v1.0.0 | v1.1.0 | v1.2.0 | v1.3.0 | v1.4.0 | v1.4.1 | v1.5.0 | v1.5.1 | v1.5.2 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Released | 25 Oct 2026 | 12 Nov 2026 | 7 Dec 2026 | 8 Dec 2026 | 19 Dec 2026 | 19 Dec 2026 | 19 Dec 2026 | 20 Dec 2026 | 20 Dec 2026 |
-| Brain | Qwen3.6-35B-A3B | Qwen3.6-35B-A3B, or HAYAT Open 4B on smaller machines | Qwen4-35B-A3B on the development machine | Qwen4-35B-A3B, published and installed by setup | The same | The same | The same | The same | The same |
-| Registered tools | 597 | 650 | 677 | 677 | 680 | 693 | 693 | 693 | 696 |
-| Capability areas | about 40 | 41 | 42 | 42 | 42 | 43 | 43 | 43 | 43 |
-| Biggest step | First public release | Talk in about 4 seconds, wake words, six languages | A brain chosen by evidence; claims held to what ran; every tool certified | The brain published; HAYAT knows its version | The world picture, checked answers, Stop everywhere, safer computer use | Radio you can hear, electricity and networks, seas, rivers, plates and a sorted atlas | Job search with your own keys, a picture viewer, safer tiers, faster research | Status answers at once, a readable chart, clips on their cuts, Excel and chance checks, make a team | Holidays, air quality and compounds; a Mind window that shows the way; model roles; 36 more tools tested |
+| Version | Released | Brain | Tools | Areas | Biggest step |
+| --- | --- | --- | --- | --- | --- |
+| **v1.6.0** | 25 Dec 2026 | Qwen4-35B-A3B | 730 | 48 | Answers from a source or a calculation instead of from memory; your books, spreadsheets and prices in everyday words; your own safety; memory by meaning; 24/7 learning; a brain that starts to answer sooner |
+| v1.5.2 | 20 Dec 2026 | Qwen4-35B-A3B | 696 | 43 | Holidays, air quality and compounds; a Mind window that shows the way; model roles; 36 more tools tested |
+| v1.5.1 | 20 Dec 2026 | Qwen4-35B-A3B | 693 | 43 | Status answers at once, a readable chart, clips on their cuts, Excel and chance checks, make a team |
+| v1.5.0 | 19 Dec 2026 | Qwen4-35B-A3B | 693 | 43 | Job search with your own keys, a picture viewer, safer tiers, faster research |
+| v1.4.1 | 19 Dec 2026 | Qwen4-35B-A3B | 693 | 43 | Radio you can hear, electricity and networks, seas, rivers, plates and a sorted atlas |
+| v1.4.0 | 19 Dec 2026 | Qwen4-35B-A3B | 680 | 42 | The world picture, checked answers, Stop everywhere, safer computer use |
+| v1.3.0 | 8 Dec 2026 | Qwen4-35B-A3B, published and installed by setup | 677 | 42 | The brain published; HAYAT knows its version |
+| v1.2.0 | 7 Dec 2026 | Qwen4-35B-A3B on the development machine | 677 | 42 | A brain chosen by evidence; claims held to what ran; every tool certified |
+| v1.1.0 | 12 Nov 2026 | Qwen3.6-35B-A3B, or HAYAT Open 4B on smaller machines | 650 | 41 | Talk in about 4 seconds, wake words, six languages |
+| v1.0.0 | 25 Oct 2026 | Qwen3.6-35B-A3B | 597 | about 40 | First public release |
 
 ## Why HAYAT
 
@@ -71,8 +78,8 @@ video, track markets and jobs, and remember what matters — with a local langua
   (46 and 47 of 54): the gain came from the system around the model.
 - **Evidence over promises.** What HAYAT says it did is checked against a ledger of what ran
   ([execution truth](docs/execution-truth.md)). Every registered tool is checked against the contracts that apply to
-  it ([certification](docs/certification.md)); the certificate of 20 December covers all of them (691 of 696 certified
-  for what was checked, 5 for review) and says what was checked and what was not. The
+  it ([certification](docs/certification.md)); the certificate of 24 December covers all of them (721 of 730 certified
+  for what was checked, 9 for review) and says what was checked and what was not. The
   evaluation evidence is in the repository, and the published tables can be recomputed from it.
 - **It learns from its own record.** Finished tasks become lessons, failures are kept with what fixed them, and
   predictions are checked against what happened.
@@ -84,29 +91,35 @@ video, track markets and jobs, and remember what matters — with a local langua
 | --- | --- |
 | **Talk and think** | Natural chat with a local 35B mixture-of-experts model; reply speed Auto/Fast/Medium/Deep with casual talk always quick; corrections remembered; understands English, Hinglish, Hindi, Urdu, Arabic and Telugu; optional "ask Claude/ChatGPT/Gemini" with your own key |
 | **Voice** | Push-to-talk, hands-free, or wake words "Hayat" and "Jarvis"; local speech recognition and speech output |
-| **Research** | Background web research with cited sources, freshness and conflict checks; optional Tor and onion research; chemical compound facts from PubChem |
+| **Research** | Background web research with cited sources, freshness and conflict checks; studies answered from the studies themselves; optional Tor and onion research, also for a single page; chemical compound facts from PubChem |
+| **Answers and figures** | One fact in seconds with its sources; exchange rates, gold, oil and share indexes; figures of 217 countries as an answer, a ranking or a map; the weather with a picture; holidays, sunrise, the Moon and eclipses worked out on your computer; questions about your Excel and CSV tables worked out on every row; charts from your figures, a file or a page |
 | **See** | Webcam and screen understanding, text reading (OCR), person detection, consent-only face enrollment |
-| **Use your computer** | Open and drive Windows apps by control name, press shortcuts only in the window you named once it is in front, browse websites, fill forms with your OK; work on files you name by path (read, count, edit, zip and unzip) and check free disk space |
+| **Use your computer** | Open and drive Windows apps by control name, press shortcuts only in the window you named once it is in front, browse websites, fill forms with your OK; find files, programs, sites, settings pages and HAYAT's own windows by name; work on files you name by path (read, count, edit, zip and unzip) and check free disk space |
 | **Create** | Images (SDXL) and short local video clips, documents, PDFs and Word files, code |
-| **Remember** | Long-term memory with recall, a running picture of what you are working on, and lessons from past mistakes; forgets what you ask it to forget |
-| **Work and money** | Job search with CV matching, business planning, invoices, a read-only Trade Center for crypto and stocks |
+| **Remember and learn** | Long-term memory that finds what you mean, also when you say it in other words, and what you said in earlier chats; a running picture of what you are working on, and lessons from past mistakes; learning from public pages around the clock when you switch it on; forgets what you ask it to forget, and never keeps passwords or card numbers |
+| **Work and money** | Job search over dozens of public sources with CV matching; your books in everyday words (invoices, quotes, reminders, expenses, hours); a business plan played 4,000 times to say how likely it is; a read-only Trade Center for crypto, stocks, metals, fuels, farm goods and currencies |
 | **World awareness** | Global intelligence: public cameras, hazards, typhoons in every ocean, the aurora, tides, airport weather, air quality, 30 live transit networks, satellites and news on a live map and a 3D globe; public holidays for about 200 countries |
+| **Your safety** | "Is my computer safe?" (virus protection, firewall, updates, ways in; it only reads), "is this a scam?", where a link leads, a check for leaked passwords that never sends the password, what to do after a scam |
 | **Privacy tools** | Tor masking, location-exposure checks, network guard, secret redaction, Windows Hello owner checks |
 | **Build** | Reverse-engineering workbench, code tools, automations and reminders, worker teams for bigger jobs (made from a goal you type, shown before they run), a Scientific Workbench for CSV, Excel and JSON tables that says whether a correlation could be chance |
 
 **Deep dive:** [HAYAT explained](docs/hayat-explained.md) covers how every part works inside — the 21-part brain,
 memory and its "DNA" association graph, 24/7 learning and self-upgrade, predictions and their measured track
 records, people and client search, jobs, markets, global intelligence, vision, media, voice, privacy and limits —
-with today's test results. The full list of 43 areas, each with words to say and the window to open, is in
+with today's test results. The full list of 48 areas, each with words to say and the window to open, is in
 **[How to use HAYAT](docs/how-to-use-hayat.md)**.
 
 ### A look inside
 
-| Trade Center (read-only, live) | Global intelligence |
+| Trade Center (read-only, live) | World prices, its second page |
 | --- | --- |
-| <img src="docs/images/trade-center.png" alt="Trade Center: live Bitcoin chart with forecast range, order book and recent trades" width="420"> | <img src="docs/images/global-intelligence.png" alt="Global intelligence: world map with feeds, filters and event assessment" width="420"> |
-| **What can HAYAT do?** | **Brain 5D** |
-| <img src="docs/images/what-can-hayat-do.png" alt="The capability guide with 40 areas and Try buttons" width="420"> | <img src="docs/images/brain.png" alt="Brain 5D: HAYAT's 21 subsystems on a 3D brain with an activity timeline" width="420"> |
+| <img src="docs/images/trade-center.png" alt="Trade Center: live Bitcoin chart with forecast range, order book and recent trades" width="420"> | <img src="docs/images/world-prices.jpg" alt="World prices: metals, fuels, farm goods, currencies and share indexes with their changes, and the chart of gold over a year" width="420"> |
+| **Global intelligence** | **The globe, coloured by a World Bank figure** |
+| <img src="docs/images/global-intelligence.png" alt="Global intelligence: world map with feeds, filters and event assessment" width="420"> | <img src="docs/images/globe-figures.jpg" alt="The 3D globe with every country coloured by its life expectancy in 2024" width="420"> |
+| **A business plan, played 4,000 times** | **Brain 5D** |
+| <img src="docs/images/business-plan.jpg" alt="The business plan of a small bakery: three scenarios, the spread of a month's profit and the cash over twelve months" width="420"> | <img src="docs/images/brain.jpg" alt="Brain 5D: HAYAT's 21 subsystems on a 3D brain with an activity timeline" width="420"> |
+
+<p align="center"><img src="docs/images/what-can-hayat-do.jpg" alt="The guide What can HAYAT do? with 48 areas and examples to try" width="560"></p>
 
 ### Feature status
 
@@ -207,19 +220,19 @@ flowchart LR
     MODEL -.-> REPLY
 ```
 
-<img src="docs/images/brain.png" alt="Brain 5D: HAYAT's parts as a live 3D map with a timeline of what each one did" width="860">
+<img src="docs/images/brain.jpg" alt="Brain 5D: HAYAT's parts as a live 3D map with a timeline of what each one did" width="860">
 
 - **Python** desktop app (Tkinter), local **Ollama** for language and vision, **stable-diffusion.cpp** for media,
   **Playwright** for browsing and **Windows UI Automation** for apps.
-- 848 modules, about 264,000 lines, **13,344 automated tests**. 13,153 run offline in about 28 minutes. The other 191
+- 944 modules, about 307,000 lines, **19,042 automated tests**. 18,827 run offline in about 12 minutes in six processes side by side. The other 215
   are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
   files a fresh copy does not have.
 - Every tool is registered with a permission class and [certified](docs/certification.md) against the contracts
-  that apply to it. All 696 are checked for who may run them and for approvals, and the prohibited tier is asked
-  directly. The 150 that read the network are also run with the network cut (750 calls, none crashed), and 144 of
+  that apply to it. All 730 are checked for who may run them and for approvals, and the prohibited tier is asked
+  directly. The 167 that read the network are also run with the network cut (835 calls, none crashed), and 161 of
   them once on the real network through the route HAYAT uses (none crashed; the other 6 save what they fetch, so they
-  are not run live). In this release 691 are certified for what was checked, 5 are for review with the reason for
-  each, and none is failing. Certified is not a claim that a tool works: only those 144 calls read the real network, and writes, sign-ins, conflicting data
+  are not run live). In this release 721 are certified for what was checked, 9 are for review with the reason for
+  each, and none is failing. Certified is not a claim that a tool works: only those 161 calls read the real network, and writes, sign-ins, conflicting data
   and long-running work are not exercised. What HAYAT says it did is held to the record of what ran
   ([execution truth](docs/execution-truth.md)). Trusted skills carry their [provenance](docs/skills.md) and can be
   rolled back.

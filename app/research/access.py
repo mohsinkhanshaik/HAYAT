@@ -367,6 +367,19 @@ def diagnose(exc: BaseException, url: str, *, route: str = "direct", with_creden
     return _with_next_steps(AccessDiagnosis(url, "other", None, route, publisher_said=_clean(text, 160)))
 
 
+#: What a failure is called after the source's name: "mempool.space does not allow automated reading".
+_AFTER_ITS_NAME = {
+    "robots_disallowed": "does not allow automated reading", "robots_unreachable": "could not show its rules for automated reading", "timeout": "took too long to answer",
+    "dns": "could not be found on the network", "refused": "refused the connection", "network": "could not be reached", "tls": "has no connection that can be trusted now",
+    "server_error": "has a fault of its own now", "rate_limited": "asked for fewer requests", "waiting": "asked for a pause", "crawl_delay": "asks for long pauses",
+    "tor_required": "is read through Tor only, which is not connected"}
+
+
+def after_its_name(exc: BaseException) -> str:
+    """Why a source gave nothing, in the few plain words that stand after its name."""
+    return _AFTER_ITS_NAME.get(diagnose(exc, "").kind, "refused the request" if isinstance(exc, (httpx.HTTPStatusError, PermissionError)) else "gave no usable answer")
+
+
 def _with_next_steps(diagnosis: AccessDiagnosis) -> AccessDiagnosis:
     """What HAYAT may do next, in order, and what only the owner can change. Never a way around the refusal."""
     kind = diagnosis.kind

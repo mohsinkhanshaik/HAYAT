@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from app.intent.emoji import for_speech
+from app.speech_text import file_names
 
 
 #: Currency symbol -> (one, many, one subunit, many subunits).
@@ -42,6 +43,7 @@ def spoken_text(text: str) -> str:
     text = _MONEY.sub(_money, text)
     text = re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", text)
     text = re.sub(r"https?://[^\s<>]+", "link on screen", text)
+    text = file_names(text)
     text = re.sub(r"(?m)^\s*```[^\n]*$", "", text)
     text = re.sub(r"(?m)^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)", "", text)
     text = text.replace("**", "").replace("__", "").replace("`", "")

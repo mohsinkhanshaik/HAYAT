@@ -49,7 +49,7 @@ CATALOG: tuple[Capability, ...] = (
                tools=('avatar_*',), keywords=('avatar', 'face', 'facial', 'expressions', 'emotions', 'smile', 'wink',
                                              'nod', 'gestures', 'movements', 'lip sync'),
                opens='_open_face_library', opens_label='Face expression library'),
-    Capability('networking', 'Private networking', 'N',
+    Capability('networking', 'Private networking', '🤝',
                'Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public '
                'professional sources, organize contacts privately, prepare unsent introductions and track follow-ups.',
                'Open Studios > Private networking > Find people to contact and describe who you want to reach, e.g. "CTOs of '
@@ -66,7 +66,7 @@ CATALOG: tuple[Capability, ...] = (
                                                  'outreach', 'follow-ups', 'friendship', 'professional network',
                                                  'professional contacts', 'team contacts', 'directory'),
                opens='_open_networking', opens_label='Private networking'),
-    Capability('replica', 'Replica app studio', 'R',
+    Capability('replica', 'Replica app studio', '🧩',
                'Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers.',
                'Open Studios > Replica app studio. Choose a project, prepare a workflow and inspect missing prerequisites. '
                'Generate bounded slices with HAYAT, then verify the generated app; deploy prepares a checklist.',
@@ -128,13 +128,13 @@ CATALOG: tuple[Capability, ...] = (
          'Where is the typhoon heading?', 'Offshore wind farms near Aberdeen', 'Water level of the Rhine at Cologne',
          'Radiation levels in Munich', 'Which tectonic plate is Tokyo on?', 'Nuclear power plants in France',
          'What rock is under Edinburgh?', 'How far can I walk in 15 minutes from Alexanderplatz?',
-         'What is the air quality in Delhi right now?'),
+         'What is the air quality in Delhi right now?', 'Museums in Vienna', 'Vegan restaurants in Porto', 'Hotels near the Eiffel Tower', "What's in the news today?"),
         tools=('intelligence_*', 'discovery_*', 'space_launches', 'satellites_overhead', 'satellite_pass', 'aircraft_info', 'weather_map',
                'satellite_image', 'fire_hotspots', 'fire_clusters', 'route_directions', 'bike_share', 'traffic_count',
                'transit_vehicles', 'gps_interference', 'airspace_check', 'fire_perimeters', 'whale_sightings', 'street_photo',
                'place_elevation', 'tropical_cyclones', 'mapped_infrastructure', 'plate_readers',
                'aurora_forecast', 'tide_times', 'airport_weather', 'offshore_sites', 'water_levels', 'radiation_levels',
-               'tectonic_plates', 'power_plants', 'geology_at', 'travel_reach', 'air_quality'), keywords=('global intelligence', 'discovery', 'new sources', 'discover', 'intelligence feeds', 'intelligence alerts',
+               'tectonic_plates', 'power_plants', 'geology_at', 'travel_reach', 'air_quality', 'weather_forecast', 'place_guide', 'news_headlines'), keywords=('global intelligence', 'news', 'headlines', 'travel guide', 'restaurants', 'museums', 'hotels', 'sights', 'things to do', 'places to eat', 'discovery', 'new sources', 'discover', 'intelligence feeds', 'intelligence alerts',
             'osiris', 'earthquake', 'natural events', 'space weather', 'watch region', 'zoom', 'pan', 'world situation', 'event revisions', 'cctv', 'webcam', 'camera', 'street map', 'world atlas', 'weather', 'source recall', 'planes', 'flights', 'air traffic', 'forecast', 'rain', 'storm', 'hurricane', 'wildfire', 'flood', 'world brief',
             'rocket', 'launch', 'satellite', 'iss', 'space station', 'radar', 'directions', 'route', 'bike share', 'fire hotspots', 'traffic',
             'deep look', 'sitrep', 'situation report', 'growing fires', 'buses', 'trams', 'public transport', 'gps jamming', 'elevation', 'above sea level', 'hurricane cone', 'tropical storm forecast', 'data centres', 'dams', 'military bases', 'plate readers', 'alpr',
@@ -181,7 +181,9 @@ CATALOG: tuple[Capability, ...] = (
         '1 hour to 1 year; "compare my watchlist over a month" ranks markets. "Which signals work for bitcoin" tests ten '
         'signals on its own past and says which survive the luck test; "what drives bitcoin" shows what it moves with and '
         'splits today’s move. The Trade Center has a 3D view of markets, odds and links. "Which markets are affected by '
-        'today’s events" lines events up with industries. '
+        'today’s events" lines events up with industries. The Trade Center’s page World prices has 45 metals, fuels, farm goods, currencies and '
+        'share indexes in one table, each with a chart. Exchange rates and the prices of gold, oil and other raw materials: '
+        '"100 dollars in rupees", "gold price in Dubai", "is the euro up this week?", "tell me when gold goes above 3700". '
         '"Buy", "sell", "swap" or "send" crypto or stocks is always stopped and explained.',
         ('Bitcoin price', 'How much is ETH?', 'Show me the bitcoin chart', 'Biggest crypto gainers today', 'Bitcoin order book',
          'Bitcoin fees', 'ETH gas', 'Web3 stats', 'Add solana to my watchlist', 'Alert me when bitcoin goes above 90000',
@@ -191,8 +193,10 @@ CATALOG: tuple[Capability, ...] = (
          'Compare my watchlist over a month', 'Which signals work for bitcoin?', 'What drives bitcoin?',
          'Give me a full bitcoin brief', 'How good have your market predictions been?',
          'How are big funds positioned in bitcoin futures?', 'How does bitcoin react to earthquakes?',
-         'Is the news about nvidia negative?'),
-        tools=('market_*',), keywords=('crypto', 'bitcoin', 'btc', 'ethereum', 'eth', 'coin', 'token', 'price', 'chart',
+         'Is the news about nvidia negative?', 'Convert 100 dollars to rupees', 'What is the gold price in Dubai?',
+         'Is the euro up this week?', 'How is the stock market doing?', 'Is the stock market open today?', 'Show me the gold chart for the year',
+         'Open world prices'),
+        tools=('market_*', 'currency_convert', 'commodity_price', 'stock_index'), keywords=('exchange rate', 'stock market', 'dow jones', 'nasdaq', 'currency', 'dollars', 'rupees', 'euro', 'gold price', 'oil price', 'commodity', 'crypto', 'bitcoin', 'btc', 'ethereum', 'eth', 'coin', 'token', 'price', 'chart',
             'order book', 'trade center', 'trading', 'market', 'watchlist', 'price alert', 'gas', 'fees', 'mempool', 'web3',
             'blockchain', 'solana', 'dogecoin', 'stock', 'stocks', 'shares', 'forecast', 'outlook', 'prediction', 'industry',
             'sector', 'live price', 'scenarios', 'chances', 'odds', 'probability', 'analysis', 'why is', 'world trade',
@@ -286,19 +290,28 @@ CATALOG: tuple[Capability, ...] = (
         "research", "Search the internet", "🔎",
         "Look things up on the web, read pages and papers, and report back with sources you can check.",
         "Ask a question about something current, or start with \"Research ...\". Searches run in the "
-        "background and report back when done.",
+        "background and report back when done. Figures about countries and towns come from the World Bank, Our World in Data and "
+        "Wikidata, and a figure of every country can be shown on a map.",
         ("Research the best laptop under 800 dollars",
          "What is the latest version of Python?",
-         "Find research papers about sleep and memory"),
+         "Find research papers about sleep and memory",
+         "What does the research say about intermittent fasting?",
+         "Is GitHub down?",
+         "What is India's GDP?",
+         "Which countries have the most people?",
+         "How many people live in Nairobi?",
+         "Show life expectancy around the world on a map",
+         "How many people die of malaria each year?",
+         "Where does the world's electricity come from?"),
         tools=("web_search", "wide_web_search", "onion_research", "onion_navigate", "onion_sites", "tor_web_research", "research_browser_handoff", "research_topic", "public_web_fetch", "public_api_get", "public_download", "bounded_crawl",
-               "capture_web_page", "github_research", "open_source_search", "paper_research", "learn_public_document",
+               "page_read", "capture_web_page", "page_data", "page_data_save", "github_research", "open_source_search", "paper_research", "learn_public_document",
                "public_document_learning_status", "track_public_source", "check_public_source_change",
                "public_source_profile", "public_person_research", "public_data_sources", "public_data_search", "public_indicator_read",
                "mcp_zero_cost_web_research", "tax_authorities", "state_agencies",
-               "research_access_check", "research_access_history", "research_access_settings", "chemical_compound"),
+               "research_access_check", "research_access_history", "research_access_settings", "chemical_compound", "site_status", "country_figures", "world_statistics"),
         keywords=("research", "search", "internet", "web", "online", "latest", "news", "look up", "find out",
-                  "paper", "papers", "github", "source", "sources", "current", "today",
-                  "molecular weight", "chemical formula", "compound", "pubchem"),
+                  "paper", "papers", "studies", "evidence", "github", "source", "sources", "current", "today",
+                  "molecular weight", "chemical formula", "compound", "pubchem", "gdp", "population", "countries", "life expectancy", "inflation rate", "unemployment rate", "statistic", "statistics", "deaths per year", "people die of", "electricity come from", "our world in data"),
         opens="_open_searches", opens_label="Searches",
     ),
     Capability(
@@ -327,17 +340,21 @@ CATALOG: tuple[Capability, ...] = (
     ),
     Capability(
         "files", "Files and documents", "📁",
-        "Read, write, find and organise files, and make PDF or Word documents.",
-        "Name the file or folder, or drag a file onto the window for HAYAT to read.",
+        "Find your own files by name, kind, date or the words inside them, open them, read, write and organise files, and make PDF or Word documents.",
+        "Name the file or folder, or drag a file onto the window for HAYAT to read. After a search say \"open the second one\", \"show it in its folder\" or \"summarise the first one\".",
         ("Make a PDF of my meeting notes",
          "What's in my Downloads folder?",
-         "Find files with 'invoice' in the name"),
+         "Find files with 'invoice' in the name",
+         "Where is my CV?",
+         "What did I download today?",
+         "Which of my files mention solar panels?",
+         "Show me my latest screenshots"),
         tools=("list_folder", "read_file", "write_file", "append_file", "create_folder", "copy_file", "move_file",
                "delete_file", "search_files", "file_exists", "get_file_info", "write_pdf", "write_docx",
                "open_project_folder", "download_public_file", "read_editable_file", "save_edited_file", "edit_file", "write_spreadsheet", "write_presentation", "read_document_for_edit", "read_spreadsheet_for_edit", "edit_document_text", "edit_spreadsheet_cells",
-               "calculate", "zip_folder", "extract_zip"),
-        keywords=("file", "files", "folder", "document", "pdf", "word", "docx", "save", "read", "rename",
-                  "download", "copy", "move", "delete"),
+               "calculate", "zip_folder", "extract_zip", "find_my_files", "open_my_file"),
+        keywords=("file", "files", "where is my", "folder", "document", "pdf", "word", "docx", "save", "read", "rename",
+                  "download", "copy", "move", "delete", "latest screenshots", "my screenshots"),
     ),
     Capability(
         "text_analysis", "Analyze text", "🔤",
@@ -348,6 +365,26 @@ CATALOG: tuple[Capability, ...] = (
          "Keywords in notes.txt", "Set up language tools"),
         tools=("text_analyze", "text_tools_setup"),
         keywords=("sentiment", "readability", "readable", "keywords", "tone", "word count", "text analysis", "nltk"),
+    ),
+    Capability(
+        "charts", "Draw charts", "📊",
+        "Turn figures into a line, bar or pie chart in the chat: figures you type, a CSV or Excel file, or figures I look up. I plot functions too.",
+        "Write the names and the figures: \"make a pie chart: rent 800, food 300, fun 150\". Name a file to draw from it: \"chart revenue by month from sales.csv\". The picture can be opened in full size, copied, or shown "
+        "in its folder. Without figures, say what it is about, \"draw a chart of the tallest buildings in the world\": I read them from a table on the web and name the page. Prices have their own charts: "
+        "\"show me the gold chart for the year\".",
+        ("Make a pie chart: rent 800, food 300, fun 150", "Make a bar chart: Monday 5, Tuesday 8, Wednesday 3", "Draw a chart of the tallest buildings in the world", "Plot y = x^2 - 3x from -2 to 5"),
+        tools=("draw_chart", "plot_function", "chart_from_web"),
+        keywords=("bar chart", "pie chart", "line chart", "graph", "plot", "draw a chart", "make a chart", "histogram", "diagram of figures"),
+    ),
+    Capability(
+        "tables", "Ask your spreadsheets", "🧮",
+        "Answer questions about your own Excel, CSV or JSON tables with exact figures: totals, rankings, changes over time, differences and links.",
+        "Name the file, or attach it, and ask as you would ask a colleague: \"which region sold most in sales.xlsx?\". Then go on: \"and by month?\", \"only for the North\", \"as a chart\". Every figure is counted on all rows "
+        "on this computer; \"show the calculation\" gives the query. \"Analyse sales.xlsx\" gives an overview with what stands out. The file is only read.",
+        ("Total sales by month in sales.xlsx", "Which product sold most in my sales spreadsheet?", "Analyse expenses.csv", "Is the difference between the two groups in trial.csv real?", "Chart average price by month from sales.xlsx"),
+        tools=("table_question",),
+        keywords=("spreadsheet", "spreadsheets", "excel", "csv", "tsv", "xlsx", "xlsm", "workbook", "rows", "columns", "by month", "average by", "total by", "correlation", "pivot table"),
+        opens="_open_scientific_workbench", opens_label="Scientific Workbench",
     ),
     Capability(
         "media", "Make images and videos", "🎨",
@@ -434,17 +471,18 @@ CATALOG: tuple[Capability, ...] = (
     ),
     Capability(
         "computer", "Use apps and the computer", "🖱",
-        "Open and close programs, read a window, press its buttons and menus by name, type into its boxes, use "
-        "the clipboard while you watch, list the devices plugged in, and find where the computer is.",
-        "Say which app and what to do. Risky actions ask you first. Location comes from Windows location, or "
-        "roughly from your internet address, and it always says which.",
-        ("Open Notepad and write a shopping list", "Open Chrome", "Click the Save button in notepad",
+        "Open programs, Windows' settings pages and HAYAT's own windows by name, press buttons and menus, type into boxes, read a "
+        "window, use the clipboard, list devices, and find where the computer is.",
+        "Say which app and what to do; the name in your Start menu is enough. Risky actions ask you first. Command windows and "
+        "administration tools stay with you. Location comes from Windows location, or roughly from your internet address, and it "
+        "always says which.",
+        ("Open Notepad and write a shopping list", "Open Chrome", "Open Bluetooth settings", "Open the Trade Center", "Show me Nairobi on the map", "Click the Save button in notepad",
          "What buttons are in the calculator app?", "Press Ctrl+S in Notepad", "Copy 'see you at 5' to the clipboard",
          "List my devices", "Where am I right now?"),
-        tools=("computer_*", "ui_read", "ui_elements", "ui_click", "ui_type", "ui_keys", "launch_application", "close_application",
+        tools=("computer_*", "ui_read", "ui_elements", "ui_click", "ui_type", "ui_keys", "open_by_name", "launch_application", "close_application",
                "discover_applications", "application_state", "notepad_edit", "clipboard_read_text", "clipboard_write_text", "clipboard_status",
                "list_devices", "device_location"),
-        keywords=("open", "launch", "app", "application", "program", "click", "type", "mouse", "keyboard", "shortcut", "hotkey",
+        keywords=("open", "launch", "start the program", "app", "application", "program", "settings page", "click", "type", "mouse", "keyboard", "shortcut", "hotkey",
                   "notepad", "chrome", "clipboard", "close", "devices", "device", "usb", "bluetooth",
                   "plugged in", "location", "located", "loaction", "where am i", "where are we", "gps"),
     ),
@@ -477,11 +515,12 @@ CATALOG: tuple[Capability, ...] = (
     ),
     Capability(
         "browser", "Browse websites for you", "🌐",
-        "Open web pages in its own browser, read them, click through, fill in fields, and take screenshots.",
-        "Give it a website address and what to do there. Logging in and paying stay with you.",
-        ("Go to wikipedia.org and read the main page", "Open youtube.com in the browser",
+        "Open web pages in its own browser, read them, click through, fill in fields and take screenshots, or open a site in your browser.",
+        "Give it a website address or name and what to do there. Logging in and paying stay with you. An address that looks like a trick "
+        "is shown to you before it is opened.",
+        ("Go to wikipedia.org and read the main page", "Open youtube.com in the browser", "Open YouTube and search for lofi music",
          "Take a screenshot of example.com"),
-        tools=("browser_*",),
+        tools=("browser_*", "open_website"),
         keywords=("website", "browser", "page", "url", "site", "tab", "web page", "scroll"),
     ),
     Capability(
@@ -573,10 +612,11 @@ CATALOG: tuple[Capability, ...] = (
         "privacy_masks", "Masks: Tor and a masked browser", "🎭",
         "Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser.",
         "Tor covers HAYAT's own web reading: set it up once (21 MB), then mask HAYAT; it is remembered. The masked "
-        "browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. No VPN app is "
+        "browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. One page can go "
+        "through Tor by itself, and an onion address always does. No VPN app is "
         "installed; one that is connected is still checked for DNS and IPv6 leaks. Public cameras can connect directly "
         "while the rest stays masked: many camera publishers refuse Tor.",
-        ("How untrackable am I?", "Mask HAYAT with Tor", "Open masked browser", "Set up Tor",
+        ("How untrackable am I?", "Turn Tor on", "Is Tor on?", "What is my IP address?", "Read https://www.bbc.com/news through Tor", "Open masked browser", "Set up Tor",
          "Let cameras connect directly"),
         tools=("privacy_masks_status", "tor_setup", "hayat_mask_on", "hayat_mask_off", "masked_browser_open",
                "cameras_route_direct", "cameras_route_masked"),
@@ -596,13 +636,39 @@ CATALOG: tuple[Capability, ...] = (
                   "check my email", "set up correctly", "where is my email"),
     ),
     Capability(
+        "scam_check", "Check a link or message for scams", "🛡",
+        "Tell whether a text, an email, a screenshot or a QR code looks like a scam, and whose a link really is, before you open it.",
+        "Paste the message with \"is this a scam?\", or attach a picture of it and ask. For a link, ask \"is … safe?\" or \"who owns …?\". "
+        "The link stays closed unless you say \"look at the page\" (\"who owns …?\" reads the site's front page), and only the site's name is sent to three protective name services.",
+        ("Is this a scam? Royal Mail: your parcel is waiting, pay £1.45 at royalmail-fee.top", "Is paypa1.com safe?", "Who owns example.com?",
+         "Should I trust this message?"),
+        tools=("link_check", "message_check"),
+        keywords=("scam", "scams", "phishing", "fraud", "is it safe", "safe link", "fake message", "suspicious", "legit", "smishing", "qr code", "who owns"),
+        opens="_open_security", opens_label="Security",
+    ),
+    Capability(
+        "computer_safety", "Keep your computer and accounts safe", "🔒",
+        "See whether this computer is protected and who uses its camera, start a virus scan, find out whether a password has been leaked, "
+        "and get the right steps after a scam.",
+        "Ask in chat. Protection is read from Windows and never changed: the reply names the page where you switch it on. Passwords are checked in Studios → Security, never in chat: "
+        "only the first five characters of a check value leave this computer. Say what happened (\"I gave my card details to a fake site\") and the steps come in the order that counts.",
+        ("Is my computer safe?", "Is my firewall on?", "Scan my computer for viruses", "Is someone using my camera?", "Has my password been leaked?", "Make me a strong password",
+         "I gave my card details to a fake site"),
+        tools=("computer_safety_check", "virus_scan_start"),
+        keywords=("hacked", "virus", "malware", "antivirus", "defender", "firewall", "spying", "leaked password", "data breach", "password", "protected", "infected", "encrypted", "remote desktop",
+                  "using my camera", "using my microphone", "using my webcam", "watching me", "scammed", "fake site", "fake website"),
+        opens="_open_security", opens_label="Security",
+    ),
+    Capability(
         "money", "Earn and manage money", "💰",
         "Start a business or service, price it, get a website and marketing kit, find clients, invoice them, "
         "prepare digital products for sale, and track actual income and withdrawal records.",
         "Open Business → Products to create and refine deliverables, build a ZIP, and verify delivery. "
-        "Say \"Help me start a business\", or open Business and its Launch tab. Or just ask about invoices, clients, "
-        "hours, leads or your wallet. In chat, start with Customer NAME: their inquiry, then ask for the next customer action.",
-        ("Create an invoice for Acme for 3 hours at 40 dollars", "Show my wallet",
+        "Say \"Help me start a business\", or open Business and its Launch tab. Or just ask about invoices, expenses, clients, "
+        "hours, leads or your wallet: \"I spent 38.50 on printer ink\" is noted when you say yes, \"undo that\" takes it back. "
+        "In chat, start with Customer NAME: their inquiry, then ask for the next customer action.",
+        ("Create an invoice for Acme for 3 hours at 40 dollars", "Who owes me money?", "What did I spend on software this year?",
+         "Note an expense of 38.50 for printer ink", "Show my wallet",
          "Find freelance gigs for logo design and track them as leads", "Help me start a business",
          "Make a website for my business", "Calculate my hourly rate for 2000 dollars a month at 20 hours a week",
          "Show my income streams", "Show my business brief", "Do a deep review of my business", "When will I get paid?",
@@ -610,10 +676,10 @@ CATALOG: tuple[Capability, ...] = (
          "What should I do with my money?", "Can I afford a 300 dollar laptop?", "Set aside 25% of income for tax",
          "Find solar installers in Austin, Texas and make a lead list",
          "I want to make 1 billion by 2030, what would it take?"),
-        tools=("business_*", "client_*", "customer_*", "time_*", "quote_*", "invoice_*", "expense_*", "lead_*", "income_*",
+        tools=("business_*", "books_*", "client_*", "customer_*", "time_*", "quote_*", "invoice_*", "expense_*", "lead_*", "income_*",
                "wallet_*", "product_*", "venture_*", "service_*", "rate_calculator", "landing_page_create",
                "marketing_kit_create", "find_prospects", "money_method*", "payment_request", "ambition_evaluate"),
-        keywords=("money", "earn", "income", "invoice", "invoices", "client", "clients", "customer", "prospect", "prospects", "lead list", "leads", "inquiry", "business", "wallet",
+        keywords=("money", "earn", "income", "invoice", "invoices", "expenses", "my books", "owes me", "did i spend", "did i earn", "client", "clients", "customer", "prospect", "prospects", "lead list", "leads", "inquiry", "business", "wallet",
                   "withdraw", "withdrawal", "sell", "product", "freelance", "gig", "expense", "profit", "quote",
                   "payment", "paid", "start a business", "side hustle", "service", "services", "launch", "marketing",
                   "rate", "pricing", "website for my business", "make money", "cash flow", "late payers", "hourly rate",
@@ -627,10 +693,12 @@ CATALOG: tuple[Capability, ...] = (
         "Everything you own in US dollars: cash, stocks and crypto at your own bank, broker and exchange, valued "
         "live, with gains and net worth by day. HAYAT holds and trades nothing.",
         "Record what you hold, like \"I have 2500 USD in my Chase account\" or \"I bought 10 AAPL shares at 180 on "
-        "Schwab\", then say \"show my portfolio\". A public Bitcoin or Ethereum address can be read from the chain: "
+        "Schwab\", then say \"show my portfolio\". \"How risky is my portfolio?\" counts what one position or one bad day "
+        "would do to it. A public Bitcoin or Ethereum address can be read from the chain: "
         "\"add address bc1… to my portfolio\". Or open Portfolio & net worth from the Studios menu.",
         ("Show my portfolio", "What is my net worth?", "I hold 0.25 BTC at 58000 on Coinbase",
-         "I have 2500 USD in my Chase account", "I sold 2 AAPL at 210"),
+         "I have 2500 USD in my Chase account", "I sold 2 AAPL at 210", "How risky is my portfolio?",
+         "What happens to my portfolio if bitcoin halves?"),
         tools=("portfolio_*",),
         keywords=("portfolio", "net worth", "holdings", "my stocks", "my crypto", "how much am i worth", "assets",
                   "cost basis", "unrealised", "unrealized"),
@@ -640,7 +708,7 @@ CATALOG: tuple[Capability, ...] = (
         "growth", "Freelance, sales and revenue workflows", "📈",
         "Find public opportunities, score supplied evidence, build local drafts and bundles, track experiments and report recorded revenue.",
         "Give HAYAT your actual skills, brief, source URLs or measurements. Drafts stay local; outbound campaigns require review and email setup.",
-        ("Find freelance jobs for Python automation", "Show my revenue dashboard", "Show my sales pipeline",
+        ("Find freelance jobs for Python automation", "Find freelance translation work in Berlin", "Show my revenue dashboard", "Show my sales pipeline",
          "Find income ideas for Python and spreadsheets", "Show Osiris playbook"),
         tools=tuple(tool.name for tool in REVENUE_TOOLS) + ('revenue_tool_catalog',),
         keywords=("freelance", "sales", "pipeline", "revenue", "outreach", "proposal", "retainer", "affiliate",
@@ -667,7 +735,7 @@ CATALOG: tuple[Capability, ...] = (
         "Ask for the app by name. HAYAT shows what it will install and waits for your yes.",
         ("Install VLC", "Is numpy installed?", "Find a smaller AI model for coding"),
         tools=("install_package", "uninstall_package", "check_package", "package_status", "find_software",
-               "install_software", "find_model", "pull_model"),
+               "install_software", "find_model", "find_models_for", "pull_model"),
         keywords=("install", "uninstall", "software", "package", "winget", "model", "models", "add-on", "update"),
     ),
     Capability(
@@ -681,18 +749,29 @@ CATALOG: tuple[Capability, ...] = (
         keywords=("connect", "connector", "connectors", "integration", "account", "mcp", "notion", "service"),
     ),
     Capability(
+        "calendar", "Dates, holidays, Sun and Moon", "🌙",
+        "Work out dates of holidays and feasts, clock changes, days between dates, sunrise, sunset, prayer times, Moon phases and eclipses, right on this computer.",
+        "Ask \"When is Easter 2028?\", \"How many days until Eid?\", \"When do the clocks go back in the UK?\", \"What time is sunset in Leeds?\" or \"When is the next solar eclipse?\". The answers are "
+        "calculated, not remembered or searched for; a town I don't know is looked up first. \"And in 2029?\" or \"and in Paris?\" right after works too. "
+        "It knows the time in every country, and days, weeks and months from a date.",
+        ("What time is sunset in Leeds?", "When is Easter 2028?", "How many days until Diwali?", "When do the clocks go forward in the UK?", "When is the next full moon?", "When is the next solar eclipse?",
+         "Prayer times in Bradford today", "Is Monday a bank holiday?", "What time is it in Nairobi?", "What day is 100 days before 14 March 2027?"),
+        tools=("sky_times", "public_holidays"),
+        keywords=("sunset", "sunrise", "daylight", "how long is the day", "prayer times", "namaz", "full moon", "new moon", "moon phase", "eclipse", "easter", "ramadan", "eid", "diwali", "clocks go", "daylight saving",
+                  "leap year", "bank holiday", "public holiday", "public holidays", "national holiday", "days until", "which day"),
+    ),
+    Capability(
         "automation", "Automate and remind", "⏰",
-        "Countdown timers, alarms and reminders that go off when due, rules that react to events, and jobs that run "
+        "Countdown timers, alarms and reminders that go off when due, once or again and again, rules that react to events, and jobs that run "
         "later or every day.",
-        "Say \"Start a timer for 10 minutes\", \"Set an alarm for 7:30\", \"Remind me in 20 minutes to ...\", "
+        "Say \"Start a timer for 10 minutes\", \"Set an alarm for 7:30\", \"Remind me on 3 March to pay the tax\", \"Remind me the day before Easter to ...\", \"Remind me on Mondays and Thursdays at 6 to train\", "
         "\"Every ...\" or \"When ...\". What goes off is said in the chat, aloud and with a chime, while HAYAT runs.",
         ("Start a timer for 10 minutes called tea", "Set an alarm for 7:30", "Remind me in 20 minutes to call Ana",
-         "Remind me every day at 9 to drink water", "Show my automation rules", "When a download finishes, tell me"),
+         "Remind me every day at 9 to drink water", "Remind me on 3 March at 5pm to pay the tax", "Remind me on the last Friday of every month to send the invoice", "Show my automation rules", "When a download finishes, tell me"),
         tools=("add_proactive_rule", "proactive_rules", "countdown_timer_*", "alarm_*", "reminder_*", "reminders_list",
-               "public_holidays"),
+               "tell_when_downloaded"),
         keywords=("remind", "reminder", "reminders", "timer", "countdown", "alarm", "alarms", "wake me", "snooze",
-                  "schedule", "every", "daily", "automate", "automation", "rule", "when",
-                  "public holiday", "public holidays", "bank holiday", "national holiday"),
+                  "schedule", "every", "daily", "automate", "automation", "rule", "when"),
     ),
     Capability(
         "health", "Check itself and stay healthy", "🩺",
@@ -700,26 +779,40 @@ CATALOG: tuple[Capability, ...] = (
         "Ask for a self check, or open Health or Brain 5D. Startup readiness lists configured parts, deferred engines and skill dependency issues.",
         ("Run a self check", "What tools do you have?", "Back up your database", "What can't you do?",
          "How do you work?", "Which tool would you use to make an invoice?", "What are your parts doing right now?",
-         "Investigate why the last reply failed"),
+         "Investigate why the last reply failed", "Measure how fast your brain reads on this computer"),
         tools=("system_status", "disk_space", "list_processes", "startup_readiness", "get_agent_state", "explain_my_tools", "audit_tool_contracts", "brain_mesh_*", "metacognition_status",
                "incident_snapshot", "investigate_incident", "create_database_backup", "model_delegation_map", "my_capabilities", "about_hayat",
-               "body_status"),
+               "body_status", "brain_speed_measure"),
         keywords=("health", "status", "check", "backup", "back up", "diagnose", "brain", "self check", "tools",
-                  "capabilities", "working", "parts doing", "coordinat", "background parts"),
+                  "capabilities", "working", "parts doing", "coordinat", "background parts", "reading speed"),
         opens="view:operator", opens_label="Brain 5D",
     ),
     Capability(
         "learning", "Keep learning", "📚",
         "Learn new topics in the background while you are away, and review what it learned.",
-        "Ask it to learn about something, or ask what it learned today.",
+        "Ask it to learn about something, or ask what it learned today. \"Keep learning 24/7\" keeps it reading public sources whenever "
+        "HAYAT is open and you don't need it; \"stop learning\" ends that. The same switch is in Mind, on the Memory page.",
         ("What did you learn today?", "Learn about electric cars in the background",
-         "Show your learning plan"),
+         "Show your learning plan", "Keep learning 24/7", "Are you learning right now?", "What are you curious about?"),
         tools=("adaptive_learning_curriculum", "queue_adaptive_learning", "run_adaptive_review"),
         keywords=("learn", "learning", "study", "improve", "background", "curriculum", "review"),
     ),
 )
 
 BY_KEY = {capability.key: capability for capability in CATALOG}
+
+#: How the areas are shown to a person: what most people begin with comes first. CATALOG keeps its own order, which decides between equal matches.
+_SHOWN_FIRST = (
+    "chat", "research", "memory", "files", "tables", "charts", "calendar", "automation", "voice", "computer", "browser", "messages", "money", "jobs", "markets", "public_intelligence",
+    "media", "senses", "scam_check", "computer_safety", "avatar", "code", "text_analysis", "languages", "learning", "learning_atlas", "act_online", "accounts", "growth", "portfolio", "radio_connectivity",
+    "image_files", "people_recognition", "owner_check", "location_privacy", "privacy_masks", "email_check", "home_network", "wifi_sensing", "networking", "web3", "invention", "research_lab", "reverse_engineer",
+    "replica", "software", "connect", "health")
+
+
+def in_order() -> list[Capability]:
+    """Every area, the everyday ones first; one that the list doesn't name yet stands at the end."""
+    place = {key: at for at, key in enumerate(_SHOWN_FIRST)}
+    return sorted(CATALOG, key=lambda capability: place.get(capability.key, len(place)))
 
 #: Asking for the whole picture rather than about one ability.
 OVERVIEW_QUESTION = re.compile(
@@ -747,7 +840,10 @@ def classify(names: list[str] | set[str]) -> tuple[dict[str, list[str]], list[st
 
 def match(text: str, limit: int = 3) -> list[Capability]:
     """The areas a request or question is about, best first, by the words people use."""
-    lowered = " " + " ".join(re.findall(r"[a-z0-9'@.-]+", (text or "").lower())) + " "
+    words = re.findall(r"[a-z0-9'@.-]+", (text or "").lower())
+    # "sales.xlsx" speaks of a spreadsheet as much as the word does.
+    words += [ending for word in words if (ending := word.rpartition(".")[2]) != word and ending.isalpha()]
+    lowered = " " + " ".join(words) + " "
     scored = []
     for capability in CATALOG:
         score = 0
@@ -860,7 +956,7 @@ def overview(runtime: Any) -> str:
     names = sorted(runtime.registry.names())
     lines = [f"Here is everything I can do on this computer ({len(names)} tools behind it). "
              "Just ask in your own words.", ""]
-    for capability in CATALOG:
+    for capability in in_order():
         state, note = readiness(capability, runtime)
         flag = "" if state == "ready" else ("  [needs setup]" if state == "setup" else "  [off]")
         lines.append(f"{capability.icon} {capability.title}{flag}: {capability.summary}")
@@ -882,25 +978,25 @@ def can_you(question: str, runtime: Any) -> str | None:
              if words <= word_forms(' '.join(item.keywords) + ' ' + item.title)]
     if not found:
         return None
-    names = sorted(runtime.registry.names())
-    lines = []
-    for capability in found:
-        state, note = readiness(capability, runtime)
-        tools = tools_in(capability, names)
-        opening = "Yes." if state == "ready" else ("Yes, after a setup step." if state == "setup" else "Not right now.")
-        lines.append(f"{opening} {capability.icon} {capability.title}: {capability.summary}")
-        lines.append(f"  How: {capability.how}")
-        lines.append("  Try: " + " | ".join(f"\"{example}\"" for example in capability.examples[:2]))
-        if note and note != "Ready.":
-            lines.append(f"  {note}")
-        if tools:
-            # The tools for what was actually asked first: "invoices" lists invoice_* before business_*.
-            words = {word.rstrip("s") for word in re.findall(r"[a-z]{3,}", question.lower())}
-            tools = sorted(tools, key=lambda name: (-sum(word in name for word in words), name))
-            lines.append(f"  Behind it: {len(tools)} tool{'s' if len(tools) != 1 else ''} "
-                         f"({', '.join(tools[:5])}{', ...' if len(tools) > 5 else ''}).")
-        lines.append("")
-    return "\n".join(lines).rstrip()
+    return "\n\n".join(about(capability, runtime, question) for capability in found)
+
+
+def about(capability: Capability, runtime: Any, question: str = "") -> str:
+    """One area in plain words: whether it is ready, what it does, how to start and what to try."""
+    state, note = readiness(capability, runtime)
+    tools = tools_in(capability, sorted(runtime.registry.names()))
+    opening = "Yes." if state == "ready" else ("Yes, after a setup step." if state == "setup" else "Not right now.")
+    lines = [f"{opening} {capability.icon} {capability.title}: {capability.summary}", f"  How: {capability.how}",
+             "  Try: " + " | ".join(f"\"{example}\"" for example in capability.examples[:2])]
+    if note and note != "Ready.":
+        lines.append(f"  {note}")
+    if tools:
+        # The tools for what was actually asked first: "invoices" lists invoice_* before business_*.
+        words = {word.rstrip("s") for word in re.findall(r"[a-z]{3,}", question.lower())}
+        tools = sorted(tools, key=lambda name: (-sum(word in name for word in words), name))
+        lines.append(f"  Behind it: {len(tools)} tool{'s' if len(tools) != 1 else ''} "
+                     f"({', '.join(tools[:5])}{', ...' if len(tools) > 5 else ''}).")
+    return "\n".join(lines)
 
 
 def register_capability_tools(registry: Any, runtime_supplier: Any) -> None:
@@ -936,6 +1032,10 @@ _COMMONLY_ASSUMED: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make or answer phone calls", ("phone_call", "call_phone", "voip")),
     ("read text messages or WhatsApp chats", ("whatsapp_read", "sms_read", "read_messages")),
     ("track the owner's location history", ("location_history",)),
+    # "Connect your bank through Accounts & sign-in", "if you've linked a Fitbit there": neither can be linked (live, 2026-12-24).
+    ("switch or check lights, heating, locks or machines in a home", ("home_assistant", "smart_home")),
+    ("connect a bank or see a bank balance or statement", ("bank_read", "bank_balance", "bank_statement")),
+    ("read steps, heart rate or anything else from a fitness band, a watch or a phone", ("health_read", "fitness", "wearable")),
 )
 
 
@@ -947,6 +1047,9 @@ _ASSUMED_SUBJECTS = {
     "make or answer phone calls": r"\b(?:phone\s+calls?|call\s+(?:him|her|them|you)|voicemails?)\b",
     "read text messages or WhatsApp chats": r"\b(?:text\s+messages?|sms|whatsapp\s+(?:chats?|messages?)|dms?)\b",
     "track the owner's location history": r"\blocation\s+history\b",
+    "switch or check lights, heating, locks or machines in a home": r"\b(?:smart\s+home|lights?|lamps?|heating|thermostat|oven|washing\s+machine|front\s+door)\b",
+    "connect a bank or see a bank balance or statement": r"\bbank(?:ing)?\b|\b(?:savings|current|checking)\s+account\b",
+    "read steps, heart rate or anything else from a fitness band, a watch or a phone": r"\b(?:fitness\s+(?:bands?|trackers?)|smart\s*watch|wearables?|health\s+app|heart\s+rate|step\s+count|steps\s+(?:you|i)|blood\s+pressure)\b",
 }
 
 
@@ -972,5 +1075,8 @@ def abilities_note(names: list[str] | set[str]) -> str:
     if missing:
         note += "HAYAT has no tool to " + ", ".join(missing) + ", so never offer or claim those. "
     if "account_read" in names:
-        note += "Inbox and calendar reading require a connected account and its granted scopes; check account status first. "
+        from app.accounts import PROVIDERS
+
+        note += ("Inbox and calendar reading require a connected account and its granted scopes; check account status first. "
+                 f"Accounts & sign-in can connect {', '.join(provider.name for provider in PROVIDERS.values())}; no bank, shop or health service. ")
     return note

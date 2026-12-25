@@ -4,6 +4,10 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 
+#: A run's answer when nothing could be read, and when nothing it read held up. The chat tells it as app/research/jobs.nothing_answers_it does.
+NOTHING_READ = "No readable public evidence was retrieved for this question."
+NOTHING_VALIDATED = "I retrieved pages but could not validate any factual claim against their contents."
+
 
 class ClaimStatus(StrEnum):
     SUPPORTED = "SUPPORTED"

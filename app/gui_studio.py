@@ -207,11 +207,16 @@ class ControlStudio(tk.Toplevel):
         row.pack(fill="x", pady=12)
         self.model_buttons = {}
         for title, action in (("Refresh models", self.refresh_models), ("Load selected", lambda: self.change_model(True)),
-                              ("Unload selected", lambda: self.change_model(False))):
+                              ("Unload selected", lambda: self.change_model(False)),
+                              ("Measure reading speed", self.measure_speed)):
             self.model_buttons[title] = ttk.Button(row, text=title, style="Hayat.TButton", command=action)
             self.model_buttons[title].pack(side="left", padx=3)
         self._model_selected()
         self.label(footer, "Load and unload run only when you click them.")
+        from app.models.server_tuning import standing_line
+        self.speed_detail = DisplayVar(self, standing_line())
+        tk.Label(footer, textvariable=self.speed_detail, bg=self.palette.BLACK, fg=self.palette.HOLO,
+                 wraplength=680, justify="left", anchor="w", font=("Segoe UI", 9)).pack(fill="x", pady=(0, 8))
         from app.models.colibri_service import ColibriService
         if not hasattr(self.gui.runtime, 'colibri_service'):
             self.gui.runtime.colibri_service = ColibriService()
@@ -327,6 +332,23 @@ class ControlStudio(tk.Toplevel):
         show_empty(self.models, "No models installed in HAYAT's folder yet. Run setup (python -m scripts.setup) to download the brain.",
                    self.palette)
 
+    def measure_speed(self):
+        """Find out how the brain reads fastest on this computer (app/models/server_tuning.py) and keep the setting."""
+        from app.models.server_tuning import TOOL
+
+        def work():
+            result = self.gui.runtime.registry.execute(TOOL, {})
+            if not result.success:
+                raise RuntimeError(result.error or "The measurement did not finish.")
+            return result.output
+
+        self.run_job("Measuring how fast the brain reads, about two minutes; HAYAT can't answer meanwhile", work,
+                     self.paint_speed)
+
+    def paint_speed(self, result):
+        self.speed_detail.set(result["message"])
+        self.set_status(result["message"].splitlines()[0], "models")
+
     def change_model(self, load):
         from app.models.desktop import DesktopModels
         selected = self.models.selection()
@@ -421,7 +443,7 @@ class ControlStudio(tk.Toplevel):
             self.progress.stop()
             self.progress.pack_forget()
             self.set_status(plain_error(error) if error else "Done", page)
-            if error and page == "models":
+            if error and page == "models" and complete != self.paint_speed:
                 from app.gui_empty import show_empty
                 self.models.delete(*self.models.get_children())
                 show_empty(self.models, plain_error(error), self.palette)

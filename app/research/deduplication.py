@@ -3,7 +3,7 @@ from __future__ import annotations
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
-TRACKING = {"fbclid", "gclid", "mc_cid", "mc_eid"}
+TRACKING = {"fbclid", "gclid", "mc_cid", "mc_eid", "traffic_source", "at_medium", "at_campaign"}
 
 
 def canonicalize_url(url: str) -> str:

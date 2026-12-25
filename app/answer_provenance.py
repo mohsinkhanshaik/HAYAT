@@ -77,6 +77,12 @@ def _describe(runtime: Any) -> list[str]:
         lines.append("Skeptical review could not complete" + (
             "; the requested correction failed, so the original draft was retained."
             if review.get("state") == "revision_failed" else "; the original draft was retained."))
+    facts = getattr(conversation, "last_facts", None)
+    if getattr(facts, "statements", None) and getattr(facts, "lowest", None) is not None:
+        told = len(facts.statements)
+        lines.append(f"Went over {told} statement{'s' if told != 1 else ''} it made from memory: {facts.lowest:.0%} sure of the one it is least sure of"
+                     + (f"; left out {len(facts.left_out)} it didn't stand by." if facts.left_out else "."))
+        lines.append("That is the brain judging itself, not a check against a source.")
     standing = (getattr(session, "standing_instruction", None) or {})
     if standing.get("rule"):
         left = standing.get("remaining")

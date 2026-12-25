@@ -58,7 +58,7 @@ _ASSENT = (r"(?:yes|yep|yup|yeah|yea|yh|ya|aye|ok(?:ay)?|okie|kk?|sure(?:\s+thin
 _PLEASANT = (r"(?:(?:that|it)(?:['’]s|\s+is|\s+looks|\s+sounds)\s+(?:good|great|perfect|fine|lovely|nice)|(?:i\s+)?(?:love|like)\s+(?:it|that)|"
              r"great(?:\s+idea)?|good(?:\s+idea)?|perfect|nice(?:\s+one)?|cool|lovely|awesome|excellent|thanks(?:\s+a\s+lot)?|thank\s+you|"
              r"thx|ty|then|now|hayat|bro|mate|man|buddy)")
-_YES = re.compile(rf"(?i)^[\W_]*(?:(?:{_PLEASANT})[\W_]+)*{_ASSENT}(?:[\W_]+(?:{_ASSENT}|{_PLEASANT}))*[\W_]*$")
+_YES = re.compile(rf"(?i)^[\W_]*(?:(?:{_PLEASANT})[\W_]+)*{_ASSENT}(?:[\W_]+(?:{_ASSENT}|{_PLEASANT}|(?:to\s+)?(?:both|everything|all(?:\s+(?:of\s+)?(?:it|them|that))?)|to\s+(?:it|that)))*[\W_]*$")
 #: "Yes, but call it lunch.txt", "ok, put it in the notes folder instead".
 _YES_BUT = re.compile(rf"(?i)^[\W_]*(?:(?:{_ASSENT}|{_PLEASANT})[\W_]+)+(?:but\s+|and\s+)?(?:please\s+)?"
                       r"(?:(?:call|name)\s+(?:it|that|the\s+file)\s+|(?:save|put|store|write)\s+(?:it|that|this)\s+(?:(?:as|to)\s+)?|"

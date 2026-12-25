@@ -36,7 +36,7 @@ class KeysWindow(tk.Toplevel):
         tk.Label(self, text=INTRO, bg=p.BLACK, fg=p.MUTED, wraplength=820, justify="left", anchor="w").pack(fill="x", padx=16)
         holder = tk.Frame(self, bg=p.BLACK)
         holder.pack(fill="both", expand=True, padx=16, pady=10)
-        canvas = tk.Canvas(holder, bg=p.BLACK, highlightthickness=0)
+        canvas = self.canvas = tk.Canvas(holder, bg=p.BLACK, highlightthickness=0)
         scroll = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -48,13 +48,14 @@ class KeysWindow(tk.Toplevel):
         from app.gui_motion import attach
         attach(canvas)
         self.rows: dict[str, dict[str, Any]] = {}
+        self.groups: dict[str, tk.Label] = {}
         self._results: queue.Queue = queue.Queue()  # test outcomes from worker threads, shown by the UI thread
         group = None
         for item in keys.status():
             if item["group"] != group:
                 group = item["group"]
-                tk.Label(self.list, text=group.upper(), bg=p.BLACK, fg=p.GOLD, font=("Segoe UI Semibold", 9), anchor="w").pack(
-                    fill="x", pady=(10, 2))
+                heading = self.groups[group.casefold()] = tk.Label(self.list, text=group.upper(), bg=p.BLACK, fg=p.GOLD, font=("Segoe UI Semibold", 9), anchor="w")
+                heading.pack(fill="x", pady=(10, 2))
             self._row(item)
         from app.gui_icons import apply_icons
         from app.gui_windows import place_over
@@ -71,18 +72,33 @@ class KeysWindow(tk.Toplevel):
         tk.Label(top, text=item["title"], bg=p.PANEL, fg=p.WHITE, font=("Segoe UI Semibold", 10), anchor="w").pack(side="left")
         state = DisplayVar(self, item["state"])
         tk.Label(top, textvariable=state, bg=p.PANEL, fg=p.MUTED, font=("Segoe UI", 9)).pack(side="right")
-        tk.Label(frame, text=item["unlocks"], bg=p.PANEL, fg=p.MUTED, font=("Segoe UI", 9), anchor="w", justify="left").pack(fill="x")
+        unlocks = tk.Label(frame, text=item["unlocks"], bg=p.PANEL, fg=p.MUTED, font=("Segoe UI", 9), anchor="w", justify="left")
+        unlocks.pack(fill="x")
+        unlocks.bind("<Configure>", lambda event: unlocks.configure(wraplength=max(300, event.width - 4)))
         controls = tk.Frame(frame, bg=p.PANEL)
         controls.pack(fill="x", pady=(4, 0))
         value = StringVar(self, "")
-        ttk.Entry(controls, textvariable=value, show="•", width=40).pack(side="left", fill="x", expand=True)
+        entry = ttk.Entry(controls, textvariable=value, show="•", width=40)
+        entry.pack(side="left", fill="x", expand=True)
         for label, command, icon in (("Get a free key", lambda: self.gui._open_source(item["signup"]), "link"),
                                      ("Save & test", lambda: self.save(item["name"]), "check"),
                                      ("Remove", lambda: self.remove(item["name"]), "stop")):
             button = ttk.Button(controls, text=label, style="Compact.Hayat.TButton", command=command)
             button._hayat_icon = icon
             button.pack(side="left", padx=(6, 0))
-        self.rows[item["name"]] = {"value": value, "state": state}
+        self.rows[item["name"]] = {"value": value, "state": state, "frame": frame, "entry": entry}
+
+    def reveal(self, name: str) -> None:
+        """Scroll to one key's row and put the cursor in its box ("Reed" picked in Jobs → Sources), or to a group of keys ("Jobs")."""
+        row = self.rows.get(name)
+        place = row["frame"] if row else self.groups.get(name.casefold())
+        if place is None:
+            return
+        self.update_idletasks()
+        height = max(1, self.list.winfo_height())
+        self.canvas.yview_moveto(max(0, place.winfo_y() - (40 if row else 8)) / height)
+        if row:
+            row["entry"].focus_set()
 
     def save(self, name: str) -> bool:
         row = self.rows[name]

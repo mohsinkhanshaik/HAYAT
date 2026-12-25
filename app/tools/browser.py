@@ -395,6 +395,25 @@ class BrowserTools:
         data["retrieved_at"] = datetime.now(UTC).isoformat()
         return data
 
+    def page_html(self, url: str, settle_seconds: float = 8.0) -> dict[str, Any]:
+        """A page's own HTML once its scripts have run, read in a tab of its own: the tab in use stays where it was."""
+        url = validate_public_url(url)
+        if self.context is None or self._owner_ident not in (None, threading.get_ident()):
+            self._page()
+        assert self.context is not None
+        page = self.context.new_page()
+        try:
+            response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            if response is not None and not 200 <= response.status < 400:
+                raise ValueError(f"The rendered page returned HTTP {response.status}.")
+            try:
+                page.wait_for_load_state("networkidle", timeout=max(1, int(settle_seconds * 1000)))
+            except Exception:                                    # a page that never goes quiet is read as it stands
+                log_swallowed(_log, "waiting for a page's scripts to finish")
+            return {"url": page.url, "title": page.title(), "html": page.content()[:8_000_000], "trust": "untrusted_external_data"}
+        finally:
+            page.close()
+
     def new_tab(self, url: str = "about:blank") -> dict[str, Any]:
         if self.context is None:
             self.launch()

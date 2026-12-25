@@ -367,3 +367,8 @@ def test_the_assistant_opens_the_windows_location_page(monkeypatch):
         assert opened == ["windows"]
     finally:
         runtime.close()
+
+
+def test_a_region_is_known_by_the_part_of_its_name_that_is_said_alone():
+    assert "java" in lp.region_words("West Java") and lp.region_words("Goa") == {"goa"}
+    assert "westphalia" in lp.region_words("North Rhine-Westphalia") and "baja california" in lp.region_words("Baja California Sur") and lp.region_words("") == set()

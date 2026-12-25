@@ -62,6 +62,14 @@ def feature_inventory(gui):
         callback = getattr(gui, method, None)
         if callable(callback):
             rows.append(Feature('studio:' + method, title, 'Studios', 'Open ' + title, callback))
+    # Every other window of the Studios menu: two dozen of them could not be searched for (2026-12-22).
+    from app.gui_places import STUDIOS, open_named
+    known = {row.key.split(':', 1)[1] for row in rows}
+    for section, studios in STUDIOS:
+        for label, method in studios:
+            if method not in known and callable(getattr(gui, method.partition(':')[0], None)):
+                rows.append(Feature('studio:' + method, label, 'Studios', f'Open {label} · {section}',
+                                    lambda value=method: open_named(gui, value)))
     names = gui.runtime.registry.names()
     grouped, _ = capabilities.classify(names)
     for name in names:

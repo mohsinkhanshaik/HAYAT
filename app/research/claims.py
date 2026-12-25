@@ -200,30 +200,31 @@ class ClaimExtractor:
             ) else 0.0
             topical = 1.0
             ranked.append((topical + direct * .35 + relevance * 0.72 + specificity * 0.14 + normative * 0.14, sentence[:1200]))
-        claims: list[Claim] = []
+        return [self.claim_from(query, source, sentence, excerpt)
+                for _, sentence in sorted(ranked, key=lambda item: item[0], reverse=True)[:max_claims]]
+
+    def claim_from(self, query: str, source: SourceDocument, sentence: str, excerpt: str) -> Claim:
+        """The claim one sentence or line of a page makes, with the page as its evidence."""
         freshness, _ = classify_freshness(query)
         now = datetime.now(UTC).isoformat()
-        for _, sentence in sorted(ranked, key=lambda item: item[0], reverse=True)[:max_claims]:
-            claim_id = stable_id("claim", sentence.lower())
-            evidence_id = stable_id("evidence", claim_id, source.content_hash, sentence)
-            location = self._location(source, sentence)
-            directness = overlap(sentence, excerpt)
-            support = SupportType.DIRECT if directness >= 0.75 else SupportType.INFERRED if directness >= 0.45 else SupportType.WEAK
-            evidence = Evidence(
-                evidence_id, claim_id, source.final_url, source.title, sentence, source.quality, source.retrieved_at,
-                source.published_at, location, support, round(min(1.0, directness * 0.65 + source.quality * 0.35), 3),
-                "supporting", source.content_hash, source.independence_group,
-            )
-            claim_type = self._claim_type(sentence, query)
-            years = re.findall(r"\b(?:19|20)\d{2}\b", sentence)
-            valid_from = f"{years[-1]}-01-01T00:00:00+00:00" if claim_type == ClaimType.TEMPORAL and years else None
-            claim = Claim(
-                claim_id, sentence, claim_type, ClaimStatus.SUPPORTED if support == SupportType.DIRECT else ClaimStatus.PARTIALLY_SUPPORTED,
-                [evidence], [], 0.0, freshness, validity_horizon(source.retrieved_at, freshness), now, now,
-                valid_from, None, extract_entities(sentence), tokens(sentence)[:20], self._scope(sentence),
-            )
-            claims.append(claim)
-        return claims
+        claim_id = stable_id("claim", sentence.lower())
+        evidence_id = stable_id("evidence", claim_id, source.content_hash, sentence)
+        location = self._location(source, sentence)
+        directness = overlap(sentence, excerpt)
+        support = SupportType.DIRECT if directness >= 0.75 else SupportType.INFERRED if directness >= 0.45 else SupportType.WEAK
+        evidence = Evidence(
+            evidence_id, claim_id, source.final_url, source.title, sentence, source.quality, source.retrieved_at,
+            source.published_at, location, support, round(min(1.0, directness * 0.65 + source.quality * 0.35), 3),
+            "supporting", source.content_hash, source.independence_group,
+        )
+        claim_type = self._claim_type(sentence, query)
+        years = re.findall(r"\b(?:19|20)\d{2}\b", sentence)
+        valid_from = f"{years[-1]}-01-01T00:00:00+00:00" if claim_type == ClaimType.TEMPORAL and years else None
+        return Claim(
+            claim_id, sentence, claim_type, ClaimStatus.SUPPORTED if support == SupportType.DIRECT else ClaimStatus.PARTIALLY_SUPPORTED,
+            [evidence], [], 0.0, freshness, validity_horizon(source.retrieved_at, freshness), now, now,
+            valid_from, None, extract_entities(sentence), tokens(sentence)[:20], self._scope(sentence),
+        )
 
     @staticmethod
     def _location(source: SourceDocument, sentence: str) -> str:

@@ -14,7 +14,7 @@ from records HAYAT already keeps, with a stated threshold:
  7  Reasoning             accuracy on the held-out reasoning families: arithmetic, units, dates, letters, reading
  8  Prediction            its predictions of the owner's next request, against a no-hindsight habit guess
  9  Abstraction           a recovery that worked across unrelated tasks, or a reviewed procedure reused successfully
-10  Metacognition         whether its own confidence levels match how often the owner found its replies right
+10  Metacognition         whether its own confidence tells the replies the owner found right from the wrong ones
 11  Independent learning  answers it learned before being asked that the owner then did ask
 12  Problem-solving       success on tasks unlike any it had done before
 ==  ====================  ==========================================================================================
@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app.localtime import day as local_day
 
 _log = logging.getLogger(__name__)
 
@@ -136,11 +137,11 @@ class CognitiveDevelopment:
         if flagged.get("decisions"):
             detail += (f" In your own chats: {flagged['decisions']} messages placed, {flagged['flagged_wrong']} that "
                        "you marked as wrongly separated or joined.")
-        owner_ok = flagged.get("owner_checked_accuracy")
+        decided = flagged.get("decisions", 0)
         return _stage(2, "Recognition", "topic-routing accuracy (labelled benchmark)", result["relation_accuracy"], 0.85,
                       detail, "app/evaluation/topic_cases.py + topics.db",
                       "Mark wrongly split or joined messages in the chat; each becomes a new benchmark case.",
-                      extra_ok=owner_ok is None or flagged.get("decisions", 0) < 20 or owner_ok >= 0.85)
+                      extra_ok=decided < 20 or flagged["flagged_wrong"] <= 0.15 * decided)
 
     def _association(self, rt: Any) -> Stage:
         network = getattr(rt, "memory_network", None)
@@ -164,9 +165,13 @@ class CognitiveDevelopment:
             return None
         with closing(sqlite3.connect(path, timeout=5)) as db:
             by_status = {row[0]: int(row[1]) for row in db.execute("SELECT status, COUNT(*) FROM learning_queue GROUP BY status")}
+            # Its own: what research left open, likely follow-ups, sources that disagree, knowledge that may be out of
+            # date, its own failures and measured gaps. Not what the owner asked for or a task they gave. The list held three
+            # names no part of HAYAT ever writes and missed the ones it does (2026-12-21).
             own = {row[0]: int(row[1]) for row in db.execute(
-                "SELECT status, COUNT(*) FROM learning_queue WHERE source IN ('open_question','anticipated_follow_up',"
-                "'idle_reflection','knowledge_gap','curiosity') GROUP BY status")}
+                "SELECT status, COUNT(*) FROM learning_queue WHERE source IN ('open_question','anticipated_follow_up','follow_up',"
+                "'reflection_conflict','reflection_stale','stale_refresh','forecast_check','runtime_failure') OR source LIKE 'adaptive%' "
+                "GROUP BY status")}
             matched, mismatched = db.execute("SELECT COALESCE(SUM(match_count),0), COALESCE(SUM(mismatch_count),0) "
                                              "FROM learning_queue WHERE source='anticipated_follow_up'").fetchone()
         return {"by_status": by_status, "own": own, "matched": int(matched), "mismatched": int(mismatched)}
@@ -174,13 +179,14 @@ class CognitiveDevelopment:
     def _curiosity(self, counts: dict[str, Any] | None) -> Stage:
         if counts is None:
             return _unmeasured(4, "Curiosity", "own questions learned", 5, "learning.db", "the background learner "
-                               "has no queue yet", "Let the background learner run while HAYAT is idle.")
+                               "has no queue yet", "Say \"keep learning 24/7\", or press Learn 24/7 in Memory & learning.")
         asked = sum(counts["own"].values())
         learned = counts["own"].get("learned", 0)
         return _stage(4, "Curiosity", "own questions learned", learned, 5,
-                      f"{asked} questions it raised itself (open questions, likely follow-ups, gaps); {learned} learned, "
+                      f"{asked} questions it raised itself (left open by research, likely follow-ups, disagreeing or old sources, "
+                      f"its own failures and gaps); {learned} learned, "
                       f"{counts['own'].get('failed', 0)} failed.", "learning.db learning_queue",
-                      "Unanswered research questions are queued automatically; idle time lets them be learned.",
+                      "Questions it can't answer fully go on its list by themselves; \"Learn 24/7\" lets it read about them while you're away.",
                       extra_ok=asked >= 10, extra_needed=f"{asked} of the 10 questions it must raise itself")
 
     def _experimentation(self, rt: Any) -> Stage:
@@ -209,7 +215,7 @@ class CognitiveDevelopment:
         return _stage(6, "Understanding", "held-out accuracy (whole assistant)", accuracy, 0.85,
                       f"{holdout.get('correct')} of {cases} held-out questions right ({cases - completed} unanswered)"
                       + (f" (95% interval {interval[0]:.0%}–{interval[1]:.0%})" if len(interval) == 2 else "")
-                      + f", graded by code, run {str(holdout.get('finished_at') or '')[:10]} ({holdout['file']}).",
+                      + f", graded by code, run {local_day(holdout.get('finished_at'))} ({holdout['file']}).",
                       "data/benchmarks/holdout", "A complete (not partial) run gives a firmer figure.",
                       extra_ok=completed >= 20, extra_needed=f"{completed} of the 20 answered held-out questions")
 
@@ -292,8 +298,7 @@ class CognitiveDevelopment:
             return None
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as db:
             db.row_factory = sqlite3.Row
-            return db.execute("SELECT goal, words, success, failed_tool, failure_class, fix_tools FROM experiences "
-                              "ORDER BY id").fetchall()
+            return db.execute("SELECT * FROM experiences ORDER BY id").fetchall()
 
     @staticmethod
     def _overlap(first: set[str], second: set[str]) -> float:
@@ -303,13 +308,9 @@ class CognitiveDevelopment:
         if rows is None:
             return _unmeasured(9, "Abstraction", "strategies that carried across unrelated tasks", 2, "experience.db",
                                "no experience memory", "Give HAYAT tasks that use tools.")
-        by_strategy: dict[tuple[str, str, str], list[set[str]]] = {}
-        for row in rows:
-            if row["success"] and row["fix_tools"] not in ("", "[]"):
-                key = (row["failed_tool"], row["failure_class"], row["fix_tools"])
-                by_strategy.setdefault(key, []).append(set(str(row["words"]).split()))
-        general = [key for key, goals in by_strategy.items()
-                   if any(self._overlap(a, b) < 0.3 for index, a in enumerate(goals) for b in goals[index + 1:])]
+        from app.experience import strategies_in
+
+        general = strategies_in(rows)
         reused = 0
         memory = getattr(rt, "memory", None)
         if memory is not None:
@@ -319,7 +320,8 @@ class CognitiveDevelopment:
                                  .fetchone()[0])
             except sqlite3.Error:
                 reused = 0
-        names = "; ".join(f"{tool or 'a step'} {kind or 'failure'} -> {fix}" for tool, kind, fix in general[:3])
+        names = "; ".join(f"after {item['failure'].replace('_', ' ')} ({', '.join(item['tools'][:2])}): {item['how']}, "
+                          f"{item['goals']} unrelated tasks" for item in general[:3])
         return _stage(9, "Abstraction", "strategies that carried across unrelated tasks", len(general) + reused, 2,
                       f"{len(general)} recoveries worked on tasks with different goals"
                       + (f" ({names})" if names else "") + f"; {reused} reviewed procedures reused successfully.",
@@ -347,35 +349,44 @@ class CognitiveDevelopment:
     def _metacognition(self, rt: Any) -> Stage:
         memory = getattr(rt, "memory", None)
         if memory is None:
-            return _unmeasured(10, "Metacognition", "self-review matches your verdicts", 1, "self-review.db",
+            return _unmeasured(10, "Metacognition", "its confidence tells right replies from wrong ones", 0.5, "self-review.db",
                                "no memory database", "Tell HAYAT when a reply was right or wrong.")
         from app.self_review import LEVELS, SelfReviewLog
 
-        calibration = SelfReviewLog.beside(memory).calibration()
+        log = SelfReviewLog.beside(memory)
+        calibration, told = log.calibration(), log.discrimination()
         judged = sum(int(item["judged"]) for item in calibration.values())
-        ordered = [calibration[name] for _floor, name in sorted(LEVELS) if calibration.get(name, {}).get("judged")]
-        rates = [item["observed"] for item in ordered]
-        monotonic = len(rates) >= 2 and all(later >= earlier - 0.05 for earlier, later in zip(rates, rates[1:]))
-        detail = (f"You judged {judged} reviewed replies. "
-                  + ("; ".join(f"{name}: {item['right']}/{item['judged']} right" for _f, name in sorted(LEVELS)
-                               if (item := calibration.get(name, {})).get("judged")) or "No verdicts yet.")
-                  + (" Higher self-confidence went with more replies you found right." if monotonic else
-                     " Its confidence does not yet track how often you found it right." if len(rates) >= 2 else ""))
-        return _stage(10, "Metacognition", "self-review matches your verdicts", 1.0 if monotonic else 0.0, 1, detail,
+        levels = "; ".join(f"{name} confidence: {item['right']} of {item['judged']} right" for _f, name in sorted(LEVELS)
+                           if (item := calibration.get(name, {})).get("judged"))
+        area, low = told["auroc"], told["low"]
+        clear = area is not None and low > 0.5
+        if area is not None:
+            meaning = (f"A reply you found right had the higher confidence {area:.0%} of the time (95% interval "
+                       f"{low:.0%}–{told['high']:.0%}; a coin would manage 50%), "
+                       + ("so its confidence tells them apart." if clear else "which is not yet clearly better than chance."))
+        elif judged:
+            meaning = (f"You found {'every one' if told['right'] else 'none'} of them right, so nothing shows yet whether its "
+                       "confidence tells a right reply from a wrong one.")
+        else:
+            meaning = "No verdicts yet."
+        detail = f"You judged {judged} reviewed repl{'y' if judged == 1 else 'ies'}. " + (f"{levels}. " if levels else "") + meaning
+        needed = [f"{judged} of the 20 verdicts it needs from you"] if judged < 20 else []
+        needed += [f"{told[kind]} of the 5 replies you found {kind}" for kind in ("right", "wrong") if told[kind] < 5]
+        return _stage(10, "Metacognition", "its confidence tells right replies from wrong ones", area, 0.5, detail,
                       "self-review.db reviews", "Say \"that's right\" or \"that's wrong\" after replies.",
-                      extra_ok=judged >= 20, extra_needed=f"{judged} of the 20 verdicts it needs from you",
-                      show_value=False)
+                      extra_ok=clear and not needed,
+                      extra_needed="; ".join(needed) or "a difference clearly better than chance", show_value=False)
 
     def _independent(self, counts: dict[str, Any] | None) -> Stage:
         if counts is None:
             return _unmeasured(11, "Independent learning", "learned ahead, then asked", 5, "learning.db",
-                               "no learner queue", "Let the background learner run while HAYAT is idle.")
+                               "no learner queue", "Say \"keep learning 24/7\", or press Learn 24/7 in Memory & learning.")
         learned = counts["by_status"].get("learned", 0)
         matched = counts["matched"]
         return _stage(11, "Independent learning", "learned ahead, then asked", matched, 5,
                       f"{learned} topics learned in the background; {matched} answers prepared ahead were then asked "
                       f"for, {counts['mismatched']} were not.", "learning.db learning_queue",
-                      "Likely follow-ups are prepared after a question; only ones you then ask count.",
+                      "\"Learn 24/7\" prepares likely follow-ups while you're away; only the ones you then ask count.",
                       extra_ok=learned >= 20, extra_needed=f"{learned} of the 20 topics learned in the background")
 
     # ---- the report

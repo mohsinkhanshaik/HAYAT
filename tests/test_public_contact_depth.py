@@ -278,9 +278,9 @@ def test_real_tor_factory_marks_both_indexes_and_fetcher_required(monkeypatch):
     try:
         from app.research.onion import TorRequiredFetcher
         assert isinstance(fetcher, TorRequiredFetcher)
-        assert len(search.providers) == 2
+        assert len(search.providers) == 3
         assert all(provider.require_tor for provider in search.providers)
-        assert all(provider.name in {'duckduckgo_html', 'bing_rss'} for provider in search.providers)
+        assert all(provider.name in {'duckduckgo_html', 'bing_rss', 'mwmbl'} for provider in search.providers)
     finally:
         fetcher.close()
 

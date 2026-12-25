@@ -34,8 +34,8 @@ def test_location_views_preserve_collected_jobs_and_apply_to_hourly_cache(jobs, 
     calls = []
     monkeypatch.setattr("app.jobs.center.collect", lambda *_: calls.append(True) or result(rows))
     first = jobs.search(location="Austin")
-    assert first["new"] == 3 and first["matching_total"] == 1
-    assert first["matches"][0]["location"] == "Austin, US"
+    # The one in Austin first, then the remote one that is open to the US.
+    assert first["new"] == 3 and [row["location"] for row in first["matches"]] == ["Austin, US", "New York, US"]
     second = jobs.search(location="New York", remote=True)
     assert len(calls) == 1 and second["source_summary"]["cached"] == 1
     assert second["matching_total"] == 1 and second["matches"][0]["location"] == "New York, US"
@@ -64,8 +64,8 @@ def test_query_never_falls_back_to_unrelated_saved_jobs(jobs, monkeypatch):
     assert found["criteria"]["location"] == "Toronto" and found["criteria"]["terms"] == ["pediatric nurse"]
     from app.jobs.tools import report_lines
     rendered = '\n'.join(report_lines(found))
-    assert 'Source unavailable: remoteok' in rendered and 'Toronto' in rendered
-    assert 'Showing 0 of 0' in rendered and found['empty_reason'] in rendered
+    assert rendered.startswith('Searched for pediatric nurse in Toronto: 0 jobs fit.')
+    assert 'Could not read Remote OK (no answer in time).' in rendered and found['empty_reason'] in rendered
 
 
 def test_location_filter_is_available_through_registered_tool(jobs, tmp_path):
@@ -98,12 +98,17 @@ def test_query_scans_beyond_display_limit_and_uses_title_word_order_and_tags(job
 
 
 @pytest.mark.parametrize("advertised,description,query,expected", [
-    ("Austin", "Our global business works with customers in the US.", "US", False),
+    # A sentence about customers says nothing about where the job is; a town HAYAT knows does (2026-12-22).
+    ("Our Berlin team", "Our global business works with customers in the US.", "US", False),
+    ("Austin", "Our global business works with customers in India.", "India", False),
     ("Austin, USA", "", "United States", True),
     ("Remote", "Applicants must be based in the US.", "USA", True),
     ("Remote", "We have offices in London; you work anywhere.", "London", False),
     ("New York, US", "", "New York", True),
-    ("Austin", "", "US", False),
+    ("Austin", "", "US", True),
+    ("Leeds; Manchester", "", "UK", True),
+    ("Springfield", "", "UK", False),
+    ("Dublin, Ireland", "", "UK", False),
 ])
 def test_location_matching_uses_bounded_advertised_location_or_explicit_region(advertised, description, query, expected):
     row = posting(location=advertised, description=description)

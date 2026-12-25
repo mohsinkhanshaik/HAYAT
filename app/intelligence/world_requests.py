@@ -93,6 +93,12 @@ def _place(raw: str | None) -> str | None:
         return "here"
     if lowered in _NOT_PLACES or not value or len(value.split()) > 6:
         return None
+    if re.search(r"(?i)^the\s+world\b|\bon\s+(?:a|the)\s+(?:world\s+)?map$", value):                 # "the weather around the world on a map"
+        return None
+    # A time of the year asks about the climate, which no forecast holds ("is it warm in summer in Rome").
+    if re.match(r"(?i)(?:summer|winter|spring|autumn|january|february|march|april|june|july|august|september|october|november|"
+                r"december)(?:\s+in\b|$)", value):
+        return None
     # A place is a name, not a clause ("how planes stay up", "if it rains").
     if re.search(r"(?i)\b(?:is|are|was|were|do|does|did|how|why|what|when|if|because|my|your|our|their|i|you|we|they)\b", value):
         return None
@@ -188,33 +194,146 @@ def _hazard_request(value: str) -> dict[str, Any] | None:
     return {"tool": "intelligence_objects", "arguments": arguments, "refresh": _REFRESH_FEEDS[category]}
 
 
+#: Weather is asked for a named day too: "on Friday", "next week", "over the next few days".
+_WEATHER_WHEN = _WHEN.replace("tomorrow|", "tomorrow|(?:on\\s+|this\\s+|next\\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day|next\\s+week(?:end)?|"
+                              "(?:over\\s+|for\\s+|in\\s+)?the\\s+(?:next\\s+few|coming)\\s+days|on\\s+the\\s+weekend|"
+                              "(?:over\\s+|for\\s+|in\\s+)?(?:the\\s+)?next\\s+(?:\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|fourteen)\\s+days|", 1)
+#: "Show me a graph of the temperature in Leeds this week", "7 day forecast for Leeds", "the hourly weather": asked the usual way, with its picture.
+_WEATHER_DRAWN = re.compile(r"(?i)\b(?:an?\s+|the\s+)?(?:chart|graph|plot|diagram|picture)\s+(?:of|for|with|showing)\s+|\s+(?:as|in|with)\s+an?\s+(?:chart|graph|plot|diagram|picture)\b"
+                            r"|(?<=weather)\s+(?:chart|graph)\b|(?<=forecast)\s+(?:chart|graph)\b|(?<=temperature)\s+(?:chart|graph)\b|\b(?:hourly|hour[\s-]by[\s-]hour)\s+(?=weather|forecast|temperature)")
+_DAYS_AHEAD = re.compile(r"(?i)\b(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|fourteen)[\s-]+days?\s+(?:weather\s+)?forecast\b")
+#: "The two-week forecast for Rome", "a weekly forecast": told in days, and the answer says how far a forecast reaches.
+_WEEKS_AHEAD = re.compile(r"(?i)\b(?:(?P<two>2|two|14|fortnightly)|1|one|a|(?=weekly))[\s-]*(?:weeks?|weekly|fortnightly)\s+(?=(?:weather\s+)?forecast\b)")
+_WEATHER_WORDS = r"(?:weather(?:\s+(?:forecast|report))?|forecast|temperatures?)"
+_DAY_WORDS = r"(?:today|tonight|tomorrow|this\s+(?:morning|afternoon|evening|week|weekend)|next\s+week(?:end)?|(?:the\s+)?weekend|(?:this\s+|next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)"
+#: "Tomorrow's weather in Oslo", "the weekend forecast for Oslo": the time stands before the weather.
+_TIME_FIRST = re.compile(r"(?i)\b(?:the\s+)?(?P<when>today|tonight|tomorrow|this\s+(?:morning|afternoon|evening|week|weekend)|next\s+week(?:end)?|weekend|"
+                         r"(?:this\s+|next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:['’]?s)?\s+(?P<what>" + _WEATHER_WORDS + r")(?P<rest>\s+(?:in|at|for|near|around)\s+[^,?.!]+|)(?=\s*[?.!]*$)")
+#: "Lisbon weather", "what's the Leeds weather tomorrow?": the place stands before it.
+_PLACE_FIRST = re.compile(_LEAD + r"(?:(?:what(?:'s|\s+is)|whats|how(?:'s|\s+is)|hows|show(?:\s+me)?|tell\s+me|give\s+me|get(?:\s+me)?|check)\s+)?(?:the\s+)?"
+                          r"(?P<place>[^\W\d_][^\d,?.!]{1,40}?)(?:['’]s)?\s+(?P<words>" + _WEATHER_WORDS + r")(?P<rest>(?:\s+like)?" + _WEATHER_WHEN
+                          + r"(?:\s+(?:as|in|with)\s+an?\s+(?:chart|graph|plot|diagram|picture))?\s*[?.!]*)$", re.IGNORECASE)          # only a time: "the difference between weather and climate" is no town
 _WEATHER = (
     _compile(_LEAD + r"(?:what(?:'s|\s+is|\s+will)|whats|how(?:'s|\s+is|\s+will)|hows|tell\s+me|give\s+me|show\s+me|check)\s+"
                r"(?:the\s+)?(?:weather|forecast|weather\s+forecast|temperature)(?:\s+(?:like|be|be\s+like|going\s+to\s+be(?:\s+like)?))?"
-               + _WHEN + rf"(?:\s+{_NEAR}\s+{_PLACE})?" + _WHEN.replace("when", "when2") + _END),
+               + _WEATHER_WHEN + rf"(?:\s+{_NEAR}\s+{_PLACE})?" + _WEATHER_WHEN.replace("when", "when2") + _END),
     _compile(_LEAD + r"(?:the\s+)?(?:current\s+)?(?:weather|weather\s+forecast|forecast|weather\s+report|temperature)\s+"
-               rf"(?:in|at|for|near|around)\s+{_PLACE}" + _WHEN + _END),
+               rf"(?:in|at|for|near|around)\s+{_PLACE}" + _WEATHER_WHEN + _END),
     _compile(_LEAD + r"(?:is\s+it|will\s+it|is\s+it\s+going\s+to|it(?:'s|\s+is)\s+going\s+to|does\s+it\s+look\s+like\s+it(?:'ll|\s+will))\s+"
+               r"(?:(?:still|really|already|also|actually)\s+)?"
                r"(?:be\s+)?(?:rain(?:ing|y)?|snow(?:ing|y)?|storm(?:ing|y)?|sunny|cloudy|windy|hot|cold|warm|freezing|humid|foggy)"
-               + _WHEN + rf"(?:\s+(?:in|at|near|around)\s+{_PLACE})?" + _WHEN.replace("when", "when2") + _END),
+               r"(?:\s+(?:outside|out(?:\s+there)?))?"
+               + _WEATHER_WHEN + rf"(?:\s+(?:in|at|near|around)\s+{_PLACE})?" + _WEATHER_WHEN.replace("when", "when2") + _END),
     _compile(_LEAD + r"how\s+(?:hot|cold|warm|windy|humid|rainy|wet|sunny|cloudy|chilly)\s+(?:is\s+it|is|will\s+it\s+be|will)\s+"
-               r"(?:(?:in|at)\s+)?" + _PLACE + r"(?:\s+be)?" + _WHEN + _END),
-    _compile(_LEAD + r"(?:do\s+i\s+need|should\s+i\s+(?:take|bring|carry))\s+an?\s+(?:umbrella|jacket|coat)"
-               + _WHEN + rf"(?:\s+(?:in|at|for)\s+{_PLACE})?" + _WHEN.replace("when", "when2") + _END),
+               r"(?:(?:in|at)\s+)?" + _PLACE + r"(?:\s+be)?" + _WEATHER_WHEN + _END),
+    _compile(_LEAD + r"(?:do\s+i\s+need|should\s+i\s+(?:take|bring|carry|wear))\s+an?\s+(?:umbrella|jacket|coat)"
+               + _WEATHER_WHEN + rf"(?:\s+(?:in|at|for)\s+{_PLACE})?" + _WEATHER_WHEN.replace("when", "when2") + _END),
+    # "What should I wear to a wedding?" is not about the weather: a time is needed, and nothing but a place beside it.
+    _compile(_LEAD + r"what\s+(?:should|do|can)\s+i\s+wear(?:\s+(?:outside|out))?(?=.*\b(?:today|tonight|tomorrow|now|this|on|weekend)\b)"
+               + _WEATHER_WHEN + rf"(?:\s+(?:in|at)\s+{_PLACE})?" + _WEATHER_WHEN.replace("when", "when2") + _END),
 )
+#: What a weather question asks for, read from its words without the place ("Windhoek" is no wind).
+_WEATHER_ABOUT = (("umbrella", r"umbrella"), ("coat", r"jacket|coat"), ("wear", r"\bwear\b"), ("snow", r"snow"), ("rain", r"rain|\bwet\b"), ("wind", r"windy"),
+                  ("temperature", r"temperature|\bhot\b|\bcold\b|warm|freezing|chilly"), ("sun", r"sunny|cloudy|foggy"))
+
+
+def weather_picture(text: str) -> bool:
+    """"Draw a chart of the temperature in Leeds this week" is a forecast: nothing to look up on the web."""
+    return bool(re.search(r"(?i)weather|forecast|temperature", text)) and (world_request(text) or {}).get("tool") == "weather_forecast"
+
+
+#: Before "weather" these are not towns: what kind of weather, or what is done with it ("severe weather", "explain weather").
+_NOT_A_TOWN = re.compile(r"(?i)\b(?:nice|good|bad|better|worse|best|worst|hot|cold|warm|cool|wet|dry|rainy|sunny|stormy|windy|cloudy|foggy|snowy|icy|humid|mild|severe|extreme|wild|terrible|"
+                         r"horrible|awful|lovely|beautiful|great|perfect|crazy|weird|strange|unusual|abnormal|normal|typical|average|seasonal|current|local|global|daily|hourly|weekly|monthly|"
+                         r"annual|yearly|histor(?:y|ic|ical)|past|future|real|live|latest|recent|today|tomorrow|yesterday|tonight|now|space|solar|sea|ocean|marine|maritime|aviation|mountain|tropical|"
+                         r"polar|arctic|winter|summer|spring|autumn|fall|christmas|easter|holiday|week|weekend|month|year|inclement|adverse|fine|fair|such|other|different|same|the|an?|no|any|some|"
+                         r"more|less|much|all|every|and|or|but|not|under|of|about|with|without|for|from|in|on|at|to|by|because|due|like|love|hate|enjoy|discuss|explain|describe|define|predict|"
+                         r"forecast|understand|study|control|change|modify|measure|check|see|watch|read|write|report|draw|make|find|search|look|open|tell|give|show|get|use|talk|ask|learn|"
+                         r"room|body|core|oven|water|surface|boiling|melting|freezing|sales|revenue|election|market|indoor|outdoor|outside|inside|weather|missing|public|between)\b")
+#: Nothing but the weather and a time: "weather", "today's weather", "the forecast for tomorrow".
+_BARE_WEATHER = re.compile(r"(?i)^(?:the\s+|my\s+)?(?:(?:weather(?:\s+(?:forecast|report))?)" + _WEATHER_WHEN.replace("when", "one", 1)
+                           + r"|forecast(?=\s+\S)(?:\s+for)?" + _WEATHER_WHEN.replace("when", "two", 1) + r")\s*[?.!]*$")
+
+
+def bare_weather(text: str) -> bool:
+    """The one word "weather": a request on its own, and a plain answer when HAYAT has just asked something."""
+    return bool(re.fullmatch(r"(?i)\W*(?:the\s+)?weather\W*", str(text or "")))
+
+
+def _a_town(name: str, words: str) -> bool:
+    """Whether the words before "weather" name a place. Before "forecast" or "temperature" only one HAYAT knows does ("sales forecast", "room temperature")."""
+    from app.followup_question import is_place
+    from app.intelligence.gazetteer import locate
+
+    if is_place(name) or _located(name):
+        return True
+    if (found := locate(name)) and "implied" in found["precision"]:              # "British weather"
+        return False
+    return "weather" in words.casefold() and len(name.split()) <= 3 and not _NOT_A_TOWN.search(name) and _place(name) not in {None, "here"}
+
+
+def _place_last(value: str) -> str:
+    """The weather question with its time and its place where the patterns look for them: after the weather."""
+    value = re.sub(r"(?i)\b(show|get)\s+(?=(?:the\s+|an?\s+)?" + _WEATHER_WORDS + r"\b)", r"\1 me ", value)
+    if first := _TIME_FIRST.search(value):
+        when = "this weekend" if first["when"].casefold() == "weekend" else first["when"]
+        value = f"{value[:first.start()]}the {first['what']}{first['rest']} {when}{value[first.end():]}"
+    if _BARE_WEATHER.match(value):
+        return "what is the " + re.sub(r"(?i)^(?:the|my)\s+", "", value)
+    if (first := _PLACE_FIRST.match(value)) and _a_town(place := re.sub(r"(?i)^the\s+", "", first["place"]).strip(), first["words"]):
+        rest = re.sub(r"(?i)^\s+like\b", "", first["rest"])
+        value = f"{'weather forecast' if 'forecast' in first['words'].casefold() else 'weather'} in {place}{rest}"
+    return value
 
 
 def _weather_request(value: str) -> dict[str, Any] | None:
+    if not re.search(r"(?i)weather|forecast|temperature", value):
+        return _weather_said(value)
+    value = re.sub(r"(?i)[\s,]+(?:please|pls|thanks|thank\s+you)(?=\s*[?.!]*$)", "", value)
+    value = re.sub(r"(?i)\bfor\s+(?=" + _DAY_WORDS + r"\b)", "", value)                       # "the forecast for tomorrow" names no town
+    if week := _WEEKS_AHEAD.search(value):
+        value = f"{value[:week.start()]}{14 if week['two'] else 7}-day {value[week.end():]}"
+    if _DAYS_AHEAD.search(value):                            # "the 7-day forecast for Lisbon as a picture": it comes as one
+        value = " ".join(_WEATHER_DRAWN.sub(" ", value).split())
+    ahead = _DAYS_AHEAD.search(value)
+    if ahead:
+        value = f"{_DAYS_AHEAD.sub('weather forecast', value, count=1).rstrip(' ?.!')} for the next {ahead[1]} days"
+        value = re.sub(r"(?i)(?<=weather forecast) (?!for\b|in\b|at\b|near\b|around\b)", " for ", value, count=1)
+        value = re.sub(r"(?i)\ban?\s+(?=weather forecast)", "the ", value)
+        return _weather_said(value) or _weather_said(f"show me the {value}") or _weather_said(value[value.casefold().index("weather forecast"):])
+    value, asked = _place_last(value), value
+    plain = " ".join(re.sub(r"(?i)^((?:hayat\W+)?(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:please\s+)?)(?:draw|plot|make|create)(?:\s+me)?\b", r"\1show me", _WEATHER_DRAWN.sub(" ", value)).split())
+    if plain == value:
+        return _weather_said(value) or _weather_said(re.sub(r"(?i)^(.*?)\b(?:show|get|give|tell)\s+me\s+", r"\1", value)) or _weather_said(asked)
+    found = _weather_said(plain) or _weather_said(re.sub(r"(?i)^(?P<lead>.*?)\bshow\s+me\s+", r"\g<lead>", plain))
+    if found:                                               # a picture was asked for: it comes with the general answer
+        found["arguments"]["about"] = "general"
+        if found["arguments"]["when"] == "now" and "temperature" in plain.casefold():
+            found["arguments"]["when"] = "today"
+    return found
+
+
+def _weather_said(value: str) -> dict[str, Any] | None:
     for pattern in _WEATHER:
         if match := pattern.match(value):
             raw = match["place"]
+            when = match["when"] or match.groupdict().get("when2") or ""
             if raw:
-                # "how windy is it in Chicago" leaves "it in Chicago".
+                # "how windy is it in Chicago" leaves "it in Chicago"; "how cold is it" leaves "it", which is here.
                 raw = re.sub(r"(?i)^it\s+(?:in|at)\s+", "", raw)
-            place = _place(raw) if raw else "here"
+                raw = None if re.fullmatch(r"(?i)it(?:\s+outside)?|it\s+out(?:\s+there)?", raw.strip()) else raw
+            asked = value.replace(match["place"], " ") if match["place"] else value
+            about = next((name for name, words in _WEATHER_ABOUT if re.search(rf"(?i){words}", asked)), "general")
+            # What to take along is about where the owner is, not about the place looked at last.
+            place = _place(raw) if raw else "me" if about in {"umbrella", "coat", "wear"} else "here"
             if place is None:
                 return None
-            return {"tool": "intelligence_around", "arguments": {"place": place, "include": ["weather"]}}
+            when = re.sub(r"(?i)^(?:on|for|over|in)\s+(?:the\s+)?", "", " ".join(when.lower().split()))
+            when = "now" if when in {"right now", "at the moment", "currently"} else when
+            # The words themselves say which hour: "is it raining" is about now, "will it rain" about the day.
+            if not when:
+                when = "today" if re.search(r"(?i)\bwill\b|\bgoing\s+to\b|\bforecast\b", asked) else "now"
+            return {"tool": "weather_forecast", "arguments": {"place": place, "when": when, "about": about}}
     return None
 
 

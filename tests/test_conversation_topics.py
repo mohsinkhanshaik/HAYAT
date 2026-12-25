@@ -52,6 +52,17 @@ def test_what_about_swaps_the_named_place_and_keeps_the_subject(tmp_path):
     assert swapped.query == "GDP growth forecast for china in 2026"
 
 
+@pytest.mark.parametrize("text,leans", [
+    ("who won Wimbledon this year?", False), ("who won Eurovision this year?", False), ("who won the Tour de France this year?", False),
+    ("how much snow falls in Oslo this month?", False),
+    ("who won it this year?", True), ("who won the election this year?", True), ("what happened this year?", True), ("how much did it grow this year?", True),
+    ("is this one better?", True), ("what is that?", True),
+])
+def test_this_year_says_when_and_points_at_nothing(text, leans):
+    """"who won Wimbledon this year?" was answered about PostgreSQL, the question before it: "this" was read as pointing back (22 December 2026)."""
+    assert bool(leans_on_topic(text)) is leans
+
+
 def test_an_unrelated_question_is_a_new_topic_and_going_back_restores_only_that_topic(tmp_path):
     store = ConversationTopics(tmp_path / "t.db")
     gpu, enough, pasta, back = _talk(store, [
@@ -137,6 +148,28 @@ def test_commands_and_answers_about_the_last_reply_are_never_reread(tmp_path):
     assert leans_on_topic("and for 2028?")
 
 
+@pytest.mark.parametrize("text, stays", [
+    ("draw that as a bar chart", True), ("translate that into Spanish", True), ("put that in a PDF", True), ("make a pie chart of it", True), ("show that as a line chart", True),
+    ("save this as an excel file", True), ("chart these figures", True), ("email that to Ana", True), ("read that out loud", True), ("write that as a haiku", True),
+    ("can you turn it into a poem?", True), ("ok, plot the numbers as a line", True),
+    ("draw a bar chart of rent 800, food 300", False), ("draw a cat", False), ("what is the capital of Peru?", False), ("turn on the light in that room", False),
+    ("translate this into Spanish: the bakery is closed on Monday", False), ("that song by Adele, what is it called?", False),
+])
+def test_an_order_about_the_last_reply_stays_with_it(tmp_path, text, stays):
+    """"Draw that as a bar chart" after a table became a subject of its own (on screen, 2026-12-24)."""
+    store = ConversationTopics(tmp_path / "t.db")
+    first = store.decide("s", "Which town took the most money in the pottery sales table?", now=START)
+    then = store.decide("s", text, now=START + timedelta(minutes=1))
+    assert (then.topic_id == first.topic_id) is stays, then.reasons
+
+
+def test_the_words_of_a_topic_are_whole_words(tmp_path):
+    store = ConversationTopics(tmp_path / "t.db")
+    store.decide("s", "open the world prices and the pottery studies", now=START)
+    words = store.topics()[0]["words"]
+    assert {"prices", "studies"} <= set(words) and not {"pric", "study"} & set(words)
+
+
 def test_a_long_gap_starts_a_new_conversation(tmp_path):
     store = ConversationTopics(tmp_path / "t.db")
     first = store.decide("s", "What is the capital of Australia?", now=START)
@@ -154,7 +187,7 @@ def test_owner_controls_are_kept_as_measured_routing_errors(tmp_path):
     assert apart["separated"] and apart["topic_id"] != gdp.topic_id
     assert store.reactivate("s", gdp.topic_id)["reactivated"]
     stats = store.stats()
-    assert stats["flagged_wrong"] == 2 and stats["owner_checked_accuracy"] == 0.0
+    assert stats["flagged_wrong"] == 2 and "owner_checked_accuracy" not in stats            # what nobody corrected, nobody checked
     assert stats["owner_fixes"] == {"same_topic": 1, "separate": 1, "reactivate": 1}
 
 
@@ -392,3 +425,12 @@ def test_a_follow_up_that_leans_on_its_topic_is_still_read_through_it_after_a_qu
     follow = store.decide("s", "yes, and for 2028?", now=START + timedelta(minutes=1), today=TODAY)
     assert follow.relation == "continue" and follow.topic_id == first.topic_id
     assert "gdp" in follow.anchored.lower() and "answers what HAYAT just asked" not in follow.reasons
+
+
+def test_the_word_after_a_person_is_a_name_only_when_it_is_written_like_one():
+    """"Can you call my mum and tell her I'll be late?" showed "About your mum and: kept apart from facts about you" (on screen, 2026-12-24)."""
+    from app.topics import _PERSON
+
+    for text, name in (("Can you call my mum and tell her I'll be late?", None), ("tell my wife that I am late", None), ("my friend who lives in Rome", None), ("message my son when he lands", None), ("My brother Omar likes tea", "Omar"),
+                       ("my cousin Lena and I", "Lena")):
+        assert _PERSON.search(text)["name"] == name, text

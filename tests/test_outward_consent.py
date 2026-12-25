@@ -98,10 +98,13 @@ def test_whatsapp_is_a_known_application():
 
 
 def test_an_unknown_application_is_named_without_the_rest_of_the_sentence():
+    """Only opened: nothing is sent in a program that HAYAT does not control, and the reply says so (app/windows/open_by_name.py)."""
+    from app.windows.open_by_name import report
     intent = IntentRouter().route("Open Slack and send Ali hi", SessionState())
-    assert intent.needs_clarification
-    assert intent.entities["application_requested"] == "Slack"
-    assert "WhatsApp" in intent.response
+    step = intent.entities["open_named"]
+    assert step == {"tool": "open_by_name", "arguments": {"name": "Slack", "then": "send Ali hi"}} and not intent.entities.get("message_text")
+    text = report([{"tool": "open_by_name", "arguments": step["arguments"], "result": {"success": True, "output": {"kind": "program", "name": "Slack", "window_seen": True, "then": "send Ali hi"}}, "verification": {"passed": True}}])
+    assert text == "Opened Slack. I only opened it: “send Ali hi” isn't done. I can write to someone through WhatsApp, Telegram or e-mail, for example “send Ali a message on WhatsApp”."
 
 
 def test_whatsapp_launches_as_a_store_app_when_no_executable_exists(monkeypatch):

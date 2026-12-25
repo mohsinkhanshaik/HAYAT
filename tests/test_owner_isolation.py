@@ -51,6 +51,8 @@ def test_reading_scratch_space_evidence_and_other_folders_are_left_alone():
     ("os.truncate", (OWNER_FILE, 0)),
     ("shutil.copyfile", ("D:/elsewhere/a.json", OWNER_FILE)),
     ("sqlite3.connect", (str(PROJECT / "data" / "memory" / "agent.db"),)),
+    ("sqlite3.connect", (f"file:{(PROJECT / 'data' / 'memory' / 'agent.db').as_posix()}?mode=ro",)),
+    ("sqlite3.connect", ((PROJECT / "data" / "memory" / "agent.db").as_uri() + "?mode=ro",)),   # file:///D:/…: reading leaves journal files, too
 ])
 def test_every_kind_of_change_is_refused(event, arguments):
     guard = isolation.Guard()

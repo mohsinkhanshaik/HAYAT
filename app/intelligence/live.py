@@ -34,6 +34,7 @@ import re
 import statistics
 import threading
 import time
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
@@ -196,28 +197,120 @@ WIKIDATA_CLAIMS = "https://www.wikidata.org/w/api.php?action=wbgetentities&props
 EARTH = "http://www.wikidata.org/entity/Q2"
 
 
+_FEW_WORDS = (r"(?:(?!(?:in|of|on|at|near|by|from|for|between|with|the|municipality|commune|town|village|hamlet|suburb|parish|airport|station|street|football|university|fire|police|census-designated|electoral|former{also})\b)"
+              r"[\w'’-]+[\s,]+){0,5}?")
+#: How Wikidata describes a state, a region or an island: "state in western India", "Indian state", "autonomous community of Spain", "island in Aegean sea". Not "municipality of the Philippines in the province of …".
+_A_REGION = re.compile(r"(?i)^(?:" + _FEW_WORDS.replace("{also}", "|city|capital") + r"(?:state|region|islands?|province|country|territory|archipelago|peninsula|department|prefecture|emirate|kingdom|republic|county|dependency|"
+                       r"principality|commonwealth|autonomous community)\b(?!\s+(?:route|highway|road|park|university|school|college|council|hall|store|courthouse|prison|library|museum|hospital))|[\w-]+est\b.{0,50}\bislands?\b)")
+#: And a city: "capital city of China", "city in Lucas County, Ohio".
+_A_CITY = re.compile(r"(?i)^" + _FEW_WORDS.replace("{also}", "") + r"(?:capital|city|metropolis|megacity)\b(?!\s+(?:park|university|school|college|council|hall|library|museum|hospital))")
+
+
+def _bare(name: Any) -> str:
+    """A place's name without its accents and marks: "Goiânia" is "goiania", GeoNames' "Kazan’" is "kazan"."""
+    return re.sub(r"[^a-z0-9 ]", "", unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()).strip()
+
+
+def _described(entity: dict[str, Any]) -> str:
+    return str(((entity.get("descriptions") or {}).get("en") or {}).get("value") or "")
+
+
+def _values(entity: dict[str, Any], claim: str) -> list[dict[str, Any]]:
+    """What an item says for one property today: the preferred values, or all that are not marked as over."""
+    claims = [item for item in (entity.get("claims") or {}).get(claim) or [] if item.get("rank") != "deprecated" and "P582" not in (item.get("qualifiers") or {})]
+    best = [item for item in claims if item.get("rank") == "preferred"] or claims
+    return [value for item in best if isinstance(value := ((item.get("mainsnak") or {}).get("datavalue") or {}).get("value"), dict)]
+
+
+def _wikidata_spot(entity: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """An item's place on Earth (P625), as the look-ups give a place back."""
+    for claim in (entity.get("claims") or {}).get("P625") or []:
+        value = ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}
+        latitude, longitude = _number(value.get("latitude")), _number(value.get("longitude"))
+        if latitude is None or longitude is None or value.get("globe", EARTH) != EARTH:
+            continue
+        return {"name": ((entity.get("labels") or {}).get("en") or {}).get("value") or name,
+                "latitude": latitude, "longitude": longitude, "country": None, "country_code": None, "region": None,
+                "description": _described(entity) or None, "source": "Wikidata"}
+    return None
+
+
+def _wikidata_items(get_json: Callable[[str], Any], name: str) -> list[tuple[str, dict[str, Any]]]:
+    """The first items for a name, best known first: what each was found under, and all that is recorded of it."""
+    from urllib.parse import quote
+
+    hits = {item["id"]: str((item.get("match") or {}).get("text") or item.get("label") or "")
+            for item in (get_json(WIKIDATA_SEARCH + quote(name[:80])) or {}).get("search") or []
+            if isinstance(item, dict) and re.fullmatch(r"Q\d{1,12}", str(item.get("id")))}
+    entities = (get_json(WIKIDATA_CLAIMS + "|".join(hits)) or {}).get("entities") or {} if hits else {}
+    return [(called, entities.get(identifier) or {}) for identifier, called in hits.items()]
+
+
 def wikidata_place(get_json: Callable[[str], Any], name: str) -> dict[str, Any] | None:
     """A landmark's coordinates (Wikidata P625): the first search hit that has a place on Earth.
 
     Artworks and films share landmark names ("Eiffel Tower" is also a Delaunay painting) but carry no coordinate,
     so requiring one picks the place. `get_json` must send Wikimedia's required contact user agent."""
+    return next((spot for _called, entity in _wikidata_items(get_json, name) if (spot := _wikidata_spot(entity, name))), None)
+
+
+def wikidata_land(get_json: Callable[[str], Any], name: str) -> dict[str, Any] | None:
+    """The state, region, island or city that bears a name, otherwise the best known place of it: Goa in India, Mumbai for "Bombay", the lake in Lombardy for "Lake Como".
+
+    With it: its ``kind`` ("region", "city" or ""), how many ``people`` live there, whether it is the ``first`` thing the name stands for, and whether
+    several countries have a part of it (``shared``: Punjab, the Sahara)."""
+    asked, found = _bare(name), []
+    for position, (called, entity) in enumerate(_wikidata_items(get_json, name)):
+        spot, called, about = _wikidata_spot(entity, name), _bare(called), _described(entity)
+        if spot is None or not f"{called} ".startswith(f"{asked} "):
+            continue
+        kind, exact = "region" if _A_REGION.match(about) else "city" if _A_CITY.match(about) else "", called == asked
+        # "Peking" is Beijing, found there as "Peking Shi", not the ship; but "Grand Canyon" is not Arizona, the Grand Canyon State.
+        rank = 0 if exact and kind == "region" else 1 if exact and kind else 2 if kind and not position else 3 if exact else 4
+        found.append((rank, position, {**spot, "kind": kind, "first": not position, "people": max((_number(value.get("amount")) or 0 for value in _values(entity, "P1082")), default=0),
+                                       "shared": len({value.get("id") for value in _values(entity, "P17")}) > 1}))
+    return min(found, key=lambda item: item[:2])[2] if found else None
+
+
+#: Units a height is recorded in: metre and foot.
+_HEIGHT_UNITS = {"Q11573": 1.0, "Q3710": .3048}
+#: What Wikidata's short description of a mountain says. Towns have a height too: Mount Washington is a city in Kentucky.
+_A_MOUNTAIN = re.compile(r"(?i)\b(?:mountains?|(?:strato|shield\s+)?volcano|peak|summit|massif|hill|butte|mesa|fell|munro)\b")
+
+
+def wikidata_summit(get_json: Callable[[str], Any], name: str, near: tuple[float, float] | None = None) -> dict[str, Any] | None:
+    """A mountain with its surveyed height (Wikidata P2044): the best known item of that name that has one, within 30 km of ``near``.
+
+    A place list takes "Mount Washington" for a town in Kentucky; what is asked "how high" is the thing that has a height. Of
+    several of one name the one with the most encyclopedia articles is meant: Pikes Peak in Colorado, not the hill in Vermont."""
     from urllib.parse import quote
 
     hits = [item["id"] for item in (get_json(WIKIDATA_SEARCH + quote(name[:80])) or {}).get("search") or []
             if isinstance(item, dict) and re.fullmatch(r"Q\d{1,12}", str(item.get("id")))]
-    if not hits:
-        return None
-    entities = (get_json(WIKIDATA_CLAIMS + "|".join(hits)) or {}).get("entities") or {}
-    for identifier in hits:
-        entity = entities.get(identifier) or {}
-        for claim in (entity.get("claims") or {}).get("P625") or []:
-            value = ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}
-            latitude, longitude = _number(value.get("latitude")), _number(value.get("longitude"))
-            if latitude is None or longitude is None or value.get("globe", EARTH) != EARTH:
-                continue
-            return {"name": ((entity.get("labels") or {}).get("en") or {}).get("value") or name,
-                    "latitude": latitude, "longitude": longitude, "country": None, "country_code": None, "region": None,
-                    "description": ((entity.get("descriptions") or {}).get("en") or {}).get("value"), "source": "Wikidata"}
+    entities = (get_json(WIKIDATA_CLAIMS.replace("claims|", "claims|sitelinks|") + "|".join(hits)) or {}).get("entities") or {} if hits else {}
+
+    def described(hit: str) -> str:
+        return str((((entities.get(hit) or {}).get("descriptions") or {}).get("en") or {}).get("value") or "")
+
+    mountains = [hit for hit in hits if _A_MOUNTAIN.search(described(hit))]
+    for identifier in sorted(mountains, key=lambda hit: -len((entities.get(hit) or {}).get("sitelinks") or ())):
+        claims = (entities.get(identifier) or {}).get("claims") or {}
+
+        def values(prop: str) -> list[dict[str, Any]]:
+            rows = sorted((row for row in claims.get(prop) or [] if row.get("rank") != "deprecated"), key=lambda row: row.get("rank") != "preferred")
+            return [value for row in rows if isinstance(value := ((row.get("mainsnak") or {}).get("datavalue") or {}).get("value"), dict)]
+
+        spots = [(float(spot["latitude"]), float(spot["longitude"])) for spot in values("P625")
+                 if _number(spot.get("latitude")) is not None and _number(spot.get("longitude")) is not None and spot.get("globe", EARTH) == EARTH]
+        if near is not None:
+            spots = [spot for spot in spots if distance_km(*near, *spot) <= 30]
+        for value in values("P2044") if spots else []:
+            amount, unit = _number(value.get("amount")), _HEIGHT_UNITS.get(str(value.get("unit") or "").rsplit("/", 1)[-1])
+            if amount is not None and unit and 0 < amount * unit < 9000:
+                entity = entities.get(identifier) or {}
+                return {"name": ((entity.get("labels") or {}).get("en") or {}).get("value") or name, "height_m": round(amount * unit, 1),
+                        "latitude": spots[0][0], "longitude": spots[0][1], "source": f"Wikidata {identifier} (CC0)",
+                        "description": described(identifier)}
     return None
 
 
@@ -233,8 +326,9 @@ class LiveData:
         self.health: dict[str, dict[str, Any]] = {}
         #: transit.WorldTransit, set by the runtime: GTFS-realtime feeds are protobuf, not JSON.
         self.world_transit: Any = None
-        #: name → place for landmarks GeoNames does not list (wikidata_place); set by the runtime.
+        #: name → place for landmarks GeoNames does not list (wikidata_place), and for lands that it takes for a small town (wikidata_land); set by the runtime.
         self.landmarks: Callable[[str], dict[str, Any] | None] | None = None
+        self.lands: Callable[[str], dict[str, Any] | None] | None = None
 
     def _fetch(self, provider: str, url: str) -> Any:
         meta = PROVIDERS[provider]
@@ -336,7 +430,8 @@ class LiveData:
         return sorted(found, key=lambda item: item["distance_km"])
 
     # ---------------------------------------------------------------- conditions
-    def weather(self, lat: float, lon: float) -> dict[str, Any]:
+    def weather(self, lat: float, lon: float, hours: bool = False) -> dict[str, Any]:
+        """The forecast now and for three days; with `hours`, every step in local time too (weather_answer.py)."""
         data = self._fetch("met", f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat:.3f}&lon={lon:.3f}")
         series = ((data or {}).get("properties") or {}).get("timeseries") or []
         if not series:
@@ -344,7 +439,10 @@ class LiveData:
         now = series[0]
         details = (((now.get("data") or {}).get("instant") or {}).get("details")) or {}
         next_hour = ((now.get("data") or {}).get("next_1_hours") or {})
-        return {"time": now.get("time"), "temperature_c": details.get("air_temperature"),
+        from app.intelligence.weather_answer import local_hours
+
+        return {**({"hours": local_hours(series, lon)} if hours else {}),
+                "time": now.get("time"), "temperature_c": details.get("air_temperature"),
                 "wind_speed_ms": details.get("wind_speed"), "wind_from_deg": details.get("wind_from_direction"),
                 "humidity_pct": details.get("relative_humidity"), "pressure_hpa": details.get("air_pressure_at_sea_level"),
                 "cloud_pct": details.get("cloud_area_fraction"),
@@ -505,7 +603,8 @@ class LiveData:
 
     def geocode(self, name: str) -> dict[str, Any] | None:
         """A place by name: GeoNames through Open-Meteo, then "Town, Region" with the region as a filter
-        ("Washington DC", "Paris France"), then a landmark's coordinates from Wikidata ("the Eiffel Tower")."""
+        ("Washington DC", "Paris France"), then a landmark's coordinates from Wikidata ("the Eiffel Tower"). Where GeoNames has
+        only a small place of that name, or one of another name, Wikidata says whether a state, a region or a city is meant."""
         from urllib.parse import quote
 
         cleaned = re.sub(r"^(?:the|city\s+of)\s+", "", " ".join(str(name).split()).strip(" .?!"), flags=re.I)[:80]
@@ -516,7 +615,16 @@ class LiveData:
             data = self._fetch("geocode", f"https://geocoding-api.open-meteo.com/v1/search?name={quote(text)}&count={count}")
             return (data or {}).get("results") or []
 
-        results = search(cleaned, 1)
+        results = search(cleaned, 10)
+        if results and str(results[0].get("feature_code") or "").startswith("PPL"):
+            # The list begins with Bamberg in South Carolina (3,383 people), not with the one in Bavaria (70,047): of towns with
+            # the same name a far bigger one is meant; and the island of Bali (4.2 million), not Bāli in West Bengal.
+            same = [place for place in results if _bare(place.get("name")) == _bare(results[0].get("name")) and str(place.get("feature_code") or "").startswith(("PPL", "ISL", "ADM1"))]
+            biggest = max(same, key=lambda place: place.get("population") or 0)
+            if (biggest.get("population") or 0) >= 5 * (results[0].get("population") or 1):
+                results = [biggest]
+        if results and (land := self._land(cleaned, results[0])):
+            return land
         if not results and (split := re.fullmatch(r"(.+?)(?:\s*,\s*|\s+)([A-Za-z][\w.\s-]{1,40})", cleaned)):
             wanted = qualifier(split[2])
             results = [place for place in search(split[1], 10)
@@ -525,13 +633,36 @@ class LiveData:
             place = results[0]
             return {"name": place.get("name"), "latitude": place.get("latitude"), "longitude": place.get("longitude"),
                     "country": place.get("country"), "country_code": place.get("country_code"),
-                    "region": place.get("admin1"), "population": place.get("population")}
+                    "region": place.get("admin1"), "population": place.get("population"), "timezone": place.get("timezone")}
         if self.landmarks is not None:
             try:
                 return self.landmarks(cleaned)
             except Exception:  # a landmark lookup failing is "not found", said by the caller
                 log_swallowed(_log, f"looking up the landmark {cleaned!r}")
         return None
+
+    def _land(self, name: str, best: dict[str, Any]) -> dict[str, Any] | None:
+        """What ``name`` means when GeoNames' first hit is hardly it: a state, a region or an island, a far bigger or better known city, a lake or a ruin.
+
+        "Weather in Goa" was Genoa's, "Florida" a town in Colombia, "Andalusia" one in Alabama, "Bombay" a hamlet in the state of New York and "Machu Picchu"
+        a base in Antarctica (2026-12-24)."""
+        from app.intelligence.radio import distance_km
+
+        people, asked = best.get("population") or 0, _bare(name)
+        same = _bare(best.get("name")) in {asked, f"{asked} dc"}         # "Washington" is the capital, as before
+        if self.lands is None or not asked or people >= 1_000_000 or same and people >= 100_000 or str(best.get("feature_code") or "").startswith("PCL"):
+            return None
+        try:
+            found = dict(self.lands(name) or {})
+        except Exception:  # then GeoNames' place stands
+            log_swallowed(_log, f"asking Wikidata which place {name!r} is")
+            return None
+        if not found or distance_km(found["latitude"], found["longitude"], best["latitude"], best["longitude"]) < 60:
+            return None                                                  # the same place, and GeoNames knows its country and its clock
+        kind, first, living = found["kind"], found.pop("first"), found.pop("people")
+        if same and (kind == "city" and not first and living < 10 * max(people, 1_000) or not kind and people >= (5_000 if first else 500)):
+            return None                                                  # Troy in New York stays: the one in Michigan is neither far bigger nor better known
+        return found
 
     def iss(self, track_minutes: int = 0) -> dict[str, Any]:
         """Where the International Space Station is now, computed with SGP4 from CelesTrak's elements.

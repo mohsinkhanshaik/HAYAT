@@ -109,7 +109,7 @@ class LearningManager:
         """
         value = text.strip(); lower = value.lower()
         if lower.strip(' .!?') in {'show learning roadmap', 'learning roadmap', 'show learning atlas',
-                                    'learning atlas', 'help me understand everything', 'teach me everything'}:
+                                    'learning atlas', 'help me understand everything', 'understand everything', 'teach me everything'}:
             return atlas_text(self)
         pending = session.pending_learning or {}
         if pending.get("type") == "language":

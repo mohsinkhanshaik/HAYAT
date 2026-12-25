@@ -4,6 +4,8 @@ from __future__ import annotations
 from urllib.parse import urlsplit
 import httpx
 
+from app.http_trust import verify_for
+
 
 class DesktopModels:
     def __init__(self, runtime):
@@ -21,9 +23,9 @@ class DesktopModels:
     def inventory(self):
         provider = self._provider()
         base = provider.base_url.rstrip("/")
-        tags = httpx.get(base + "/api/tags", timeout=5)
+        tags = httpx.get(base + "/api/tags", timeout=5, verify=verify_for(base, env=True))
         tags.raise_for_status()
-        resident = httpx.get(base + "/api/ps", timeout=5)
+        resident = httpx.get(base + "/api/ps", timeout=5, verify=verify_for(base, env=True))
         resident.raise_for_status()
         loaded = {row.get("name") or row.get("model"): row for row in resident.json().get("models", [])}
         return [{"name": row["name"], "size": row.get("size", 0),
@@ -54,7 +56,7 @@ class DesktopModels:
 
             payload["options"] = {"num_ctx": int(getattr(provider, "num_ctx", 0) or CONTEXT_LENGTH)}
         with ACTIVITY.track("service", "Load model" if load else "Unload model", name):
-            response = httpx.post(provider.base_url.rstrip("/") + "/api/generate", json=payload, timeout=120)
+            response = httpx.post(provider.base_url.rstrip("/") + "/api/generate", json=payload, timeout=120, verify=verify_for(provider.base_url, env=True))
             response.raise_for_status()
         after = self.inventory()
         actual = next((row["loaded"] for row in after if row["name"] == name), None)

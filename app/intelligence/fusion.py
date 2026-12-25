@@ -125,6 +125,7 @@ class Fusion:
 
     # ------------------------------------------------------------- place
     def resolve(self, place: str = "", latitude: Any = None, longitude: Any = None) -> dict[str, Any]:
+        geocoded: dict[str, Any] = {}
         if latitude is not None and longitude is not None:
             lat, lon = float(latitude), float(longitude)
             if not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -143,7 +144,7 @@ class Fusion:
             match = re.fullmatch(r"\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*", place)
             if match:
                 return self.resolve(place, float(match[1]), float(match[2]))
-            geocoded = self.live.geocode(place)
+            geocoded = self.live.geocode(place) or {}
             if not geocoded:
                 # The planner once sent a topic here ("Global Technology Sector" for "look deep in tech"): say what
                 # this tool is for, so re-planning moves to research instead of trying the same words again.
@@ -151,11 +152,18 @@ class Fusion:
                                  "(a city, region, landmark or coordinates); for a subject or a field, research it instead.")
             found = {"name": ", ".join(part for part in (geocoded["name"], geocoded.get("region"), geocoded.get("country")) if part),
                      "latitude": geocoded["latitude"], "longitude": geocoded["longitude"],
-                     "country_code": geocoded.get("country_code"), "region": geocoded.get("region")}
+                     "country_code": geocoded.get("country_code"), "region": geocoded.get("region"), "timezone": geocoded.get("timezone")}
         # A landmark from Wikidata arrives without a country: reverse geocoding supplies it, as for a clicked point.
         if not found.get("country_code") and self.reverse is not None:
             details = safe(lambda: self.reverse(found["latitude"], found["longitude"]), "reverse geocoding")[0] or {}
             found.update({"country_code": details.get("country_code"), "region": details.get("region")})
+            if geocoded and found["country_code"]:                       # only what was looked up by its name, never the owner's own place
+                from app.location_privacy import country_name
+
+                country = country_name(str(found["country_code"]))
+                found["timezone"] = found.get("timezone") or self._zone_beside(found, details, geocoded.get("kind") == "region")
+                if country and country != found["name"]:                 # which Goa it is: "Goa, India"; and of Punjab the part that the coordinates lie in
+                    found["name"] = f"{found['name']} (the part in {country})" if geocoded.get("shared") else f"{found['name']}, {country}"
             # A clicked spot is named by where it is, not by its coordinates, when that is known.
             city, region = details.get("city"), details.get("region")
             named = ", ".join(part for part in (city, None if region == city else region) if part)
@@ -165,7 +173,26 @@ class Fusion:
         found["state_code"] = US_STATES.get(region, "") if (found.get("country_code") or "").upper() == "US" else ""
         return found
 
+    def _zone_beside(self, spot: dict[str, Any], details: dict[str, Any], region: bool) -> str | None:
+        """The time zone of a landmark or a region, for Wikidata gives none. Where two clocks are near, the town beside a landmark has one in GeoNames
+        (Mount Rushmore's is Keystone's); a region as wide as Siberia has several, and none is named."""
+        from app.calendar_facts import sure_zone
+        from app.intelligence.radio import distance_km
+
+        zone = sure_zone(spot["latitude"], spot["longitude"], str(spot["country_code"]).upper(), str(spot.get("region") or ""))
+        if zone or region or not details.get("city"):
+            return zone or None
+        town = safe(lambda: self.live.geocode(", ".join(part for part in (details["city"], details.get("region")) if part)), "the time zone beside a landmark")[0] or {}
+        near = town.get("latitude") is not None and distance_km(town["latitude"], town["longitude"], spot["latitude"], spot["longitude"]) < 80
+        return town.get("timezone") if near else None
+
     # ------------------------------------------------------------- gather
+    def resolve_and_remember(self, place: str = "") -> dict[str, Any]:
+        """resolve(), and the place becomes the one "here" and "this place" mean next, as after around()."""
+        where = self.resolve(place)
+        self.last_place = {key: where[key] for key in ("name", "latitude", "longitude", "country_code", "region") if key in where}
+        return where
+
     def around(self, place: str = "", latitude: Any = None, longitude: Any = None, radius_km: float = 16.0,
                include: list[str] | None = None, record: bool = True, *,
                resolved: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -497,6 +524,9 @@ def fusion_request(text: str) -> dict[str, Any] | None:
 
 
 def register_fusion_tools(registry: Any, fusion: Fusion, sources: Callable[[str], dict[str, Any]]) -> None:
+    from app.intelligence.weather_answer import WeatherAnswers, register_weather_tool
+
+    register_weather_tool(registry, WeatherAnswers(fusion.resolve_and_remember, fusion.live))
     place = {"place": {"type": "string", "maxLength": 200}, "latitude": {"type": "number"}, "longitude": {"type": "number"}}
     registry.register(
         "intelligence_around",

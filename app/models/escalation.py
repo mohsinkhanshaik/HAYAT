@@ -89,6 +89,9 @@ class CappedProvider(ModelProvider):
     def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None):
         return self.inner.generate(messages, tools, temperature, response_schema, max_tokens=self._limit(max_tokens))
 
+    def sure_of(self, messages, keys):
+        return self.inner.sure_of(messages, keys)
+
     def generate_stream(self, messages, *, on_chunk, cancel=None, temperature=None, max_tokens=None):
         return self.inner.generate_stream(messages, on_chunk=on_chunk, cancel=cancel,
                                           temperature=temperature, max_tokens=self._limit(max_tokens))

@@ -190,8 +190,9 @@ class JobStore:
 
     # ------------------------------------------------------------------ sources
     def defer_source(self, name: str, retry_at: str, reason: str) -> None:
-        # ATS boards share a provider's request allowance.
-        name = name.split(":", 1)[0]
+        # Boards on one provider's shared address share its request allowance; a board with its own address pauses alone.
+        from app.jobs.sources import cooldown_key
+        name = cooldown_key(name)
         from app.jobs.outcomes import timestamp
         parsed = timestamp(retry_at)
         if parsed is None:

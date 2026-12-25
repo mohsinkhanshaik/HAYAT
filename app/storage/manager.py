@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from app.http_trust import verify_for
 from app.config import PROJECT_ROOT
 from app.logging import log_swallowed
 from app import concurrency
@@ -212,7 +213,7 @@ class StorageManager:
                 return cached[1]
             try:
                 shown = httpx.post(base_url + "/api/show", json={"model": item.get("name")},
-                                   timeout=3, trust_env=not local)
+                                   timeout=3, trust_env=not local, verify=verify_for(base_url, env=not local))
                 shown.raise_for_status()
                 show = shown.json()
                 with self._cache_lock:
@@ -226,7 +227,7 @@ class StorageManager:
                 return {}
         try:
             try:
-                response = httpx.get(base_url + "/api/tags", timeout=3, trust_env=not local)
+                response = httpx.get(base_url + "/api/tags", timeout=3, trust_env=not local, verify=verify_for(base_url, env=not local))
             except httpx.ConnectError:
                 # Nothing listening: the brain would look "not installed" and every reply would be "main model
                 # unavailable" without a request ever reaching the recovery in the provider. Bring the service
@@ -235,7 +236,7 @@ class StorageManager:
                 recover = local_models.SERVICE_RECOVERY
                 if recover is None or not local or not recover()[0]:
                     raise
-                response = httpx.get(base_url + "/api/tags", timeout=3, trust_env=not local)
+                response = httpx.get(base_url + "/api/tags", timeout=3, trust_env=not local, verify=verify_for(base_url, env=not local))
             response.raise_for_status()
             items = response.json().get("models", [])
             with concurrency.Pool(max_workers=4, thread_name_prefix="model-metadata", context=concurrency.FRESH) as pool:
@@ -254,7 +255,7 @@ class StorageManager:
         except Exception:
             log_swallowed(_log, "listing Ollama models")
         try:
-            loaded_response = httpx.get(base_url + "/api/ps", timeout=3, trust_env=not local)
+            loaded_response = httpx.get(base_url + "/api/ps", timeout=3, trust_env=not local, verify=verify_for(base_url, env=not local))
             loaded_response.raise_for_status()
             loaded_rows = {str(item.get("name")): item for item in loaded_response.json().get("models", [])}
             for item in models:

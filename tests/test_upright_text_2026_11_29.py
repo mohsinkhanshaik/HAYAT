@@ -79,7 +79,7 @@ def test_the_vision_model_sees_the_upright_picture_and_the_copy_is_removed(tmp_p
     seen_by_model = {}
 
     class Vision:
-        def analyze(self, path, prompt, shown=None):
+        def analyze(self, path, prompt, shown=None, most=None):
             seen_by_model.update(path=path, prompt=prompt, copy=shown, existed=bool(shown) and Path(shown).exists())
             return {"path": path, "answer": "ZMYPB"}
 
@@ -122,7 +122,7 @@ def test_through_the_real_analyzer_the_model_is_given_the_upright_copy(tmp_path,
     given = {}
 
     class Provider:
-        def generate_vision(self, prompt, path, temperature=None):
+        def generate_vision(self, prompt, path, temperature=None, max_tokens=None):
             given.update(path=Path(path), existed=Path(path).exists())
             return SimpleNamespace(content="Answer: ZMYPB", provider="stub", model="stub")
 
@@ -130,7 +130,7 @@ def test_through_the_real_analyzer_the_model_is_given_the_upright_copy(tmp_path,
     analyzer = VisionAnalyzer(Provider(), PermissionManager({"default": "ALLOW", "permissions": {}}, tmp_path))
     result = VisionTools(None, analyzer).describe_image(str(original), "What word is written in the image?")
     assert given["existed"] and given["path"] != original and not given["path"].exists()
-    assert result["interpretation"] == "Answer: ZMYPB" and Path(result["path"]) == original.resolve()
+    assert result["interpretation"] == "ZMYPB" and Path(result["path"]) == original.resolve()
 
 
 def test_with_the_windows_ocr_the_audits_own_picture_is_turned_upright(tmp_path):

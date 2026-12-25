@@ -233,7 +233,7 @@ def test_the_masked_browser_is_the_owners_own_browser_through_tor_in_its_own_pro
     windows = []
     launcher = masks(tmp_path, launch=lambda command, **options: windows.append(command) or Window(command))
     refused = launcher.open_masked_browser("edge")
-    assert refused["opened"] is False and "mask HAYAT" in refused["reason"] and not windows  # never without Tor
+    assert refused["opened"] is False and "Tor is not set up yet" in refused["reason"] and not windows  # never without Tor
     launcher.tor.route.set("socks5://127.0.0.1:9052")
     launcher.tor.state.mkdir(parents=True, exist_ok=True)
     launcher.tor.process = FakeTor(launcher.tor.log)
@@ -259,15 +259,74 @@ def test_the_masked_browser_is_the_owners_own_browser_through_tor_in_its_own_pro
     ("How untrackable am I?", "privacy_masks_status"), ("am i using a vpn", "privacy_masks_status"),
     ("is my vpn leaking", "privacy_masks_status"), ("open masked browser", "masked_browser_open"),
     ("browse anonymously", "masked_browser_open"), ("open a masked chrome browser", "masked_browser_open"),
+    # HAYAT itself said 'say "unmask"', and only "unmask hayat" was understood (2026-12-22).
+    ("unmask", "hayat_mask_off"), ("Turn Tor off please", "hayat_mask_off"), ("stop using tor", "hayat_mask_off"), ("switch the mask off", "hayat_mask_off"),
+    ("go back to the direct connection", "hayat_mask_off"), ("turn tor on", "hayat_mask_on"), ("use Tor from now on", "hayat_mask_on"),
+    ("Route your traffic through Tor", "hayat_mask_on"), ("hide my IP address", "hayat_mask_on"), ("mask yourself", "hayat_mask_on"),
+    ("Is Tor on?", "privacy_masks_status"), ("are you going through tor right now?", "privacy_masks_status"), ("What's my IP address?", "privacy_masks_status"),
+    ("is my ip hidden?", "privacy_masks_status"), ("open bbc.com through Tor", "masked_browser_open"), ("visit https://www.bbc.com/news in the masked browser", "masked_browser_open"),
 ])
 def test_requests_reach_the_mask_tools(text, tool):
     assert masks_request(text)["tool"] == tool
 
 
 @pytest.mark.parametrize("text", ["who can see my location", "where am I", "what is tor", "open edge location settings",
-                                  "open proton vpn", "get a free vpn"])
+                                  "open proton vpn", "get a free vpn", "how does tor work?", "is tor legal in germany?", "is tor safe?", "read https://example.com through tor",
+                                  "search the web through tor for climate news", "what is an ip address?", "put the mask on the character in the picture", "start",
+                                  "turn off the light", "stop", "use the mask I sketched for the logo", "what is the ip address of example.com"])
 def test_other_requests_are_left_alone(text):
     assert masks_request(text) is None
+
+
+def test_a_page_named_with_the_mask_opens_in_it_not_in_the_ordinary_browser():
+    assert masks_request("Open bbc.com through Tor")["arguments"] == {"browser": "edge", "url": "https://bbc.com"}
+    assert masks_request("open https://www.bbc.com/news?x=1 via tor in chrome")["arguments"] == {"browser": "chrome", "url": "https://www.bbc.com/news?x=1"}
+    assert masks_request("open bbc.com through tor and read me the headlines") is None                  # that is reading, not opening
+    assert masks_request("open bbc.com") is None
+
+
+def test_one_page_through_tor_leaves_hayats_own_route_alone(tmp_path, monkeypatch):
+    from app.privacy_masks import Route
+
+    monkeypatch.setattr(TorMask, "installed", lambda self: True)
+    monkeypatch.setattr(pm.time, "sleep", lambda seconds: None)
+    route, started = Route(), []
+
+    def launch(command, **options):
+        started.append(command)
+        tor.log.parent.mkdir(parents=True, exist_ok=True)
+        return FakeTor(tor.log)
+    tor = TorMask(tmp_path / "tor", tmp_path / "state", route=route, settings=tmp_path / "masks.json", launch=launch, port=9)
+    assert tor.for_one_page(timeout=5) == "socks5://127.0.0.1:9" and tor.for_one_page() == tor.address and len(started) == 1
+    assert route.proxy is None and not tor.wanted()                                                     # nothing else goes through it, and nothing is remembered
+    status = tor.status()
+    assert status["state"] == "single pages" and not status["masked"] and not status["routing_required"]
+    assert tor.start(timeout=5)["masked"] and route.proxy == tor.address and tor.wanted() and len(started) == 1
+
+
+def test_tor_for_one_page_says_why_it_cannot(tmp_path):
+    from app.privacy_masks import Route
+
+    route = Route()
+    tor = TorMask(tmp_path / "tor", tmp_path / "state", route=route, settings=tmp_path / "masks.json", launch=lambda *a, **k: None, port=9)
+    with pytest.raises(PermissionError, match="set up tor"):
+        tor.for_one_page()
+    assert route.proxy is None
+
+
+def test_is_tor_on_and_what_is_my_address_are_answered_in_a_line_or_two(tmp_path):
+    from app.observed_reply import _privacy_masks as said
+
+    layers = masks(tmp_path)
+    assert said(layers.status(about="tor")).startswith("No, and Tor is not set up yet.")
+    layers.direct_json = lambda url: {"success": True, "ip": "203.0.113.9", "city": "Sampleburg", "country": "Utopia", "connection": {"isp": "Sample Net."}}
+    layers.local_address = lambda: "192.168.1.7"
+    told = said(layers.status(about="address"))
+    assert told.startswith("Websites see your computer as 203.0.113.9 (near Sampleburg, Utopia, Sample Net).") and "192.168.1.7" in told
+    layers.tor.route.set("socks5://127.0.0.1:9052")                                                     # masked: the own address is not used to ask
+    layers.direct_json = lambda url: pytest.fail("asked a website from the owner's own address")
+    assert "the mask is on" in said(layers.status(about="address"))
+    assert "nothing goes out directly" in said({"kind": "privacy_masks", "about": "tor", "tor": {"routing_required": True, "installed": True}})
 
 
 def test_the_assistant_answers_how_untrackable_am_i(monkeypatch):

@@ -125,6 +125,7 @@ def test_networks_cover_bitcoin_and_three_evm_chains_and_name_the_refused_ones(w
 
 def test_one_network_down_leaves_the_others(tmp_path):
     value = Web3Data(Fetcher(down={"zksync"})).networks()
+    assert "Error" not in value["gaps"][0] and ": zksync.blockscout.com " in value["gaps"][0]
     assert len(value["networks"]) == 3 and value["gaps"][0].startswith("zkSync Era")
     with pytest.raises(ValueError):
         Web3Data(Fetcher(down={"mempool", "blockscout", "optimism"})).networks()
@@ -261,6 +262,49 @@ def test_a_bare_site_scores_zero_and_says_it_has_no_position():
 
 
 # ------------------------------------------------------------------ the window
+def test_one_explorer_that_refuses_does_not_hide_the_blocks_of_the_other_chain(shared_tk):
+    """On 24 December 2026 Ethereum's explorer refused, and Bitcoin's strip stayed at "Reading blocks…" as well."""
+    from app.gui_theme import Palette
+    from app.gui_web3 import Web3Center, newest_blocks
+
+    real = Web3Data(Fetcher())
+    refusal = ValueError("Client error '403 Forbidden' for url 'https://eth.blockscout.example/api/v2/blocks?type=block' For more information check: https://developer.example")
+    refused = {"ethereum"}
+
+    def blocks(chain, count=12):
+        if chain in refused:
+            raise refusal
+        return real.blocks(chain, count)
+    web3 = SimpleNamespace(blocks=blocks, networks=real.networks, defi=real.defi)
+    found = newest_blocks(web3, ("bitcoin", "ethereum"))
+    assert found["bitcoin"] and found["ethereum"].startswith("ValueError: Client error")
+    refused.add("bitcoin")
+    with pytest.raises(ValueError, match="403 Forbidden"):                 # nothing at all was read: the window's own line says so
+        newest_blocks(web3, ("bitcoin", "ethereum"))
+    refused.discard("bitcoin")
+
+    class GUI(Palette):
+        pass
+    gui = GUI()
+    gui.root, gui.runtime = shared_tk, SimpleNamespace(web3=web3, agent_web=None)
+    window = Web3Center(gui)
+    try:
+        window.geometry("1400x880-4000-4000")
+        shared_tk.update()
+        window.show_blocks(found)
+
+        def said(strip):
+            canvas = window.strips[strip]
+            return " ".join(canvas.itemcget(item, "text") for item in canvas.find_all() if canvas.type(item) == "text")
+        assert f"{found['bitcoin'][0]['height']:,}" in said("bitcoin")
+        assert said("evm") == "The site eth.blockscout.example refused to answer (403). HAYAT tries again by itself."
+        window.show_blocks({"ethereum": real.blocks("ethereum", 12)["blocks"]})
+        assert "refused" not in said("evm") and "transactions" in said("evm")
+    finally:
+        window.close()
+        shared_tk.update()
+
+
 def test_the_web3_window_reads_every_tab_and_follows_clicks(shared_tk):
     from app.gui_theme import Palette
     from app.gui_web3 import Web3Center
@@ -285,6 +329,12 @@ def test_the_web3_window_reads_every_tab_and_follows_clicks(shared_tk):
         window.draw_blocks("bitcoin")
         assert set(window.card_widgets) == {"bitcoin", "ethereum", "optimism", "zksync"} and "Not read: Base" in window.refused_note.cget("text")
         assert window.card_widgets["bitcoin"]["big"].cget("text") == "block 971,019" and len(window.fee_history) == 1
+        # A failure is said in plain words, until the same reading works again.
+        sources = window.footer.cget("text")
+        window._results.put(("defi", None, "ReadTimeout: timed out"))
+        assert wait(lambda: window.footer.cget("text").startswith("The DeFi figures could not be read now. It took too long to answer."))
+        window._results.put(("defi", window.web3.defi(20), None))
+        assert wait(lambda: window.footer.cget("text") == sources)
         # A click on a block opens it in the explorer.
         left, _right, height = window._block_tiles["bitcoin"][0]
         window.block_clicked("bitcoin", SimpleNamespace(x=left + 3))

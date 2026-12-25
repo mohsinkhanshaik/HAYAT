@@ -40,6 +40,7 @@ import logging
 
 from app.config import PROJECT_ROOT
 from app.research.access import AccessDiagnosis, diagnose
+from app.localtime import minute as local_minute
 
 _log = logging.getLogger(__name__)
 SETTINGS_FILE = PROJECT_ROOT / "data" / "research-access.json"
@@ -532,7 +533,8 @@ PUBLISHERS: tuple[Publisher, ...] = (
                             "wikiquote.org", "wikisource.org", "wikivoyage.org", "wikinews.org", "mediawiki.org"),
               note="Wikimedia refuses automated readers that do not identify themselves with contact details "
                    "(its User-Agent policy); its APIs are refused the same way.",
-              owner_action="Set a research contact if you want HAYAT to identify itself to Wikimedia."),
+              owner_action="Set a research contact if you want HAYAT to identify itself to Wikimedia: in Research access, or by saying "
+                           '"set my research contact to" and a web page or address you choose.'),
     Publisher("Reddit", ("reddit.com", "redd.it"),
               note="Reddit's robots.txt closes the site and its API (oauth.reddit.com) to automated readers."),
     Publisher("X", ("x.com", "twitter.com", "t.co"),
@@ -892,6 +894,8 @@ class AccessRecovery:
 class AccessExplained(PermissionError):
     """A page refused HAYAT and nothing its publisher offers carried it: the plain explanation is the error."""
 
+    for_owner = True
+
     def __init__(self, note: AccessNote) -> None:
         super().__init__(note.line())
         self.access_note = note
@@ -1023,7 +1027,7 @@ def access_report_lines(value: dict[str, Any]) -> list[str]:
     if not rows:
         return ["No page has refused HAYAT's research recently." if not value.get("host")
                 else f"{value['host']} hasn't refused HAYAT's research recently."]
-    return [f"{row.get('observed_at', '')[:16].replace('T', ' ')} — {row.get('line', '')}" for row in rows]
+    return [f"{local_minute(row.get('observed_at'))} — {row.get('line', '')}" for row in rows]
 
 
 def access_history(research: Any, host: str = "", limit: int = 10) -> dict[str, Any]:

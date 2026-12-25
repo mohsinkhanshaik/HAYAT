@@ -65,7 +65,7 @@ MEANINGS: dict[str, tuple[Meaning, ...]] = {
     "amazon": (_m("the company", "company", "prime order delivery aws stock bezos package kindle seller return "
                   "account"),
                _m("the rainforest and river", "rainforest", "rainforest river forest basin brazil deforestation "
-                  "tribe tribes wildlife")),
+                  "tribe tribes wildlife long length wide deep flow flows")),
     "mercury": (_m("the planet", "planet", "planet orbit sun nasa mission retrograde surface temperature"),
                 _m("the chemical element", "element", "element metal toxic poisoning thermometer liquid hg"),
                 _m("Freddie Mercury", "freddie", "freddie queen singer song songs band")),
@@ -115,13 +115,31 @@ def _clue_score(meaning: Meaning, words: set[str]) -> int:
     return sum(1 for clue in meaning.clues if clue in words)
 
 
+_ASKING = frozenset("is are was were do does did can could will would should has have had what which who when where why how the a an my your our and or if tell show give "
+                    "find explain compare".split())
+
+
+def in_a_name(question: str, word: str) -> bool:
+    """Whether the word stands in a proper name only ("Bank of England", "Taylor Swift", "Apple Watch"), where it has one meaning.
+
+    "What is the Bank of England base rate?" was answered with "I read “bank” as the money kind; say if you meant a river bank"."""
+    places = list(re.finditer(rf"(?i)(?<![\w'’-]){re.escape(word)}s?(?![\w'’-])", question))
+    for found in places:
+        before = re.search(r"([^\W\d_][\w'’&.-]*)\s+$", question[:found.start()])
+        after = re.match(r"\s+([^\W\d_][\w'’&.-]*)", question[found.end():])
+        beside = any(near is not None and near[1][:1].isupper() and near[1].lower() not in _ASKING for near in (before, after))
+        if not (found[0][:1].isupper() and beside) and not (word == "bank" and re.match(r"(?i)\s+of\s+(?!the\b|an?\b|my\b|our\b|this\b|that\b)\w", question[found.end():])):
+            return False
+    return bool(places)
+
+
 def resolve(question: str, context: str = "") -> list[Reading]:
     """How each word with several meanings in the question should be read, and on what evidence."""
     words = set(_WORD.findall(question.casefold()))
     context_words = set(_WORD.findall(str(context).casefold())) - words
     readings: list[Reading] = []
     for word, meanings in MEANINGS.items():
-        if word not in words and word + "s" not in words:
+        if (word not in words and word + "s" not in words) or in_a_name(question, word):
             continue
         # The question already names the meaning ("python snake", "apple company"): nothing to decide.
         if any(set(meaning.qualifier.split()) <= words for meaning in meanings):

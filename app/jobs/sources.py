@@ -5,8 +5,9 @@ posting; HAYAT shows the source on every job and always applies through the post
 Remotive is not used: its robots.txt disallows /api/. Jooble, Adzuna and USAJOBS are read only with the
 owner's own free keys (app/jobs/keyed.py), which never reach the web log.
 
-Company career boards on Greenhouse, Lever and Ashby are read when the owner follows a company
-("greenhouse:stripe", "lever:palantir", "ashby:ramp").
+Company career boards are read when the owner follows a company ("greenhouse:stripe", "lever:palantir",
+"ashby:ramp", "personio:acme") or when a search finds them. The feeds and board systems added on 2026-12-21 are in
+app/jobs/open_feeds.py.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
+from app.jobs.open_feeds import BOARD_HOMES, OPEN_BOARDS, OPEN_FEEDS, OWN_ADDRESS, board_address
 from app.jobs.text import plain
 from app.logging import log_swallowed
 
@@ -74,7 +76,7 @@ def job(source: str, native_id: Any, title: str, company: str, *, url: str, appl
     if re.search(r"[\u00c0-\u00ff]", text):
         text = "\n".join(clean(line) for line in text.splitlines())
     return {"key": f"{source}:{native_id}", "source": source, "source_name": SOURCES[source.split("@")[0]]["name"],
-            "title": clean(title)[:200], "company": clean(company)[:120], "location": clean(location)[:200], "remote": remote, "url": url, "apply_url": apply_url or url,
+            "title": clean(title)[:200], "company": clean(company)[:120], "location": clean(location)[:500], "remote": remote, "url": url, "apply_url": apply_url or url,
             "description": text[:20000], "tags": [str(tag)[:40] for tag in (tags or []) if tag][:20], "posted_at": _date(posted),
             "expires_at": _date(expires),
             "employment_type": str(employment_type or "")[:40], "seniority": str(seniority or "")[:40],
@@ -140,14 +142,31 @@ def jobicy_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
     return list(found.values())
 
 
+#: What a deeper search asks Himalayas after its first answer (twenty jobs). Its robots.txt closes page numbers
+#: (``&page=``), so the same words are asked in its other documented orders and levels instead of page 2, 3, ...
+HIMALAYAS_VIEWS = ("", "&sort=recent", "&seniority=Senior", "&seniority=Mid-level", "&seniority=Entry-level", "&sort=salaryDesc",
+                   "&seniority=Manager", "&employment_type=Contractor", "&worldwide=true", "&employment_type=Part%20Time")
+
+
+_HIMALAYAS_KINDS = {"part-time": "&employment_type=Part%20Time", "contract": "&employment_type=Contractor", "temporary": "&employment_type=Temporary",
+                    "internship": "&employment_type=Intern"}
+
+
+def himalayas_addresses(term: str, count: int = 1) -> list[str]:
+    """Its search for a term, in the country of the place searched when there is one."""
+    from app.jobs.keyed import kind_asked, search_place
+    from app.jobs.places import country_code
+
+    code, kind = country_code(search_place()), _HIMALAYAS_KINDS.get(kind_asked(), "")
+    base = "https://himalayas.app/jobs/api/search?" + urlencode({"q": term, **({"country": code.upper()} if code else {})}, quote_via=quote)
+    if kind:                      # twenty jobs an answer: of the kind asked for, not twenty of which two are
+        return [base + kind + view for view in HIMALAYAS_VIEWS[:max(1, count)] if "employment_type" not in view]
+    return [base + view for view in HIMALAYAS_VIEWS[:max(1, count)]]
+
+
 def himalayas(fetcher: Any, terms: list[str]) -> list[dict[str, Any]]:
-    rows = []
-    if terms:  # its search endpoint, one term at a time
-        for term in terms[:3]:
-            rows += _get(fetcher, f"https://himalayas.app/jobs/api/search?q={quote(term)}&limit=20").get("jobs", [])
-    else:
-        rows = _get(fetcher, "https://himalayas.app/jobs/api?limit=20").get("jobs", [])
-    return himalayas_rows({"jobs": rows})
+    addresses = [himalayas_addresses(term)[0] for term in terms[:3]] or ["https://himalayas.app/jobs/api?limit=20"]
+    return himalayas_rows({"jobs": [item for address in addresses for item in _get(fetcher, address).get("jobs", [])]})
 
 
 def himalayas_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -214,12 +233,22 @@ def hnhiring(fetcher: Any, terms: list[str]) -> list[dict[str, Any]]:
     return list(rows.values())
 
 
+def _says(text: str, term: str) -> bool:
+    """Whether a text has every word of a term: the search of Hacker News forgives typing errors, so "electrician" also
+    found posts about electricity."""
+    lowered = text.casefold()
+    return all(re.search(r"(?<!\w)" + re.escape(word if len(word) < 4 else word.removesuffix("s")), lowered)
+               for word in re.findall(r"[\w+#.]*[\w+#]", term.casefold()))
+
+
 def hnhiring_rows(data: dict[str, Any], term: str = "") -> list[dict[str, Any]]:
     out = []
     for hit in data.get("hits", []):
         if hit.get("parent_id") != hit.get("story_id"):  # replies under a post are not postings
             continue
         text = plain(str(hit.get("comment_text") or ""))
+        if not _says(text, term):
+            continue
         first = next((line for line in text.splitlines() if line.strip()), "")
         parts = [part.strip() for part in first.split("|") if part.strip()]
         if len(parts) < 2:
@@ -353,7 +382,7 @@ SOURCES: dict[str, dict[str, Any]] = {
                  "reader": hnhiring, "about": "this month's posts by the hiring companies themselves; worldwide, on-site and remote"},
     "company_boards": {"name": "Company career boards (found by search)", "site": "https://job-boards.greenhouse.io",
                        "reader": company_boards,
-                       "about": "employers' own Greenhouse, Lever, Ashby and Workable boards found by web search for your terms; "
+                       "about": "employers' own boards (Greenhouse, Lever, Personio and eight more systems) found for your terms; "
                                 "every board found is remembered and read again"},
     "jobtech": {"name": "Arbetsförmedlingen JobTech (Sweden)", "site": "https://jobsearch.api.jobtechdev.se", "reader": jobtech,
                 "about": "Sweden's public employment service, open data; off unless you look for work in Sweden"},
@@ -371,14 +400,70 @@ SOURCES: dict[str, dict[str, Any]] = {
                "keyed": True, "about": "19 countries (your free app ID and key); only searches you make"},
     "usajobs": {"name": "USAJOBS", "site": "https://www.usajobs.gov", "reader": lambda fetcher, terms: _keyed("usajobs", fetcher, terms),
                 "keyed": True, "about": "US federal jobs, official (your free key and email); only searches you make"},
+    "findwork": {"name": "Findwork", "site": "https://findwork.dev", "reader": lambda fetcher, terms: _keyed("findwork", fetcher, terms),
+                 "keyed": True, "about": "tech and remote jobs (your free key); also in automatic rounds"},
+    "reed": {"name": "Reed", "site": "https://www.reed.co.uk", "reader": lambda fetcher, terms: _keyed("reed", fetcher, terms),
+             "keyed": True, "about": "the United Kingdom's jobs (your free key); only searches you make"},
+    "jsearch": {"name": "JSearch", "site": "https://www.openwebninja.com", "reader": lambda fetcher, terms: _keyed("jsearch", fetcher, terms),
+                "keyed": True, "about": "LinkedIn, Indeed and others through Google for Jobs (your free key, 6 requests a day); only searches you make"},
+    "google_jobs": {"name": "Google Jobs", "site": "https://serpapi.com",
+                    "reader": lambda fetcher, terms: _keyed("google_jobs", fetcher, terms), "keyed": True,
+                    "about": "Google's job search through SerpApi (your free key, 8 requests a day); only searches you make"},
+    "careeronestop": {"name": "CareerOneStop", "site": "https://www.careeronestop.org",
+                      "reader": lambda fetcher, terms: _keyed("careeronestop", fetcher, terms), "keyed": True,
+                      "about": "US Department of Labor: state job banks and employers (your free user ID and token); also in automatic rounds"},
 }
+SOURCES.update({**OPEN_FEEDS, **OPEN_BOARDS})
 FEEDS = tuple(name for name, item in SOURCES.items() if "reader" in item)
+#: The systems employers publish their own boards on, in the order a company name is tried on them.
+BOARD_SYSTEMS = tuple(name for name, item in SOURCES.items() if "board" in item)
+BOARD = re.compile(rf"^({'|'.join(BOARD_SYSTEMS)}):([a-z0-9][a-z0-9-]{{0,60}})$")
 
 
 def _keyed(provider: str, fetcher: Any, terms: list[str]) -> list[dict[str, Any]]:
     from app.jobs.keyed import read
     return read(provider, fetcher, terms)
-BOARD = re.compile(r"^(greenhouse|lever|ashby|workable):([a-z0-9][a-z0-9-]{0,60})$")
+
+
+def cooldown_key(name: str) -> str:
+    """What a pause after a refusal covers. Boards on one provider's shared address pause together ("lever:acme" ->
+    "lever"); a board on an address of its own (acme.recruitee.com) pauses alone."""
+    system = name.split(":", 1)[0]
+    return name if ":" in name and system in OWN_ADDRESS else system
+
+
+def _plain_name(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").casefold())
+
+
+def source_title(name: str) -> str:
+    """A source as people know it: "NHS Jobs", "Greenhouse (stripe)"."""
+    system, _, company = str(name).partition(":")
+    known = (SOURCES.get(system) or {}).get("name") or system
+    return f"{known} ({company})" if company else known
+
+
+def source_named(text: str) -> str:
+    """The feed someone means by "NHS Jobs", "remote ok" or "python.org": its internal name, "" when it is none of them."""
+    wanted = _plain_name(text)
+    for name in FEEDS:
+        title = _plain_name(SOURCES[name]["name"])
+        if wanted and wanted in {name.replace("_", ""), title, title.removesuffix("jobs"), title + "jobs"}:
+            return name
+    return ""
+
+
+def board_named(text: str) -> str:
+    """"Breezy HR", "bamboo", "lever" -> the board system's internal name; "" for anything else."""
+    wanted = _plain_name(text).removesuffix("hr")
+    return next((name for name in BOARD_SYSTEMS if wanted and wanted == name.removesuffix("hr")), "")
+
+
+def board_home(system: str, company: str) -> str:
+    """The public page of a company's board."""
+    shared = {"lever": "https://jobs.lever.co/{}", "greenhouse": "https://job-boards.greenhouse.io/{}",
+              "ashby": "https://jobs.ashbyhq.com/{}", "workable": "https://apply.workable.com/{}"}
+    return {**shared, **BOARD_HOMES}[system].format(company)
 
 
 _COMPANY_SUFFIX = re.compile(r"\b(?:inc|llc|ltd|limited|gmbh|corp|co|company|technologies|technology|labs|software|group|"
@@ -404,6 +489,8 @@ def board_from_url(url: str) -> tuple[str, str] | None:
     ats = {"boards.greenhouse.io": "greenhouse", "job-boards.greenhouse.io": "greenhouse",
            "jobs.lever.co": "lever", "jobs.ashbyhq.com": "ashby", "apply.workable.com": "workable"}.get(parsed.hostname or "")
     slug = parsed.path.strip("/").split("/")[0].lower()
+    if ats is None:
+        ats, slug = board_address(parsed.hostname or "", parsed.path) or (None, "")
     if ats == "workable" and slug in ("j", "api", "careers"):  # short job links and the API, not a company
         return None
     return (ats, slug) if ats and BOARD.fullmatch(f"{ats}:{slug}") else None
@@ -429,12 +516,13 @@ class _BoardLinks(HTMLParser):
                 self.boards[board] = url
 
 
-def discover(fetcher: Any, name: str, limit: int = 12) -> list[dict[str, Any]]:
+def discover(fetcher: Any, name: str, limit: int = 24) -> list[dict[str, Any]]:
     """Public ATS roles from a company name, board URL or links on a provided careers page.
 
-    Public, keyless JSON boards only — no login, no challenge page, nothing gated. A company not found here may
+    Public, keyless boards only: no login, no challenge page, nothing gated. A company not found here may
     use a different system or advertise nowhere public. At most ``limit`` probes (a slug that is not on an ATS
-    answers 404, which is not an error). Name guesses stop at the first hit; provided pages can link multiple boards.
+    answers 404, which is not an error). A name guess is tried on every system at once, spelling by spelling, and
+    stops at the first spelling that finds a board; provided pages can link multiple boards.
     """
     candidates: list[tuple[str, str, str, str]] = []
     if "://" in name:
@@ -451,19 +539,31 @@ def discover(fetcher: Any, name: str, limit: int = 12) -> list[dict[str, Any]]:
             candidates.extend((ats, slug, url, f"linked from {name}") for (ats, slug), url in links.boards.items())
     else:
         candidates = [(ats, slug, "", "company-name guess; verify employer identity")
-                      for slug in company_slugs(name) for ats in ("greenhouse", "lever", "ashby", "workable")]
-    found = []
-    for ats, slug, url, evidence in candidates[:max(0, min(limit, 12))]:
-        try:
-            rows = SOURCES[ats]["board"](fetcher, slug)
-        except Exception:  # noqa: BLE001, S112 -- public boards can be absent or unavailable
-            continue
-        if rows:
-            found.append({"ats": ats, "slug": slug, "follow": f"{ats}:{slug}", "jobs": len(rows), "url": url,
-                          "evidence": evidence, "samples": [row["title"] for row in rows[:6] if row.get("title")]})
-            if "://" not in name:
-                break
-    return found
+                      for slug in company_slugs(name) for ats in BOARD_SYSTEMS]
+    candidates = candidates[:max(0, min(limit, 24))]
+    if "://" in name:
+        return [board for board in (_probe(fetcher, *candidate) for candidate in candidates) if board]
+    from app.concurrency import CALLER, Pool
+
+    for slug in dict.fromkeys(candidate[1] for candidate in candidates):
+        # Different systems are different hosts, so asking them together keeps every host's own pace.
+        with Pool(4, context=CALLER, thread_name_prefix="job-board") as pool:
+            probes = [pool.submit(_probe, fetcher, *candidate) for candidate in candidates if candidate[1] == slug]
+            found = [board for board in (probe.result() for probe in probes) if board]
+        if found:
+            return found
+    return []
+
+
+def _probe(fetcher: Any, ats: str, slug: str, url: str, evidence: str) -> dict[str, Any] | None:
+    try:
+        rows = SOURCES[ats]["board"](fetcher, slug)
+    except Exception:  # noqa: BLE001 -- public boards can be absent or unavailable
+        return None
+    if not rows:
+        return None
+    return {"ats": ats, "slug": slug, "follow": f"{ats}:{slug}", "jobs": len(rows), "url": url,
+            "evidence": evidence, "samples": [row["title"] for row in rows[:6] if row.get("title")]}
 
 
 def read_source(fetcher: Any, name: str, terms: list[str]) -> list[dict[str, Any]]:
@@ -477,8 +577,30 @@ def read_source(fetcher: Any, name: str, terms: list[str]) -> list[dict[str, Any
     return reader(fetcher, terms)
 
 
+#: Work as people ask for it, and the title it is advertised under: "web design jobs" are for a "Web Designer".
+_TITLED = {"accounting": "accountant", "administration": "administrator", "analysis": "analyst", "analytics": "analyst", "animation": "animator",
+           "architecture": "architect", "baking": "baker", "bookkeeping": "bookkeeper", "care": "carer", "carpentry": "carpenter", "cleaning": "cleaner",
+           "coaching": "coach", "consulting": "consultant", "cooking": "cook", "copywriting": "copywriter", "design": "designer", "development": "developer",
+           "driving": "driver", "editing": "editor", "engineering": "engineer", "gardening": "gardener", "hairdressing": "hairdresser",
+           "illustration": "illustrator", "interpreting": "interpreter", "journalism": "journalist", "management": "manager", "marketing": "marketer",
+           "modelling": "modeller", "nursing": "nurse", "painting": "painter", "photography": "photographer", "plumbing": "plumber",
+           "programming": "programmer", "proofreading": "proofreader", "recruiting": "recruiter", "recruitment": "recruiter", "research": "researcher",
+           "supervision": "supervisor", "teaching": "teacher", "testing": "tester", "training": "trainer", "translation": "translator",
+           "translating": "translator", "tutoring": "tutor", "welding": "welder", "writing": "writer"}
+
+
+def _word_forms(word: str) -> str:
+    """The word as asked, its singular, and the title that work goes by, as one pattern."""
+    forms = [word]
+    if len(word) > 4 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        forms.append(word[:-1])
+    if word in _TITLED:
+        forms.append(_TITLED[word])
+    return "(?:" + "|".join(map(re.escape, forms)) + ")"
+
+
 def relevant(row: dict[str, Any], terms: list[str]) -> bool:
-    """Whether a job is about a search term: every word of the term in its title (any order), or the term among its tags."""
+    """Whether a job is about a search term: every word of the term in its title (any order, "design" also as "designer"), or the term among its tags."""
     if not terms:
         return True
     title, tags = row["title"].lower(), " | ".join(row.get("tags", [])).lower()
@@ -486,7 +608,7 @@ def relevant(row: dict[str, Any], terms: list[str]) -> bool:
         parts = [part for part in re.split(r"\s+", term.lower().strip()) if part]
         if not parts:
             continue
-        if all(re.search(r"(?<![\w+#])" + re.escape(part) + r"(?![\w+#])", title) for part in parts):
+        if all(re.search(r"(?<![\w+#])" + _word_forms(part) + r"(?![\w+#])", title) for part in parts):
             return True
         if re.search(r"(?<![\w+#])" + r"[\s-]+".join(map(re.escape, parts)) + r"(?![\w+#])", tags):
             return True
@@ -569,16 +691,16 @@ def listed_in_location(place: str, location: str) -> bool:
 
 def collect(fetcher: Any, sources: list[str], terms: list[str], depth: str = "normal", check=None, progress=None) -> dict[str, Any]:
     """Every source's relevant jobs, with per-source counts and errors; one failing source never stops the others."""
-    from app.jobs.search_depth import DEPTHS, collect_deep
+    from app.jobs.search_depth import DEPTHS, SIDE_BY_SIDE_FROM, collect_deep
     if depth not in DEPTHS:
         raise ValueError("Choose normal, deep or maximum job search depth.")
-    if depth != "normal" or check is not None or progress is not None:
+    if depth != "normal" or check is not None or progress is not None or len(sources) >= SIDE_BY_SIDE_FROM:
         return collect_deep(fetcher, sources, terms, depth, check, progress)
     jobs: dict[str, dict[str, Any]] = {}
     report, cooling, deferred = [], {}, []
     for name in sources:
-        if name.split(":", 1)[0] in cooling:
-            deferred.append({"source": name, **cooling[name.split(":", 1)[0]]})
+        if cooldown_key(name) in cooling:
+            deferred.append({"source": name, **cooling[cooldown_key(name)]})
             continue
         try:
             rows = read_source(fetcher, name, terms)
@@ -592,5 +714,5 @@ def collect(fetcher: Any, sources: list[str], terms: list[str], depth: str = "no
             details = failure_details(exc)
             report.append({"source": name, "read": 0, "kept": 0, "error": f"{type(exc).__name__}: {str(exc)[:160]}", **details})
             if details.get("retry_at"):
-                cooling[name.split(":", 1)[0]] = {"retry_at": details["retry_at"], "reason": details["access_status"]}
+                cooling[cooldown_key(name)] = {"retry_at": details["retry_at"], "reason": details["access_status"]}
     return {"jobs": list(jobs.values()), "sources": report, "deferred_sources": deferred}

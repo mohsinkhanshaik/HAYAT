@@ -19,6 +19,9 @@ from app.session import SessionState
     "How much does each one cost per GB?", "so how much is it per person?", "how much would the cheaper one cost me over a year?",
     "how much is left for food per day if the trip is 6 days?", "What is left after the rent?", "how much do they cost together?",
     "how much does the second one come to with tax?", "what would both cost?", "how much do you charge?",
+    "what's the price of each per week?", "what are the prices of the two?", "what's the cost of each one?",
+    "what's the price of one?", "what's the price of one per week?", "what's the difference?", "how much is the total if we take three?", "what's the difference between them?",
+    "what is the total per month?", "how much is the rest per day?", "what's the difference between the two over a year?",
 ])
 def test_the_price_of_something_only_the_conversation_names_is_worked_out_here(text):
     assert asks_about_what_is_in_view(text) and not asks_what_it_costs(text)
@@ -28,7 +31,9 @@ def test_the_price_of_something_only_the_conversation_names_is_worked_out_here(t
 @pytest.mark.parametrize("text", [
     "how much is a return flight to Rome?", "How much does a new clutch cost?", "how much does it cost to rent a car in Paris?",
     "how much are concert tickets these days?", "how much does the Steam Deck cost?",
-    "how much does it cost, about the PlayStation 5",
+    "how much does it cost, about the PlayStation 5", "what's the price of gold?", "what is the price of it, about Fairphone 6",
+    "what's the price of one bitcoin?", "what are the prices of one bedroom flats in Leeds?", "what's the price of the first iPhone today?", "what are the prices of all Tesla models?",
+    "What is the difference between the price of gold and silver?", "what's the difference between gold price and silver price",
 ])
 def test_the_price_of_something_he_names_is_still_looked_up(text):
     assert not asks_about_what_is_in_view(text)

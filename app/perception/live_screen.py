@@ -19,10 +19,12 @@ _log = logging.getLogger(__name__)
 
 def _capture_window(window):
     """Resolve HWNDs without sharing pywinauto's apartment-bound UIA singleton."""
+    import os
     import re
     import win32gui
+    import win32process
     from app.windows.applications import WindowsApplicationController
-    from app.windows.top_windows import window_title  # no window message: HAYAT's own windows answer only on the GUI thread
+    from app.windows.top_windows import behind_ours, window_title  # no window message: HAYAT's own windows answer only on the GUI thread
     pattern = WindowsApplicationController.TITLE_PATTERNS.get(window.strip().lower()) if window else None
     candidates = []
     def collect(handle, _):
@@ -31,12 +33,17 @@ def _capture_window(window):
             return
         if window and not (re.match(pattern, title) if pattern else window.strip().lower() in title.lower()):
             return
+        if not window and win32process.GetWindowThreadProcessId(handle)[1] == os.getpid():
+            return                                                            # one of HAYAT's own, whatever its title
         candidates.append((handle, title))
     win32gui.EnumWindows(collect, None)
     if not candidates:
         raise LookupError(f"No open window matches {window!r}." if window else "No open window to read besides HAYAT.")
     foreground = win32gui.GetForegroundWindow()
-    return next((row for row in candidates if row[0] == foreground), candidates[0])
+    in_front = next((row for row in candidates if row[0] == foreground), None)
+    # No window named and HAYAT's own in front: the frontmost window that shows something. The first one in Windows' list was
+    # an empty overlay of the graphics driver, so "read my screen" read nothing (2026-12-22).
+    return in_front or (None if window else behind_ours()) or candidates[0]
 
 
 def desktop_text(window: str = "", method: str = "auto") -> dict:
@@ -51,8 +58,10 @@ def desktop_text(window: str = "", method: str = "auto") -> dict:
             # Some apps expose a window but no readable accessibility tree.
     from PIL import ImageGrab
     from app.perception.camera.ocr import LocalOCR
+    from app.windows.top_windows import window_picture
+
     handle, title = _capture_window(window)
-    image = ImageGrab.grab(window=handle)
+    image = window_picture(handle) or ImageGrab.grab(window=handle)
     if image.width * image.height > 20_000_000:
         image.thumbnail((3200, 2400))
     with tempfile.TemporaryDirectory(prefix="hayat-screen-read-") as folder:

@@ -61,7 +61,7 @@ _ASK = re.compile(
     r"(?i)\b(?:investigat\w+|audit|diagnos\w+|root[\s-]cause|find\s+out\s+why|figure\s+out\s+why|look\s+into|"
     r"what\s+(?:caused|went\s+wrong|happened)|why\s+did\s+(?:it|that|this|the|you|u|hayat|my)\b|why\s+(?:was|were|is)\s+(?:it|that|there)|"
     r"check\s+(?:the\s+)?(?:relevant\s+)?logs?|read\s+(?:the\s+)?(?:actual\s+)?logs?|explain\s+(?:the|that|this)\s+(?:error|failure|crash)|"
-    r"trace(?:\s+back)?|why\s+(?:were|are)\s+you|why\s+did\s+(?:your|ur)\s+(?:repl(?:y|ies)|answer|response|search|research|"
+    r"trace(?:\s+back)?|why\s+(?:were|are)\s+you|why\s+did\s+(?:your|ur)\s+(?:(?:last|latest|previous|first)\s+)?(?:repl(?:y|ies)|answer|response|search|research|"
     r"task|tool|camera|voice|mic(?:rophone)?|model|brain|app|window|face|memory|request|job)\b)")
 _ABOUT = re.compile(
     r"(?i)\b(?:errors?|fail(?:ed|ure|ures|ing)?|crash(?:ed|es)?|exceptions?|modelerror|timeouts?|timed\s+out|broke(?:n)?|"

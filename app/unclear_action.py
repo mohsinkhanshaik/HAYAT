@@ -30,7 +30,7 @@ VERBS: dict[str, tuple[str, str]] = {
     "buy": ("bought", "tickets?|items?|products?|shares?|stocks?|coins?|crypto|domains?|books?|gifts?|groceries|"
             "subscriptions?|licen[cs]es?|phones?|laptops?|cars?"),
     "cancel": ("cancelled", "meetings?|calls?|appointments?|orders?|subscriptions?|bookings?|reservations?|flights?|"
-               "tickets?|plans?|events?|sessions?|interviews?|deliver(?:y|ies)|memberships?|accounts?"),
+               "tickets?|plans?|events?|sessions?|interviews?|deliver(?:y|ies)|memberships?|accounts?|reminders?|alarms?|timers?"),
     "send": ("sent", "emails?|e-mails?|messages?|texts?|sms|dms?|notes?|letters?|invoices?|files?|documents?|reports?|"
              "replies|reply|drafts?|proposals?|quotes?|links?|photos?|pictures?|cvs?|resumes?|applications?|posts?"),
     "submit": ("submitted", "forms?|applications?|reports?|assignments?|claims?|requests?|tickets?|proposals?|"

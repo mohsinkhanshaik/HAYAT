@@ -3,7 +3,9 @@
     "app/anpr/store.py": "44bd7e1e467e78e4f6fe89fe9da8922dd7b1625a40660f902f3ad94549d4bcfb",
     "app/automation/jobs.py": "7e433c3de82d2f5e6b9eaa29ed849e81c0381c6958d38bb85fffad65953a6738",
     "app/avatar/build.py": "7a55240506ef054324cd4c5900bf800a81e546928ceb622f5b8d8535622766a5",
+    "app/books_advice.py": "8014206ee8cb5a9d47c666a5488ec552de980fe76e3ad492921c06cffbb0d428",
     "app/brain_history.py": "f6ad0f7f4af92aff067b755a5e619be2d8c784e19695527d6862c8961acdbaec",
+    "app/cognitive_development.py": "b0b718f0cc075a25896740f65a87316d2048131190f4f6533af0d9bcf1114251",
     "app/csi.py": "e66d67649944c5bec7f3eb50af5700a5d32c2afa37d96ff46544336b1c17b86d",
     "app/evaluation/certification.py": "0010dc2b4de1cd51ab251d64a575cd06a198821781e5daa655da3af177931c63",
     "app/evaluation/championship/families/abstraction.py": "f07940f7255fee9aa005192a18583b4408742098957a7759725d2ff896065748",
@@ -12,34 +14,43 @@
     "app/evaluation/exam/coding.py": "8e67d3ffb056c53124d7c5dd86b471ec6421a2edd6f93cab4005df2a07623075",
     "app/failures.py": "bbd6049cf3f7909397af8cc15745fae6a1ce68f635e432d22fca0b1fccbed433",
     "app/graph_network.py": "3ff4206807320e17f09f36831f4234c2462629b7ee2b691909126b0ac8ee9498",
-    "app/gui.py": "f4bc89839c1ca53e9521e9a11265d771afab4d7346210db742f4387af449a007",
+    "app/gui.py": "3f74df82c0077529760658c897bad70085b134c7fbf6829500a8e1a7efa299b3",
+    "app/gui_markets_world.py": "a3ccd0fa2319ade51acd66110b64802ec80ce862a84cdad5462c404b22b7f12e",
+    "app/gui_mind.py": "f4795afe13101e5bdba8bed799527bd39ba06bde355ace18505f6b1e0f29ebf2",
     "app/intelligence/discovery.py": "be19567639fc8390662c7e81d0851e41890aff27241e8dfb59f74643b0ef8605",
     "app/intelligence/store.py": "05fcf564bdcd455ac401b571f3c9603b03def5bc261aea54649f33910899975b",
     "app/invention.py": "478339b78c2db8442c47e1bca282cc832cf75cfd5d6c2031d28326992b6caa47",
     "app/invention_sim.py": "4a638b4d8aeb31c03af724dda6a13732eeb0e48723fea021d5c5d9ee3a2f1e66",
-    "app/jobs/store.py": "947505eef8f66969e6cfb35e96d941592d3026803f79a2047979eb0f4fba5586",
-    "app/launcher.py": "bb8d9b96ac23ba6713a0ce2e02f0533d8621ac11bd351c258999267ad0f00364",
+    "app/jobs/store.py": "786ad55b1fb9ca7b21ab7484d4b0211cc6b07ef83b1999384c89b78578ffdcbb",
+    "app/launcher.py": "0498300011cfd36ecef6792a3578814900874f56dbfb89b44008eff081453e99",
     "app/learning/continuous.py": "c601b85702f512aec383fadb96cedb434cf5e51e715dedf81bc5f664fcf381f2",
+    "app/link_check.py": "4bc6df452c649722ca690ee028c4565dad99b0147883386de8c444cd778fceab",
     "app/market_intelligence.py": "9e7ff29520e7e090fcdf59678adb8433f7b49641d8c62c4d67cc8a35f48f4410",
-    "app/memory/database.py": "72903f917847620bf8d5ec2c6286351582e4f323d2d7b7b95e9f331a461ef41d",
+    "app/memory/database.py": "6d5e7a09690a013874300029cf6e1d664c5a60a9743b6b98afd5496a472ceaa1",
+    "app/memory/meaning.py": "f8663cb61056c931e9180c73eb2e18c7213f7d8c70b10deb40846b59058801bc",
     "app/memory/plasticity.py": "9f301520fa78a328dca7c076ec6b245341e483d75c4b6ee12211299f2dbbc4e6",
     "app/memory/retention.py": "842951c04e5869c82f0c8268a333227395d60b4d6e0195084cf0afdafca59036",
     "app/models/hayat_open.py": "002b5f093bc04704c5d8806c2a83165e5c0c613fb5c06becc2d4ebc6e4c39404",
-    "app/models/local.py": "a7d380a51d1af11de2a3349825d1d5be2f92999c48f80d751bfd2009389cda0f",
+    "app/models/local.py": "93286d574194f66b18f3d8e69a1be4b0f08c04a2be824c8495b6f007a440620a",
     "app/money_desk.py": "f958bb81f07974399f416da0b736f3332167c2bd877babdd64e4c697377895d7",
     "app/network.py": "e707528f547192ed7733913003fdad9e527a22a12be12510da2f0a66d8d44179",
-    "app/outbound.py": "18f563b4159b10a3b5c7d16171fe3c4695c6d32af69d5b6d6552be93b4d28d64",
-    "app/recovery.py": "5aa41957cb9206057cb978cadd746de19401cd89e9ac496f619d859d42aaf2bd",
+    "app/outbound.py": "3f8818b8f6eb946e184bf840cab922b2b55af90e7d30f543c610885c2147a5d2",
+    "app/own_books.py": "a455b76f27797587d35f41a188bcf16fa3b2b0c8169a62d95852aea4fc7ae4d6",
+    "app/recovery.py": "959ed4c0ad465670cce3ad8977c943271c53fbff0e42fabfe5b5773786b3986b",
     "app/research/knowledge.py": "17f51630e422b53d21fd3af939553fd133dfc63bc1d4aaf30229d67a21a6815b",
     "app/research/onion.py": "e0aa563df3fdfaa1281cd6e487b82af18a7b724d3dedc5fe6b40022136620ded",
-    "app/runtime.py": "a8eaf99d93642184ff8b5e2f5ac9076adba65d156df381bdc9edf4a8b73fa985",
+    "app/runtime.py": "a49f0bd749da036e721fae0489570b00b069607a4b51703ecc74cbced82391d2",
     "app/safety/container_sandbox.py": "af24a9dd1ddabfadaf25bd193a953dae1bac061b326972cfe0c24d46f21d6761",
+    "app/table_questions.py": "e9b64e33d3adea33c4375a93365bc9009d37c1acab51c0172d6d75f7a71a4f6a",
+    "app/tables.py": "36fe9b7e7682084d7eff4f9cd6f68c8a2965909e764d8e7712a6c0d9433dcd79",
+    "app/tools/business.py": "2573bcc3d8752133d024c1b5326cd1b6f5be5702b6cfc5d4061948ab97b628d2",
     "app/tools/research.py": "8c6676e028e6cba8b112fb8d410ee642d7f7b55f0cfb3c989f60f47539a1c6f1",
     "app/tools/terminal.py": "f20996918d38349f11419df67da1f6471e6562c0876d18b6f5e67b81d36fcc00",
     "app/topic_meaning.py": "41868454c928f57394dced4ed16863409edc5a94f35834c000f50d9931a4b51e",
-    "app/topics.py": "5d36a37c1397d8f52e21346faeabad02431297303d251552927e0adc4a93d873",
+    "app/topics.py": "43a8574f078924f51f29f71cffe0d2f2c44a29ca306d3b08a7462e14d46e6d1f",
     "app/training/pipeline.py": "0fb0aa6f276e9f52465f523509d5f2dc72197b8d54b3bee390bf230e998bfcc4",
     "app/web/server.py": "b6fcd140c461a4e5a42faa86d75a3f9db997f649721533c398b1006fb693d31c",
+    "app/windows/find_files.py": "a24d455bab9b4adce6920fa50ded5aa8b78fdd692173b060052029d1e5057d2f",
     "scripts/evaluate_hayat_open.py": "4b6eb5f4254c35c060fde7f5731e6e3dac87631cb5278d4954d0a78dd3e66335",
     "scripts/export_hayat_open_ollama.py": "6a21ffa3b763fe3fed45ac668611c924080bd6ac915315c44f1eee2cc13f065d",
     "scripts/prepare_hayat_open_corpus.py": "2490cbf57ce1e1fa6a96606ca411e2ccbdeeea68c02be1488d5f833d06368aa1",
@@ -56,13 +67,13 @@
       "path": "app/money_desk.py",
       "rule": "B608"
     },
-    "02fa78ef9e52827df458c139c431c15d4edc8841ca2dd3cb43695a11aa00e3c7": {
-      "path": "app/memory/database.py",
-      "rule": "B608"
-    },
     "030498e5e51a29e6cace042fee15916d2b0cbbc5423deb87c10469b803484d9e": {
       "path": "app/models/hayat_open.py",
       "rule": "B615"
+    },
+    "041670ccb7ebca73233788d119419eea4cd90e050393d8c5c39fc8ab39556dea": {
+      "path": "app/own_books.py",
+      "rule": "B608"
     },
     "0533c3073c245ae73f80d280ebb3e3345800f6dc69021d807bc80c98947fab6b": {
       "path": "scripts/export_hayat_open_ollama.py",
@@ -72,20 +83,36 @@
       "path": "app/invention_sim.py",
       "rule": "B307"
     },
-    "0b69daadf02a5ed4f1106ce08f41e8304e255e4aa11bf92b2d1424ea07787deb": {
-      "path": "app/topics.py",
+    "0a9725dd57fca996b35a73e3b3e02eee8ec22e1adb771e14c04fcc38b00d7bc8": {
+      "path": "app/memory/meaning.py",
       "rule": "B608"
+    },
+    "0aab24b82ae5f2513a1acdf668975baddc1a099661c715a480e60a6637f1f535": {
+      "path": "app/link_check.py",
+      "rule": "B104"
     },
     "0ba865a7594657830bafe982c242c8a7aa160da01cc41294df6e4e42e6340682": {
       "path": "app/anpr/store.py",
+      "rule": "B608"
+    },
+    "0bbfcdded14a902154782b894dcdf216a665f69aa02e5da7c3434e9fc02fddb2": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "0bed0306935b35181df63aa391dfbea7a8c1df5505aaccab741783e9045536e0": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "0f6452a5b18fcd5944f39e87b4de3c5b7a8a28373a3908679b102be4b7153827": {
       "path": "app/memory/retention.py",
       "rule": "B608"
     },
-    "14075d85195109e0035cffa329e195cfd1a7516b0a7d85d75e8608f71b5934ef": {
-      "path": "app/memory/database.py",
+    "15ab242356397658febdbfdabe628a7a3e3cc20cd32f7729f295e5ff41c25a8d": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "168423073fcf07e435bbbc2249c186bf43c32db7f892cd9fceba0378476d856f": {
+      "path": "app/topics.py",
       "rule": "B608"
     },
     "17318a6db952abf2a25af5ff030925646c1a4c29d4ba5e85ec39ec7a4b6544ee": {
@@ -100,8 +127,8 @@
       "path": "app/training/pipeline.py",
       "rule": "B608"
     },
-    "1ad9e7452bf7e41988e31170bbe71f3e0a7603c1609ec1a48f8ec2b993268ac0": {
-      "path": "app/memory/database.py",
+    "1dc7c109bedabb0c79732349fdeb76cee0a1bf3817e05ccbc091df8f9fb08d02": {
+      "path": "app/recovery.py",
       "rule": "B608"
     },
     "1eaef26ce1cbddb6771ef314633fbf69c455e13303cb3966c64ee2296543abaa": {
@@ -110,6 +137,10 @@
     },
     "20ad45988d1a52ce53766a12f86298b88fce2a54512070e69d279895c49ff89a": {
       "path": "app/research/knowledge.py",
+      "rule": "B608"
+    },
+    "2311b50d3585d107fde3d3f4e86592e172ce3c9317aa1ab5a8cb547ada699255": {
+      "path": "app/memory/meaning.py",
       "rule": "B608"
     },
     "26dbab8bae70aadcac28915c7480a44bfa262b578aab2f2586e05aed7c6637e8": {
@@ -124,16 +155,16 @@
       "path": "app/evaluation/certification.py",
       "rule": "B104"
     },
-    "301bd52832ab625839bbedfd1c5ce02521ef480ff233bd2099516eed095b027d": {
+    "2c79cde11d9d231abcdb6b290104f18b44f7b66de6609f48198f3fbd45a632d6": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "2ee9d63c58028a6c48b6f0b2413ff606fdf58b731f4891b400741eac0ea56494": {
       "path": "app/memory/database.py",
       "rule": "B608"
     },
     "30506b3ddf2ac5ad71e9f5a832d3bc0315c650b3e42d71ecb593f175be8c0b0b": {
       "path": "app/research/knowledge.py",
-      "rule": "B608"
-    },
-    "32619c4f115c43196999d0c935b90576dcfac50cccc7f1664b865516b7eedc96": {
-      "path": "app/memory/database.py",
       "rule": "B608"
     },
     "3321d38a464d331152a9b77bda28819e39a68cc0a3e7b0239a5f97d4ec2d165e": {
@@ -142,6 +173,14 @@
     },
     "336bf42f2ea7f445026200c0ecefa9587b3d4ea3904928c344b4957103e79849": {
       "path": "app/memory/plasticity.py",
+      "rule": "B608"
+    },
+    "368793df6d425eb02295e210628573285219c896786422071bb7b152184a3035": {
+      "path": "app/memory/database.py",
+      "rule": "B608"
+    },
+    "3f4e36d40e95f426cb9a67584f32a6f2c5a560bfbb918c1147375ab261becb8e": {
+      "path": "app/topics.py",
       "rule": "B608"
     },
     "4060d7e877f0e0a9cf82e8b016dafaf76d75d79c0f62857ddd4b3cd160cb504a": {
@@ -156,6 +195,10 @@
       "path": "app/evaluation/championship/families/code.py",
       "rule": "B102"
     },
+    "45829f1b88307af68c2b6e2a8d9f7a038ffc85ac211a6b3f67c0b08ecfd3a77c": {
+      "path": "app/memory/database.py",
+      "rule": "B608"
+    },
     "49e46e2c17f83822369205f9a2d5754864a5a588b9e6b01c3c814b3e271c0044": {
       "path": "app/research/knowledge.py",
       "rule": "B608"
@@ -164,17 +207,37 @@
       "path": "app/runtime.py",
       "rule": "B608"
     },
+    "4c91b759cadf828299999de2cec372de5a2ebb4770a3fce1a05c32a39253e195": {
+      "path": "app/windows/find_files.py",
+      "rule": "B608"
+    },
     "500195216c181f4ff9b63dc51a97e1d7b1a45e4aaf81457c06bdc61a90451a71": {
       "path": "scripts/train_hayat_adapter.py",
       "rule": "B615"
     },
-    "50397d58c749153ad1c60303f67ec4825c59be56e24b3f5f7951e7e02d0e258e": {
+    "512b4b13fd95181f009c3f2ced03d697dff15ff51c8cff417616046ce2f76b4f": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "53705835ebe40cc0080e9a5d130bbc3237ddc5f43044c1f85c02ca35ebabaac1": {
+      "path": "app/tools/business.py",
+      "rule": "B608"
+    },
+    "53c545fc0a5575b05ed40c53686f9a54997875b0279c13617fa4a1b8b0045579": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "54f681fe0d969b95a9774b492c602f27fb485fc914fd6c0ee09b2f35d5a166f5": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "5676a50e147fb57cdaa3ab4ab91762c25ea2ffd69ec9def6885d049e4d893552": {
       "path": "app/memory/database.py",
       "rule": "B608"
     },
-    "57bb98df79547107d1521c3ce47d37363ea8ce4db78eba87dbd95df5405f7d9b": {
-      "path": "app/models/local.py",
-      "rule": "B104"
+    "5cddb006cbf9a7f416d7f99294a0209d30a33259d0294dee9cd85a501bc8a496": {
+      "path": "app/own_books.py",
+      "rule": "B608"
     },
     "5dc311be31bd7c9b368edda49e4385f9a766c28321833c9944730c2e28b92a06": {
       "path": "app/network.py",
@@ -184,6 +247,10 @@
       "path": "app/web/server.py",
       "rule": "B104"
     },
+    "61acd6cd484db7b739e95387f2e5d8d36938a923cc675e7707f67725a135afbe": {
+      "path": "app/windows/find_files.py",
+      "rule": "B608"
+    },
     "62296b9437f37f477be0d333315df0850f38d3a5631638bd25ecf6847380da56": {
       "path": "app/intelligence/discovery.py",
       "rule": "B608"
@@ -192,12 +259,32 @@
       "path": "app/anpr/store.py",
       "rule": "B608"
     },
+    "641cefcc4807062ec177b2b3ab3965985809e4cc17d26f29243865dd66f14784": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "64c1fff3b17cc3cb3175a674c4683cda5a3b1236fc02e1d2f5997597a8987a1e": {
+      "path": "app/topics.py",
+      "rule": "B608"
+    },
+    "65d35240af23afce478bc9cf3b3d8fa0421d5f9eb8d6555dbae321b0ddf17ab2": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
     "6657e6422c4426088095b0431c109b3009293655d1c2f48efa27939e396a41e4": {
       "path": "app/anpr/store.py",
       "rule": "B608"
     },
-    "6bbf8c6c73eaa03edfa9e427a2e4f4f204e88bb62ef2c2bd763fe4403ac538c8": {
-      "path": "app/topics.py",
+    "6870c874cdd96096eeb42ba08046967c3c579aa40bfcfa5d4a9e523354ea5bd9": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "69a2f8a71c3a580e42a1e82a55c873345ef29df5baa1a41ce2571f3b88bc0e88": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "71c4a8bb0790401f01d8a25d2e7ad8498fb7f43fd42d15060a43169af13edfeb": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "72a0052a4aa0da8c0ef0a3275ef97c6092506182e0cdb5aee266adbe82310c93": {
@@ -220,8 +307,8 @@
       "path": "app/research/knowledge.py",
       "rule": "B608"
     },
-    "7df0199d9ee11110c79ce7f79976a3bb3f31d376ebbd9f747354ff564cace84e": {
-      "path": "app/topics.py",
+    "7e68c6eaf2713778aaccdbd658c24b78c13218ed98ab20c4cb428279702c9389": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "7ee863a2fbd0a999c400bb013f79b6fe25e2b388f94451702a39e2cfe1054275": {
@@ -235,6 +322,14 @@
     "7f86ddd1aa6e4bfa256521f6f09241fd79897839846d695b4482cb63963a88e4": {
       "path": "scripts/evaluate_hayat_open.py",
       "rule": "B615"
+    },
+    "7fbc7342804c7f1815ad2b304cbc545ac5fd201031cfee2b011629cfa9ec6ffa": {
+      "path": "app/tables.py",
+      "rule": "B608"
+    },
+    "809f7e879381a6635ad28c02f9b23bd96216cc34703fa77d4c045389bd442682": {
+      "path": "app/own_books.py",
+      "rule": "B608"
     },
     "829117d104889d764528ede77acc55b4f4c54b6793f1eb7a9acd9ad12a4314d7": {
       "path": "scripts/train_hayat_adapter.py",
@@ -272,16 +367,44 @@
       "path": "scripts/evaluate_hayat_open.py",
       "rule": "B615"
     },
-    "8f0315c75f9372fabdbb57464cf74f46fc1d53e290c9dd51272d94400a960ded": {
-      "path": "app/topics.py",
+    "93046b21766ed7e7b28ea226c48688d61e3db655c11242fe08ef2d3a04011d27": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "93d47943f9347b93f6b2ce0731d89cb63659a7fd860afd3f6fc568618cbe3560": {
+      "path": "app/books_advice.py",
+      "rule": "B608"
+    },
+    "95147ca0ab3a6bcf39293a17d1aea13c20856d76a27736a327be92abb6add462": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "952589ae41f4da2cef43cc10d09eb7ac4ad75cbd2be14b2ac7842d436dff27ff": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "95901e5a328992508aeec9b90d775c689eec39e1c865baf74afa26b632baad37": {
+      "path": "app/tools/business.py",
       "rule": "B608"
     },
     "9817409562e8113ad2fd933d82eb8d1ee3a76e358cd138d517997b8d02971975": {
       "path": "app/memory/plasticity.py",
       "rule": "B608"
     },
+    "99dc7782c15d752d1c06c9bdbaf7133e16c0cf8f6c2932d4bbc9f91caeba75b4": {
+      "path": "app/memory/database.py",
+      "rule": "B608"
+    },
+    "9dae118bc0fb2620ec80261ef3f922b27b8a718e3a22b83e05b3c1c889ed38b7": {
+      "path": "app/memory/database.py",
+      "rule": "B608"
+    },
     "a1d58084f0fcb7b5f5b79e512c5f2782794dcb47901084982ca2d816773d79a7": {
       "path": "app/research/knowledge.py",
+      "rule": "B608"
+    },
+    "a316cc2372453de8d167f1528514dc7805990ffe6e8672c60d35277350eceead": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "a44df773c71da760ae227c6cfa0fefe572ad75ca405d3a92671cc829735180e7": {
@@ -296,13 +419,17 @@
       "path": "app/safety/container_sandbox.py",
       "rule": "B108"
     },
-    "ac0b0121466c1b1356aa3d1030fc9dfc58078d8f7ce1ba03e6542beea8c94e0a": {
-      "path": "app/topics.py",
+    "ad4e5dd797068eecd6276b3f8796030551a8e6efc8b1be3dc45154acbfcb5a1f": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "adfe05392e0b2c4ec6dbeac056d62b785280b7cbcab6fa25131aae6d51b54e67": {
       "path": "scripts/prepare_hayat_open_corpus.py",
       "rule": "B615"
+    },
+    "b0558ca445523b185080194338c0d774eba75ee739fd46c23ca5986f409d65c7": {
+      "path": "app/memory/database.py",
+      "rule": "B608"
     },
     "b35b1fbd0d6cf55914b9baa72db4ce3d63da9ccb2332421712af0979c12bf025": {
       "path": "app/outbound.py",
@@ -312,13 +439,29 @@
       "path": "app/research/knowledge.py",
       "rule": "B608"
     },
-    "bda1d6be95924515fc164dca6a799e9fbaf0256ca7c959d453d3deb22fc1320f": {
-      "path": "app/topics.py",
+    "b671773be7aa7c1b39638a93fb9f5cfae94ac7462760daac4cb456216f2d3ecc": {
+      "path": "app/memory/database.py",
+      "rule": "B608"
+    },
+    "bb1194c54d9616be5fd68b30a9d3e3e7022f9cc4b92614da0837f2e45724ad1e": {
+      "path": "app/models/local.py",
+      "rule": "B104"
+    },
+    "be1b785ce042cf246e940eca2a454ddc3ff17a38d4d6429220abf91b567a6743": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "c0227d3c3e6838de5827a93d29f135247c1490ad3b1d6f2ca074aa3e5d657b11": {
       "path": "app/invention_sim.py",
       "rule": "B307"
+    },
+    "c070d4e8fc5c70f4463fc1c47eca0db576b70af321625fe49e47d15345448e4a": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "c1292530ea97fafaaf4701ccbaf15d22eefede24959cbfeb46bd1abd4c283936": {
+      "path": "app/topics.py",
+      "rule": "B608"
     },
     "c1f0563c85e28583dc16770ba103aa8a233a2685d7b34a0b741e02b9a503d118": {
       "path": "app/csi.py",
@@ -332,13 +475,33 @@
       "path": "app/evaluation/exam/coding.py",
       "rule": "B102"
     },
+    "c57362f0e445944e9e2ce154ec6958f41c9306815da8cb7c83a12c69d14b4689": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "c95d1b99d3e9fcbbe55757439d5a56c263e10ee4e59abef65accfed6c748e15c": {
+      "path": "app/link_check.py",
+      "rule": "B104"
+    },
+    "c9d8205ff9ced6df70ef0ffa316a9f4f5284456d62208ad95435bd2211ae54cf": {
+      "path": "app/memory/meaning.py",
+      "rule": "B608"
+    },
     "d1f80c2b0bea05cfe8d12950924613bb3299bb5c7c45350f3d0d13533486bba4": {
       "path": "app/learning/continuous.py",
+      "rule": "B608"
+    },
+    "d243c34128fb6d6ab4662f59733bef5f800f63257a95f1e1b36db960748ebdfb": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "d24abe915151f8f9d77c7ae8ee1b67b9ae42eb925944bc890235ef484940b780": {
       "path": "app/market_intelligence.py",
       "rule": "B608"
+    },
+    "d69715dcf3df82e044d86346228b19dcecf8c6ecedab2ff2a02d5cc4143046d7": {
+      "path": "app/link_check.py",
+      "rule": "B104"
     },
     "d6f568e13a4c01764fab19b575d3f79014eb26a5da755accd539d5d56d4d4fb3": {
       "path": "app/memory/retention.py",
@@ -356,12 +519,16 @@
       "path": "app/launcher.py",
       "rule": "B310"
     },
-    "e60d54febb171ca81455b466f9c2df9ad25b1c87e8bf60ad51e1a7292c2b52cd": {
-      "path": "app/brain_history.py",
+    "e0bdd79e191904a60855641c7f68aca0a868181e70d69e7b2d05f463c5b583d9": {
+      "path": "app/memory/meaning.py",
       "rule": "B608"
     },
-    "e695cf866dcd6b979ced394d756e072df769db2e3369d50993607619769a6539": {
-      "path": "app/recovery.py",
+    "e2a78d1996631d216982ef0afd3b38143c37509376ec982bc49b4469f2153587": {
+      "path": "app/topics.py",
+      "rule": "B608"
+    },
+    "e60d54febb171ca81455b466f9c2df9ad25b1c87e8bf60ad51e1a7292c2b52cd": {
+      "path": "app/brain_history.py",
       "rule": "B608"
     },
     "e7632784215a7364e06a792dfdc63a4dd37c0520a021223c8946990800795544": {
@@ -380,12 +547,24 @@
       "path": "app/brain_history.py",
       "rule": "B608"
     },
-    "f1877be4647cf3a8a1a5a0e974365b7799821043df58884050dab3c8e58e9b2a": {
-      "path": "app/memory/database.py",
+    "edaa37a289ecf90f27fbeb4ca406a8d7ed06fb19b9a77c084e279010a10eb80a": {
+      "path": "app/topics.py",
+      "rule": "B608"
+    },
+    "f14198fabbcadf8ae05636b8df4b7810fd72919a571689e8cdf3ad22c222699f": {
+      "path": "app/own_books.py",
+      "rule": "B608"
+    },
+    "f2cc42be7cbde9194e86dd070ce1aefcf3172b22621db5d707270dc4d5453343": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "f2f2d9be16d7ff2fc3b4058511020c4e408b52110d2e7f528cd01f8725a4f71c": {
       "path": "app/graph_network.py",
+      "rule": "B608"
+    },
+    "f2fc59b69ad903cbc628ab695ecd689401f45bbf01aea6d56792c4b13c4214c6": {
+      "path": "app/own_books.py",
       "rule": "B608"
     },
     "f3c5e9767d5b8c21bd61ff5f53059a355e5e18261e3ab932932cebe8a9c3e0aa": {

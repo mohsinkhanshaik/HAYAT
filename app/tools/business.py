@@ -15,6 +15,7 @@ import json
 import sqlite3
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,11 @@ def period_bounds(period: str | None) -> tuple[str, str, str]:
     raise ValueError("Period must be 'this month', 'last month', 'this year', 'last year', YYYY-MM, YYYY or 'all'.")
 
 
+class BooksError(ValueError):
+    """What the owner can put right in a sentence; it is read out as it stands."""
+    for_owner = True
+
+
 class BusinessLedger:
     """SQLite-backed books for a one-person business."""
 
@@ -145,6 +151,9 @@ class BusinessLedger:
             CREATE TABLE IF NOT EXISTS funding (
                 id INTEGER PRIMARY KEY, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL, method_id INTEGER,
                 note TEXT NOT NULL DEFAULT '', added_on TEXT NOT NULL, reference TEXT UNIQUE, recorded TEXT NOT NULL);
+            -- Entries taken back because they were noted by mistake: out of every figure, kept here word for word.
+            CREATE TABLE IF NOT EXISTS taken_back (
+                id INTEGER PRIMARY KEY, kind TEXT NOT NULL, entry_id INTEGER NOT NULL, entry TEXT NOT NULL, taken_on TEXT NOT NULL);
         """)
         return db
 
@@ -161,7 +170,7 @@ class BusinessLedger:
         return datetime.now(UTC).isoformat(timespec="seconds")
 
     # ------------------------------------------------------------------ profile
-    PROFILE_KEYS = ("business_name", "owner_name", "email", "address", "payment_instructions", "default_currency")
+    PROFILE_KEYS = ("business_name", "owner_name", "email", "address", "payment_instructions", "default_currency", "hourly_rate")
 
     def profile(self) -> dict:
         rows = self._run(lambda db: db.execute("SELECT key, value FROM profile").fetchall())
@@ -174,14 +183,38 @@ class BusinessLedger:
         updates = {key: str(value).strip() for key, value in fields.items() if value is not None and key in self.PROFILE_KEYS}
         if "default_currency" in updates:
             updates["default_currency"] = _currency(updates["default_currency"], "USD")
+        if updates.get("hourly_rate"):
+            updates["hourly_rate"] = f"{cents(updates['hourly_rate']) / 100:.2f}".removesuffix(".00")
         if not updates:
             raise ValueError("Give at least one of: " + ", ".join(self.PROFILE_KEYS) + ".")
+        nameless = not self._sender()
         self._run(lambda db: db.executemany("INSERT INTO profile VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                                             list(updates.items())))
-        return {"saved": sorted(updates), "profile": self.profile()}
+        result = {"saved": sorted(updates), "profile": self.profile()}
+        if nameless and self._sender():                # the open documents were made without a sender: they get one now
+            waiting = self._run(lambda db: [row["number"] for row in db.execute("SELECT number FROM documents WHERE status IN ('unpaid', 'open') AND path != ''")])
+            for number in waiting:
+                self._render(number)
+            result["renewed"] = waiting
+        return result
+
+    def _sender(self) -> list[str]:
+        """Who sends an invoice, line by line; empty until the owner has given their details."""
+        profile = self.profile()
+        return [profile[key] for key in ("business_name", "owner_name", "address", "email") if profile[key]]
+
+    #: The currency the owner last named when they spoke of their own work: only for books in which no currency stands yet.
+    said_currency = ""
 
     def _default_currency(self) -> str:
-        return self.profile()["default_currency"]
+        """The owner's choice; without one, the currency most of the books are in ("USD" was put on every client of a business in pounds)."""
+        def work(db):
+            chosen = db.execute("SELECT value FROM profile WHERE key='default_currency' AND value!=''").fetchone()
+            used = None if chosen else db.execute(
+                "SELECT currency, COUNT(*) AS n FROM (SELECT currency FROM documents WHERE status!='void' UNION ALL SELECT currency FROM expenses UNION ALL SELECT currency FROM other_income UNION ALL SELECT currency FROM clients WHERE rate_cents > 0) "
+                "GROUP BY currency ORDER BY n DESC, currency LIMIT 1").fetchone()
+            return chosen["value"] if chosen else used["currency"] if used else self.said_currency or "USD"
+        return self._run(work)
 
     def business_model(self, assumptions: dict | None = None) -> dict:
         """Read the saved plan, or evaluate an unsaved what-if without changing books."""
@@ -209,6 +242,13 @@ class BusinessLedger:
         row = self._run(lambda db: db.execute("SELECT value FROM profile WHERE key='business_pilot'").fetchone())
         return json.loads(row['value']) if row else {'available': False}
 
+    def simulate_business_model(self, assumptions: dict | None = None, certainty: str = "fair", repeat_percent: str | float = 0,
+                                growth_percent: str | float = 0, months: int = 12) -> dict:
+        """The odds of the saved plan (or of a what-if), with the saved pilot's conversion where there is one."""
+        from app.business_simulation import simulate
+        return simulate(self.business_model(assumptions)["assumptions"], certainty=certainty, repeat_percent=repeat_percent,
+                        growth_percent=growth_percent, months=months, pilot=self.business_pilot())
+
     def save_business_pilot(self, observations: dict, assumptions: dict | None = None) -> dict:
         if not isinstance(observations, dict):
             raise ValueError('Pilot observations must be an object.')
@@ -225,19 +265,24 @@ class BusinessLedger:
         name = (name or "").strip()
         if not name:
             raise ValueError("A client name is required.")
+        mostly = self._default_currency()
         record = {"name": name, "email": (email or "").strip(), "rate_cents": cents(hourly_rate or "0"),
-                  "currency": _currency(currency, self._default_currency()), "notes": (notes or "").strip(),
+                  "currency": _currency(currency, mostly), "notes": (notes or "").strip(),
                   "created": self._now()}
+        usual = cents(self.profile()["hourly_rate"] or "0") if record["currency"] == mostly else 0        # a new client without a rate gets the owner's usual one
 
         def work(db):
             existing = db.execute("SELECT * FROM clients WHERE name=?", (name,)).fetchone()
             if existing:
                 db.execute("UPDATE clients SET email=COALESCE(NULLIF(?, ''), email), rate_cents=CASE WHEN ?>0 THEN ? ELSE rate_cents END, "
-                           "currency=?, notes=COALESCE(NULLIF(?, ''), notes) WHERE id=?",
-                           (record["email"], record["rate_cents"], record["rate_cents"], record["currency"],
+                           "currency=CASE WHEN ?!='' THEN ? ELSE currency END, notes=COALESCE(NULLIF(?, ''), notes) WHERE id=?",
+                           (record["email"], record["rate_cents"], record["rate_cents"], currency or "", record["currency"],
                             record["notes"], existing["id"]))
+                if record["rate_cents"]:                                 # hours logged before there was a rate are worth something from now on
+                    db.execute("UPDATE time_entries SET rate_cents=? WHERE client_id=? AND rate_cents=0 AND invoice_number IS NULL", (record["rate_cents"], existing["id"]))
                 return {"client": dict(db.execute("SELECT * FROM clients WHERE id=?", (existing["id"],)).fetchone()),
                         "updated": True}
+            record["rate_cents"] = record["rate_cents"] or usual
             cursor = db.execute("INSERT INTO clients (name, email, rate_cents, currency, notes, created) "
                                 "VALUES (:name, :email, :rate_cents, :currency, :notes, :created)", record)
             return {"client": {**record, "id": cursor.lastrowid}, "created": True}
@@ -248,15 +293,22 @@ class BusinessLedger:
 
     def clients(self) -> dict:
         def work(db):
-            rows = db.execute("""SELECT c.*, COALESCE((SELECT SUM(d.total_cents) FROM documents d WHERE d.client_id=c.id
-                                 AND d.kind='invoice' AND d.status!='void'), 0) AS invoiced_cents
-                                 FROM clients c ORDER BY c.name COLLATE NOCASE""").fetchall()
-            return [dict(row) for row in rows]
+            billed: dict[int, dict[str, int]] = {}
+            for row in db.execute("SELECT client_id, currency, SUM(total_cents) AS total FROM documents WHERE kind='invoice' AND status!='void' GROUP BY client_id, currency ORDER BY total DESC"):
+                billed.setdefault(row["client_id"], {})[row["currency"]] = row["total"]
+            return [{**dict(row), "billed": billed.get(row["id"], {})} for row in db.execute("SELECT * FROM clients ORDER BY name COLLATE NOCASE")]
         clients = self._run(work)
         for client in clients:
             client["hourly_rate"] = money(client["rate_cents"], client["currency"])
-            client["invoiced"] = money(client["invoiced_cents"], client["currency"])
+            # Each amount in the currency of its invoices: 270 pounds stood there as "270.00 USD" (2026-12-23).
+            billed = client.pop("billed")
+            client["invoiced_cents"] = billed.get(client["currency"], 0) if len(billed) != 1 else next(iter(billed.values()))
+            client["invoiced"] = " + ".join(money(cents, currency) for currency, cents in billed.items()) or money(0, client["currency"])
         return {"clients": clients, "count": len(clients)}
+
+    def client_names(self) -> list[str]:
+        """The names alone, for reading a sentence such as "harbour cafe has paid"; nothing is created when there are no books yet."""
+        return [row["name"] for row in self._run(lambda db: db.execute("SELECT name FROM clients ORDER BY name").fetchall())] if self.path.is_file() else []
 
     def _client(self, db: sqlite3.Connection, name: str) -> sqlite3.Row:
         name = (name or "").strip()
@@ -367,6 +419,9 @@ class BusinessLedger:
         def work(db):
             row = self._client(db, client)
             doc_currency = _currency(currency, row["currency"])
+            if doc_currency != row["currency"] and not row["rate_cents"] and not db.execute("SELECT 1 FROM documents WHERE client_id=? LIMIT 1", (row["id"],)).fetchone():
+                # The first thing billed says which currency this client pays in; until then it had only the usual one.
+                db.execute("UPDATE clients SET currency=? WHERE id=?", (doc_currency, row["id"]))
             billed_ids: list[int] = []
             source = None
             if from_quote:
@@ -431,6 +486,9 @@ class BusinessLedger:
         document = self.document(number)
         document["next_step"] = ("Open the PDF and check it, then send it to the client yourself or ask HAYAT to email it "
                                  "(sending asks for your approval).")
+        if not self._sender():
+            document["next_step"] = ("Your own name is not on it yet: fill in Business → My details, or tell me your business's name and address, and I put them on it. "
+                                     + document["next_step"])
         return document
 
     def create_invoice(self, client: str, items: list[dict] | None = None, due_days: int = 14, tax_percent: str = "0",
@@ -484,9 +542,26 @@ class BusinessLedger:
         return {"documents": summary, "count": len(summary),
                 "outstanding": {cur: money(value, cur) for cur, value in outstanding.items() if value}}
 
-    def record_payment(self, number: str, amount: str | None = None, paid_on: str | None = None,
-                       reference: str | None = None) -> dict:
-        document = self.document(number)
+    def _open_invoice(self, client: str, amount: str | None = None) -> str:
+        """The one invoice a payment of this client can be for: the only open one, or the only one with that balance."""
+        def work(db):
+            row = self._client(db, client)
+            return row["name"], [one["number"] for one in db.execute("SELECT number FROM documents WHERE client_id=? AND kind='invoice' AND status='unpaid' ORDER BY issued, number", (row["id"],))]
+        name, numbers = self._run(work)
+        waiting = [self.document(number) for number in numbers]
+        if not waiting:
+            raise BooksError(f"{name} has no open invoice in your books, so there is nothing to mark as paid.")
+        exact = [one for one in waiting if amount not in (None, "") and cents(amount) == one["balance_cents"]]
+        if len(waiting) > 1 and len(exact) != 1:
+            listed = "; ".join(f"{one['number']} of {one['issued']}, {one['balance']} open" for one in waiting[:6])
+            raise BooksError(f"{name} has {len(waiting)} open invoices: {listed}. Which one was paid? Say for example “{waiting[0]['number']} is paid”.")
+        return str((exact or waiting)[0]["number"])
+
+    def record_payment(self, number: str = "", amount: str | None = None, paid_on: str | None = None,
+                       reference: str | None = None, client: str = "") -> dict:
+        if not (number or "").strip() and not (client or "").strip():
+            raise BooksError("Which invoice was paid? Give me its number or the client's name.")
+        document = self.document((number or "").strip() or self._open_invoice(client, amount))
         if document["kind"] != "invoice":
             raise ValueError("Payments are recorded against invoices, not quotes.")
         if document["status"] == "void":
@@ -501,17 +576,42 @@ class BusinessLedger:
 
         def work(db):
             if reference and db.execute("SELECT 1 FROM payments WHERE reference=?", (reference,)).fetchone():
-                return False
-            db.execute("INSERT INTO payments (number, amount_cents, paid_on, reference, recorded) VALUES (?, ?, ?, ?, ?)",
-                       (document["number"], value, day, reference, self._now()))
+                return None
+            payment_id = db.execute("INSERT INTO payments (number, amount_cents, paid_on, reference, recorded) VALUES (?, ?, ?, ?, ?)",
+                                    (document["number"], value, day, reference, self._now())).lastrowid
             if value == document["balance_cents"]:
                 db.execute("UPDATE documents SET status='paid' WHERE number=?", (document["number"],))
-            return True
-        recorded = self._run(work)
+            return payment_id
+        payment_id = self._run(work)
         after = self.document(document["number"])
-        return {"recorded": recorded, "duplicate": not recorded, "number": after["number"], "status": after["status"],
-                "paid": money(value, after["currency"]), "balance": after["balance"],
+        return {"recorded": payment_id is not None, "duplicate": payment_id is None, "number": after["number"], "status": after["status"],
+                "client": after["client"], "payment_id": payment_id, "date": day, "paid": money(value, after["currency"]), "balance": after["balance"],
                 "source": "owner-reported; HAYAT did not verify the payment"}
+
+    def undo_entry(self, entry: str, entry_id: int) -> dict:
+        """Take back an expense, logged hours, a payment or other income noted by mistake. It stays in ``taken_back``."""
+        table = {"expense": "expenses", "hours": "time_entries", "payment": "payments", "income": "other_income"}.get((entry or "").strip().lower())
+        if table is None:
+            raise BooksError("I can take back an expense, logged hours, a payment or other income.")
+
+        def work(db):
+            row = db.execute(f"SELECT * FROM {table} WHERE id=?", (int(entry_id),)).fetchone()
+            if row is None:
+                raise BooksError("That entry isn't in your books any more.")
+            if table == "time_entries" and row["invoice_number"]:
+                raise BooksError(f"Those hours are on invoice {row['invoice_number']} already. Void the invoice first, then I can take them back.")
+            db.execute("INSERT INTO taken_back (kind, entry_id, entry, taken_on) VALUES (?, ?, ?, ?)", (entry, row["id"], json.dumps(dict(row), ensure_ascii=False), self._now()))
+            db.execute(f"DELETE FROM {table} WHERE id=?", (row["id"],))
+            if table == "payments":
+                db.execute("UPDATE documents SET status='unpaid' WHERE number=? AND status='paid'", (row["number"],))
+            return dict(row)
+        gone = self._run(work)
+        done = {"taken_back": True, "entry": entry, "entry_id": gone["id"]}
+        if table == "time_entries":
+            return {**done, "hours": gone["minutes"] / 60, "what": f"of {gone['description']}"}
+        currency = self.document(gone["number"])["currency"] if table == "payments" else gone["currency"]
+        what = f"received on invoice {gone['number']}" if table == "payments" else f"from {gone['source']}" if table == "other_income" else f"for {gone['description']}"
+        return {**done, "amount": money(gone["amount_cents"], currency), "what": what}
 
     def void_invoice(self, number: str, reason: str) -> dict:
         document = self.document(number)
@@ -555,9 +655,9 @@ class BusinessLedger:
         title = ParagraphStyle("t", fontName=bold, fontSize=22, leading=28)
         currency = document["currency"]
         heading = "INVOICE" if document["kind"] == "invoice" else "QUOTE"
-        seller = "<br/>".join(text(profile[key]) for key in ("business_name", "owner_name", "address", "email") if profile[key])
+        seller = "<br/>".join(text(line) for line in self._sender())
         flow: list[Any] = [Paragraph(heading, title), Spacer(1, 6)]
-        header = Table([[Paragraph(seller or text("(set your business details with business_profile_set)"), style),
+        header = Table([[Paragraph(seller, style),
                          Paragraph(f"<b>{heading.title()} no.</b> {text(number)}<br/><b>Date</b> {document['issued']}<br/>"
                                    f"<b>{'Due' if document['kind'] == 'invoice' else 'Valid until'}</b> {document['due']}",
                                    ParagraphStyle("r", parent=style, alignment=2))]], colWidths=[3.6 * inch, 2.9 * inch])
@@ -1134,6 +1234,18 @@ class BusinessLedger:
                 "invoice_rows": len(invoices), "note": "Check it against bank and store statements before filing taxes."}
 
 
+def _played(ledger: BusinessLedger, assumptions: dict | None = None, instead_of: dict | None = None, **how: Any) -> dict:
+    """The odds of a plan with the picture of its year, and beside the plan it is compared with (``instead_of``; {} is the saved one)."""
+    from app.plan_in_words import picture
+
+    value = ledger.simulate_business_model(assumptions, **how)
+    if value.get("ready"):
+        if instead_of is not None and (before := ledger.simulate_business_model(instead_of or None, **how)).get("ready"):
+            value["before"] = {key: before[key] for key in ("assumptions", "covers_costs", "profit")}
+        value.update(picture=picture(value), unsaved=bool(assumptions))
+    return value
+
+
 def register_business_tools(registry: ToolRegistry, ledger: BusinessLedger) -> None:
     def schema(properties: dict, required: tuple = ()) -> dict:
         return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
@@ -1149,16 +1261,23 @@ def register_business_tools(registry: ToolRegistry, ledger: BusinessLedger) -> N
     def reg(name: str, description: str, properties: dict, required: tuple, category: str, handler) -> None:
         registry.register(name, description, schema(properties, required), "low", category, handler)
 
-    reg("business_profile_set", "Save the owner's business name, contact details, address, default currency and how clients should pay "
-        "(shown on invoices). Never store passwords or card numbers here.",
+    reg("business_profile_set", "Save the owner's business name, contact details, address, default currency, usual hourly rate (new clients get it) and how "
+        "clients should pay (shown on invoices). Never store passwords or card numbers here.",
         {key: optional for key in BusinessLedger.PROFILE_KEYS}, (), write, ledger.set_profile)
     reg("business_profile", "Show the saved business details used on invoices.", {}, (), read, ledger.profile)
     from app.business_model import DEFAULTS, NUMERIC_FIELDS
     assumptions = schema({key: {"type": ["string", "number"]} if key in NUMERIC_FIELDS else optional for key in DEFAULTS})
     reg("business_model", "Read or evaluate monthly pricing, unit costs, owner time, demand, capacity, break-even, downside/base/upside scenarios, one-factor sensitivity and target price/conversion/acquisition-cost thresholds. Estimates are separate from accounting.",
         {"assumptions": assumptions}, (), read, ledger.business_model)
-    reg("business_model_save", "Save a business planning scenario locally. Does not record income or alter invoices. Fields: customer, problem, offer, channel, advantage, experiment, currency, price, direct_cost, acquisition_cost, hours_per_sale, hourly_value, capacity_hours, monthly_leads, conversion_percent, fixed_cost, target_profit.",
+    reg("business_model_save", "Save a business planning scenario locally. Does not record income or alter invoices. Fields: customer, problem, offer, channel, advantage, experiment, currency, price, direct_cost, acquisition_cost, hours_per_sale, hourly_value, capacity_hours, monthly_leads, conversion_percent, fixed_cost, target_profit; a shop gives monthly_sales (pieces sold a month) in place of leads, conversion and hours; start_cost is money spent once before the first sale.",
         {"assumptions": assumptions}, ("assumptions",), write, ledger.save_business_model)
+    from app.business_simulation import CERTAINTY, TOOL_NAME
+    number = {"type": ["string", "number"]}
+    reg(TOOL_NAME, "Play the saved business plan (or a what-if) 4,000 times and say how likely a month covers its costs and reaches the target, "
+        "how much money is needed first, which number decides it and which change helps most. Uses the saved paid pilot's conversion. "
+        "certainty: rough (numbers may be 50% off), fair (25%) or tested (10%). repeat_percent: customers who buy again each month. Planning only.",
+        {"assumptions": assumptions, "certainty": {"type": "string", "enum": list(CERTAINTY)}, "repeat_percent": number,
+         "growth_percent": number, "months": {"type": "integer", "minimum": 1, "maximum": 36}, "instead_of": assumptions}, (), read, partial(_played, ledger))
     from app.business_pilot import PILOT_FIELDS
     observations = schema({**{key: {'type': ['string', 'number']} for key in PILOT_FIELDS}, 'notes': optional})
     reg('business_pilot', 'Read the last pilot check, or compare owner-reported cohort leads, paying customers, net received revenue, total direct costs, acquisition spend and delivery hours against a planning scenario. Does not verify demand or change accounting.',
@@ -1188,9 +1307,9 @@ def register_business_tools(registry: ToolRegistry, ledger: BusinessLedger) -> N
         {"status": optional}, (), read, ledger.invoices)
     reg("invoice_get", "Show one invoice or quote with its line items, payments, balance and PDF path.",
         {"number": text}, ("number",), read, ledger.document)
-    reg("invoice_record_payment", "Record money the owner says was received for an invoice (full balance if no amount). "
-        "A repeated reference is not counted twice.",
-        {"number": text, "amount": optional, "paid_on": optional, "reference": optional}, ("number",), write, ledger.record_payment)
+    reg("invoice_record_payment", "Record money the owner says was received for an invoice (full balance if no amount), by its number or by "
+        "the client when only one invoice is open. A repeated reference is not counted twice.",
+        {"number": optional, "client": optional, "amount": optional, "paid_on": optional, "reference": optional}, (), write, ledger.record_payment)
     reg("invoice_void", "Void an unpaid invoice that was issued by mistake, with a reason. Its logged time becomes unbilled again.",
         {"number": text, "reason": text}, ("number", "reason"), write, ledger.void_invoice)
     reg("expense_record", "Record a business expense (amount, category such as software, equipment, ads, fees, travel).",

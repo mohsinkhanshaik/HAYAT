@@ -190,8 +190,9 @@ def tool_cases(rng: random.Random, tag: str) -> list[Case]:
         {"§/project/main.py": "print('hi')\n", "§/project/README.md": "# demo\n"})
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as handle:
-        handle.writestr("one.txt", "first")
-        handle.writestr("two/three.txt", "third")
+        # A fixed date: with the current time in it, the same seed gave another file every two seconds.
+        handle.writestr(zipfile.ZipInfo("one.txt", (2026, 11, 22, 12, 0, 0)), "first")
+        handle.writestr(zipfile.ZipInfo("two/three.txt", (2026, 11, 22, 12, 0, 0)), "third")
     add("unzip", "Extract §/archive.zip into the folder §/out.",
         _checks({"file_equals": "§/out/one.txt", "text": "first"}, {"file_equals": "§/out/two/three.txt", "text": "third"}),
         {"§/archive.zip": {"bytes_hex": archive.getvalue().hex()}})

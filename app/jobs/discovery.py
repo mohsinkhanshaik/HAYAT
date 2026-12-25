@@ -1,7 +1,7 @@
 """Finding employers' own career boards for the owner's search terms, and remembering them (2026-11-08).
 
 HAYAT's search engine (the same open-source search chain research uses) is asked for postings on the
-public board hosts of Greenhouse, Lever, Ashby and Workable that mention a term. Each result address
+public board hosts of Greenhouse, Lever, Ashby, Workable and seven smaller systems that mention a term. Each result address
 names a company's board; HAYAT then reads that board through its public, keyless JSON API, so every job
 shown comes from the employer's own current listing, not from the search snippet.
 
@@ -30,7 +30,10 @@ _log = logging.getLogger(__name__)
 
 #: Board hosts searched for each term, one search per group.
 HOSTS = (("greenhouse", ("job-boards.greenhouse.io", "boards.greenhouse.io")), ("lever", ("jobs.lever.co",)),
-         ("ashby", ("jobs.ashbyhq.com",)), ("workable", ("apply.workable.com",)))
+         ("ashby", ("jobs.ashbyhq.com",)), ("workable", ("apply.workable.com",)),
+         # The systems added on 2026-12-21, in one search: a search engine asked eleven times a term would stop answering.
+         ("others", ("recruitee.com", "jobs.personio.de", "jobs.personio.com", "teamtailor.com", "breezy.hr", "pinpointhq.com",
+                     "ats.rippling.com", "bamboohr.com")))
 #: Boards read in one search round: newly found ones first, then known ones that matched these terms before.
 BOARDS_PER_ROUND = 12
 #: A board that gave nothing relevant this many times running is skipped for a week.
@@ -150,11 +153,11 @@ def probe_companies(fetcher: Any, directory: BoardDirectory, companies: list[str
     """Employers seen hiring for these terms on other feeds: do they have a public board? New board names.
 
     This needs no search engine: a company on Hacker News or Himalayas often lists more roles on its own
-    Greenhouse, Lever, Ashby or Workable board. Each company is checked at most once a month (the answer,
+    board (Greenhouse, Lever, Personio, ...). Each company is checked at most once a month (the answer,
     board or none, is kept in data/jobs/board-probes.json). A name match is a guess: the board's own
     company name is shown on every job it gives, so the owner can see who it really is.
     """
-    from app.jobs.sources import discover
+    from app.jobs.sources import BOARD_SYSTEMS, discover
 
     probes_path = directory.path.with_name("board-probes.json")
     try:
@@ -177,7 +180,7 @@ def probe_companies(fetcher: Any, directory: BoardDirectory, companies: list[str
     found: dict[str, dict[str, Any]] = {}
     for key in due[:limit]:
         try:
-            boards = discover(fetcher, key, limit=8)
+            boards = discover(fetcher, key, limit=len(BOARD_SYSTEMS))  # its plainest spelling, on every system
         except Exception:  # an unreachable host is "not known", tried again next month
             log_swallowed(_log, f"checking {key!r} for a public job board")
             boards = []

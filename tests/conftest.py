@@ -9,10 +9,12 @@ not run. Modules now open a ``Toplevel`` on this one interpreter instead.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -67,6 +69,8 @@ OWNER_GUARD = owner_isolation.install()
 # expect no keyed network failed (2026-11-28, after the owner added a 511 Alberta key), and a test with a real
 # fetcher could have sent a real key to its provider. Unit tests never see the owner's keys; a test that needs one
 # sets it with monkeypatch.setenv. Live runs (HAYAT_LIVE=1) still read them.
+# The job APIs look into the .env themselves (app/keys.py read_env): after the owner had added keys for two of them, a
+# job test asked those too (2026-12-24). The tests' .env is one in the sandbox, for reading and for writing.
 def _keep_owner_keys_out() -> None:
     if os.environ.get("HAYAT_LIVE") == "1":
         return
@@ -74,9 +78,11 @@ def _keep_owner_keys_out() -> None:
         del os.environ[name]
     try:
         import app.config as config
+        import app.keys as keys
         from dotenv import dotenv_values
     except Exception:  # an environment without the settings module's dependencies
         return
+    keys.ENV_PATH = SANDBOX / "project" / ".env"
 
     def load_environment() -> None:
         """The project's .env without its HAYAT_KEY_* lines, never replacing what is already set."""
@@ -100,6 +106,8 @@ def sandboxed(database):
         return database
     uri = text.startswith("file:")
     location, _, query = text[5:].partition("?") if uri else (text, "", "")
+    if uri:  # Path.as_uri() writes file:///D:/My%20files/…: in that form a window test opened the owner's tool record, for reading (2026-12-24)
+        location = re.sub(r"^/+(?=[A-Za-z]:)", "", unquote(location))
     try:
         path = Path(location).resolve()
         relative = path.relative_to(LIVE_DATA)
@@ -220,6 +228,27 @@ def _sandbox_the_intelligence_store() -> None:
 
 
 _sandbox_the_intelligence_store()
+
+
+def _sandbox_the_country_figures() -> None:
+    """The World Bank's series are kept for a while in data/cache (app/country_figures.py). A test that asks for one keeps it in the sandbox
+    (blocked by the owner-isolation check, 2026-12-24)."""
+    from pathlib import Path
+
+    from app.country_figures import CountryFigures
+
+    real_init = CountryFigures.__init__
+    if getattr(real_init, "sandboxed", False):
+        return
+
+    def __init__(self, fetcher, today=None, folder=None):
+        real_init(self, fetcher, today, Path(sandboxed(Path(folder))) if folder is not None else None)
+
+    __init__.sandboxed = True
+    CountryFigures.__init__ = __init__
+
+
+_sandbox_the_country_figures()
 
 
 def _sandbox_the_server_log() -> None:
@@ -396,8 +425,23 @@ def owner_files_stay_untouched():
         patch.setattr(diffusion, "IMAGE_ROOT", SANDBOX / "artifacts" / "images")
         patch.setattr(diffusion, "IMAGE_MANIFEST", SANDBOX / "artifacts" / "images" / "manifest.jsonl")
         patch.setattr(diffusion, "VIDEO_ROOT", SANDBOX / "artifacts" / "videos")
+        from app import charts
+
+        patch.setattr(charts, "ROOT", SANDBOX / "artifacts" / "charts")
     except Exception:
         pass
+    # Nothing a test says may open a program, a page of Windows' settings, a site or a file on the owner's screen: a sentence
+    # that had taken another way opened the real settings during a full run (found 2026-12-22).
+    from app.windows import find_files, open_by_name
+
+    def on_the_real_computer(*what):
+        raise AssertionError(f"A test tried to open {what[0]!r} on the real computer: give the tool a stand-in (see tests/test_open_by_name.py).")
+
+    import webbrowser
+
+    for module, names in ((open_by_name, ("_start_program", "_open_settings", "_start_browser")), (find_files, ("_open_document", "_show_in_explorer")), (webbrowser, ("open",))):
+        for name in names:
+            patch.setattr(module, name, on_the_real_computer)
     try:
         from app import projects
 
@@ -507,6 +551,15 @@ def owner_files_stay_untouched():
         patch.setattr(text_analysis, "NLTK_DATA", SANDBOX / "nltk_data")
     except Exception:
         pass
+    try:
+        from app import computer_safety
+
+        # The Security window asks Windows about its protection when it opens. A test gives its own answers: the owner's are not read,
+        # and without Defender's no virus scan can be started.
+        patch.setattr(computer_safety, "_windows", lambda parts: {})
+        patch.setattr(computer_safety, "_setting", lambda root, path, name: None)
+    except Exception:
+        pass
     # The persona switch, languages seen/installed and the software install
     # journal are JSON files, not databases.
     for module_name in ("app.persona", "app.languages", "app.software"):
@@ -518,6 +571,52 @@ def owner_files_stay_untouched():
             pass
     yield
     patch.undo()
+
+
+def _keep_tcl_off_the_test_run_s_files() -> None:
+    """Start every Tcl interpreter without the process's standard output and error.
+
+    Tcl remembers the Windows handles behind stdout and stderr when it first needs them. pytest closes those handles and
+    puts others in their place around each test (its capture), so the remembered numbers go stale, and Windows gives a
+    stale number to the next file that is opened. The next complaint Tk wrote to "stderr" then went to whatever file that
+    was: a database a test had just made ("unsupported file format"), or Tcl's own library while it was being read ("couldn't
+    read file tk.tcl: no such file or directory"). One window in thirty failed that way (2026-12-22). HAYAT's own window runs
+    without a console and is not affected.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import _tkinter
+    except ImportError:
+        return
+    if getattr(_tkinter.create, "without_console", False):
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetStdHandle.argtypes, kernel.GetStdHandle.restype = [wintypes.DWORD], wintypes.HANDLE
+    kernel.SetStdHandle.argtypes, kernel.SetStdHandle.restype = [wintypes.DWORD, wintypes.HANDLE], wintypes.BOOL
+    real = _tkinter.create
+
+    def create(*args, **kwargs):
+        numbers = [2 ** 32 - 10, 2 ** 32 - 11, 2 ** 32 - 12]          # standard input, output, error
+        handles = [kernel.GetStdHandle(number) for number in numbers]
+        for number in numbers:
+            kernel.SetStdHandle(number, None)
+        try:
+            interpreter = real(*args, **kwargs)
+            interpreter.call("file", "channels")          # Tcl looks for its standard channels now, finds none, and never looks again
+            return interpreter
+        finally:
+            for number, handle in zip(numbers, handles):
+                kernel.SetStdHandle(number, handle)
+
+    create.without_console = True
+    _tkinter.create = create
+
+
+_keep_tcl_off_the_test_run_s_files()
 
 
 @pytest.fixture(scope="session")
@@ -577,6 +676,19 @@ def _fresh_execution_record():
 
 
 @pytest.fixture(autouse=True)
+def _a_paced_index_starts_rested():
+    """Mwmbl's turns and rests (app/research/search.py) are process-wide, because its limit counts one address: one test's
+    searches must not use up the minute of a later one."""
+    import sys
+
+    yield
+    search = sys.modules.get("app.research.search")
+    if search is not None:
+        search.MwmblSearch._next = search.MwmblSearch._rest_until = 0.0
+        search.MwmblSearch._asked.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_shared_text_scale(request):
     """Put the interpreter-wide ttk text sizes back after each GUI test.
 
@@ -584,16 +696,39 @@ def _reset_shared_text_scale(request):
     fonts, row height) for every window on the interpreter. Unreset, one
     test's 1.5x left the image-research and contact-discovery layout tests
     with evidence panes 8-50 px short, in full runs only.
+
+    The sizes belong to a theme, and a test's own fixture has put the first
+    theme back by now: the preview of the image research window left "clam",
+    the theme HAYAT uses, at 1.5x for the evidence tests after it (2026-12-24).
     """
     yield
     if "shared_tk" not in request.fixturenames:
         return
     try:
+        from tkinter import ttk
+
         from app.gui_theme import style_text_scale
 
-        style_text_scale(request.getfixturevalue("shared_tk"), 1.0)
+        root = request.getfixturevalue("shared_tk")
+        style_text_scale(root, 1.0)
+        style = ttk.Style(root)
+        now = style.theme_use()
+        if now != "clam" and _enlarged_in(style, root, "clam"):
+            style.theme_use("clam")
+            try:
+                style_text_scale(root, 1.0)
+            finally:
+                style.theme_use(now)
     except Exception:
         pass  # the interpreter may already be gone; nothing is left to reset
+
+
+def _enlarged_in(style, root, theme: str) -> bool:
+    """Whether a preview left larger letters in that theme's text fields (they carry a size of their own only then)."""
+    root.tk.call("ttk::style", "theme", "settings", theme, "set ::hayat_field_font [ttk::style configure TEntry -font]")
+    font = str(root.tk.globalgetvar("hayat_field_font") or "")
+    sizes = [int(part) for part in font.replace("{", " ").replace("}", " ").split() if part.isdigit()]
+    return bool(sizes) and sizes[-1] > 10
 
 
 def open_window(shared_tk, geometry: str | None = None, *, hidden: bool = False):

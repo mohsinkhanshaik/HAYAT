@@ -167,6 +167,53 @@ def markdown_segments(text: str) -> list[Segment]:
     return segments
 
 
+def style_markdown(box: tk.Text, palette: Any, size: int = 10) -> None:
+    """The text styles of a formatted reply, for a panel other than the chat (which has its own, larger ones)."""
+    box.tag_configure("md_heading", font=("Segoe UI Semibold", size + 1), foreground=palette.GOLD_SOFT, spacing1=4)
+    box.tag_configure("md_bold", font=("Segoe UI Semibold", size))
+    box.tag_configure("md_italic", font=("Segoe UI", size, "italic"))
+    box.tag_configure("md_code", font=("Cascadia Mono", size - 1), background=palette.PANEL_2)
+    box.tag_configure("md_codeblock", font=("Cascadia Mono", size - 1), background=palette.PANEL_2, lmargin1=12, lmargin2=12)
+    box.tag_configure("md_bullet", lmargin1=8, lmargin2=20)
+    box.tag_configure("md_bullet2", lmargin1=22, lmargin2=34)
+    box.tag_configure("md_rule", foreground=palette.LINE)
+    box.tag_configure("md_link", foreground=palette.ROYAL_SOFT)
+
+
+def shortened(text: str, limit: int) -> str:
+    """The text up to ``limit`` characters, ended at a line or a word: a cut inside "[name](https://...)" left half a
+    link's address on the page."""
+    value = str(text or "")
+    if len(value) <= limit:
+        return value
+    cut = value[:limit]
+    opened = cut.rfind("[")
+    if opened >= 0 and re.match(r"\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$", cut[opened:]):
+        cut = cut[:opened]
+    line = cut.rfind("\n")
+    return (cut[:line] if line > limit * 0.6 else cut.rsplit(" ", 1)[0]).rstrip() + " …"
+
+
+def insert_markdown(box: tk.Text, text: str, tags: tuple[str, ...] = (), follow: Any = None) -> None:
+    """A reply in a panel as formatted text: a source reads as its name, not as "[name](https://...)". With ``follow`` (called with
+    the address) its links can be clicked, and so can the names of HAYAT's own windows in it (app/gui_places.py)."""
+    segments = markdown_segments(text)
+    if follow is not None:
+        from app.gui_places import with_places
+
+        segments = list(with_places(segments))
+    for segment in segments:
+        link: tuple[str, ...] = ()
+        if follow is not None and segment.href:
+            box._links_made = getattr(box, "_links_made", 0) + 1          # type: ignore[attr-defined]
+            link = (f"link_{box._links_made}",)                           # type: ignore[attr-defined]
+            box.tag_configure(link[0], foreground=box.tag_cget("md_link", "foreground") if "md_link" in box.tag_names() else "", underline=True)
+            box.tag_bind(link[0], "<Button-1>", lambda _event, address=segment.href: follow(address))
+            box.tag_bind(link[0], "<Enter>", lambda _event: box.configure(cursor="hand2"))
+            box.tag_bind(link[0], "<Leave>", lambda _event: box.configure(cursor=""))
+        box.insert("end", segment.text, (*tags, *segment.tags, *link))
+
+
 # ----------------------------------------------------------------- media
 
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
@@ -230,6 +277,12 @@ def _size(path: Path) -> str:
             return f"{size:.0f} {unit}" if unit == "bytes" else f"{size:.1f} {unit}"
         size /= 1024
     return ""
+
+
+def parts_of(preview: dict[str, Any]) -> str:
+    """"1 page", "3 sheets", "12 slides"; "" for a file that has none ("1 pages / sheets / slides" stood on an invoice, 2026-12-24)."""
+    name, count = {"PDF": "page", "XLSX": "sheet", "PPTX": "slide"}.get(str(preview.get("kind") or "")), preview.get("pages")
+    return f"{count} {name}{'s' if count != 1 else ''}" if name and count else ""
 
 
 def document_preview(path: Path, lines: int = 6) -> dict[str, Any]:
@@ -308,8 +361,13 @@ _TOOL_WORDS = {
     "browser_launch": "Starting the browser", "browser_navigate": "Opening a web page",
     "browser_click": "Clicking on the page", "browser_type": "Typing on the page",
     "browser_read_page": "Reading the page", "browser_screenshot": "Capturing the page",
-    "web_search": "Searching the web", "research_topic": "Researching", "public_web_fetch": "Reading a web page",
-    "read_file": "Reading a file", "write_file": "Writing a file", "list_folder": "Looking in a folder",
+    "web_search": "Searching the web", "research_topic": "Researching", "public_web_fetch": "Reading a web page", "page_read": "Reading the page",
+    "page_data": "Reading the rows of a page", "page_data_save": "Saving the rows",
+    "link_check": "Checking where the link goes", "message_check": "Reading the message for signs of a scam",
+    "computer_safety_check": "Checking this computer's protection", "virus_scan_start": "Starting a virus scan",
+    "tell_when_downloaded": "Watching for your download", "site_status": "Checking whether the site is up", "country_figures": "Reading official country figures", "table_question": "Counting in your table", "books_question": "Counting in your books", "books_undo": "Taking the entry back", "world_statistics": "Looking in Our World in Data", "plot_function": "Working out the graph", "chart_from_web": "Looking up the figures for the chart", "currency_convert": "Looking up the exchange rate", "commodity_price": "Looking up the price", "stock_index": "Looking up the share indexes", "market_hours": "Checking the exchange's hours", "sky_times": "Working out where the Sun and Moon stand", "draw_chart": "Drawing the chart", "find_models_for": "Looking through the public models", "package_status": "Checking what is installed",
+    "open_by_name": "Opening it for you", "open_website": "Opening it in your browser",
+    "find_my_files": "Looking for your files", "open_my_file": "Opening your file", "read_file": "Reading a file", "write_file": "Writing a file", "list_folder": "Looking in a folder",
     "describe_image": "Looking at the image", "describe_screen": "Looking at the screen",
     "generate_image": "Making an image", "generate_video": "Making a video", "knowledge_search": "Searching memory",
     "camera_observe": "Looking through the camera",

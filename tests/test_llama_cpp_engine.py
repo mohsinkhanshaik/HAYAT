@@ -53,7 +53,7 @@ def test_thinking_is_disabled_by_default(monkeypatch):
     """
     sent = {}
 
-    def capture(url, json=None, timeout=None):
+    def capture(url, json=None, timeout=None, **_):
         sent.update(json)
         return FakeResponse(_reply(content="hello"))
 
@@ -65,7 +65,7 @@ def test_thinking_is_disabled_by_default(monkeypatch):
 
 def test_thinking_can_be_turned_on_deliberately(monkeypatch):
     sent = {}
-    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None: (
+    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None, **_: (
         sent.update(json), FakeResponse(_reply(content="x")))[1])
 
     LlamaCppProvider("http://127.0.0.1:1", enable_thinking=True).generate(
@@ -75,7 +75,7 @@ def test_thinking_can_be_turned_on_deliberately(monkeypatch):
 
 def test_an_answer_that_is_all_reasoning_is_a_failure_not_a_blank_success(monkeypatch):
     """A response with no content is not an answer, however well it went."""
-    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None: FakeResponse(
+    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None, **_: FakeResponse(
         _reply(content="", reasoning="thinking very hard", tokens=100)))
 
     with pytest.raises(ModelError) as caught:
@@ -89,7 +89,7 @@ def test_an_answer_that_is_all_reasoning_is_a_failure_not_a_blank_success(monkey
 
 def test_reasoning_is_kept_apart_from_the_reply(monkeypatch):
     """Working-out is not an answer, but it is worth keeping."""
-    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None: FakeResponse(
+    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None, **_: FakeResponse(
         _reply(content="The answer is 4.", reasoning="2+2...")))
 
     result = LlamaCppProvider("http://127.0.0.1:1").generate([{"role": "user", "content": "2+2"}])
@@ -114,7 +114,7 @@ def test_an_unreachable_engine_reports_a_downed_dependency(monkeypatch):
 
 
 def test_a_malformed_response_is_a_data_integrity_failure(monkeypatch):
-    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None: FakeResponse({"nope": 1}))
+    monkeypatch.setattr(httpx, "post", lambda url, json=None, timeout=None, **_: FakeResponse({"nope": 1}))
     from app.failures import FailureClass
 
     with pytest.raises(ModelError) as caught:

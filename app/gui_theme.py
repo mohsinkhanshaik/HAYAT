@@ -381,6 +381,9 @@ def apply_theme(root, palette, name):
     mapping = {old[key].lower(): new[key] for key in old}
     for key, value in new.items():
         setattr(palette, key, value)
+    # Charts drawn for the chat (app/charts.py) take the appearance's colours.
+    from app import charts
+    charts.use(palette)
     def recolor(widget):
         if getattr(widget, "_hayat_theme_preview", False):
             return

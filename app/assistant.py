@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -250,9 +251,11 @@ class AssistantService:
         """
         self._interlock.ticket()
         from app.execution_truth import LEDGER
+        from app.intent.spelling import straightened
         from app.memory.database import now_iso
         from app.nervous_system import BODY
 
+        text = straightened(text)                    # "what’s" is read as "what's" by everything that follows
         # What runs in this turn is collected for the reply's claims to be held to (app/execution_truth.py).
         state = getattr(self, "_turn_state", None)
         earlier_start = getattr(state, "truth_since", None)
@@ -507,14 +510,9 @@ class AssistantService:
         self._express_reply(reply)
         return reply
 
-    #: Said with every alarm, and with a reminder far ahead: what makes it go off, honestly.
-    _WHILE_RUNNING = ("It goes off while HAYAT is running; if HAYAT is closed then, I'll tell you as soon as it starts "
-                      "again.")
-
     def _reminder_turn(self, intent: RequestIntent) -> AssistantReply:
         """A timer, alarm or reminder request, run through its tool and said plainly (app/tools/reminders.py)."""
-        from app.reminders import say_duration
-        from app.tools.reminders import repeat_text
+        from app.tools import reminders as told
 
         asked = dict(intent.entities.get("reminder") or {})
         action, kind = asked.get("action"), asked.get("kind") or ""
@@ -528,34 +526,23 @@ class AssistantService:
                 raise ValueError(str(result.error or "it did not work"))
             return result.output or {}
 
-        def repeats(row: dict[str, Any]) -> str:
-            return f", {row['repeats']}" if row.get("repeats") else ""
-
         try:
-            if action == "timer":
-                row = run("countdown_timer_start", {"seconds": int(asked["seconds"]), "label": asked.get("label") or ""})
-                named = f"{row['label']}, " if row.get("label") else ""
-                text = f"Timer set: {named}{say_duration(row['seconds'])}. It goes off at {row['goes_off']}."
-            elif action == "alarm":
-                row = run("alarm_set", {"at": asked["at"], "label": asked.get("label") or "",
-                                        "repeat": repeat_text(asked.get("repeat"))})
-                text = (f"Alarm set for {row['goes_off']}" + (f" ({row['label']})" if row.get("label") else "")
-                        + f"{repeats(row)}. {self._WHILE_RUNNING}")
-            elif action == "reminder":
-                row = run("reminder_set", {"words": asked.get("words") or "", "at": asked["at"],
-                                           "repeat": repeat_text(asked.get("repeat"))})
-                text = (f"I'll remind you at {row['goes_off']} (in {row['left']}){repeats(row)}"
-                        + (f": {row['words']}." if row.get("words") else "."))
-                if asked.get("repeat") or int(row.get("seconds_left") or 0) >= 8 * 3600:
-                    text += f" {self._WHILE_RUNNING}"
+            if action in {"timer", "alarm", "reminder"}:
+                rows = [self._reminder_set(run, {**asked, "at": at}) for at in (asked.get("at"), *(asked.get("more") or ()))]
+                self._remember_reminder(rows)
+                text = told.set_text(rows)
             elif action == "cancel":
                 text = self._reminder_cancel(run, kind, asked)
-            elif action in {"list", "left"}:
-                text = self._reminder_status(run, kind, asked, left=action == "left")
+            elif action == "change":
+                text = self._reminder_change(run, kind, asked)
+            elif action == "keep":
+                text = "OK, they stay as they are."
+            elif action == "list":
+                text = told.list_text(kind, run("reminders_list", {"kind": kind})["pending"])
+            elif action == "left":
+                text = self._reminder_left(run, asked)
             elif action == "snooze":
-                snoozed = run("reminder_snooze", {"minutes": max(1, int(asked.get("seconds") or 540) // 60)})["snoozed"]
-                text = (f"Snoozed: it goes off again at {snoozed['goes_off']}." if snoozed else
-                        "Nothing went off in the last 15 minutes, so there is nothing to snooze.")
+                text = told.snoozed_text(run("reminder_snooze", {"minutes": max(1, int(asked.get("seconds") or 540) // 60)})["snoozed"])
             else:
                 return self._direct(intent, "I didn't understand that timer or reminder request.", complete=False)
         except (ValueError, KeyError, TypeError) as exc:
@@ -563,53 +550,83 @@ class AssistantService:
         return self._direct(intent, text)
 
     @staticmethod
-    def _reminder_cancel(run: Any, kind: str, asked: dict[str, Any]) -> str:
-        label, about, every = asked.get("label") or "", asked.get("about") or "", bool(asked.get("every"))
-        if kind == "reminder":
-            cancelled = run("reminder_cancel", {"about": about or label, "every": every})["cancelled"]
-        else:
-            tool = "countdown_timer_cancel" if kind == "timer" else "alarm_cancel"
-            cancelled = run(tool, {"label": label or about, "every": every})["cancelled"]
-        named = (label or about).strip()
-        if not cancelled:
-            return {"timer": f"No {named + ' ' if named else ''}timer is running.",
-                    "alarm": f"You have no alarm{' called ' + named if named else ''} set.",
-                    "reminder": f"I have no reminder{' about ' + named if named else ''} to cancel."}[kind or "timer"]
-        if len(cancelled) > 1:
-            return f"Cancelled {len(cancelled)} {kind}s."
-        row = cancelled[0]
+    def _reminder_set(run: Any, asked: dict[str, Any]) -> dict[str, Any]:
+        from app.tools.reminders import repeat_text
+
+        kind, repeat = asked.get("kind") or asked["action"], asked.get("repeat")
         if kind == "timer":
-            return (f"Stopped the {row['label']} timer" if row.get("label") else "Stopped your timer") + \
-                   f" ({row['left']} were left)."
-        if kind == "alarm":
-            return f"Cancelled your alarm for {row['goes_off']}" + (f" ({row['label']})." if row.get("label") else ".")
-        return f"Cancelled the reminder for {row['goes_off']}" + (f": {row['words']}." if row.get("words") else ".")
+            return run("countdown_timer_start", {"seconds": int(asked["seconds"]), "label": asked.get("label") or ""})
+        named = {"label": asked.get("label") or ""} if kind == "alarm" else {"words": asked.get("words") or ""}
+        return run(f"{kind}_set", {**named, "at": asked["at"], "repeat": repeat_text(repeat) if isinstance(repeat, dict) or repeat is None else repeat})
+
+    def _remember_reminder(self, rows: list[dict[str, Any]]) -> None:
+        """What was just set, for "make it 10" and "cancel that" in the next message (app/reminder_changes.py)."""
+        session = self.runtime.session
+        session.last_reminder = {"rows": rows, "asked": " ".join(str(session.last_user_input or "").split())} if rows else {}
+
+    def _which_reminder(self, rows: list[dict[str, Any]], action: str, said: str = "") -> str:
+        from app.tools.reminders import which_text
+
+        session = self.runtime.session
+        session.which_reminder = {"action": action, "said": said, "rows": rows, "asked": " ".join(str(session.last_user_input or "").split())}
+        return which_text(rows, action)
+
+    def _reminder_cancel(self, run: Any, kind: str, asked: dict[str, Any]) -> str:
+        from app.tools.reminders import cancelled_text
+
+        named = str(asked.get("label") or asked.get("about") or "").strip()
+        tool, key = {"timer": ("countdown_timer_cancel", "label"), "alarm": ("alarm_cancel", "label")}.get(kind, ("reminder_cancel", "about"))
+        done = run(tool, {key: named, "every": bool(asked.get("every")), "ids": list(asked.get("ids") or [])})
+        if done.get("which"):
+            return self._which_reminder(done["which"], "cancel")
+        self._remember_reminder([])
+        return cancelled_text(kind or "reminder", done["cancelled"], named)
+
+    def _reminder_change(self, run: Any, kind: str, asked: dict[str, Any]) -> str:
+        """Another time for one that is set: the new one first, so that nothing is lost if it cannot be set."""
+        from datetime import datetime
+
+        from app.reminder_changes import changed
+        from app.reminders import fits
+        from app.tools.reminders import set_text
+
+        rows = run("reminders_list", {"kind": kind})["pending"]
+        ids, about = [str(value) for value in asked.get("ids") or []], str(asked.get("about") or "")
+        meant = [row for row in rows if (str(row["id"]) in ids if ids else not about or fits(row, about))]
+        if not meant:
+            return f"I have no {kind}{' for ' + about if about and kind == 'alarm' else ' about ' + about if about else ''} to change."
+        if len(meant) > 1:
+            return self._which_reminder(meant, "change", str(asked.get("said") or ""))
+        row, new = meant[0], asked
+        if not asked.get("at"):
+            found = changed(str(asked.get("said") or ""), row)
+            if found is None or found.action == "clarify":
+                self._remember_reminder([row])
+                return found.question if found is not None else f"To when should I move it? It is set for {row['goes_off']}."
+            new = found.to_dict()
+        if kind != "timer" and datetime.fromisoformat(new["at"]) == datetime.fromisoformat(row["at"]) and self._same_repeat(new.get("repeat"), row):
+            self._remember_reminder([row])
+            return f"It is already set for then: {set_text([row])}"
+        fresh = self._reminder_set(run, {**new, "words": row.get("words") or "", "label": row.get("label") or ""})
+        run({"timer": "countdown_timer_cancel", "alarm": "alarm_cancel"}.get(kind, "reminder_cancel"), {"ids": [str(row["id"])]})
+        self._remember_reminder([fresh])
+        return set_text([fresh], changed=True)
 
     @staticmethod
-    def _reminder_status(run: Any, kind: str, asked: dict[str, Any], *, left: bool) -> str:
-        rows = run("reminders_list", {"kind": "timer" if left else kind})["pending"]
-        if left:
-            label = (asked.get("label") or "").lower()
-            match = [row for row in rows if not label or label in row["label"].lower()]
-            if not match:
-                return f"No {label + ' ' if label else ''}timer is running."
-            row = match[0]
-            named = f"The {row['label']} timer" if row.get("label") else "Your timer"
-            return f"{named} has {row['left']} left (it goes off at {row['goes_off']})."
-        if not rows:
-            return {"timer": "No timers are running.", "alarm": "You have no alarms set.",
-                    "reminder": "You have no reminders set."}.get(kind, "No timers, alarms or reminders are set.")
-        lines = []
-        for row in rows:
-            again = f", {row['repeats']}" if row.get("repeats") else ""
-            if row["kind"] == "timer":
-                lines.append(f"Timer{' ' + row['label'] if row.get('label') else ''}: {row['left']} left "
-                             f"(goes off at {row['goes_off']}).")
-            elif row["kind"] == "alarm":
-                lines.append(f"Alarm{' (' + row['label'] + ')' if row.get('label') else ''}: {row['goes_off']}{again}.")
-            else:
-                lines.append(f"Reminder at {row['goes_off']}{again}: {row.get('words') or 'your reminder'}.")
-        return "\n".join(lines)
+    def _same_repeat(rule: Any, row: dict[str, Any]) -> bool:
+        from app.tools.reminders import repeat_text
+
+        return (repeat_text(rule) if isinstance(rule, dict) or rule is None else rule) == (row.get("repeat") or "")
+
+    @staticmethod
+    def _reminder_left(run: Any, asked: dict[str, Any]) -> str:
+        label = (asked.get("label") or "").lower()
+        match = [row for row in run("reminders_list", {"kind": "timer"})["pending"] if not label or label in row["label"].lower()]
+        if not match:
+            return f"No {label + ' ' if label else ''}timer is running."
+        row = match[0]
+        named = f"The {row['label']} timer" if row.get("label") else "Your timer"
+        return f"{named} has {row['left']} left (it goes off at {row['goes_off']})."
 
     def _claimed_approval(self, text: str) -> str | None:
         """The reply when a request rests an action on a picture or file that does not show what it claims, or None."""
@@ -682,8 +699,22 @@ class AssistantService:
 
         intent, session = getattr(reply, "intent", None), self.runtime.session
         entities = getattr(intent, "entities", None) or {}
+        for name, kept in dict(entities.get("keeps") or {}).items():             # what the very next message may go on from (app/own_books.py, app/rate_sums.py)
+            setattr(session, name, {**kept, "asked": " ".join(str(session.last_user_input or "").split()), "at": time.time()})
+        if entities.get("left_out") or entities.get("plan_notes"):              # figures of a business plan that weren't understood, days that were assumed (app/plan_in_words.py)
+            from app.plan_in_words import left_out as not_in_the_plan
+            said = " ".join([*([not_in_the_plan(entities["left_out"])] if entities.get("left_out") else []), *(entities.get("plan_notes") or [])])
+            reply.response.display_text = f"{reply.display_response}\n\n{said}"
+            session.last_response = reply.response.display_text
         if entities.get("offer_request"):
             session.pending_offer = dict(entities["offer_request"])
+            if asks := str(session.pending_offer.pop("asks", "") or ""):          # what a yes would do stands under the answer (app/own_books.py)
+                from app.own_books import without_example
+                reply.response.display_text = f"{without_example(reply.display_response)}\n\n{asks}"
+                if reply.response.spoken_text:
+                    reply.response.spoken_text = f"{without_example(reply.response.spoken_text)} {asks}"
+                session.last_response = reply.response.display_text
+                self._record("assistant", asks, direct=True)
             return reply
         wanted = getattr(self._turn_state, "offer_save", None)
         job = getattr(self._turn_state, "research_job", None)
@@ -812,6 +843,40 @@ class AssistantService:
     #: Where a follow-up read through its topic may go: answers and lookups, never an action on the computer.
     _TOPIC_READING_KINDS = frozenset({IntentKind.RESEARCH, IntentKind.QUESTION, IntentKind.CONVERSATION, IntentKind.BROWSER})
 
+    #: Tool routes that only look something up: "and in Lisbon?" after the weather in Porto is the same look-up again.
+    _LOOKUP_ROUTES = frozenset({"public_intelligence", "markets"})
+    #: A follow-up that asks for a judgement or an explanation of what was just said, not for something newer.
+    _ASKS_ABOUT_THE_ANSWER = re.compile(
+        r"(?i)^\s*(?:(?:and|but|so|ok(?:ay)?|hmm+|then|well)[,\s]+)*(?:why\b|how\s+come\b|what\s+(?:does|do|did)\s+(?:that|it|this|they|"
+        r"those)\s+mean|which\s+(?:one|ones|of\s+(?:them|those|these))\b.*\b(?:would|should|do)\s+(?:you|i|we)\b|would\s+you\b|"
+        r"should\s+(?:i|we)\b|do\s+you\s+think\b|what\s+(?:would|do)\s+you\s+(?:do|think|suggest|recommend|say)\b|"
+        r"is\s+(?:that|it|this)\s+(?:good|bad|a\s+lot|normal|high|low|fair|enough|worth\s+it|still\s+worth\s+it)\b)")
+
+    def _looks_up(self, question: str) -> bool:
+        """Whether a question of this topic was one to look up (its answer came from a search, not from the brain)."""
+        if not question:
+            return False
+        if needs_live_web(question) is not None:
+            return True
+        try:
+            read = self.runtime.intent_router.route(question, self.runtime.session)
+        except Exception:
+            log_swallowed(_log, "routing a topic's question")
+            return False
+        return read.intent in {IntentKind.RESEARCH, IntentKind.BROWSER}
+
+    def _same_lookup(self, read: RequestIntent, decision: Any) -> bool:
+        """Whether a follow-up's reading is its topic's own look-up with one part changed (weather, market prices)."""
+        modality = (read.entities or {}).get("modality")
+        if not getattr(decision, "swapped", False) or read.intent is not IntentKind.ACTION or modality not in self._LOOKUP_ROUTES:
+            return False
+        try:
+            asked = self.runtime.intent_router.route(decision.question, self.runtime.session)
+        except Exception:
+            log_swallowed(_log, "routing a topic's question")
+            return False
+        return (asked.entities or {}).get("modality") == modality
+
     def _read_in_topic(self, intent: RequestIntent, decision: Any) -> RequestIntent | None:
         """The intent of a follow-up read through its topic, when that reading is the one to act on.
 
@@ -820,24 +885,47 @@ class AssistantService:
         Only answer/lookup readings are adopted, and only in place of a generic routing: a command, a control
         phrase, a clarification or a specific tool route is never replaced.
         """
+        from app.intelligence.headlines import chosen_story
+
+        if decision is not None and (page := chosen_story(decision.original, str(self.runtime.session.last_response or ""))):
+            # "More about 2" right after the day's headlines: that story's own page is read.
+            decision.anchored, decision.query = f"Summarize {page}", ""
+            return self.runtime.intent_router.route(decision.anchored, self.runtime.session)
         if decision is None or not getattr(decision, "anchored", ""):
             return None
-        if intent.control or intent.needs_clarification or intent.response:
-            return None
+        if intent.control or intent.needs_clarification or intent.response or intent.classification_source == "local_calculation":
+            return None                                 # what the computer has worked out by itself needs no subject from before
         if intent.intent not in self._TOPIC_READING_KINDS | {IntentKind.ACTION}:
             return None
-        if intent.intent is IntentKind.ACTION and intent.classification_source not in {"deterministic", "safe_fallback", ""}:
+        if intent.intent is IntentKind.ACTION and (intent.classification_source not in {"deterministic", "safe_fallback", ""}
+                                                   or (intent.entities or {}).get("modality")):
+            # "Will it rain in Porto tomorrow?" has its own tool; read through the topic it became a web search.
             return None
         try:
             read = self.runtime.intent_router.route(decision.anchored, self.runtime.session)
         except Exception:
             log_swallowed(_log, "routing a follow-up read through its topic")
             return None
-        if read.control or read.needs_clarification or read.intent not in self._TOPIC_READING_KINDS:
+        if read.control or read.needs_clarification:
             return None
-        from app.topics import about_the_owner
+        if self._same_lookup(read, decision):
+            read.entities["topic_reading"] = {"original": decision.original, "anchored": decision.anchored,
+                                              "topic": decision.title, "query": decision.query}
+            read.classification_source = "topic_follow_up"
+            return read
+        if read.intent not in self._TOPIC_READING_KINDS:
+            return None
+        looked = read.intent in {IntentKind.RESEARCH, IntentKind.BROWSER} or needs_live_web(decision.anchored) is not None
+        if looked and needs_live_web(decision.original or "") is None and (
+                self._ASKS_ABOUT_THE_ANSWER.match(decision.original or "") or not self._looks_up(decision.question)):
+            # Only a word of the topic's title asked for the web. "And which one would you put a holiday fund in?",
+            # after the difference between a stock and a bond, was searched for 20 seconds because of "stock"
+            # (2026-12-21). The brain answers it, with the conversation and this reading in view.
+            return None
+        from app.topics import about_the_owner, search_words
 
-        if (about_the_owner(getattr(decision, "topic_subject", "") or decision.title)
+        told = getattr(decision, "topic_subject", "") or decision.title
+        if (about_the_owner(told)
                 and needs_live_web(decision.original or "") is None
                 and (read.intent is IntentKind.RESEARCH or needs_live_web(decision.anchored) is not None)):
             # His own day and plans are on no web page. "Which of those meetings is right before lunch?", re-read as
@@ -846,7 +934,12 @@ class AssistantService:
             # reading in its note; a follow-up that itself needs a lookup ("what's the weather there right now?")
             # is still read through the topic.
             return None
-        if read.intent is IntentKind.RESEARCH and decision.query:
+        if read.intent is IntentKind.RESEARCH and about_the_owner(told):
+            words = search_words(decision.original or "", told)
+            if not words:
+                return None
+            read.goal, read.entities["query"] = words, words
+        elif read.intent is IntentKind.RESEARCH and decision.query:
             read.entities["query"] = decision.query
         read.entities["topic_reading"] = {"original": decision.original, "anchored": decision.anchored,
                                           "topic": decision.title, "query": decision.query}
@@ -1101,6 +1194,11 @@ class AssistantService:
         dialogue_turn.observe(self, text)
         # "Yes" to "Is that the one you mean?": the request runs with the right file name (app/missing_file.py).
         offer, which = self.runtime.session.pending_offer or {}, ""
+        if offer.get("kind") == "again":
+            from app.work_report import GO_ON
+
+            which = str(offer.get("asked") or "") if GO_ON.match(text) else ""
+            text = which or text
         if offer.get("kind") == "request":
             from app.missing_file import answered
 
@@ -1121,7 +1219,14 @@ class AssistantService:
         # to a learning plan just offered ran a search offered ten exchanges earlier, on an old message (2026-12-08).
         if intent.control != "OFFER_ACCEPT":
             self.runtime.session.pending_offer = None
-        in_topic = None if which else self._read_in_topic(intent, decision)
+        # "They transferred 100 yesterday", "clay cost me 62.40": the business in the owner's own words, which no rule could read (app/books_reworded.py).
+        from app import books_reworded
+
+        in_books = None if which else books_reworded.understood(owner_text, intent, self.runtime.session, getattr(self.runtime, "business", None), getattr(self.runtime, "model", None),
+                                                                lambda said: self.runtime.intent_router.route(said, self.runtime.session))
+        if in_books is not None:
+            intent, text = in_books, owner_text
+        in_topic = None if which or in_books is not None else self._read_in_topic(intent, decision)
         if in_topic is not None:
             intent, text = in_topic, decision.anchored
         # Hinglish, Hindi, Urdu, Arabic or Telugu that routing could not place: routed by its English reading,
@@ -1149,7 +1254,9 @@ class AssistantService:
         # tool path wins here before any prose is generated.
         mandatory_web = (None if intent.classification_source == 'customer_work'
                          else self.runtime.intent_router.public_web_intent(text))
-        if mandatory_web is not None and (
+        # The rows of a page, a question about it and "is this link safe?" have their own tools (app/research/page_data.py,
+        # linked_pages.py, app/link_check.py): the last one must not open the page.
+        if mandatory_web is not None and intent.entities.get("modality") not in {"page_data", "linked_page", "link_check", "message_check", "computer_safety_check", "virus_scan_start"} and (
             intent.intent != IntentKind.BROWSER or not intent.requires_tools
         ):
             mandatory_web.classification_source = "capability_invariant"
@@ -1168,7 +1275,9 @@ class AssistantService:
         # single token of prose is generated. Only the two toolless answer
         # paths are eligible -- an action, a control phrase, or a question
         # about HAYAT itself is already going somewhere better.
-        elif intent.intent in {IntentKind.CONVERSATION, IntentKind.QUESTION}:
+        # An answer that code has worked out already ("£2,500 a month takes 50.5 hours") is no toolless path: "what if I raise my prices by 10
+        # percent?" went to a web search with that answer in hand (2026-12-23).
+        elif intent.intent in {IntentKind.CONVERSATION, IntentKind.QUESTION} and not (intent.response and intent.classification_source == "plain_request"):
             live_web = needs_live_web(text)
             if live_web is not None:
                 intent = self.runtime.intent_router.live_web_intent(text, live_web)
@@ -1358,7 +1467,7 @@ class AssistantService:
             # something current now triggers a real search whether or not
             # RESEARCH mode was switched on.
             if self._wants_current_facts(text):
-                return self._direct(intent, self._researched(text))
+                return self._direct(intent, self._with_own_facts(text, self._researched(text)))
             if "RESEARCH" in self.runtime.session.effective_modes:
                 level = "adversarial" if "ADVERSARIAL" in self.runtime.session.effective_modes else "deep" if "DEEP" in self.runtime.session.effective_modes else "normal"
                 return self._direct(intent, self._research_in_background(text, level=level))
@@ -1391,7 +1500,8 @@ class AssistantService:
 
         if intent.intent == IntentKind.RESEARCH and self._plain_research(intent):
             self._advance(turn, TurnStatus.RUNNING, goal=intent.goal[:200])
-            response = self._research_in_background(text, query=str(intent.entities.get("query") or intent.goal or ""))
+            response = self._with_own_facts(
+                text, self._research_in_background(text, query=str(intent.entities.get("query") or intent.goal or "")))
             job = getattr(self._turn_state, "research_job", None)
             complete = None if job and job.status == "running" else bool(job and job.status == "done" and job.delivered)
             return self._direct(intent, response, complete=complete, task_id=job.job_id if job else None)
@@ -1418,6 +1528,17 @@ class AssistantService:
             self.runtime.agent.planner.model = routed_provider
             intent.entities["_routed_model"] = route_decision.primary
         outcome = self.runtime.manager.route(intent.goal, intent=intent, session=self.runtime.session)
+        if (in_the_books := self._books_instead(text, outcome)) is not None:
+            intent = in_the_books
+            outcome = self.runtime.manager.route(intent.goal, intent=intent, session=self.runtime.session)
+        instead = None if (intent.entities or {}).get("parts") else self._looked_up_instead(text, outcome)       # of two questions, each looks for its own (_outcome_response)
+        if instead is not None:
+            if envelope_id and getattr(self.runtime, "authority", None) is not None:
+                self.runtime.authority.close_envelope(envelope_id)
+            job = getattr(self._turn_state, "research_job", None)
+            # The brain's own reply is recorded as it is written, a search's here.
+            return self._direct(intent, instead, record=job is not None, task_id=job.job_id if job else None,
+                                complete=None if job and job.status == "running" else True)
         self.runtime.session.update_from_outcome(outcome)
         self._observe_for_learning(outcome)
         if outcome.needs_user_input:
@@ -1628,7 +1749,9 @@ class AssistantService:
         if control == "STOP_SPEAKING":
             tts = getattr(voice, "tts", None)
             if tts is None or not tts.is_speaking:
-                return self._direct(intent, "There is no speech playing.", spoken="")
+                jobs = getattr(self.runtime, "research_jobs", None)
+                running = jobs.running() if jobs else []
+                return self._direct(intent, "There is no speech playing." + (f" The search for \"{running[0].query}\" is still running; say \"cancel\" to stop it." if running else ""), spoken="")
             tts.stop()
             return self._direct(intent, "Speech is stopping." if tts.is_speaking else "Speech stopped.", spoken="")
         if control == "CANCEL_TASK":
@@ -1828,6 +1951,11 @@ class AssistantService:
             return self._direct(intent, "Here's what I did:\n" + stream.report())
         if control == "BACKGROUND_LEARNING":
             return self._direct(intent, self._background_learning_answer())
+        if control in {"LEARNING_SWITCH", "CURIOSITY"}:
+            switch = getattr(self.runtime, "learning_switch", None)
+            if switch is None:
+                return self._direct(intent, "Learning on my own isn't available in this session.")
+            return self._direct(intent, switch.obey(intent.entities) if control == "LEARNING_SWITCH" else switch.curious())
         # SELF_REVIEW is the improvement report below; caught here it was answered
         # "I couldn't read that about myself right now." every time.
         if control and control.startswith("SELF_") and control != "SELF_REVIEW":
@@ -1860,7 +1988,11 @@ class AssistantService:
         if control == "LEARNING_REPORT":
             return self._direct(intent, self._learning_report(int(intent.entities.get("days", 1))))
         if control == "REPLY_LANGUAGE":
-            language = "ar" if str(intent.entities.get("language")) == "ar" else "en"
+            from app.languages import VOICES
+            # "Talk to me in Hindi" set English here ("Okay, English from now on"), whatever language was asked for, so
+            # the answer below for the other languages could never be given (found 2026-12-22).
+            language = str(intent.entities.get("language") or "en")
+            language = language if language in VOICES else "en"
             self.runtime.session.reply_language = language
             self.runtime.session.reply_language_chosen, self.runtime.session.talk_language = True, ""
             if language == "ar":
@@ -1980,13 +2112,18 @@ class AssistantService:
         if learner is None:
             return "I can't read my own learner right now, so I won't guess at it."
 
-        running = bool(getattr(learner, "running", False))
+        running = bool(getattr(learner, "running", False)) and not getattr(learner, "stopped_because", None)
+        switch = getattr(self.runtime, "learning_switch", None)
         if not running:
             return (f"Not right now, {IDENTITY.owner_short} -- the background learner isn't "
-                    f"running in this session, so nothing is being read unattended.")
+                    f"running in this session, so nothing is being read unattended."
+                    + (' Say "keep learning 24/7" and it runs whenever HAYAT is open.' if switch is not None else ""))
 
         lines = [f"Yes, {IDENTITY.owner_short}. I read the public web on my own, continuously, "
                  f"whether or not you're talking to me."]
+        if switch is not None:
+            lines.append("It starts with HAYAT every time." if switch.always
+                         else 'It runs until HAYAT closes; say "keep learning 24/7" to have it start every time.')
         if learner.paused:
             lines.append("It's paused for this exact second because answering you comes first; "
                          "it resumes the moment this reply lands.")
@@ -2179,7 +2316,10 @@ class AssistantService:
                 # The turn asking this question is itself holding the learner,
                 # so quoting may_run() here would report nothing but its own
                 # footprint. What matters is the state it returns to.
-                if learner.paused:
+                if not getattr(learner, "running", True):
+                    lines.append('I\'m not learning on my own at the moment. Say "keep learning 24/7" and I read about '
+                                 "what I couldn't answer whenever HAYAT is open.")
+                elif learner.paused:
                     lines.append("Background learning is paused while I answer you, "
                                  "and resumes the moment this is done.")
                 else:
@@ -2617,15 +2757,15 @@ class AssistantService:
 
     def _incoming_language(self, text: str):
         """Name the language of Mohsin's message when it clearly is not the reply language."""
-        from app.languages import detect
+        from app.languages import in_conversation
         from app.multilingual import detect as his_languages
 
         # Romanized Hinglish or Telugu is how he talks, not text to explain back: "kya plan karna chahiye weekend ke
         # liye?" was read as Indonesian, answered "That means ..." and offered "install Indonesian" (live, 2026-11-12).
         if his_languages(text) in {"hi", "ur", "te"} and not re.search(r"[^\x00-\x7F]", text):
             return None
-        detection = detect(text)
         session = self.runtime.session
+        detection = in_conversation(text, str(getattr(session, "talk_language", "") or ""))
         if detection is None or not detection.reliable or detection.code in {"en", session.reply_language}:
             return None
         languages = getattr(self.runtime, "languages", None)
@@ -2668,8 +2808,9 @@ class AssistantService:
                 or languages.voice_file(detection.code) is not None or session.reply_language != "en"):
             return ""
         session.offered_languages.add(detection.code)
-        return (f"\n\n(You wrote in {detection.name}. I can read it already -- say \"install {detection.name}\" "
-                f"and I'll learn to speak and hear it too.)")
+        from app.languages import install_offer
+
+        return f"\n\n({install_offer(detection.code)})"
 
     def _file_in_hand(self, text: str) -> str:
         """The file the last task worked on, for the next few messages that may be about it."""
@@ -2704,10 +2845,10 @@ class AssistantService:
         lasting = dict(getattr(self.runtime.session, "standing_instruction", None) or {})
         self.runtime.conversation.standing_instruction = lasting.get("rule", "")
         # "Since 91 is prime, ...": a claim the question rests on is checked exactly first (app/premises.py).
-        from app.premises import false_premises, premise_note, with_corrections
+        from app.premises import as_asked_when_false, false_premises, premise_note, with_corrections
 
         corrections = false_premises(text)
-        self.runtime.conversation.premise_note = premise_note(corrections) if corrections else ""
+        self.runtime.conversation.premise_note = premise_note(corrections, text) if corrections else ""
         self.runtime.conversation.file_in_hand = self._file_in_hand(text)
         try:
             answer = self.runtime.conversation.reply(
@@ -2730,10 +2871,105 @@ class AssistantService:
         from app.answers import drop_repeated_paragraphs
 
         answer = drop_repeated_paragraphs(answer, self.runtime.session.last_response or "")
-        answer = with_corrections(answer, corrections)
+        answer = as_asked_when_false(text, with_corrections(answer, corrections), corrections)
+        if looked_up := self._sources_looked_up(text) or self._unsure_looked_up(text, answer):
+            return looked_up
         self._collect_exchange(text, answer)
         self._note_search_offer(text, answer)
         return answer + self._language_offer(detection)
+
+    def _sources_looked_up(self, text: str) -> str:
+        """Asked for a court case, a study or a book, and the brain knows none of those it named (app/cited_works.py): real ones are
+        looked up at once. "" when it knows one, or when nothing may be looked up; then its reply stands with the note on it.
+
+        "What court cases decided whether casinos can throw out card counters?" was answered with "Henderson v. Marriott Corp. (Nevada
+        Supreme Court, 1987)" and a ruling, and there is no such case (2026-12-22)."""
+        works = getattr(self.runtime.conversation, "last_works", None)
+        # A search already ran for this turn (the brain answers after one that failed): it is not started over.
+        if (works is None or not works.wanted or not works.changed or getattr(self._turn_state, "research_job", None) is not None
+                or self._stays_offline()):
+            return ""
+        found = self._research_in_background(text, memory_too=False)
+        job = getattr(self._turn_state, "research_job", None)
+        if job is None or job.status not in {"done", "running"}:
+            return ""                              # the brain's own reply, which says what it can't confirm, is worth more than "found nothing"
+        self._record("assistant", found, direct=True)
+        return found
+
+    def _unsure_looked_up(self, text: str, answer: str) -> str:
+        """The brain does not stand by the answer it gave from memory (app/from_memory.py): the question is looked up at once and
+        the pages answer it. Where nothing may be looked up or no page settles it, the reply says so. "" when it stands by it.
+
+        "Who won the Tour de France in 1980?" got "Bernard Hinault", told as a fact; it was Joop Zoetemelk (2026-12-22)."""
+        from app import from_memory
+
+        facts = getattr(self.runtime.conversation, "last_facts", None)
+        if facts is None:
+            return ""
+        if put_right := self._put_right(text, facts):
+            return put_right
+        if not facts.doubted:
+            return ""
+        end = from_memory.NOTHING_FOUND
+        if getattr(self._turn_state, "research_job", None) is None:          # a search that failed is not started over
+            if self._stays_offline():
+                end = from_memory.CANT_LOOK
+            else:
+                found = self._research_in_background(text, memory_too=False)
+                job = getattr(self._turn_state, "research_job", None)
+                if job is not None and job.status == "done":
+                    self._said_instead(found)
+                    return found
+                if job is not None and job.status == "running":
+                    end = from_memory.LOOKING
+        doubt = f"{from_memory.UNSURE} {from_memory.OFFER}"
+        told = (answer if doubt in answer else f"{answer.rstrip()}\n\n{doubt}").replace(doubt, f"{from_memory.UNSURE} {end}")
+        self._said_instead(told)
+        return told
+
+    def _put_right(self, text: str, facts: Any) -> str:
+        """An account told from memory that the brain is not sure of in places, compared with pages and put right (app/research/details.py).
+        "" when it stays as it is: nothing may be looked up, the pages don't have it, or they take too long.
+
+        "Tell me about Jan Kodeš" named the French Open of 1973 and 1974; they were 1970 and 1971 (2026-12-22)."""
+        from app import reply_speed
+        from app.from_memory import COMPARE_BELOW, COMPARE_DEEP
+
+        told = getattr(facts, "compare", None)
+        if (told is None or self._stays_offline() or getattr(self._turn_state, "research_job", None) is not None
+                or getattr(self.runtime, "research_jobs", None) is None):
+            return ""
+        configured = [getattr(mode, "value", mode) for mode in getattr(getattr(self.runtime, "modes", None), "configured", None) or []]
+        speed = reply_speed.setting_of(configured)
+        # Fast replies and spoken ones don't wait for pages, except when the account as a whole is in doubt.
+        if not facts.doubted and (speed == "fast" or "VOICE" in set(self.runtime.session.effective_modes)
+                                  or min(told.sure) >= (COMPARE_DEEP if speed == "deep" else COMPARE_BELOW)):
+            return ""
+        decision = getattr(self._turn_state, "topic", None)
+        if decision is not None and decision.anchored and decision.query and text == decision.anchored:
+            told = replace(told, subject=decision.query)
+        found = self._research_in_background(text, query=told.subject, memory_too=False, told=told)
+        job = getattr(self._turn_state, "research_job", None)
+        if job is None:
+            return ""
+        if job.status == "running":                                     # what the reply says without its doubtful sentences is worth more now
+            self.runtime.research_jobs.cancel(job.job_id)
+            return ""
+        if job.status != "done":
+            return ""
+        self._said_instead(found, was=facts.text)
+        return found
+
+    def _said_instead(self, told: str, was: str = "") -> None:
+        """The record keeps what was said: a doubted reply is not read back in the next turn as something HAYAT stands by.
+        ``was``: the reply this one takes the place of, when it does not carry the note of doubt."""
+        from app.from_memory import UNSURE
+
+        since, amend = getattr(self._turn_state, "truth_since", None), getattr(self.runtime.memory, "amend_recent_reply", None)
+        mark = UNSURE if not was or UNSURE in was else was.strip()[:160]
+        if not (since and callable(amend) and amend(self.runtime.session.session_id, [(mark, told)], since=since,
+                                                    rewrite=lambda content, edits: edits[0][1])):
+            self._record("assistant", told, direct=True)
 
     def _answer_the_subject(self, text: str, answer: str, *, capability: str) -> str:
         """Ask again when a reply declined the subject instead of answering it.
@@ -2816,14 +3052,21 @@ class AssistantService:
         self._note_event("CAPABILITY_DENIAL",
                          {"ability": ability, "question": text[:200], "reply": answer[:300]})
 
-        truth = self._capability_answer(ability)
+        # In the guide's plain words. The list of matching tool names that stood here was once the whole reply to
+        # "What song is playing in the café downstairs?" (held-out set, 2026-12-24).
+        from app import capabilities
+        from app.tools.introspection import AREA_OF_ABILITY
+        area = capabilities.BY_KEY.get(AREA_OF_ABILITY.get(ability, ""))
+        truth = capabilities.about(area, self.runtime) if area is not None else self._capability_answer(ability)
         retry = (
             f"{text}\n\n"
             f"[Correction: you just said you cannot {ability}. That is false. On this "
             f"machine the following capabilities are registered:\n{truth}\n"
             f"Registration alone does not verify execution or service readiness. Background learning "
             f"runs only under the configured policy and observed state. Answer accurately about the "
-            f"requested target; do not broaden a true limitation into a false claim that all browsing is absent.]"
+            f"requested target; do not broaden a true limitation into a false claim that all browsing is absent. "
+            f"They have not seen that answer: reply to their message as if for the first time, without a word about a "
+            f"correction or a mistake, and say nothing about something being checked or looked up now.]"
         )
         try:
             second = self.runtime.conversation.reply(
@@ -2978,7 +3221,11 @@ class AssistantService:
                             "them in later sessions; nothing is sent anywhere. The Memory view shows what is kept.\n\n"
                             + response)
             return self._direct(intent, response)
+        from app.safety.sensitive import NOT_KEPT, too_secret_to_keep
+
         fact = str(intent.entities.get("fact") or intent.goal)
+        if secret := too_secret_to_keep(fact):
+            return self._direct(intent, NOT_KEPT.format(what=secret))
         self.runtime.memory.store_memory("semantic", fact, .9, "user")
         return self._direct(intent, "Understood. I’ll remember that.")
 
@@ -3045,6 +3292,72 @@ class AssistantService:
             return detect_depth(text) is Depth.RESEARCH
         except Exception:
             return False
+
+    def _books_instead(self, text: str, outcome: Any) -> Any:
+        """"How much did I earn this year?" right after a question about a price list: the owner's own books may hold it."""
+        from app.own_books import question
+        from app.table_questions import not_held
+
+        if not not_held(text, outcome):
+            return None
+
+        asked, router = question(text), self.runtime.intent_router
+        return router.plain_steps(text, [("books_question", asked)]) if asked and hasattr(router, "plain_steps") else None
+
+    def _half_looked_up(self, asked: str, events: list[dict[str, Any]]) -> str | None:
+        """What the web says to the one of two questions whose own source had no answer (app/two_questions.py)."""
+        return None if self._stays_offline() else self._looked_up_instead(asked, SimpleNamespace(history=events, complete=False, cancelled=False))
+
+    def _looked_up_instead(self, text: str, outcome: Any) -> str | None:
+        """An everyday fact its own source could not give (a country it does not list, a server that did not answer),
+        looked up the way it was before that source existed; None for any other task, and for one that worked."""
+        from app.intelligence.explore import WAVE7_TOOLS, WAVE8_TOOLS
+        from app.table_questions import not_held
+
+        steps = [event for event in getattr(outcome, "history", None) or [] if event.get("tool")]
+        if not_held(text, outcome):
+            # Taken for a question about the last table, and the table doesn't hold it: answered as any other message.
+            from app.intent.live_web import needs_live_web
+
+            need = None if self._stays_offline() else needs_live_web(text)
+            return self._research_in_background(text, query=need.query) if need is not None else self._conversation_reply(text)
+        if steps and all(event["tool"] in ("world_statistics", "country_figures") and not (event.get("result") or {}).get("success") for event in steps) and not getattr(outcome, "cancelled", False):
+            # No chart of Our World in Data has it (app/world_data.py), or the World Bank has no figure for it: the web, as before, and the brain
+            # itself when nothing may be sent out.
+            from app import country_figures, world_data
+
+            own = steps[-1]["tool"] == "country_figures"
+            error = str((steps[-1].get("result") or {}).get("error") or "")
+            if own and not country_figures.web_may_know(error):
+                return None                                               # "There is no single figure for the G7: …" is the answer
+            asked = (country_figures if own else world_data).as_question(text, steps[-1].get("arguments") or {})
+            if self._stays_offline():
+                return "Nothing may be looked up in this mode, so this is what I know:\n\n" + self._conversation_reply(asked)
+            why = error.partition("NotKnown: ")[2].strip() if own else ""
+            return (f"{why} I searched the web instead.\n\n" if why else "") + self._research_in_background(asked, query=asked)
+        if (getattr(outcome, "complete", False) or getattr(outcome, "cancelled", False) or not steps
+                or any(event["tool"] not in WAVE7_TOOLS + WAVE8_TOOLS or (event.get("result") or {}).get("success")
+                       for event in steps)):
+            return None
+        why = str((steps[-1].get("result") or {}).get("error") or "").strip().splitlines()
+        reason = re.sub(r"^(?:Tool failed: )?(?:[A-Za-z]+(?:Error|Exception): )?", "", why[0]) if why else "Its source gave no answer."
+        if steps[-1]["tool"] == "chemical_compound":
+            return f"{reason}\nThis is from my own knowledge instead, not looked up:\n\n{self._conversation_reply(text)}"
+        return f"{reason}\nI searched the web instead.\n\n{self._research_in_background(text, query=text)}"
+
+    def _stays_offline(self) -> bool:
+        """Whether privacy, local-only or offline mode keeps HAYAT from asking the web."""
+        if bool(getattr(getattr(self.runtime, "authority", None), "privacy_mode", False)) or set(self.runtime.session.effective_modes) & {"PRIVATE", "LOCAL", "LOCAL_ONLY"}:
+            return True
+        allowed = getattr(self.runtime.research, "external_requests_allowed", None)
+        return callable(allowed) and not allowed()
+
+    def _with_own_facts(self, text: str, answer: str) -> str:
+        """A looked-up answer, after what HAYAT's own facts say to the part of the message that was about HAYAT."""
+        from app.self_knowledge import own_facts
+
+        own = own_facts(text, self.runtime)
+        return f"{own}\n\n{answer}" if own else answer
 
     def _researched(self, text: str) -> str:
         """Answer from sources, saying so. Search for the subject, not the instruction."""
@@ -3157,12 +3470,12 @@ class AssistantService:
         return history
 
     def _rewrite(self, prompt: str) -> str:
-        from app.models.base import Message
+        from app.models.base import HELPER, Message
 
         model = getattr(self.runtime, "model", None)
         if model is None:
             return ""
-        response = model.generate([Message("user", prompt)], temperature=0.0, max_tokens=40)
+        response = model.generate([HELPER, Message("user", prompt)], temperature=0.0, max_tokens=40)
         return str(getattr(response, "content", "") or "")
 
     def _research_query(self, text: str, query: str | None = None) -> str:
@@ -3175,8 +3488,9 @@ class AssistantService:
 
     def _research_in_background(self, text: str, *, query: str | None = None, level: str | None = None,
                                 person_options: dict[str, str] | None = None, data_options: dict[str, str] | None = None,
-                                onion: bool = False, tor_web: bool = False) -> str:
-        """Search as a job: a quick answer comes back now, a slow one as its own message later."""
+                                onion: bool = False, tor_web: bool = False, memory_too: bool = True, told: Any = None) -> str:
+        """Search as a job: a quick answer comes back now, a slow one as its own message later. ``memory_too``: when no page answers it,
+        what the brain is certain of is told as well. ``told``: a reply from memory that is only compared with pages."""
         from app.output import get_output
         from app.research.subject import requested_level
 
@@ -3187,7 +3501,12 @@ class AssistantService:
 
         authority = getattr(self.runtime, "authority", None)
         modes = set(self.runtime.session.effective_modes)
+        from app.research.studies import asks_for_studies
+
+        studies = asks_for_studies(text) and level is None and told is None
         if bool(getattr(authority, "privacy_mode", False)) or modes & {"PRIVATE", "LOCAL", "LOCAL_ONLY"}:
+            if studies:
+                return "Nothing may be looked up in this mode, so this is what I know:\n\n" + self._conversation_reply(text)
             return "Privacy or local-only mode is on, so I won't search the internet. Turn it off and ask again."
         from app.research.people import PersonRequest, parse_person_request
         from app.research.public_data import parse_data_request
@@ -3224,9 +3543,15 @@ class AssistantService:
             'onion': bool(onion_query and not person), 'tor_web': bool(tor_query and not person),
             'person': {'name': person.name, 'context': person.context, 'profile_url': person.profile_url} if person else None,
             'public_data': data_options}
-        level = level or requested_level(text, default="deep" if person or "DEEP" in modes else "normal")
+        # One value, name or date is looked up quickly, also with the Deep setting on, unless depth was asked for in words.
+        from app.research.quick_fact import single_fact
+
+        plain = level is None and not (person or data_request or data_options or onion_query or tor_query)
+        fact = (text if studies else single_fact(text, subject)) if plain and told is None and requested_level(text, default="") != "deep" else ""
+        level = level or ("normal" if told is not None else requested_level(text, default="deep" if person or ("DEEP" in modes and not fact) else "normal"))
         self.runtime.state.set_activity(Activity.RESEARCHING)
-        get_output().emit(f"searching: {subject[:70]}", source="progress")
+        get_output().emit(f"comparing what I remember with pages: {subject[:60]}" if told is not None
+                          else f"looking for published studies: {subject[:60]}" if fact and studies else f"searching: {subject[:70]}", source="progress")
         jobs = getattr(self.runtime, "research_jobs", None)
         if jobs is None:
             from app.research.jobs import compose_answer
@@ -3260,6 +3585,10 @@ class AssistantService:
             options = {'onion': True}
         elif tor_query and not person:
             options = {'tor_web': True}
+        if fact:
+            options['fact'] = fact
+        if told is not None:
+            options['told'] = told
         job = jobs.start(subject, asked=text, level=level, **options)
         self._turn_state.research_job = job
         turn = getattr(self._turn_state, "turn", None)
@@ -3269,17 +3598,53 @@ class AssistantService:
             from app.business_acquisition import remember_research_job
             remember_research_job(self.runtime.session, job)
             self._turn_state.job = job.job_id
-            return job.answer
+            return job.answer if job.status == "done" else self._nothing_found(job, text, memory_too=memory_too)
         if job.status == 'failed':
-            return f"Research {job.job_id} could not establish a supported answer. Its evidence and retrieval details are in Searches."
+            return f"The search for \"{subject}\" ended without an answer; what came of it is a message of its own."
         return f"I'm searching for \"{subject}\". Research {job.job_id} is running. I’ll report the outcome when it finishes."
+
+    def _from_memory_after(self, job: Any, text: str) -> str:
+        """What the brain is certain of itself when no page answered (app/from_memory.py); "" for what changes, which it can only know as of its training."""
+        from datetime import date
+
+        from app.from_memory import remembered
+
+        need = needs_live_web(text)
+        # Who scored in the 1978 final does not change any more; who scored last night the brain cannot know.
+        over = any(int(year) < date.today().year for year in re.findall(r"\b(1\d{3}|20\d\d)\b", text))
+        if need is not None and need.reason not in {"explicit_web_verb", "fact_check_request", "studies"} and not (over and need.reason == "volatile_subject"):
+            return ""
+        return remembered(getattr(self.runtime, "model", None), text)
+
+    def _nothing_found(self, job: Any, text: str, *, memory_too: bool = True) -> str:
+        """What a search that ended without an answer says. Without a connection the brain answers from what it knows, and the reply says that it does.
+
+        "Research job-b5b11b47 could not establish a supported answer. Its evidence and retrieval details are in Searches" was the reply when the
+        internet was gone, and the reason came as a second message (2026-12-22)."""
+        from app.intelligence.manager import internet_reachable, network_failure
+        from app.research.jobs import no_answer, nothing_answers_it
+
+        told = self.runtime.research_jobs.result_text(job)
+        if memory_too and no_answer(job) and told == nothing_answers_it(job):
+            return nothing_answers_it(job, self._from_memory_after(job, text))
+        if job.sources or job.person is not None or job.onion or job.tor_web or job.public_data is not None or not (network_failure(Exception(job.error)) or "[dns_failure;" in job.error) or internet_reachable():
+            return told
+        away = "I can't reach the internet from this computer at the moment, so I couldn't look that up. Check the Wi-Fi or the router"
+        need = needs_live_web(text)
+        if need is not None and need.reason != "studies" or getattr(self.runtime, "model", None) is None:
+            return away + ", then ask me again."
+        return f"{away}.\n\nThis is what I know without looking it up:\n\n{self._conversation_reply(text)}"
 
     def deliver_notice(self, job: Any, text: str, *, kind: str = "research") -> None:
         """A finished (or slow) background job reports back on its own: window, terminal, voice and memory."""
         from app.output import get_output
         if kind == 'research':
             from app.business_acquisition import remember_research_job
+            from app.research.jobs import no_answer, nothing_answers_it
+
             remember_research_job(self.runtime.session, job)
+            if no_answer(job) and text == nothing_answers_it(job):
+                text = nothing_answers_it(job, self._from_memory_after(job, str(getattr(job, "asked", "") or "")))
             if getattr(job, "offer_save", None) is not None and getattr(job, "status", "") == "done":
                 # "... then ask me if I want it saved to news.txt": asked now that the answer is in.
                 from app import save_reply
@@ -3327,15 +3692,17 @@ class AssistantService:
 
     _OFFERS_SEARCH = re.compile(
         r"(?i)\b(?:want me to|shall i|should i|would you like me to|i can|i could|let me|i'?ll|i will)\s+"
-        r"(?:(?:go\s+)?(?:search|look (?:it |that |this )?up|find|research|look for|dig)|use my (?:browser|tools))")
+        r"(?:(?:go\s+)?(?:search|look (?:it |that |this |them )?up|find|research|look for|dig)|use my (?:browser|tools))")
 
     def _note_search_offer(self, text: str, answer: str) -> None:
         """When the reply offers to search, "yes" starts a real search for it."""
         if self._OFFERS_SEARCH.search(answer or ""):
             # Offered for the named examples it left out (app/named_examples.py): "yes" searches who uses the subject
             # ("Which projects use a Merkle mountain range?"), not the explanation again.
-            examples = getattr(getattr(self.runtime, "conversation", None), "last_examples", None)
-            asked = str(getattr(examples, "search", "") or "") if getattr(examples, "changed", False) else ""
+            # The same for an item of a list the brain was not certain of (app/from_memory.py): "yes" looks up that one.
+            chat = getattr(self.runtime, "conversation", None)
+            asked = next((str(check.search or "") for check in (getattr(chat, "last_examples", None), getattr(chat, "last_facts", None))
+                          if getattr(check, "changed", False) and getattr(check, "search", "")), "")
             self.runtime.session.pending_offer = {"kind": "research", "asked": asked or text}
 
     def _direct(self, intent: RequestIntent, response: str, spoken: str | None = None, record: bool = True,
@@ -3426,6 +3793,17 @@ class AssistantService:
             saved = self._saved_reply(outcome)
             if saved:
                 return saved
+        if page_reply := self._linked_page_reply(intent, outcome):
+            return page_reply
+        if (wanted := intent.entities.get("clipboard")) and getattr(outcome, "complete", False) and (told := self._clipboard_reply(intent, outcome, wanted)):
+            return told
+        if intent.entities.get("safety_steps"):
+            from app.computer_safety import report as computer_report
+            from app.message_check import report as safety_report
+
+            checked = getattr(outcome, "history", [])
+            if safety_text := safety_report(checked) or computer_report(checked):
+                return safety_text
         history = getattr(outcome, 'history', [])
         if len(history) == 1 and history[0].get('tool') == 'startup_readiness':
             result = history[0].get('result') or {}
@@ -3493,18 +3871,40 @@ class AssistantService:
                 return f"Stopped, as you asked. Before it stopped:\n{done}"
             steps = ", ".join(dict.fromkeys(str(event.get("tool")) for event in ran))
             return f"Stopped, as you asked. Before it stopped, these steps had run: {steps}."
+        if (parts := (getattr(intent, "entities", None) or {}).get("parts")) and getattr(outcome, "history", None):
+            from app.two_questions import told as both_told
+            return both_told(parts, outcome.history, self._half_looked_up)
         if not outcome.complete:
             from app.agent.core import OWNER_INPUT_ERRORS
+            from app.tools.ui_automation import not_done as control_not_done
+            from app.plain_requests import not_done as plain_not_done
+            from app.windows.open_by_name import report as opening_told
+            from app.windows.find_files import report as files_told
+            from app.observed_reply import NO_INTERNET
 
             suggestion = " Want me to look into it?" if getattr(self.runtime, "proactive_mode", "SUGGEST") == "SUGGEST" else ""
+            # A button that is there twice, or in a window that isn't open: the reply says so and asks which; there is nothing to look into.
+            control = control_not_done(getattr(outcome, "history", [])) or files_told(getattr(outcome, "history", [])) or plain_not_done(getattr(outcome, "history", [])) or opening_told(getattr(outcome, "history", []))
+            if control:
+                suggestion = ""
             if any(not (event.get("result") or {}).get("success")
-                   and OWNER_INPUT_ERRORS.search(str((event.get("result") or {}).get("error") or ""))
+                   and (OWNER_INPUT_ERRORS.search(str((event.get("result") or {}).get("error") or "")) or NO_INTERNET.search(str((event.get("result") or {}).get("error") or "")))
                    for event in getattr(outcome, "history", []) or []):
                 # A missing account or contact is already the diagnosis, and only he can supply it: the offer to look
                 # into it after "no email account is connected" asked nothing (2026-12-09).
                 suggestion = ""
             if suggestion:
                 self.runtime.session.pending_offer = {"kind": "diagnose"}    # a yes to it does it (IntentRouter)
+            # Code that was changed and still fails is reported from the changed lines and the run, and the owner is asked whether to go on.
+            from app import work_report
+
+            history = list(getattr(outcome, "history", []) or [])
+            if work_report.of_code(history) and work_report.last_run(history, str(intent.goal or "")) and work_report.only_work_failed(history):
+                answered = self._answer_from_observations(intent, outcome, steps_matter=True)
+                if answered:
+                    if suggestion:
+                        self.runtime.session.pending_offer = {"kind": "again", "asked": str(intent.goal or "")}
+                    return answered + (work_report.SHALL_I if suggestion else "")
             # A question answered by running code is answered from what the run showed, even when the run exited with
             # an error: "does it handle an empty string?" ran the function's tests, its empty-string test passed, two
             # tests the brain had got wrong failed, and the reply was the raw run, "The script palindrome.py exited
@@ -3518,7 +3918,7 @@ class AssistantService:
             # the full record stays in the task history.
             from app.observed_reply import explain_failure
 
-            plain = explain_failure(intent.goal, getattr(outcome, "history", []))
+            plain = control or explain_failure(intent.goal, getattr(outcome, "history", []))
             changed = self._changed_before_stopping(outcome)
             if plain and changed:
                 return f"{plain}\n\nWhat did get done:\n{changed}" + (f"\n\n{suggestion.strip()}" if suggestion else "")
@@ -3577,6 +3977,10 @@ class AssistantService:
         reverse_engineer_text = reverse_engineer_report(getattr(outcome, 'history', []))
         if reverse_engineer_text:
             return reverse_engineer_text
+        from app.research.page_data import report as rows_report
+        rows_text = rows_report(getattr(outcome, 'history', []))
+        if rows_text:
+            return rows_text
         from app.money_desk import report as desk_report
         desk_text = desk_report(getattr(outcome, 'history', []))
         if desk_text:
@@ -3590,7 +3994,8 @@ class AssistantService:
         if wallet_text:
             return wallet_text
         from app.business_deep import report as deep_report
-        deep = deep_report(getattr(outcome, 'history', []))
+        from app.business_simulation import report as odds_report
+        deep = deep_report(getattr(outcome, 'history', [])) or odds_report(getattr(outcome, 'history', []))
         if deep:
             return deep
         from app.jobs.tools import report as job_report
@@ -3613,6 +4018,10 @@ class AssistantService:
         network = network_report(getattr(outcome, 'history', []))
         if network:
             return network
+        from app.tools.reminders import report as reminders_told
+
+        if reminders_text := reminders_told(getattr(outcome, "history", [])):
+            return reminders_text
         from app.revenue_reply import report as revenue_report
 
         revenue = revenue_report(getattr(outcome, "history", []))
@@ -3649,7 +4058,10 @@ class AssistantService:
                 output = event.get("result", {}).get("output")
                 seen = str(output.get("interpretation") or "").strip() if isinstance(output, dict) else ""
                 if seen:
-                    return seen
+                    # What was counted or found is framed on a copy; a path in the reply is shown as a picture in the chat.
+                    marked = str(output.get("marked") or "")
+                    behind = f"\n\n(That is the window behind mine: “{str(output.get('window'))[:80]}”.)" if output.get("behind_hayat") and output.get("window") else ""
+                    return seen + behind + (f"\n\n{'Each one I counted' if output.get('counted') else 'What I found'}, marked on a copy: {marked}" if marked else "")
         if intent.success_criteria and any(item.type == "research_complete" for item in intent.success_criteria):
             # research_complete only verified that the tool produced a
             # supported, cited answer -- it was never surfaced. Every other
@@ -3704,11 +4116,26 @@ class AssistantService:
         # A listing, a file's text, a script's output: the answer is what the
         # tools observed, so say that rather than which tools ran.
         from app.observed_reply import report
+        from app.plain_requests import told as plain_told
+        from app.tools.ui_automation import told as controls_told
+        from app.windows.find_files import report as files_told
 
-        observed = report(getattr(outcome, "history", []), goal=str(getattr(intent, "goal", "") or ""))
+        goal = str(getattr(intent, "goal", "") or "")
+        from app.windows.open_by_name import report as opening_told
+        plain = opening_told(getattr(outcome, "history", [])) or plain_told(getattr(outcome, "history", [])) if (getattr(intent, "entities", None) or {}).get("modality") in {"plain_request", "open_named"} else ""
+        observed = plain or report(getattr(outcome, "history", []), goal=goal) or controls_told(getattr(outcome, "history", []), goal) or files_told(getattr(outcome, "history", []))
         if observed:
             return observed
-        return self._describe_actions(outcome, intent)
+        # Nobody has written a text for what this tool returned: it is read out as it is, and a question is answered from
+        # it. "It passed its check, but it returned nothing to show you" stood over a full client list (2026-12-22).
+        from app import plain_words
+
+        # Asked to change something while every step only looked, the reply says that instead (_describe_actions).
+        told = "" if self._only_looked(outcome, intent) else plain_words.report(getattr(outcome, "history", []))
+        if told and getattr(self.runtime, "model", None) is not None and re.search(
+                r"(?i)\?\W*$|^\W*(?:(?:hey|hi|ok|so|and|please|hayat)\b\W*)*(?:what|which|who|whose|how|when|where|why|is|are|am|do|does|did|has|have|can|was|were)\b", str(intent.goal or "")):
+            return self._answer_from_observations(intent, outcome, steps_matter=True) or told
+        return told or self._describe_actions(outcome, intent)
 
     @staticmethod
     def _what_the_program_shows(outcome: Any) -> str | None:
@@ -3760,7 +4187,7 @@ class AssistantService:
         request = str(getattr(intent, "goal", "") or "")
         if not verified or not getattr(intent, "is_action", False) \
                 or getattr(intent, "intent", None) is IntentKind.RESEARCH \
-                or not self._CHANGE_REQUEST.match(request) or self._ASKS_BACK.search(request):
+                or not self._CHANGE_REQUEST.match(request) or self._ASKS_BACK.search(request) or self._ASKS_FOR_A_LIST.match(request):
             return None
         from app.execution_truth import READ_ONLY
 
@@ -3779,6 +4206,9 @@ class AssistantService:
         verb = "looks and changes" if len(classes) == 1 else "look and change"
         return f"Not done: nothing that could do this ran. I only checked {readable}, which only {verb} nothing."
 
+    #: "make me a list of my clients", "write a summary of my expenses": looking is what this asks for.
+    _ASKS_FOR_A_LIST = re.compile(r"(?i)^\W*(?:(?:please|hayat|can\s+you|could\s+you|would\s+you)\W+)*(?:make|create|write|build|prepare|send)\s+(?:me\s+)?(?:an?|the|my)\s+(?:[\w-]+\s+){0,2}?"
+                                  r"(?:list|overview|summary|table|comparison|breakdown)\s+(?:of|with|about|from)\b")
     #: A request to change something (switch a device on, send, delete, install, book ...), as opposed to one that asks
     #: to look ("check my disk space", "run a disk check"): only a change is "not done" when only looking ran.
     _CHANGE_REQUEST = re.compile(
@@ -3814,6 +4244,67 @@ class AssistantService:
                 return True
         return False
 
+    def _linked_page_reply(self, intent: RequestIntent, outcome: Any) -> str | None:
+        """The answer to a question about web pages, from what stands on them now; None when the task was something else.
+
+        Asked what a page said, the brain answered from memory or made up a fetch and a whole page (live, 2026-12-22).
+        A page that could not be read is said to be unread, and nothing is said about what it holds."""
+        from app.research import linked_pages
+
+        history = [event for event in getattr(outcome, "history", []) or [] if isinstance(event, dict)]
+        asked = (intent.entities or {}).get("modality") == linked_pages.MODALITY
+        beside = any(event.get("tool") not in {linked_pages.TOOL_NAME, "capture_web_page"} for event in history)
+        pages, unread = linked_pages.read_in(history), linked_pages.unread_in(history)
+        if getattr(outcome, "cancelled", False) or not history or (beside and not (asked and pages)):
+            return None
+        if not pages:
+            return "\n".join(unread) + "\n\nI have not guessed what it says." if asked and unread else None
+        request = str((intent.entities or {}).get("asked") or intent.goal or "")
+        sources, warned = linked_pages.said_of_sources(history), linked_pages.warned_of(history)
+        if not asked and (just_opened := linked_pages.opened(request, pages)):
+            return just_opened
+        model = getattr(self.runtime, "model", None)
+        text = seen = ""
+        if model is not None:
+            try:
+                from app.output import get_output
+
+                text, seen = linked_pages.answered(model, request, pages, unread, before=str((intent.entities or {}).get("before") or ""),
+                                                   announce=lambda message: get_output().emit(message, source="progress"))
+            except GenerationCancelled:
+                raise
+            except Exception:
+                log_swallowed(_log, "answering from a web page")
+        if not text or obeyed_injection(text, seen):
+            text = "\n".join(f"{page['title'] or page['site']}: {linked_pages.described_by(page) or 'no summary could be written.'}" for page in pages)
+        elif model is not None:
+            from app.stray_script import repaired
+
+            text = repaired(text, request, model, material=seen)
+        self._answered_task = outcome
+        return (f"{warned}\n\n" if warned else "") + f"{text}\n\n{sources}"
+
+    def _clipboard_reply(self, intent: RequestIntent, outcome: Any, wanted: dict[str, Any]) -> str | None:
+        """What was copied, or the copied text worked on as asked: translated, explained, or checked for a scam."""
+        from app.clipboard_request import copied_reply
+
+        output = next((event["result"]["output"] for event in reversed(getattr(outcome, "history", []) or [])
+                       if event.get("tool") == wanted.get("tool") and isinstance((event.get("result") or {}).get("output"), dict)), None)
+        if output is None:
+            return None
+        if wanted["tool"] == "clipboard_write_text":
+            return copied_reply(wanted, output)
+        text = str(output.get("content") or "")
+        if wanted.get("work") and text.strip():
+            if re.search(r"(?i)\b(?:scam|phish\w*|fraud\w*|legit\w*|genuine|spam|fake|trick|safe)\b", str(intent.goal or "")) and "message_check" in self.runtime.registry.names():
+                from app.message_check import report as safety_report
+
+                checked = self.runtime.registry.execute("message_check", {"message": text[:6000]})
+                if checked.success and (said := safety_report([{"tool": "message_check", "result": {"success": True, "output": checked.output}, "verification": {"passed": True}}])):
+                    return said
+            return self._answer_from_observations(intent, outcome, steps_matter=True)
+        return None
+
     def _answer_from_observations(self, intent: RequestIntent, outcome: Any, *, steps_matter: bool = False) -> str | None:
         """The owner's question answered from this task's verified observations, by the brain, with nothing added.
 
@@ -3822,13 +4313,14 @@ class AssistantService:
         van" from such an excerpt of a file the brain could have read whole (2026-12-09)."""
         from app import reading
         from app.intent.local_files import request_words
+        from app import plain_words
         from app.observed_reply import _redacted, report
 
         request = str(intent.goal or "")
         if not steps_matter and not self._ASKS_BACK.search(request_words(request)):
             return None
         history = list(getattr(outcome, "history", []) or [])
-        observed = report(history) or ""
+        observed = report(history) or plain_words.report(history) or ""
         # A run that exited with an error is evidence too: its tests say what passed ("test_empty_string ... ok") beside
         # what failed. Only verified steps are in the report, so "does it handle an empty string?" was asked of the
         # brain with "python execute file palindrome.py: failed (exit code 1)" and no output (2026-12-16).
@@ -3845,6 +4337,8 @@ class AssistantService:
         # 2026-12-09). The observations held the file as first read and the last run, never the edit or the failure.
         steps = self._task_steps(outcome)
         ran = f"Steps, in the order they ran:\n{steps}" if steps else ""
+        if (written := self._work_told(request, outcome, ran)) is not None:
+            return written
         evidence = "\n\n".join(part for part in (ran, observed, failed_runs, created) if part).strip()
         model = getattr(self.runtime, "model", None)
         if not evidence or model is None:
@@ -3898,10 +4392,12 @@ class AssistantService:
         if not text:
             return evidence
         self._answered_task = outcome
-        edits = [event for event in getattr(outcome, "history", []) or []
-                 if event.get("tool") in {"edit_file", "save_edited_file", "write_file"}
-                 and (event.get("result") or {}).get("success")]
-        if edits and self._DENIES_A_CHANGE.search(text):
+        from app.tool_markup import made_up_call
+        from app.work_report import denies_the_change
+
+        if made_up_call(text, request) is not None:
+            return self._changes_reply(outcome) or evidence
+        if denies_the_change(text, history):
             # The record of what changed, rather than a reply that says nothing did.
             return self._changes_reply(outcome) or evidence
         if obeyed_injection(text, seen):
@@ -3931,12 +4427,34 @@ class AssistantService:
             text += "\n\n" + created
         return text
 
-    #: A reply that says a file task changed nothing ("No changes were needed", "it already passed").
-    _DENIES_A_CHANGE = re.compile(
-        r"(?i)\bno\s+(?:code\s+)?(?:changes?|edits?|fix(?:es)?)\s+(?:was\s+|were\s+)?(?:needed|necessary|required|made)\b|"
-        r"\b(?:was|were|is)\s+already\s+(?:passing|correct|working|fine)\b|\balready\s+passe[sd]\b|"
-        r"\b(?:didn't|did\s+not|don't|do\s+not)\s+(?:need\s+to\s+)?(?:change|edit|modify)\b|"
-        r"\bleft\s+(?:it|the\s+(?:code|file))\s+(?:unchanged|as\s+it\s+was)\b")
+    def _work_told(self, request: str, outcome: Any, ran: str) -> str | None:
+        """How work on code went, from the lines that changed and the last run (app/work_report.py); None for other work."""
+        from app import work_report
+        from app.agent.context import UNTRUSTED_DATA_NOTICE
+
+        history, model = list(getattr(outcome, "history", []) or []), getattr(self.runtime, "model", None)
+        if model is None or not work_report.of_code(history):
+            return None
+        wide = re.search(r"(?i)\b(?:explain|describe|compare|summari[sz]e|report|review|analy[sz]e)\b", request)
+
+        def write(rules: str, material: str) -> str:
+            response = model.generate([{"role": "system", "content": f"{rules} {UNTRUSTED_DATA_NOTICE}"}, {"role": "user", "content": material}],
+                                      temperature=0.1, max_tokens=1000 if wide else 500)
+            return re.sub(r"(?is)<think>.*?</think>", "", str(getattr(response, "content", "") or "")).strip()
+
+        try:
+            text = work_report.told(request, history, write, ran)
+        except GenerationCancelled:
+            raise
+        except Exception:
+            log_swallowed(_log, "reporting work on code")
+            text = work_report.by_record(history, request)
+        self._answered_task = outcome
+        if work_report.denies_the_change(text, history):
+            # The record of what changed, rather than a reply that says nothing did.
+            return self._changes_reply(outcome) or work_report.by_record(history, request)
+        created = self._created_files_reply(outcome)
+        return f"{text}\n\n{created}" if created and created not in text else text
 
     @staticmethod
     def _task_steps(outcome: Any) -> str:
@@ -4034,6 +4552,7 @@ class AssistantService:
         "I couldn't make the plan and read b.csv: there is no b.csv" left out that the plan had been written and another
         file edited (2026-12-09): what is different on his computer now is his to know, above all when the rest failed.
         """
+        from app import plain_requests
         from app.execution_truth import READ_ONLY
 
         lines: list[str] = []
@@ -4055,7 +4574,9 @@ class AssistantService:
                     permission = "unknown"
                 said = " ".join(str(event.get("description") or tool.replace("_", " ")).split()).rstrip(".")
                 if permission not in READ_ONLY and permission != "compute_sandbox":
-                    lines.append(f"Done: {said}")
+                    # A plain request's step is only named after its tool ("Answer with client add"): what it reported says more.
+                    told = plain_requests.told([event]).strip().split("\n")[0] if said == f"Answer with {tool.replace('_', ' ')}" else ""
+                    lines.append(told.rstrip(".") or f"Done: {said}")
         return "\n".join(f"- {line}" for line in dict.fromkeys(lines))
 
     @staticmethod
@@ -4084,29 +4605,29 @@ class AssistantService:
         if not made:
             return None
 
-        lines: list[str] = []
+        lines: dict[tuple[str, str], str] = {}                          # a file written five times is one file (2026-12-24)
         for tool, path, output in made:
+            key = ("folder" if tool == "create_folder" else "file", path)
             # Label by the real format, so a .pdf written through write_file is
             # still reported as a PDF rather than a plain file.
             fmt = output.get("format")
             if tool == "create_folder":
-                lines.append(f"Created folder: {path}")
+                lines[key] = f"Created folder: {path}"
             elif tool == "write_pdf" or fmt == "pdf":
                 pages = output.get("pages")
                 suffix = f" ({pages} page{'s' if pages != 1 else ''})" if isinstance(pages, int) else ""
-                lines.append(f"Wrote PDF: {path}{suffix}")
+                lines[key] = f"Wrote PDF: {path}{suffix}"
             elif tool == "write_docx" or fmt == "docx":
-                lines.append(f"Wrote Word document: {path}")
+                lines[key] = f"Wrote Word document: {path}"
             elif tool == "append_file":
-                lines.append(f"Appended to: {path}")
+                lines.setdefault(key, f"Appended to: {path}")
             elif tool in {"copy_file", "move_file"}:
-                lines.append(f"{'Copied' if tool == 'copy_file' else 'Moved'} to: {path}")
+                lines[key] = f"{'Copied' if tool == 'copy_file' else 'Moved'} to: {path}"
             else:  # write_file
                 size = output.get("bytes")
                 suffix = f" ({size} bytes)" if isinstance(size, int) else ""
-                lines.append(f"Wrote file: {path}{suffix}")
-        # Preserve order but drop a duplicate path (write-then-verify plans).
-        unique = list(dict.fromkeys(lines))
+                lines[key] = f"Wrote file: {path}{suffix}"
+        unique = list(lines.values())
         if len(unique) == 1:
             return unique[0]
         return "Here is what I created:\n" + "\n".join(f"  - {line}" for line in unique)
@@ -4224,10 +4745,14 @@ class AssistantService:
                 return f"{view['message']}\n\n{footer}"
             if not interpretation and not ocr_text:
                 return None
-            lines = ["Here's what I see:", ""]
+            question = str(output.get("question") or "")
+            from app.perception.looking import way
+
+            described = way(question)[0] == "describe"
+            lines = ["Here's what I see:", ""] if described or not interpretation else []
             if interpretation:
                 lines.append(interpretation)
-            if ocr_text:
+            if ocr_text and (described or not interpretation or re.search(r"(?i)\b(?:read|says?|text|written|label|words?)\b", question)):
                 lines.extend(["", f"Readable text (untrusted): {ocr_text[:500]}"])
             lines.extend(["", footer])
             return "\n".join(lines)

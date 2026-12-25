@@ -99,8 +99,26 @@ def test_substitutions_are_whole_word_only():
         assert word in normalized_text(f"install {word}")
 
 
-def test_stretched_words_are_calmed_without_being_invented():
-    assert normalized_text("soooooo slow") == "Soo slow" or "soo" in normalized_text("soooooo slow").lower()
+@pytest.mark.parametrize("typed, meant", [
+    ("soooooo slow", "so slow"), ("that is goood", "that is good"), ("toooo much", "too much"), ("NOOOO way", "NO way"), ("turn it offff", "turn it off"),
+    ("heeelllooo there", "hello there"), ("whatttt is that", "what is that"), ("Pleaseee help", "Please help"), ("theeee end", "the end"),
+    ("hmmmm okayyy", "hmm okay"),
+])
+def test_stretched_words_are_calmed_to_the_word_they_are(typed, meant):
+    from app.intent.normalize import _fix_word
+
+    assert " ".join(_fix_word(word) for word in typed.split()) == meant
+
+
+@pytest.mark.parametrize("text", [
+    "who was Henry VIII?", "search for phase III trials of lecanemab", "tell me about Richard III", "find AAA batteries near me", "who would win WWIII",
+    "search the IEEE 802.11 standard", "search the ieee standard", "what is a AAA rating?", "look up BBB accredited plumbers", "open www.bbc.com",
+    "download https://example.org/aaab/ccc.pdf", "email bob@ooo.example", "a shirt in size XXXL", "what is a GGGGCC repeat", "open notes/iii.txt", "who is Pope Leo xiii",
+])
+def test_three_of_one_letter_stay_where_they_mean_something(text):
+    """Read as Henry VII, phase II, AA batteries and ww.bbc.com until 2026-12-22."""
+    assert normalized_text(text).lower() == text.lower()
+    assert _route(text).goal.lower().rstrip("?") in text.lower()
 
 
 # ----------------------------------------------------- it must not paraphrase
@@ -200,4 +218,4 @@ def test_numbers_are_never_spell_corrected():
     assert normalize("set a timer for 1,000 seconds").text == "set a timer for 1,000 seconds"
     assert normalize("transfer 5,000 to him").text == "transfer 5,000 to him"
     assert normalize("open file report,000.txt").text == "open file report,000.txt"
-    assert normalize("sooooo cool").text == "soo cool"
+    assert normalize("sooooo cool").text == "so cool"

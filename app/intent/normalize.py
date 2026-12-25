@@ -43,6 +43,55 @@ _LEADING_ADDRESS = re.compile(
 )
 _TRAILING_ADDRESS = re.compile(rf"[\s,]*\b{_ADDRESS}\b[\s.!?]*$", re.IGNORECASE)
 
+#: "hello, what time is it in Samoa?", "Good morning HAYAT! Remind me to call Sam": a greeting before a request.
+_GREETED = re.compile(
+    r"(?is)^\s*(?:hi+|hello+|hey+|hiya|heya|hallo|howdy|greetings|salaa?m|assalamu?[ '-]*o?[ -]*alaikum|good *(?:morning|afternoon|evening|day)|(?:morning|afternoon|evening)(?= *[,!]))"
+    rf"(?: +(?:there|again|everyone|all|to you)\b(?!'))?(?:[ ,]+{_ADDRESS}\b(?!'))?"
+    r"(?: *[,.!:;…–—-]+ *| +(?=(?:please|can|could|would|will|what|what's|whats|which|who|who's|whose|when|when's|where|where's|why|how|how's|is|are|was|were|do|does|did|has|have|had|"
+    r"should|shall|may|tell|show|open|close|start|stop|play|set|remind|create|make|write|draw|find|search|look|give|get|check|calculate|convert|translate|turn|switch|add|note|send|read|"
+    r"list|explain|summari[sz]e|help|i|i'm|i'd|i've|my|let|let's|and|so|just|quick|one)\b))(?P<rest>[^\n]{4,400})$")
+#: "Hello, how are you? in Arabic": the greeting is what is to be translated.
+_IN_ANOTHER_LANGUAGE = re.compile(r"(?i)\b(?:in|into|to)\s+(?P<language>[a-z]+)\W*$")
+
+
+def ungreeted(text: str) -> str | None:
+    """The request behind a greeting; None when there is no greeting, or nothing but small talk after it.
+
+    "hi, open notepad" reached no tool, and "hello, what time is it in Samoa?" was searched on the web for 14 s, because every
+    rule for a request begins at its first word (2026-12-24)."""
+    match = _GREETED.match(str(text or ""))
+    if match is None or len(match["rest"].split()) < 2:
+        return None
+    from app.languages import language_code
+
+    named = _IN_ANOTHER_LANGUAGE.search(match["rest"])
+    return None if named and language_code(named["language"]) else match["rest"].strip()
+
+
+#: What leads into a request and is no part of it: "ok, ...", "thanks! ...", "never mind, ...", "actually, ...", "one more thing: ...". Of fifty such openers before
+#: seven plain requests ("what's the weather in Leeds?", "open calculator") 244 of 350 reached no tool: the brain or a web search took them (2026-12-24).
+_LEAD = (r"never\s*mind(?:\s+(?:that|it|about\s+(?:that|it)))?|forget\s+(?:about\s+)?(?:it|that|this)|(?:scratch|strike)\s+that|on\s+second\s+thoughts?|(?:(?:oh|no|but)[\s,]+)?wait(?:\s+a\s+(?:second|sec|moment|minute))?|"
+         r"(?:hang|hold)\s+on(?:\s+a\s+(?:second|sec|moment|minute))?|actually|anyways?|by\s+the\s+way|btw|also|and|but|so|then|now|oh|well|ok(?:ay)?(?:\s+(?:then|so|now|cool|great|good|fine))?|alright(?:\s+then)?|"
+         r"thank(?:s|\s+you)(?:\s+(?:a\s+lot|so\s+much|very\s+much|again|for\s+(?:that|this)))?|thx|cheers|(?:a\s+)?quick\s+question|(?:one|another|next|new|different)\s+(?:more\s+)?(?:thing|question)|(?:sorry[\s,]+)?i\s+mean")
+#: These lead in only with a comma or another mark after them ("right, open ..." but not "right turn ..."), and "yes" and "no" only before a request.
+_LEAD_WITH_A_MARK = (r"great|good|cool|nice|perfect|awesome|excellent|wonderful|lovely|brilliant|super|fine|right|all\s+right|h+m+|u+m+|u+h+|e+r+m*|a+h+|got\s+it|i\s+see|understood|noted|sorry|my\s+mistake|instead|listen|look|next|k")
+_REQUEST = (r"(?:please|can|could|would|will|what|what's|whats|which|who|who's|whose|when|when's|where|where's|why|how|how's|is|are|was|were|do|does|did|has|have|had|should|shall|may|tell|show|open|close|start|stop|play|pause|"
+            r"set|remind|create|make|write|draw|find|search|look|give|get|check|calculate|convert|translate|turn|switch|add|note|log|send|read|list|explain|summari[sz]e|help|delete|remove|cancel|save|rename|copy|move|run|scan|"
+            r"measure|compare|plot|count|mute|unmute|lock|take|call|text|email|message|forget|remember|schedule|define|spell|test|i|i'm|i'd|i've|my|let|let's)")
+_LED_IN = re.compile(
+    rf"(?is)^\s*(?:(?:{_LEAD}|{_LEAD_WITH_A_MARK})(?:[ ,]+{_ADDRESS}\b(?!'))?\s*[,.!:;…–—-]+\s*|(?:yes|yeah|yep|yup|sure|no|nope|nah)\s*[,.!:;…–—-]+\s*(?=(?:{_LEAD}|{_REQUEST})\b)"
+    rf"|(?:{_LEAD})\s+(?=(?:{_LEAD}|{_REQUEST})\b)|(?:(?:sorry|no|oh)[\s,]+)?i\s+meant\s+(?:to\s+(?:say|ask)\s+)?)(?P<rest>[^\n]{{4,400}})$")
+
+
+def led_in(text: str) -> str | None:
+    """The message without the first word or phrase that only leads into it; None when it begins with none, or too little follows.
+
+    The router uses it only for a message that reached nothing as a whole, and only when the rest reaches something, so "no, Lisbon is in
+    Portugal" and "actually, I live in Leeds" stay what they are."""
+    match = _LED_IN.match(str(text or ""))
+    return match["rest"].strip() if match is not None and len(match["rest"].split()) >= 2 else None
+
+
 #: Politeness and hedging that carries no instruction.
 _FILLER = re.compile(
     r"^(?:please|pls|plz|kindly|just|quickly|now|can you|could you|would you|will you|"
@@ -112,6 +161,31 @@ def _shorthand_in_context(bare: str, previous: str, following: str) -> str | Non
 #: Runs of the same letter that are emphasis rather than spelling.
 # Letters only: "1,000 seconds" once became "1,00 seconds" and "₹5,000" "₹5,00".
 _STRETCHED = re.compile(r"([^\W\d_])\1{2,}")
+_ROMAN = re.compile(r"(?i)M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+
+
+def _calmed(bare: str) -> str:
+    """A word drawn out for emphasis as it is spelled: "soooo" is "so", "goood" is "good", "NOOOO" is "NO".
+
+    Three of one letter also stand in words that are another word with two. Shortened blindly, "who was Henry VIII?" was
+    read as Henry VII, "phase III trials" was searched as phase II, AAA batteries as AA, WWIII as WWII, and every address
+    typed with www. went to ww. (found 2026-12-22). So a word is only shortened to one that exists; a Roman numeral, a
+    run of one letter, an acronym and anything with a digit, dot or slash in it stay as typed.
+    """
+    if not bare.isalpha() or len(set(bare.lower())) == 1 or _ROMAN.fullmatch(bare) or not _STRETCHED.search(bare):
+        return bare
+    from app.intent.spelling import _frequency, _known
+
+    readings = [""]
+    end = 0
+    for run in _STRETCHED.finditer(bare):
+        readings = [kept + bare[end:run.start()] + run.group(1) * times for kept in readings[:16] for times in (1, 2)]
+        end = run.end()
+    words = [kept + bare[end:] for kept in readings]
+    words = [word for word in words if len(word) > 1 and _known(word.lower())]
+    # The doubled spelling is the nearer one ("toooo much" is "too much"), unless it is a rare word ("theeee").
+    return max(words, key=lambda word: _frequency(word.lower()) * 40 ** sum(word.count(run.group(1) * 2) for run in _STRETCHED.finditer(bare)),
+               default=bare)
 
 #: Markers after which the words are content to be reproduced, not a request
 #: to be parsed. Everything from here on is left exactly as spoken.
@@ -169,8 +243,7 @@ def _fix_word(word: str, previous: str = "", following: str = "") -> str:
     else:
         replacement = _SUBSTITUTIONS.get(bare.lower())
     if replacement is None:
-        # "soooo" -> "soo" keeps it a word without inventing a different one.
-        collapsed = _STRETCHED.sub(r"\1\1", bare)
+        collapsed = _calmed(bare)
         return word.replace(bare, collapsed) if collapsed != bare else word
     if bare.isupper() and len(bare) > 1:
         replacement = replacement.upper()

@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from app.http_trust import verify_for
+
 
 class IncidentManager:
     """Read-only first-pass diagnostics for this Windows PC and local AI infrastructure."""
@@ -33,7 +35,7 @@ class IncidentManager:
             values[name] = {"installed": True, "reachable": completed.returncode == 0, "output": (completed.stdout or completed.stderr).strip()[:1000]}
         try:
             base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-            response = httpx.get(f"{base}/api/tags", timeout=3); response.raise_for_status()
+            response = httpx.get(f"{base}/api/tags", timeout=3, verify=verify_for(base, env=True)); response.raise_for_status()
             values["ollama"] = {"reachable": True, "models": len(response.json().get("models", []))}
         except Exception as exc: values["ollama"] = {"reachable": False, "error": f"{type(exc).__name__}: {exc}"}
         return values

@@ -375,45 +375,78 @@ class TorMask:
     def running(self) -> bool:
         return self.process is not None and self.process.poll() is None
 
+    @property
+    def address(self) -> str:
+        return f"socks5://127.0.0.1:{self.port}"
+
+    def _launch(self) -> dict[str, Any] | None:
+        """Start tor.exe (the lock is held); None while it connects, or what there is to say when there is nothing to wait for."""
+        if not self.installed():
+            return {"masked": False, "reason": 'Tor is not set up yet: say "set up tor" first (about 21 MB).'}
+        if self.running():
+            return None
+        # The HAYAT window and a second HAYAT process (the command line, a live check) share one Tor: the
+        # second one used to delete the first one's tor.log before starting its own, and Windows refused
+        # (WinError 32, "used by another process"), so every masked read in it failed.
+        if self._shared():
+            self._shared_until = time.monotonic() + 60
+            return {"masked": True, "proxy": self.address, "shared": True,
+                    "note": "Another HAYAT process already runs Tor on this port; this one uses it too."}
+        try:
+            self.log.unlink(missing_ok=True)
+        except PermissionError:
+            return {"masked": False, "reason": "Tor's log is held by another program that is not answering as Tor; close it and try again."}
+        self.process = self.launch([str(self.folder / "tor.exe"), "-f", str(self._torrc())],
+                                   cwd=str(self.folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return None
+
+    def _connected(self, timeout: float) -> dict[str, Any]:
+        """Wait until Tor has built its circuits."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.bootstrapped() >= 100 and self.running():
+                return {"masked": True, "proxy": self.address}
+            if not self.running():
+                return {"masked": False, "reason": f"Tor stopped while starting. Its log is {self.log}"}
+            time.sleep(0.5)
+        return {"masked": False, "reason": f"Tor had not finished connecting after {timeout:.0f} s ({self.bootstrapped()}%)."}
+
     def start(self, timeout: float = 120) -> dict[str, Any]:
         """Start Tor, wait until it has built its circuits, then send HAYAT's web reading through it."""
         with self._lock:
             # Privacy intent takes effect before setup/bootstrap. A failed or
             # stopped daemon must not silently put pending reads on the direct route.
-            self.route.set(f"socks5://127.0.0.1:{self.port}")
+            self.route.set(self.address)
             self._remember(True)
-            if not self.installed():
-                return {"masked": False, "reason": 'Tor is not set up yet: say "set up tor" first (about 21 MB).'}
-            if not self.running():
-                # The HAYAT window and a second HAYAT process (the command line, a live check) share one Tor: the
-                # second one used to delete the first one's tor.log before starting its own, and Windows refused
-                # (WinError 32, "used by another process"), so every masked read in it failed.
-                if self._shared():
-                    self._shared_until = time.monotonic() + 60
-                    return {"masked": True, "proxy": self.route.proxy, "shared": True,
-                            "note": "Another HAYAT process already runs Tor on this port; this one uses it too."}
-                try:
-                    self.log.unlink(missing_ok=True)
-                except PermissionError:
-                    return {"masked": False, "routing_required": True,
-                            "reason": "Tor's log is held by another program that is not answering as Tor; close it and "
-                                      "try again. Public reads remain routed to Tor and fail closed."}
-                self.process = self.launch([str(self.folder / "tor.exe"), "-f", str(self._torrc())],
-                                           cwd=str(self.folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self.bootstrapped() >= 100 and self.running():
-                self.route.set(f"socks5://127.0.0.1:{self.port}")
+            status = self._launch()
+        if status is None:
+            status = self._connected(timeout)
+            if status["masked"]:
+                self.route.set(self.address)
                 self._remember(True)
-                return {"masked": True, "proxy": self.route.proxy, "note": "HAYAT's web reading now goes through three "
-                        "Tor relays; sites see a Tor exit, not your address."}
-            if not self.running():
-                return {"masked": False, "routing_required": True,
-                        "reason": "Tor stopped while starting; public reads remain routed to Tor and fail closed. Its log is " + str(self.log)}
-            time.sleep(0.5)
-        return {"masked": False, "reason": f"Tor had not finished connecting after {timeout:.0f} s "
-                f"({self.bootstrapped()}%); public reads remain routed to Tor and fail closed.", "routing_required": True}
+                return {**status, "note": "What I read on the web now goes through three Tor relays: sites see a Tor exit, not your address. "
+                        'It covers my own reading and searches, not your browser or other programs. Say "turn Tor off" to go back.'}
+        if status["masked"] or not self.installed():
+            return status
+        return {**status, "routing_required": True, "reason": status["reason"] + " Public reads remain routed to Tor and fail closed."}
+
+    def for_one_page(self, timeout: float = 90) -> str:
+        """The proxy for one page, with Tor brought up for it; raises with the reason when it cannot be.
+
+        An onion address opens only through Tor, and "read it through Tor" is about one page. Both used to need the mask, which
+        sends everything HAYAT reads through Tor and is remembered over restarts (2026-12-22)."""
+        if self.ready():
+            return self.address
+        with self._demand_lock:                                                              # one start at a time; the others wait and use it
+            if self.ready():
+                return self.address
+            with self._lock:
+                status = self._launch()
+            status = status or self._connected(timeout)
+        if not status["masked"]:
+            raise PermissionError(status["reason"])
+        return self.address
 
     def stop(self, remember: bool = True) -> dict[str, Any]:
         if remember:
@@ -458,7 +491,7 @@ class TorMask:
         return {"installed": self.installed(), "version": TOR_VERSION, "running": self.running(),
                 "bootstrapped": bootstrapped, "masked": required and running and bootstrapped >= 100,
                 "routing_required": required, "state": "ready" if required and running and bootstrapped >= 100 else
-                "blocked" if required else "off",
+                "blocked" if required else "single pages" if running else "off",
                 "socks_port": self.port, "remembered_on": self.wanted()}
 
 
@@ -514,9 +547,15 @@ class PrivacyMasks:
             return {"checked": False, "reason": "no answer"}
         connection = data.get("connection") if isinstance(data.get("connection"), dict) else {}
         place = ", ".join(str(part) for part in (data.get("city"), data.get("region"), data.get("country")) if part)
-        return {"checked": True, "place": place, "network": str(connection.get("isp") or connection.get("org") or "").rstrip(".")}
+        return {"checked": True, "place": place, "network": str(connection.get("isp") or connection.get("org") or "").rstrip("."),
+                "address": str(data.get("ip") or "")}
 
-    def status(self, check_internet: bool = True) -> dict[str, Any]:
+    def status(self, check_internet: bool = True, about: str = "all") -> dict[str, Any]:
+        """Every layer; ``about`` "tor" is only whether HAYAT reads through Tor, "address" the address websites see."""
+        if about == "tor":
+            return {"kind": "privacy_masks", "about": "tor", "tor": self.tor.status()}
+        if about == "address":
+            return self._address(check_internet)
         view = self.network()
         vpn = vpn_state(view) if view.get("available") else {"connected": False, "adapters": [], "routes_traffic": False}
         tor = self.tor.status()
@@ -530,6 +569,7 @@ class PrivacyMasks:
             {"layer": "Tor for HAYAT's web reading (3 relays)", "on": tor["masked"],
              "detail": ("On: research, world feeds, market data and pages go through Tor" if tor["masked"] else
                         "Tor required but not ready: supported public reads fail closed" if tor.get("routing_required") else
+                        "Off, except for the pages you ask me to read through Tor" if tor.get("running") else
                         "Off" if tor["installed"] else "Not set up (about 21 MB)")},
             {"layer": "Masked browser for your browsing", "on": bool(browsing) and tor["masked"],
              "detail": (f"{len(browsing)} window{'s' if len(browsing) != 1 else ''} open through Tor" if browsing and tor["masked"]
@@ -550,6 +590,27 @@ class PrivacyMasks:
                              "onion_reads": "Validated v3 onion addresses through PublicFetcher; Tor required",
                              "guaranteed_untrackable": False}}
 
+    def _address(self, check_internet: bool) -> dict[str, Any]:
+        """"What is my IP address?": the one websites see, and this computer's own one on its network."""
+        tor = self.tor.status()
+        online = check_internet and not self.privacy()
+        computer = (self._seen(self.direct_json) if online and not tor.get("routing_required") else
+                    {"checked": False, "reason": "privacy mode" if not online else "the mask is on, so nothing is asked from your own address"})
+        hayat = self._seen(self.masked_json) if online and tor["masked"] else {"checked": False}
+        return {"kind": "privacy_masks", "about": "address", "tor": tor, "computer_seen_as": computer, "hayat_seen_as": hayat, "local_address": self.local_address()}
+
+    @staticmethod
+    def local_address() -> str:
+        """This computer's address on its own network. Nothing is sent: a UDP socket only picks the way out."""
+        import socket
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as way_out:
+                way_out.connect(("192.0.2.1", 9))
+                return str(way_out.getsockname()[0])
+        except OSError:
+            return ""
+
     def masked_browsers(self) -> list[Any]:
         self.browsers = [process for process in self.browsers if process.poll() is None]
         return self.browsers
@@ -563,11 +624,13 @@ class PrivacyMasks:
             raise ValueError("Open a web address (https://...).")
         from app.research.safety import validate_public_url
         url = validate_public_url(str(url), via_tor=True)
-        if not self.tor.status()["masked"]:
-            return {"opened": False, "reason": 'Tor is not on: say "mask HAYAT" first, so the browser has something to go through.'}
         program = self.find(BROWSERS[browser])
         if not program:
             return {"opened": False, "reason": f"{BROWSERS[browser]} is not registered on this computer."}
+        try:
+            self.tor.for_one_page()                                                          # Tor for this window; HAYAT's own reading keeps its route
+        except PermissionError as refused:
+            return {"opened": False, "reason": f"Nothing was opened, because Tor is not on: {refused}"}
         profile = self.profiles / browser
         profile.mkdir(parents=True, exist_ok=True)
         command = [program, f"--user-data-dir={profile}", f"--proxy-server=socks5://127.0.0.1:{self.tor.port}",
@@ -587,15 +650,49 @@ class PrivacyMasks:
 
 # ------------------------------------------------------------------ requests and tools
 
+#: "Turn Tor on", "switch the mask off": HAYAT itself says 'say "unmask"', and only "unmask hayat" was understood (2026-12-22).
+_POLITE = r"(?:(?:please|hayat|hey|ok|okay|now|can\s+you|could\s+you|would\s+you)[\s,]+)*"
+_AFTER = r"(?:[\s,]+(?:please|now|again|hayat|for\s+now|from\s+now\s+on|from\s+here\s+on|today|completely|entirely))*"
+_THE_MASK = r"(?:the\s+|your\s+)?(?:tor(?:\s+(?:mask|route|routing|network|connection|mode))?|mask(?:ing)?)"
+_YOUR_READING = r"(?:yourself|your\s+(?:web\s+|internet\s+|own\s+)?(?:traffic|reading|searches|requests|connection|ip(?:\s+address)?)|hayat(?:'s)?(?:\s+(?:web\s+)?(?:traffic|reading|searches))?|everything(?:\s+you\s+read)?)"
+_MASK_ON = re.compile(rf"""{_POLITE}(?:
+    (?:turn|switch|put)\s+(?:on\s+{_THE_MASK}|{_THE_MASK}\s+(?:back\s+)?on)
+    |(?:enable|activate|start|use|start\s+using)\s+{_THE_MASK}
+    |(?:connect|go|route|send|run|search|work|surf)\s+(?:{_YOUR_READING}\s+|everything\s+)?(?:through|via|over|with|using)\s+tor
+    |(?:mask|hide)\s+{_YOUR_READING}(?:\s+(?:with|through|via|behind|using)\s+tor)?
+    |make\s+(?:hayat|yourself)\s+(?:untrackable|anonymous)
+    |(?:mask|hide)\s+my\s+ip(?:\s+address)?(?:\s+(?:with|through|via|behind|using)\s+tor)?
+    ){_AFTER}""", re.VERBOSE)
+_MASK_OFF = re.compile(rf"""{_POLITE}(?:
+    unmask(?:\s+(?:hayat|yourself|it|your\s+(?:traffic|reading|connection)))?
+    |stop\s+(?:masking(?:\s+(?:hayat|yourself))?|(?:using\s+|going\s+through\s+)?{_THE_MASK})
+    |(?:turn|switch|shut)\s+(?:off\s+{_THE_MASK}|{_THE_MASK}\s+(?:back\s+)?off)
+    |(?:disable|deactivate|leave|exit|quit|don'?t\s+use|do\s+not\s+use|no\s+more)\s+{_THE_MASK}(?:\s+any\s*more)?
+    |(?:go|switch|change|turn)\s+back\s+to\s+(?:the\s+|a\s+|my\s+)?(?:direct|normal|ordinary|regular|usual)\s+(?:connection|route|internet)
+    |(?:connect|read|go\s+out)\s+directly(?:\s+again)?
+    ){_AFTER}""", re.VERBOSE)
+_MASK_ASKED = re.compile(r"""(?:
+    \b(?:vpn\s+status|am\s+i\s+(?:on|using)\s+(?:a\s+)?vpn|(?:is|does)\s+my\s+vpn\s+(?:on|working|work|leaking|leak)|leak\s+test|dns\s+leak|
+    how\s+(?:untrackable|trackable|masked|hidden|anonymous|private)\s+(?:am\s+i|is\s+my\s+connection)|my\s+masks?|privacy\s+masks?|
+    am\s+i\s+(?:untrackable|masked|hidden|anonymous|(?:on|using|behind|going\s+through)\s+tor))\b
+    |^(?:is|are)\s+(?:tor|the\s+(?:tor\s+)?mask|you)\s+(?:still\s+|currently\s+|now\s+)?(?:on|off|running|active|enabled|connected|working|masked|using\s+tor|going\s+through\s+tor|behind\s+tor|on\s+tor)
+      (?:\s+(?:right\s+)?now|\s+at\s+the\s+moment|\s+currently)?$
+    |^(?:what(?:'s|\s+is)|show\s+(?:me\s+)?|tell\s+me|find|check)\s+(?:my|our|this\s+computer'?s|your)\s+(?:public\s+|external\s+|own\s+|current\s+|internet\s+|real\s+)?ip(?:\s+address)?
+      (?:\s+(?:right\s+)?now|\s+through\s+tor|\s+over\s+tor)?$
+    |^(?:is|are)\s+(?:my|your)\s+(?:real\s+|public\s+)?ip(?:\s+address)?\s+(?:hidden|masked|visible|exposed|showing|leaking|public)$
+    |^(?:what|which)\s+(?:ip|address)\s+do\s+(?:web\s?sites|sites|people|they|others)\s+see$
+    )""", re.VERBOSE)
+
+
 def masks_request(text: str) -> dict[str, Any] | None:
-    value = " ".join(str(text or "").split()).lower().strip(" ?.!")
+    value = " ".join(str(text or "").split()).lower().replace("’", "'").strip(" ?.!")
+    if len(value) > 160:
+        return None
     if re.fullmatch(r"(?:please\s+)?(?:set\s*up|install|download|get)\s+tor(?:\s+for\s+hayat)?", value):
         return {"tool": "tor_setup", "arguments": {}}
-    if re.fullmatch(r"(?:please\s+)?(?:mask|hide)\s+hayat(?:'s)?(?:\s+traffic)?(?:\s+with\s+tor)?|(?:please\s+)?(?:route|send)\s+"
-                    r"hayat(?:'s)?(?:\s+traffic)?\s+(?:through|via|over)\s+tor|(?:please\s+)?(?:turn|switch)\s+on\s+tor"
-                    r"|make\s+hayat\s+untrackable|(?:turn|switch)\s+on\s+(?:the\s+)?(?:tor\s+)?mask", value):
+    if _MASK_ON.fullmatch(value):
         return {"tool": "hayat_mask_on", "arguments": {}}
-    if re.fullmatch(r"(?:please\s+)?(?:unmask|stop\s+masking)\s+hayat|(?:please\s+)?(?:turn|switch)\s+off\s+(?:tor|the\s+(?:tor\s+)?mask)", value):
+    if _MASK_OFF.fullmatch(value):
         return {"tool": "hayat_mask_off", "arguments": {}}
     # Public cameras alone, outside or inside the mask (privacy_masks.cameras_direct).
     if re.fullmatch(r"(?:please\s+)?(?:let|make)\s+(?:the\s+)?(?:public\s+)?cameras?\s+(?:connect|go|load)\s+directly"
@@ -611,11 +708,32 @@ def masks_request(text: str) -> dict[str, Any] | None:
                            value)
     if browser:
         return {"tool": "masked_browser_open", "arguments": {"browser": browser[1] or "edge"}}
-    if re.search(r"\b(?:vpn\s+status|am\s+i\s+(?:on|using)\s+(?:a\s+)?vpn|is\s+my\s+vpn\s+(?:on|working|leaking)|leak\s+test|dns\s+leak|"
-                 r"how\s+(?:untrackable|trackable|masked|hidden)\s+am\s+i|my\s+masks?|privacy\s+masks?|"
-                 r"am\s+i\s+(?:untrackable|masked|hidden))\b", value):
-        return {"tool": "privacy_masks_status", "arguments": {}}
+    if page := _page_in_the_mask(text):
+        return {"tool": "masked_browser_open", "arguments": page}
+    if _MASK_ASKED.search(value):
+        about = "address" if re.search(r"\bip\b|\baddress\b", value) else "tor" if re.search(r"^(?:is|are)\s+(?:tor|the\s+(?:tor\s+)?mask|you)\b|\btor$", value) else ""
+        return {"tool": "privacy_masks_status", "arguments": {"about": about} if about else {}}
     return None
+
+
+#: "Through Tor", "via Tor", "using Tor": the route asked for in a sentence about something else.
+THROUGH_TOR = re.compile(r"(?i)\s*\b(?:through|via|over|using|with|in|inside|behind)\s+(?:the\s+)?(?:tor(?:\s+(?:network|browser|mask))?|mask(?:ed\s+(?:browser|window))?)\b")
+_OPENS_A_PAGE = re.compile(r"(?i)^\W*(?:please\s+|hayat[,\s]+|can\s+you\s+|could\s+you\s+)*(?:open|visit|go\s+to|browse(?:\s+to)?|launch|load|bring\s+up)\s+(?:up\s+)?(?:the\s+(?:site|page|website)\s+)?(\S+)\s*(?P<rest>.*)$")
+
+
+def _page_in_the_mask(text: str) -> dict[str, Any] | None:
+    """"Open bbc.com through Tor" -> that page in the masked browser. It opened in the ordinary one, with the owner's own address (2026-12-22)."""
+    value = " ".join(str(text or "").split())
+    if not THROUGH_TOR.search(value):
+        return None
+    found = _OPENS_A_PAGE.match(THROUGH_TOR.sub(" ", value).strip())
+    if not found or re.sub(r"(?i)\b(?:in|with|using|please|now|edge|chrome|browser|window|a|the|new|tab)\b|[\W_]", "", found["rest"]):
+        return None
+    address = found[1].rstrip(".,;:!?")
+    if not re.fullmatch(r"(?i)(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:/\S*)?", address) or address.lower().split("/")[0].endswith(".onion"):
+        return None
+    chosen = re.search(r"(?i)\b(edge|chrome)\b", found["rest"])
+    return {"browser": chosen[1].lower() if chosen else "edge", "url": address if "://" in address else f"https://{address}"}
 
 
 def direct_masks_plan(text: str, names: Any) -> list[dict[str, Any]] | None:
@@ -632,8 +750,10 @@ def register_privacy_mask_tools(registry: Any, masks: PrivacyMasks) -> PrivacyMa
         "privacy_masks_status",
         "How hidden you are, layer by layer: whether a VPN is connected and carries your traffic (with DNS and IPv6 "
         "exposure checks), Tor readiness and required routing for supported search/public reads, and HAYAT's location "
-        "guard. Reports uncovered tools and anonymity limits. Direct IP probing is suppressed when Tor is required. Read-only.",
-        {"type": "object", "properties": {"check_internet": {"type": "boolean"}}, "additionalProperties": False},
+        "guard. Reports uncovered tools and anonymity limits. Direct IP probing is suppressed when Tor is required. Read-only. "
+        "about='address' is only the IP address websites see, about='tor' only whether HAYAT reads through Tor.",
+        {"type": "object", "properties": {"check_internet": {"type": "boolean"}, "about": {"type": "string", "enum": ["all", "tor", "address"]}},
+         "additionalProperties": False},
         "low", "system_read", masks.status)
     registry.register(
         "tor_setup",

@@ -9,7 +9,7 @@ from app.intelligence.feeds import BY_KEY, normalize
 from app.intelligence.live import LIVESTREAMS
 from app.intelligence.manager import IntelligenceManager
 from app.intelligence.tools import direct_plan, register_intelligence_tools, report
-from app.intelligence.view import format_point, relative_time, validate_view
+from app.intelligence.view import format_point, owners_clock, relative_time, validate_view
 from app.safety.permissions import PermissionManager
 from app.tools.registry import ToolRegistry
 from tests.test_intelligence_resources import ADDED_CAMERAS, ExtendedFetcher
@@ -192,6 +192,23 @@ def test_local_model_analysis_is_grounded_labelled_and_routable(tmp_path):
         assert not registry.execute('intelligence_analyze', {'event_id': 'earthquakes:q1'}).success
     finally:
         manager.close()
+
+
+def test_a_moment_is_told_on_the_owners_clock():
+    at = datetime(2026, 12, 24, 18, 1, 52, tzinfo=UTC)
+    here = at.astimezone()
+    assert owners_clock('2026-12-24T18:01:52+00:00').startswith(f'{here:%b} {here.day}') and owners_clock('2026-12-24T18:01:52+00:00').endswith(' (18:01 UTC)')
+    assert f"{here.hour % 12 or 12}:01 {here:%p}" in owners_clock('2026-12-24T18:01:52.119220+00:00')
+    assert owners_clock('2026-12-24') == 'Dec 24, 2026' and owners_clock('2019-03-04T05:06:00Z').split(',')[0].endswith(' 2019')
+    assert owners_clock(None) == '' and owners_clock('soon') == ''
+
+
+def test_a_feeds_tail_is_taken_off_a_storys_address():
+    from app.intelligence.feeds import story_link
+    assert story_link('https://www.aljazeera.com/news/2026/12/24/a-story?traffic_source=rss') == 'https://www.aljazeera.com/news/2026/12/24/a-story'
+    assert story_link('https://www.bbc.co.uk/news/articles/c1?at_medium=RSS&at_campaign=rss') == 'https://www.bbc.co.uk/news/articles/c1'
+    for kept in ('https://example.org/page?b=2&a=1#part', 'https://earthquake.usgs.gov/earthquakes/eventpage/us7000', ''):
+        assert story_link(kept) == kept
 
 
 def test_view_preferences_and_display_helpers():

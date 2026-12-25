@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.localtime import minute as local_minute
+
 TOOL_NAMES = ("account_status", "account_check", "account_read", "account_prepare", "account_post_everywhere")
 _LEAD = r"^(?:(?:hey\s+)?hayat[\s,.!:-]*)?(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
 _END = r"(?:\s*,?\s*(?:please|pls|thanks|thank\s+you))?\s*[?.!]*$"
@@ -194,11 +196,11 @@ def report(history: list[dict[str, Any]]) -> str | None:
             rows = value.get("results") or []
             lines = [] if rows else ["No account is connected yet. Connect one from Studios → Accounts & sign-in."]
             for row in rows:
-                when = str(row.get("checked_at") or "")[11:16]
+                when = local_minute(row.get("checked_at"))[11:16]
                 if not row["connected"]:
                     lines.append(f"{row['name']}: not connected" + (f" ({row['check_error']})" if row.get("check_error") else "") + ".")
                 elif row.get("check_ok"):
-                    lines.append(f"{row['name']}: working, signed in as {row['connected_as']} (checked just now{', ' + when + ' UTC' if when else ''}).")
+                    lines.append(f"{row['name']}: working, signed in as {row['connected_as']} (checked just now{', ' + when if when else ''}).")
                 elif row.get("connection_state") == "unreachable":
                     # No answer about the sign-in itself: say so, and do not send the owner to sign in again.
                     lines.append(f"{row['name']}: not tested ({row.get('check_error') or 'no answer'}). "

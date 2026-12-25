@@ -18,6 +18,8 @@ from tkinter import ttk
 from datetime import UTC, datetime
 from typing import Any
 
+from app.localtime import day as local_day
+
 #: A circumstance older than this is shown as possibly out of date.
 STALE_DAYS = 60
 
@@ -114,7 +116,7 @@ class GoalsPage:
             iid = f"g{goal['id']}"
             self.goal_rows[iid] = goal
             self.goal_tree.insert("", "end", iid=iid, text=goal["statement"][:200], values=(
-                _money(goal.get("amount")), goal.get("horizon") or "—", goal["times"], str(goal["last_at"])[:10]))
+                _money(goal.get("amount")), goal.get("horizon") or "—", goal["times"], local_day(goal["last_at"])))
         facts = report["facts"]
         for kind, label in ((PERMANENT, "permanent"), (CIRCUMSTANCE, "can change")):
             for row in facts.get(kind, []):
@@ -129,7 +131,7 @@ class GoalsPage:
         for row in report["refused"]:
             self.refused_tree.insert("", "end", iid=f"r{row['id']}", text=" ".join(str(row["reply"]).split())[:200],
                                      values=(str(row["rejected_as"]).replace(",", ", "), row["request"][:160],
-                                             row["source"] or "—", str(row["rejected_at"])[:10]))
+                                             row["source"] or "—", local_day(row["rejected_at"])))
         measures = report["measures"]
         held = (f"{len(report['goals'])} goal(s), {len(facts.get(PERMANENT, []))} permanent fact(s), "
                 f"{len(facts.get(CIRCUMSTANCE, []))} circumstance(s), {len(report['refused'])} refused answer(s).")

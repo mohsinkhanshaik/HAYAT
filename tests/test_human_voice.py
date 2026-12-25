@@ -143,7 +143,10 @@ def _engine(render_seconds=0.0):
     return Engine()
 
 
-def test_speech_is_rendered_and_played_sentence_by_sentence_with_the_planned_gaps():
+def test_speech_is_rendered_and_played_sentence_by_sentence_with_the_planned_gaps(monkeypatch):
+    from app.voice import expression
+
+    monkeypatch.setattr(expression, "RECENT", expression._Recent())   # no mood left by a chat in an earlier test
     engine = _engine()
     engine.style = "calm"
     played = engine.speak_planned("Okay. That took a while. Done now?")
@@ -390,8 +393,9 @@ def test_the_standing_rules_hold_the_same_words_whatever_the_subject(tmp_path):
         chat.reply(text, modes=["BALANCED"])
     starts = {tuple(message.content for message in prompt[:3]) for prompt in seen}
     assert len(starts) == 1                                    # one shared start for three different subjects
-    assert "For finance/economics" in seen[0][3].content and "For geometry/physics" in seen[1][3].content
-    assert "For politics/news" in seen[2][3].content
+    turn = [next(message.content for message in prompt if message.content.startswith("For this turn:"))
+            for prompt in seen]
+    assert "For finance/economics" in turn[0] and "For geometry/physics" in turn[1] and "For politics/news" in turn[2]
     question = "Is inflation bad for my savings?"
     assert guidance(question, {"DEEP"}) == STANDING_GUIDANCE + turn_guidance(question, {"DEEP"})
 

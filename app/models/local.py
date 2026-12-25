@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 import httpx
 
+from app.http_trust import verify_for
 from app.models.base import ModelError, ModelProvider, ModelResponse, normalize_messages
 from app.portable import CONTEXT_LENGTH
 from app.policy.cost import require_local_endpoint
@@ -150,7 +151,7 @@ class OllamaProvider(ModelProvider):
         try:
             # One second: the service answers /api/ps at once even while it loads a model, and a Stop pressed now is
             # honoured only once this returns (tests/test_prompt_stop.py: Stop within 2.5 s).
-            response = httpx.get(f"{self.base_url}/api/ps", timeout=httpx.Timeout(1.0), trust_env=False)
+            response = httpx.get(f"{self.base_url}/api/ps", timeout=httpx.Timeout(1.0), trust_env=False, verify=verify_for(self.base_url))
             response.raise_for_status()
             names = {str(row.get("name") or row.get("model") or "") for row in response.json().get("models") or []}
         except (httpx.HTTPError, ValueError, AttributeError):
@@ -162,7 +163,7 @@ class OllamaProvider(ModelProvider):
         require_local_endpoint(self.base_url)
         endpoint = f"{self.base_url}/api/tags"
         try:
-            response = httpx.get(endpoint, timeout=discovery_timeout(self.base_url), trust_env=False)
+            response = httpx.get(endpoint, timeout=discovery_timeout(self.base_url), trust_env=False, verify=verify_for(endpoint))
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise self._error(
@@ -178,7 +179,14 @@ class OllamaProvider(ModelProvider):
                 if not item.get("remote_host") and not item.get("remote_model")
                 and not item["name"].lower().endswith("cloud")]
 
-    def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None) -> ModelResponse:
+    def sure_of(self, messages, keys: list[str]) -> dict[str, float]:
+        """ModelProvider.sure_of with the probabilities Ollama gives for each word (an older server leaves them out)."""
+        from app.models.base import sure_from, truths
+
+        return sure_from(self.generate(messages, temperature=0.0, response_schema=truths(keys), max_tokens=12 * len(keys) + 12, likely=8), keys)
+
+    def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None, *, likely: int = 0) -> ModelResponse:
+        """``likely``: ask for the probabilities of that many candidates for each word too (in ``raw["logprobs"]``)."""
         require_local_endpoint(self.base_url)
         if self.model.lower().endswith("cloud"):
             raise PermissionError("ZERO-COST: Ollama cloud models are blocked.")
@@ -232,6 +240,8 @@ class OllamaProvider(ModelProvider):
             payload["tools"] = tools
         if response_schema:
             payload["format"] = response_schema
+        if likely:
+            payload.update(logprobs=True, top_logprobs=likely)
         endpoint = f"{self.base_url}/api/chat"
         from app.activity import ACTIVITY
         from app.models.prompt_cache import PRIMER
@@ -278,7 +288,7 @@ class OllamaProvider(ModelProvider):
                 failure_class=FailureClass.DATA_INTEGRITY,
             ) from exc
         message = data.get("message", {})
-        _note_generation(data, model)
+        _note_generation(data, model, self.base_url)
         return ModelResponse(
             content=message.get("content", ""),
             model=data.get("model", model),
@@ -322,10 +332,10 @@ class OllamaProvider(ModelProvider):
         finally:
             PRIMER.after(self.base_url, payload)
 
-    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None) -> ModelResponse:
+    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None, max_tokens: int | None = None) -> ModelResponse:
         path = Path(image_path)
         encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-        return self.generate([{"role": "user", "content": prompt, "images": [encoded]}], temperature=temperature)
+        return self.generate([{"role": "user", "content": prompt, "images": [encoded]}], temperature=temperature, max_tokens=max_tokens)
 
 
 class OpenAICompatibleProvider(ModelProvider):
@@ -343,7 +353,7 @@ class OpenAICompatibleProvider(ModelProvider):
     def list_models(self) -> list[str]:
         require_local_endpoint(self.base_url)
         response = httpx.get(
-            f"{self.base_url}/models", headers=self.headers, timeout=discovery_timeout(self.base_url), trust_env=False,
+            f"{self.base_url}/models", headers=self.headers, timeout=discovery_timeout(self.base_url), trust_env=False, verify=verify_for(self.base_url),
         )
         response.raise_for_status()
         return [item["id"] for item in response.json().get("data", [])]
@@ -388,7 +398,7 @@ class OpenAICompatibleProvider(ModelProvider):
             finish_reason=str(data["choices"][0].get("finish_reason") or ""),
         )
 
-    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None) -> ModelResponse:
+    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None, max_tokens: int | None = None) -> ModelResponse:
         path = Path(image_path)
         mime_type = mimetypes.guess_type(path.name)[0] or "image/png"
         encoded = base64.b64encode(path.read_bytes()).decode("ascii")
@@ -399,7 +409,7 @@ class OpenAICompatibleProvider(ModelProvider):
                 {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{encoded}"}},
             ],
         }
-        return self.generate([message], temperature=temperature)
+        return self.generate([message], temperature=temperature, max_tokens=max_tokens)
 
     def generate_stream(self, messages, *, on_chunk, cancel=None, temperature=None, max_tokens=None):
         from app.models.streaming import stream_local
@@ -418,9 +428,17 @@ class OpenAICompatibleProvider(ModelProvider):
 LAST_GENERATION: dict[str, Any] = {}
 
 
-def _note_generation(data: dict[str, Any], model: str) -> None:
+#: A request that waited longer than this for its model had it loaded anew (warm: under 0.2 s; from the disk: 8-25 s).
+LOADED_ANEW_NS = 2_000_000_000
+
+
+def _note_generation(data: dict[str, Any], model: str, base_url: str = "") -> None:
     """Keep the server's own count and timing (eval_count / eval_duration); nothing is estimated."""
     try:
+        if base_url and int(data.get("load_duration") or 0) > LOADED_ANEW_NS:
+            from app.models.prompt_cache import PRIMER
+
+            PRIMER.reloaded(base_url, model)
         tokens = int(data.get("eval_count") or 0)
         nanoseconds = int(data.get("eval_duration") or 0)
         if tokens <= 0 or nanoseconds <= 0:

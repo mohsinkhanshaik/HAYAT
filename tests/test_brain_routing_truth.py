@@ -55,11 +55,11 @@ def test_the_image_tool_shows_the_model_only_what_is_there(tmp_path):
     from app.tools.vision import VisionTools
 
     seen = {}
-    vision = SimpleNamespace(analyze=lambda path, prompt: seen.update(path=path, prompt=prompt) or
+    vision = SimpleNamespace(analyze=lambda path, prompt, shown=None, most=None: seen.update(path=path, prompt=prompt) or
                              {"path": path, "interpretation": "INVOICE 4721", "model": "m", "provider": "ollama"})
     result = VisionTools(computer=None, vision=vision).describe_image(str(tmp_path / "a.png"), "What number?")
     assert result["interpretation"] == "INVOICE 4721"
-    assert "only what is actually visible" in seen["prompt"] and "What number?" in seen["prompt"]
+    assert "Say only what is visible" in seen["prompt"] and "What number?" in seen["prompt"]
 
 
 def test_common_small_talk_is_answered_instantly_without_the_brain():

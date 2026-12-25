@@ -263,7 +263,7 @@ def _calendar(rng) -> dict:
           "counting the second date but not the first?")
     q2 = f"And what date is {span} days after {start_d} {months[start_m]}?"
     landed = re.compile(rf"(?i)\b{land_d}\s*(?:st|nd|rd|th)?\s*(?:of\s+)?{months[land_m]}\b|"
-                        rf"\b{months[land_m]}\s+{land_d}\b")
+                        rf"\b{months[land_m]}\s*,?\s+(?:the\s+|day\s+)?{land_d}\b")
     return {"rules": rules, "turns": (q1, q2),
             "checks": [Check(0, f"counts {between} days", lambda s: answers(s.reply(0), between)),
                        Check(1, f"lands on {land_d} {months[land_m]}", lambda s: bool(landed.search(s.reply(1))))],

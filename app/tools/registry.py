@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import inspect
+import re
 import time
 import uuid
 from contextlib import contextmanager, nullcontext
@@ -37,6 +38,29 @@ def own_budget(registry: Any):
 #: whole call. A status line is read at a glance, and a full argument dump is
 #: not read at all.
 _STATUS_KEYS = ("query", "prompt", "path", "file", "url", "application", "target", "goal")
+
+
+def without_empty_choices(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The arguments without the optional ones a model filled with nothing: ``period=""`` where only "day", "week" … may stand, ``count=null``.
+
+    Each such call failed with "'' is not one of ['day', 'week', …]" and cost another round of the brain (2026-12-22). What a tool requires, and an
+    empty text where any text may stand, is passed on as it is.
+    """
+    needed, known = set(schema.get("required") or ()), schema.get("properties") or {}
+
+    def empty(name: str, value: Any) -> bool:
+        spec = known.get(name)
+        if name in needed or not isinstance(spec, dict) or not (value is None or value == ""):
+            return False
+        kinds = spec.get("type")
+        kinds = {kinds} if isinstance(kinds, str) else set(kinds or ())
+        if "enum" in spec:
+            return value not in spec["enum"]
+        if value == "" and (spec.get("minLength") or spec.get("pattern") and not re.search(spec["pattern"], "")):
+            return True
+        return bool(kinds) and ("null" if value is None else "string") not in kinds
+
+    return {name: value for name, value in arguments.items() if not empty(name, value)} if any(value is None or value == "" for value in arguments.values()) else arguments
 
 
 def _describe_arguments(arguments: dict[str, Any]) -> str:
@@ -357,6 +381,7 @@ class ToolRegistry:
         try:
             ticket = self.interlock.ticket()
             tool = self.get(name)
+            arguments = without_empty_choices(arguments, tool.input_schema)
             validate(instance=arguments, schema=tool.input_schema)
             scope = self._tool_scope.get()
             if scope is not None:
@@ -421,7 +446,8 @@ class ToolRegistry:
             from jsonschema import ValidationError
             from app.safety.sensitive import redact
 
-            detail = " ".join(str(redact(exc.message if isinstance(exc, ValidationError) else str(exc))).split())[:240]
+            # A reason written for the owner is kept whole ("... Contact bot-traffic@wikimedia.org if you need higher").
+            detail = " ".join(str(redact(exc.message if isinstance(exc, ValidationError) else str(exc))).split())[:900 if getattr(exc, "for_owner", False) else 240]
             result = ToolResult(name, False, error=f"{type(exc).__name__}: {detail}")
             failure_id = self._record_failure(name, exc=exc, call_id=call_id)
             from app.failures import classify_exception

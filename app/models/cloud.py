@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.http_trust import verify_for
 from app.models.base import ModelError, ModelProvider, ModelResponse, normalize_messages
 from app.models.local import OpenAICompatibleProvider
 from app.policy.cost import require_local_endpoint
@@ -32,7 +33,7 @@ class AnthropicProvider(ModelProvider):
 
     def list_models(self) -> list[str]:
         require_local_endpoint(self.base_url)
-        response = httpx.get(f"{self.base_url}/v1/models", headers=self.headers, timeout=5.0, trust_env=False)
+        response = httpx.get(f"{self.base_url}/v1/models", headers=self.headers, timeout=5.0, trust_env=False, verify=verify_for(self.base_url))
         response.raise_for_status()
         return [item["id"] for item in response.json().get("data", [])]
 
@@ -62,7 +63,7 @@ class AnthropicProvider(ModelProvider):
         if response_schema:
             payload["output_config"] = {"format": {"type": "json_schema", "schema": response_schema}}
         try:
-            response = httpx.post(f"{self.base_url}/v1/messages", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False)
+            response = httpx.post(f"{self.base_url}/v1/messages", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False, verify=verify_for(self.base_url))
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise ModelError(f"Anthropic request failed: {exc}") from exc
@@ -75,7 +76,7 @@ class AnthropicProvider(ModelProvider):
         ]
         return ModelResponse(content, data.get("model", model), self.name, tool_calls, data.get("usage", {}), data)
 
-    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None) -> ModelResponse:
+    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None, max_tokens: int | None = None) -> ModelResponse:
         path = Path(image_path)
         mime_type = mimetypes.guess_type(path.name)[0] or "image/png"
         encoded = base64.b64encode(path.read_bytes()).decode("ascii")
@@ -83,7 +84,7 @@ class AnthropicProvider(ModelProvider):
             {"type": "image", "source": {"type": "base64", "media_type": mime_type, "data": encoded}},
             {"type": "text", "text": prompt},
         ]
-        return self.generate([{"role": "user", "content": content}], temperature=temperature)
+        return self.generate([{"role": "user", "content": content}], temperature=temperature, max_tokens=max_tokens)
 
 
 class GeminiProvider(ModelProvider):
@@ -101,7 +102,7 @@ class GeminiProvider(ModelProvider):
 
     def list_models(self) -> list[str]:
         require_local_endpoint(self.base_url)
-        response = httpx.get(f"{self.base_url}/models", headers=self.headers, timeout=5.0, trust_env=False)
+        response = httpx.get(f"{self.base_url}/models", headers=self.headers, timeout=5.0, trust_env=False, verify=verify_for(self.base_url))
         response.raise_for_status()
         return [item["name"].removeprefix("models/") for item in response.json().get("models", []) if "generateContent" in item.get("supportedGenerationMethods", [])]
 
@@ -126,7 +127,7 @@ class GeminiProvider(ModelProvider):
         if tools:
             payload["tools"] = [{"functionDeclarations": [item["function"] for item in tools]}]
         try:
-            response = httpx.post(f"{self.base_url}/models/{model}:generateContent", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False)
+            response = httpx.post(f"{self.base_url}/models/{model}:generateContent", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False, verify=verify_for(self.base_url))
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise ModelError(f"Gemini request failed: {exc}") from exc
@@ -140,7 +141,7 @@ class GeminiProvider(ModelProvider):
         ]
         return ModelResponse(content, model, self.name, tool_calls, data.get("usageMetadata", {}), data)
 
-    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None) -> ModelResponse:
+    def generate_vision(self, prompt: str, image_path: str | Path, temperature: float | None = None, max_tokens: int | None = None) -> ModelResponse:
         require_local_endpoint(self.base_url)
         path = Path(image_path)
         mime_type = mimetypes.guess_type(path.name)[0] or "image/png"
@@ -148,10 +149,10 @@ class GeminiProvider(ModelProvider):
         model = self.model or next(iter(self.list_models()), "")
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}, {"inlineData": {"mimeType": mime_type, "data": encoded}}]}],
-            "generationConfig": {"maxOutputTokens": 1024, "temperature": 0.1 if temperature is None else temperature},
+            "generationConfig": {"maxOutputTokens": max_tokens or 1024, "temperature": 0.1 if temperature is None else temperature},
         }
         try:
-            response = httpx.post(f"{self.base_url}/models/{model}:generateContent", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False)
+            response = httpx.post(f"{self.base_url}/models/{model}:generateContent", headers=self.headers, json=payload, timeout=self.timeout, trust_env=False, verify=verify_for(self.base_url))
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise ModelError(f"Gemini vision request failed: {exc}") from exc

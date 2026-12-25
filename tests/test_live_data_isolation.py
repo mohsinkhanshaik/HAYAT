@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from urllib.parse import unquote
 
 from tests.conftest import LIVE_DATA, SANDBOX, sandboxed
 
@@ -23,6 +24,9 @@ def test_read_only_uris_and_relative_paths_are_caught_too(monkeypatch):
     assert sandboxed("data/knowledge/knowledge.db").startswith(str(SANDBOX))
     moved = sandboxed(f"file:{(LIVE_DATA / 'memory' / 'events.db').as_posix()}?mode=ro")
     assert moved.startswith("file:") and moved.endswith("?mode=ro") and SANDBOX.as_posix() in moved
+    # Path.as_uri() writes "file:///D:/…" with %20 for a space: a window test read the owner's own store that way (2026-12-24).
+    moved = sandboxed((LIVE_DATA / "tool understanding.db").as_uri() + "?mode=ro")
+    assert moved.startswith("file:") and moved.endswith("?mode=ro") and str(LIVE_DATA.as_posix()) not in unquote(moved).replace(SANDBOX.as_posix(), "")
 
 
 def test_the_full_runtime_remembers_nothing_in_the_owners_memory():

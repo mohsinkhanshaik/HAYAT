@@ -48,6 +48,8 @@ def failure_details(exc: Exception, now: datetime | None = None) -> dict:
         kind, seconds = "access_denied", 900
     elif status == 503:
         kind, seconds = "temporarily_unavailable", 30
+    elif getattr(exc, "unreachable", False):  # its robots.txt did not answer this time: that is no refusal
+        kind, seconds = "temporarily_unavailable", 120
     elif isinstance(exc, PermissionError) and "robots.txt" in str(exc).lower():
         kind, seconds = "robots_disallowed", 3600
     retry = str(headers.get("retry-after", "")).strip()

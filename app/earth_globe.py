@@ -50,6 +50,8 @@ COUNTRY_LAYERS = {
 INCOME_ORDER = ('Low income', 'Lower middle income', 'Upper middle income', 'High income: nonOECD', 'High income: OECD')
 #: Sequential colours readable on the dark globe (light = more), never the only cue: the legend lists ranges.
 SEQUENTIAL = ((48, 38, 112), (38, 92, 160), (30, 150, 155), (96, 196, 106), (232, 222, 90))
+#: Where some countries shrink and others grow: far under zero, just under it, and three steps above.
+SPLIT = ((241, 115, 107), (155, 63, 60), (38, 92, 160), (30, 150, 155), (96, 196, 106))
 
 
 # ------------------------------------------------------------------------------------------ the sun
@@ -242,6 +244,8 @@ class Earth:
         self.day_levels = self._levels(self.day)
         self.night_levels = self._levels(self.night) if self.night is not None else None
         self.raster = self._country_raster()
+        #: "figure:life_expectancy" and the like, read from the World Bank when the owner chooses one (app/figure_map.py).
+        self.figure_layers: dict[str, dict] = {}
         self._areas()
         self._outline_arrays()
 
@@ -404,7 +408,18 @@ class Earth:
             return None, None
         table = np.zeros((max(256, len(self.countries) + 1), 4), dtype=np.float32)
         legend = None
-        if layer:
+        if layer and layer.startswith('figure:'):
+            if found := self.figure_layers.get(layer):                      # not read yet: no colours, and the window says so
+                from app.figure_map import letters
+
+                ramp, count = SPLIT if found['split'] else SEQUENTIAL, len(found['labels'])
+                colours = [ramp[round(step * 4 / (count - 1))] if count > 1 else ramp[2] for step in range(count)]
+                for index, country in enumerate(self.countries):
+                    band = found['bands'].get(letters(country['code']))
+                    if band is not None:
+                        table[index + 1] = (*colours[band], .72)
+                legend = {**{key: found[key] for key in ('title', 'unit', 'basis', 'labels', 'years')}, 'colours': colours, 'after': ''}
+        elif layer:
             edges, labels = self.layer_classes(layer)
             for index, country in enumerate(self.countries):
                 value = self.layer_value(layer, country)
@@ -416,7 +431,7 @@ class Earth:
             years = sorted({country.get('population_year' if layer == 'density' else 'gdp_year') for country in self.countries} - {None})
             legend = {'title': title, 'unit': unit, 'basis': basis, 'labels': labels, 'colours': SEQUENTIAL[:len(labels)],
                       'years': f'{years[0]}–{years[-1]}' if len(years) > 1 else str(years[0]) if years else ''}
-        if selected is not None:
+        if selected is not None and not table[selected + 1][3]:             # a coloured country keeps its colour: the outline marks it
             table[selected + 1] = (255, 214, 102, .42)
         return table, legend
 

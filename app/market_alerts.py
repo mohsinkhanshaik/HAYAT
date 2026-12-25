@@ -12,15 +12,14 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from app.logging import log_swallowed
-from app.markets import money
+from app.markets import alert_line
 from app import concurrency
 
 _log = logging.getLogger(__name__)
 
 
 def alert_text(alert: dict[str, Any]) -> str:
-    return (f"Price alert #{alert['id']} reached: {alert['symbol']} is {alert['direction']} {money(alert['price'])} "
-            f"(now {money(alert['triggered_price'])}). Only a notice: nothing was bought or sold.")
+    return f"Price alert #{alert['id']} reached: {alert_line(alert)} (now {alert_line(alert, 'triggered_price')}). Only a notice: nothing was bought or sold."
 
 
 class AlertWatcher:

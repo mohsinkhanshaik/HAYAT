@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from app.logging import log_swallowed
+from app.localtime import day as local_day
 
 _log = logging.getLogger(__name__)
 
@@ -142,14 +143,14 @@ class OwnerFeedback:
         lines = []
         for row in self.relevant(question):
             if row["rating"] < 0:
-                line = (f"- On {row['timestamp'][:10]} he asked \"{row['request'][:300]}\" and marked your reply "
+                line = (f"- On {local_day(row['timestamp'])} they asked \"{row['request'][:300]}\" and marked your reply "
                         f"(\"{row['reply'][:300]}\") as {'a misunderstanding' if row['kind'] == 'misunderstood' else 'wrong'}.")
                 if row["correction"]:
                     line += f" His correction: \"{row['correction'][:400]}\"."
                 if row.get("check_status") in CHECK_WORDS:
-                    line += f" Sources checked on {str(row['checked_at'])[:10]}: {CHECK_WORDS[row['check_status']]}."
+                    line += f" Sources checked on {local_day(row['checked_at'])}: {CHECK_WORDS[row['check_status']]}."
             else:
-                line = (f"- On {row['timestamp'][:10]} he confirmed your reply to \"{row['request'][:300]}\" "
+                line = (f"- On {local_day(row['timestamp'])} they confirmed your reply to \"{row['request'][:300]}\" "
                         f"was right: \"{row['reply'][:300]}\".")
             lines.append(line)
         if not lines:
@@ -170,7 +171,7 @@ class OwnerFeedback:
         if wrong:
             lines.append("What I got wrong, newest first:")
             for row in wrong[:limit]:
-                line = f"- {row['timestamp'][:10]} · you asked: {row['request'][:160] or '(no earlier request)'}"
+                line = f"- {local_day(row['timestamp'])} · you asked: {row['request'][:160] or '(no earlier request)'}"
                 line += f" → fix: {row['correction'][:200]}" if row["correction"] else " → no correction given"
                 if row.get("check_status") in CHECK_WORDS:
                     line += f" (sources: {CHECK_WORDS[row['check_status']]})"

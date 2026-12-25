@@ -79,11 +79,14 @@ DEFAULT_PREFERENCES = {
     "target_titles": [], "search_terms": [], "locations": [], "countries_ok": [], "remote_only": False,
     "willing_to_relocate": False, "min_salary": None,
     "salary_currency": "USD", "level": "", "job_types": [], "exclude_companies": [], "exclude_words": [],
-    "sources": ["remoteok", "jobicy", "himalayas", "workingnomads", "arbeitnow", "hnhiring", "company_boards"], "companies": [],
+    "sources": ["remoteok", "jobicy", "himalayas", "workingnomads", "arbeitnow", "hnhiring", "weworkremotely", "remotefirstjobs",
+                "fourdayweek", "authenticjobs", "jobspresso", "company_boards"], "paused_sources": [], "companies": [],
     "auto_prepare": False, "notify_score": 70, "notice_period": "", "work_authorization": "", "work_status": "",
     "salary_expectation": "",
 }
-OLD_DEFAULT_SOURCES = ("remoteok", "jobicy", "himalayas", "workingnomads", "themuse", "arbeitnow")
+#: Earlier default lists (2026-10, 2026-11). A saved list equal to one of them is the default of its day, not a choice.
+OLD_DEFAULT_SOURCES = (("remoteok", "jobicy", "himalayas", "workingnomads", "themuse", "arbeitnow"),
+                       ("remoteok", "jobicy", "himalayas", "workingnomads", "arbeitnow", "hnhiring", "company_boards"))
 
 
 def read_document(path: str | Path) -> str:
@@ -226,9 +229,9 @@ class Profile:
                 data = {}
         data.setdefault("cv", {})
         data["preferences"] = {**DEFAULT_PREFERENCES, **data.get("preferences", {})}
-        # A source list still equal to the old default (2026-10) is the default, not a choice: it gains the
-        # 2026-11 sources and drops The Muse, which now refuses HAYAT (403).
-        if sorted(data["preferences"]["sources"]) == sorted(OLD_DEFAULT_SOURCES):
+        # A source list still equal to an old default is the default, not a choice: it gains the sources added since
+        # and drops The Muse, which refuses HAYAT (403) since 2026-11.
+        if sorted(data["preferences"]["sources"]) in [sorted(old) for old in OLD_DEFAULT_SOURCES]:
             data["preferences"]["sources"] = list(DEFAULT_PREFERENCES["sources"])
         data.setdefault("added_skills", [])
         data.setdefault("removed_skills", [])
@@ -286,10 +289,11 @@ class Profile:
                 value = str(value or "").strip()[:200]
             data["preferences"][key] = value
         if "companies" in changes:
-            from app.jobs.sources import BOARD
+            from app.jobs.sources import BOARD, BOARD_SYSTEMS
             bad = [item for item in data["preferences"]["companies"] if not BOARD.match(item.lower())]
             if bad:
-                raise ValueError("Follow companies as greenhouse:name, lever:name or ashby:name, e.g. greenhouse:stripe. Not: " + ", ".join(bad))
+                raise ValueError("Follow companies as system:name, e.g. greenhouse:stripe or personio:acme. Systems: "
+                                 + ", ".join(BOARD_SYSTEMS) + ". Not: " + ", ".join(bad))
             data["preferences"]["companies"] = [item.lower() for item in data["preferences"]["companies"]]
         return self.save(data)
 

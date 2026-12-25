@@ -108,16 +108,16 @@ def _live_links(text: str) -> str:
 
 
 def render() -> str:
-    from app.capabilities import CATALOG
+    from app.capabilities import in_order
 
     lines = [_live_links(INTRO)]
     lines.append("| Area | What it does |\n| --- | --- |")
-    for capability in CATALOG:
+    for capability in in_order():
         anchor = capability.key.replace("_", "-")
         summary = " ".join(capability.summary.split()).replace("|", "/")
         lines.append(f"| [{capability.title}](#{anchor}) | {summary} |")
     lines.append("")
-    for capability in CATALOG:
+    for capability in in_order():
         lines.append(f'<a id="{capability.key.replace("_", "-")}"></a>\n')
         lines.append(f"### {capability.title}\n")
         lines.append(" ".join(capability.summary.split()) + "\n")

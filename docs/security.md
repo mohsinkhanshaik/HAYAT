@@ -358,6 +358,10 @@ JSON bodies are size checked while streaming even without Content-Length.
 Malformed credentials, message shapes and JSON fail without reaching the runtime.
 Security response headers also cover early refusals and decoys.
 
+The first four pages of **Studios → Security** (*This computer*, *Links & messages*, *Passwords*, *After a scam*) look after the owner and
+are described in [own-safety.md](own-safety.md) and [link-and-message-check.md](link-and-message-check.md). The rest of this section
+is about HAYAT's own server.
+
 Open **Studios → Security** for **Remote defense**, **Machine scan**, and
 **Poisoning & decoys**. Reports and ban-file access run off the Tk thread. The
 source table scrolls in both directions, preserves its position on unchanged

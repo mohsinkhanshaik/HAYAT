@@ -202,3 +202,88 @@ def test_direct_destroy_cancels_poll_without_tcl_callbacks(science):
         assert not errors
     finally:
         science.tk.report_callback_exception = previous
+
+
+def _asks(window, *answers, registry=None):
+    from tests.test_table_questions import Brain
+    brain = Brain(*answers)
+    window.gui.runtime = SimpleNamespace(model=brain, registry=registry)
+    return brain
+
+
+def _answer(window) -> str:
+    return window.answer_text.get("1.0", "end-1c")
+
+
+def test_a_question_about_the_demo_is_worked_out_on_every_row(science):
+    from tests.test_table_questions import plan
+    window = science.window
+    assert str(window.ask_button.cget("state")) == "disabled" and not window.ask()
+    assert "Open a table first" in window.status.get()
+    window.load_demo()
+    science.settle(lambda: window.result is not None and not window._busy)
+    assert [button.cget("text") for button in window.example_row.buttons] == ["total Trial by Batch", "which Batch has the highest average Elapsed s?"]
+    assert not window.ask() and "Type a question" in window.status.get()
+    sql = "SELECT batch, avg(response_mv) AS average_response FROM demo GROUP BY batch"
+    brain = _asks(window, plan(sql, "Average response of each batch:"), plan("SELECT max(response_mv) AS highest FROM demo", "The highest response is {highest}."))
+    window.question.set("average response of each batch")
+    assert window.ask()
+    science.settle(lambda: not window._busy)
+    assert _answer(window).startswith("Average response of each batch:\n\nWorked out from 48 rows of Demo.") and f"Calculation: {sql}" in _answer(window) and "|" not in _answer(window)
+    rows = [window.answer_tree.item(row, "values") for row in window.answer_tree.get_children()]
+    assert [row[0] for row in rows] == ["A", "B"] and window.answer_tree.heading("c1", "text") == "Average response"
+    window.question.set("and the highest?")
+    window.ask()
+    science.settle(lambda: not window._busy)
+    assert "The highest response is " in _answer(window) and not window.answer_tree.get_children()
+    assert f"It was answered with: {sql}" in brain.asked[1][-1].content                  # the second question goes on from the first
+
+
+def test_a_question_about_a_file_goes_through_the_tool(science, tmp_path):
+    from app.safety.permissions import PermissionManager
+    from app.table_questions import register_table_tools
+    from app.tools.registry import ToolRegistry
+    from tests.test_table_questions import plan
+    window = science.window
+    path = tmp_path / "visits.csv"
+    path.write_text("day,city,visits\n2026-01-02,Leeds,4\n2026-01-03,York,6\n2026-02-04,Leeds,9\n2026-02-05,York,1\n", encoding="utf-8")
+    registry = ToolRegistry(PermissionManager({"default": "ALLOW", "permissions": {}, "allowed_roots": [".", str(tmp_path)]}, tmp_path))
+    brain = _asks(window, plan("SELECT sum(visits) AS visits FROM visits", "There were {visits} visits."), plan("SELECT x FROM visits"), plan("SELECT y FROM visits"), registry=registry)
+    register_table_tools(registry, lambda: brain, registry.permissions)
+    window.analyze_path(path)
+    science.settle(lambda: window.result is not None and not window._busy)
+    assert [button.cget("text") for button in window.example_row.buttons] == ["total visits by city", "chart visits by month", "which city has the highest average visits?"]
+    window.question.set("how many visits?")
+    window.ask()
+    science.settle(lambda: not window._busy)
+    assert _answer(window).startswith("There were 20 visits.")
+    window.question.set("how many x?")
+    window.ask()
+    science.settle(lambda: not window._busy)
+    assert _answer(window).startswith("I could not turn that into a calculation on this table.") and "No answer to that question" in window.status.get()
+    window.gui.runtime = SimpleNamespace(model=None, registry=registry)
+    assert not window.ask() and "My brain isn't running" in window.status.get()
+
+
+def test_a_question_can_be_cancelled(science):
+    window = science.window
+    window.load_demo()
+    science.settle(lambda: window.result is not None and not window._busy)
+    begun = threading.Event()
+
+    class Slow:
+        def generate(self, *_args, **_options):
+            from app.models.streaming import check_cancelled
+            begun.set()
+            for _again in range(400):
+                check_cancelled()
+                time.sleep(.01)
+            raise AssertionError("Cancel did not reach the brain")
+
+    window.gui.runtime = SimpleNamespace(model=Slow(), registry=None)
+    window.question.set("total response?")
+    window.ask()
+    science.settle(begun.is_set)
+    window.cancel()
+    science.settle(lambda: not window._busy)
+    assert "cancelled" in window.status.get() and window.result is not None

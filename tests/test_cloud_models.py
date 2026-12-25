@@ -20,7 +20,7 @@ class Response:
 def test_anthropic_adapter_normalizes_system_tools_and_response(monkeypatch):
     captured = {}
 
-    def post(url, headers, json, timeout, trust_env):
+    def post(url, headers, json, timeout, trust_env, **_):
         assert trust_env is False
         captured.update({"url": url, "headers": headers, "json": json})
         return Response({"model": "configured", "content": [{"type": "text", "text": "done"}, {"type": "tool_use", "id": "u1", "name": "read_file", "input": {"path": "README.md"}}], "usage": {"input_tokens": 4}})
@@ -38,7 +38,7 @@ def test_anthropic_adapter_normalizes_system_tools_and_response(monkeypatch):
 def test_gemini_adapter_normalizes_function_calls(monkeypatch):
     captured = {}
 
-    def post(url, headers, json, timeout, trust_env):
+    def post(url, headers, json, timeout, trust_env, **_):
         assert trust_env is False
         captured.update({"url": url, "json": json})
         return Response({"candidates": [{"content": {"parts": [{"text": "ok"}, {"functionCall": {"name": "read_file", "args": {"path": "README.md"}}}]}}], "usageMetadata": {"promptTokenCount": 3}})
@@ -56,7 +56,7 @@ def test_gemini_vision_sends_inline_base64(monkeypatch, tmp_path):
     image = tmp_path / "image.png"
     image.write_bytes(b"pngdata")
 
-    def post(url, headers, json, timeout, trust_env):
+    def post(url, headers, json, timeout, trust_env, **_):
         assert trust_env is False
         captured["json"] = json
         return Response({"candidates": [{"content": {"parts": [{"text": "visible UI"}]}}]})

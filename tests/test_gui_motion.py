@@ -32,6 +32,14 @@ def pump(widget, seconds=1.0):
         time.sleep(0.005)
 
 
+def at_rest(widget, scroller, most=5.0):
+    """Until the glide has ended. Half a second was too short once, with six test runs sharing the processor (2026-12-24)."""
+    deadline = time.monotonic() + most
+    while (scroller.target is not None or scroller.job is not None) and time.monotonic() < deadline:
+        widget.update()
+        time.sleep(0.005)
+
+
 def test_a_wheel_notch_glides_in_frames_to_its_target(text):
     set_motion(True)
     scroller = SmoothScroller(text)
@@ -41,7 +49,7 @@ def test_a_wheel_notch_glides_in_frames_to_its_target(text):
     text.update(); time.sleep(0.03); text.update()
     midway = text.yview()[0]
     assert 0 < midway < target  # part of the way: a glide, not a jump
-    pump(text, 0.8)
+    at_rest(text, scroller)
     assert scroller.target is None and abs(text.yview()[0] - target) < 0.002
 
 
@@ -52,9 +60,9 @@ def test_more_notches_extend_the_glide_and_up_scrolls_back(text):
     one = scroller.target
     scroller.wheel(SimpleNamespace(delta=-240))
     assert scroller.target == pytest.approx(one * 3, rel=0.01)
-    pump(text, 0.8)
+    at_rest(text, scroller)
     scroller.wheel(SimpleNamespace(delta=120))
-    pump(text, 0.8)
+    at_rest(text, scroller)
     assert text.yview()[0] == pytest.approx(one * 2, abs=0.002)
 
 
@@ -150,7 +158,7 @@ def test_next_wheel_gesture_works_after_the_view_changes(text, move):
     set_motion(True)
     scroller = attach(text)
     scroller.wheel(SimpleNamespace(delta=-120))
-    pump(text, .5)
+    at_rest(text, scroller)
     assert scroller.target is None
     if move == 'scrollbar':
         text.yview_moveto(.6)
@@ -165,6 +173,6 @@ def test_next_wheel_gesture_works_after_the_view_changes(text, move):
     # This used to cancel every subsequent gesture against the previous
     # glide's stale position, leaving the wheel permanently stuck.
     scroller.wheel(SimpleNamespace(delta=120))
-    pump(text, .6)
+    at_rest(text, scroller)
     assert text.yview()[0] < before - .001
     assert scroller.target is None and scroller.job is None

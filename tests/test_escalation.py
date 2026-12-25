@@ -89,7 +89,7 @@ def test_the_ollama_provider_sends_its_thinking_switch(monkeypatch):
         def json(self):
             return {"model": "m", "message": {"content": "advice", "thinking": "private"}, "done": True}
 
-    def post(url, json, timeout, trust_env):
+    def post(url, json, timeout, trust_env, **_):
         assert trust_env is False
         sent.append(json)
         return Answer()
@@ -213,10 +213,11 @@ def test_a_deep_turn_gets_advice_then_hayat_answers_and_a_greeting_skips_advice(
 def test_a_pinned_model_answers_that_turn_and_is_not_cached(tmp_path):
     memory = MemoryDatabase(tmp_path / "conversation.db")
     memory.initialize()
-    hayat, big = Named("hayat:latest"), Named("big:27b")
+    # No figure in its name: a reply that states one is gone over once more (app/from_memory.py), which is a call of its own.
+    hayat, big = Named("hayat:latest"), Named("big:large")
     chat = ConversationService(hayat, memory, "session-test", state_supplier=lambda: {})
     question = "How does photosynthesis turn light into sugar?"
-    assert "big:27b" in chat.reply(question, ["BALANCED"], model=big)
+    assert "big:large" in chat.reply(question, ["BALANCED"], model=big)
     assert "hayat:latest" in chat.reply(question, ["BALANCED"])
     # A short answer is followed up once, so each model is asked the same number of times.
     assert big.calls >= 1 and hayat.calls == big.calls

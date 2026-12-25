@@ -104,7 +104,7 @@ class WalletMoney:
             return ""
         if kind not in RECEIVES:
             raise ValueError(f"A {KIND_NAMES[kind].lower()} has no receiving handle; for clients' bank transfers, put your "
-                             "details in Business → profile → payment instructions.")
+                             "details in Business → My details.")
         if kind == "upi":
             if not VPA.fullmatch(value):
                 raise ValueError("A UPI ID looks like name@bank, e.g. yourname@okhdfcbank.")

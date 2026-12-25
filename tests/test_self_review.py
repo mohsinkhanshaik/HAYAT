@@ -165,3 +165,47 @@ def test_a_real_turn_is_reviewed_recorded_and_judged(tmp_path):
 def test_the_review_never_claims_an_experience(words):
     item = review(request="are you sure?", answer_source="brain", now=NOW)
     assert words not in " ".join(lines(item))
+
+
+# --------------------------------------------------------------------------------- the brain's certainty of its own statements
+
+
+def _own(**record):
+    return {"checked": 3, "lowest": .97, "left_out": [], "doubted": "", "marked": [], "ms": 900.0, **record}
+
+
+def test_a_reply_the_brain_stands_by_is_rated_above_one_it_does_not():
+    sure = review(request="who wrote it?", answer_source="brain", own=_own())
+    unsure = review(request="who wrote it?", answer_source="brain", own=_own(lowest=.4))
+    doubted = review(request="who wrote it?", answer_source="brain", own=_own(lowest=.1, doubted="It was written by nobody."))
+    unchecked = review(request="who wrote it?", answer_source="brain")
+    assert sure["level"] == "high" and unsure["level"] == "medium" and doubted["level"] == "low"
+    assert sure["score"] > unsure["score"] > unchecked["score"] > doubted["score"]
+    assert any("each of its 3 statements of fact, the brain was at least 97% sure" in reason for reason in sure["reasons"])
+    assert not sure["revise"]["needed"] and doubted["revise"]["needed"] and "Look the question up." in doubted["revise"]["how"]
+
+
+def test_what_was_left_out_is_told_and_pages_count_more_than_certainty():
+    item = review(request="tell me about it", answer_source="brain", own=_own(checked=1, left_out=["He was also a king."]))
+    assert any("its one statement of fact, the brain was 97% sure" in reason for reason in item["reasons"])
+    assert any("1 doubtful detail was left out" in reason for reason in item["reasons"])
+    looked_up = review(request="who wrote it?", answer_source="brain", own=_own(lowest=.1), research={
+        "run_id": "r", "sources": 4, "independent": 3, "supported": 1, "disputed": 0, "complete": True})
+    assert looked_up["level"] == "high" and not any("sure" in reason for reason in looked_up["reasons"])
+
+
+def test_a_certainty_from_an_earlier_reply_does_not_reach_a_tool_s_answer():
+    assert review(request="what time is it?", answer_source="exact", own=_own(lowest=.1))["level"] == "high"
+
+
+def test_a_turn_s_review_reads_the_check_of_that_reply(tmp_path):
+    from app.from_memory import FactsCheck, Statement
+    from app.self_review import for_turn
+
+    memory = MemoryDatabase(tmp_path / "memory.db")
+    memory.initialize()
+    facts = FactsCheck("Phobos orbits Mars.", statements=[Statement("Phobos orbits Mars.", 0, 0, False, .92)])
+    runtime = SimpleNamespace(session=SimpleNamespace(session_id="s", last_answer_source="brain"), memory=memory,
+                              conversation=SimpleNamespace(last_facts=facts, session_id="s"))
+    item = for_turn(runtime, "what orbits Mars?", SimpleNamespace(text="Phobos orbits Mars."), datetime.now(UTC).isoformat())
+    assert item["score"] == pytest.approx(.864) and any("92% sure" in reason for reason in item["reasons"])

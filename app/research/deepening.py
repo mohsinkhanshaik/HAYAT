@@ -220,13 +220,15 @@ def plan_second_look(question: str, subject: str, claims: list[Any], sources: li
                 plan.reasons.append(reason)
 
     if plan.covered and plan.uncovered:
+        # What the anchor already says is not said twice ("New Jersey legal Jersey casinos", live, 2026-12-22).
+        said = {_stem(word) for word in _WORD.findall(anchor)}
         missing = plan.uncovered[:3]
         plan.focus.extend(missing)
-        add(f"{anchor} {' '.join(missing)}", "part of the question no source answered: " + ", ".join(missing))
+        add(" ".join([anchor, *(word for word in missing if _stem(word) not in said)]), "part of the question no source answered: " + ", ".join(missing))
         if len(plan.uncovered) > 3:
             more = plan.uncovered[3:6]
             plan.focus.extend(more)
-            add(f"{anchor} {' '.join(more)}", "part of the question no source answered: " + ", ".join(more))
+            add(" ".join([anchor, *(word for word in more if _stem(word) not in said)]), "part of the question no source answered: " + ", ".join(more))
     if independent_sources < min_sources and sources:
         domains = list(dict.fromkeys(_domain(getattr(source, "final_url", "") or getattr(source, "url", ""))
                                      for source in sources))

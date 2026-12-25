@@ -211,32 +211,20 @@ class RevenueWorkspace:
         return {**result, 'missing_fields': missing, 'ready_for_review': not missing, 'signed': False, 'legal_review': 'Draft from the supplied template; review before execution.'}
 
     def search(self, name, query, data):
-        platforms = data.get('platforms', ['upwork', 'contra', 'linkedin', 'fiverr', 'job_boards']) if name == 'find_freelance_jobs' else ['web']
-        domains = {'upwork': ['upwork.com'], 'contra': ['contra.com'], 'linkedin': ['linkedin.com'], 'fiverr': ['fiverr.com'],
-                   'job_boards': ['wellfound.com', 'weworkremotely.com', 'remoteok.com'], 'web': None}
-        if not isinstance(platforms, list) or not 1 <= len(platforms) <= 5 or any(platform not in domains for platform in platforms):
-            raise ValueError('platforms must be a subset of upwork, contra, linkedin, fiverr, job_boards or web.')
         limit = min(50, max(1, count(data, 'limit', 20)))
+        if name == 'find_freelance_jobs':
+            from app.freelance import search
+            return search(self, query, data, limit=limit)
         hits, gaps, seen = [], [], set()
-        for platform in platforms:
-            try:
-                args = {'query': query, 'limit': min(10, limit)}
-                if domains[platform]:
-                    args['domains'] = domains[platform]
-                found = self._call('web_search', args)
-                for row in found.get('results', []):
-                    url = row.get('url', '')
-                    host = (urlsplit(url).hostname or '').lower()
-                    if not host or urlsplit(url).scheme not in {'http', 'https'} or url in seen:
-                        continue
-                    if domains[platform] and not any(host == domain or host.endswith('.' + domain) for domain in domains[platform]):
-                        continue
-                    seen.add(url)
-                    hits.append({**row, 'platform': platform, 'checked_at': now(),
-                                 'kind': 'service_listing_or_market_research' if platform == 'fiverr' else 'public_search_candidate',
-                                 'opening_verified': False})
-            except Exception as exc:
-                gaps.append(f'{platform}: {exc}')
+        try:
+            for row in self._call('web_search', {'query': query, 'limit': min(10, limit)}).get('results', []):
+                url = row.get('url', '')
+                if not urlsplit(url).hostname or urlsplit(url).scheme not in {'http', 'https'} or url in seen:
+                    continue
+                seen.add(url)
+                hits.append({**row, 'platform': 'web', 'checked_at': now(), 'kind': 'public_search_candidate', 'opening_verified': False})
+        except Exception as exc:
+            gaps.append(f'web: {exc}')
         return {'query': query, 'results': hits[:limit], 'count': min(len(hits), limit), 'gaps': gaps,
                 'basis': 'Public search candidates, not authenticated account data or verified live openings. Pay and contact details remain unknown unless sourced.'}
 

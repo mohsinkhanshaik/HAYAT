@@ -32,9 +32,12 @@ def direct_revenue_plan(text, names):
     elif (idea := re.fullmatch(r'(?is)(?:show|generate|find)(?: me)?(?: more)? income ideas (?:for|with) (.+)', value)):
         tool, arguments = 'income_idea_engine', {'data': {'skills': idea[1].strip()}}
     else:
-        search = re.fullmatch(r'(?is)(?:find|search(?: for)?)\s+(?:me\s+)?(?:freelance\s+(?:jobs|gigs)|gigs)\s+(?:for|in|about)\s+(.+)', value)
-        if search:
-            tool, arguments = 'find_freelance_jobs', {'goal': search[1].strip()}
+        from app.freelance import request
+        wanted = request(value)
+        if wanted and not wanted['goal'] and 'job_search' in names:
+            tool, arguments = 'job_search', {'kind': 'contract', **{key: value for key, value in wanted['data'].items() if key in ('location', 'remote')}}      # the work comes from the CV, or is asked for
+        elif wanted and wanted['goal']:
+            tool, arguments = 'find_freelance_jobs', {'goal': wanted['goal'], **({'data': wanted['data']} if wanted['data'] else {})}
     if tool not in names:
         return None
     return {'description': 'Run the requested revenue workflow using actual supplied inputs.', 'tool': tool,

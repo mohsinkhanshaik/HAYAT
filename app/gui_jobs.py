@@ -30,6 +30,7 @@ from app.gui_fonts import DISPLAY
 from app.gui_output import SafeTreeview
 from app.gui_presentation import diagnostic_text, safe_text
 from app import concurrency
+from app.localtime import day as local_day, minute as local_minute
 
 VERDICT_COLOURS = {"strong": "#4ADE80", "good": "#A3E635", "stretch": "#E8C46A", "weak": "#9AA4AE", "not eligible": "#F05D5E"}
 TABS = ("Matches", "Applications", "Profile", "CV review", "Learn", "Sources", "Career radar")
@@ -39,7 +40,7 @@ TAB_GUIDANCE = {
     'Profile': 'Start with your CV. Review the skills and experience HAYAT found, then set the roles, locations, and pay you want.',
     'CV review': 'Compare your CV with saved roles and use specific examples to improve how you present your experience.',
     'Learn': 'Use gaps from your saved job matches to choose useful skills to practice next.',
-    'Sources': 'Choose public job boards or follow employer career pages. Read source errors and retry times when a search is incomplete.',
+    'Sources': 'Where jobs come from: ● in every search, ◐ when the search fits, ○ paused or waiting for a key. Follow an employer to read its own board.',
     'Career radar': 'Explore how proposed skills could change your saved matches. Scenarios do not change your CV or guarantee an interview.',
 }
 
@@ -57,7 +58,8 @@ def where_label(row: dict) -> str:
     for long, short in _SHORT_PLACES.items():
         place = place.replace(long, short)
     label = mode[:1].upper() + mode[1:] if mode else ""
-    return " · ".join(part for part in (label.replace("On site", "On-site"), place[:30]) if part)
+    kinds = [kind for kind in row.get("kinds") or [] if kind != "full-time"]
+    return " · ".join(part for part in (label.replace("On site", "On-site"), *kinds, place[:30]) if part)
 
 class JobsWindow(tk.Toplevel):
     def __init__(self, gui: Any) -> None:
@@ -294,7 +296,7 @@ class JobsWindow(tk.Toplevel):
         preferences = self.center.profile.load()["preferences"]
         thread = getattr(self.watcher, "_thread", None)
         stopped = getattr(self.watcher, "_stop", None)
-        return {"catalog": source_catalog(), "enabled": preferences["sources"], "companies": preferences["companies"],
+        return {"catalog": source_catalog(preferences), "enabled": preferences["sources"], "companies": preferences["companies"],
                 "state": self.center.store.source_state(),
                 "cooldowns": self.center.store.source_cooldowns(),
                 "watcher": {"last_round": getattr(self.watcher, "last_round", None),
@@ -597,7 +599,7 @@ class JobsWindow(tk.Toplevel):
             lines.append(plain_source_errors([(item.get("source", "Source"), str(item["error"])[:300]) for item in failed])
                          + " Details are in Sources.")
         if value.get("deferred_sources"):
-            lines.append("Source cooldowns: " + ", ".join(f"{item['source']} until {str(item['retry_at'])[11:16] or item['retry_at']}"
+            lines.append("Source cooldowns: " + ", ".join(f"{item['source']} until {local_minute(item['retry_at'])[11:16] or item['retry_at']}"
                                                           for item in value["deferred_sources"])
                          + " (those boards asked HAYAT to wait).")
         if value.get("empty_reason"):
@@ -810,9 +812,9 @@ class JobsWindow(tk.Toplevel):
         tree.delete(*tree.get_children())
         self.app_rows = {str(row["number"]): row for row in value["applications"]}
         for row in value["applications"]:
-            tree.insert("", "end", iid=str(row["number"]), values=(row["title"], row["company"], row["status"], row["updated_at"][:10],
-                                                                    (row.get("applied_at") or "")[:10],
-                                                                    (row.get("follow_up_at") or "")[:10] if row["status"] == "applied" else ""))
+            tree.insert("", "end", iid=str(row["number"]), values=(row["title"], row["company"], row["status"], local_day(row["updated_at"]),
+                                                                    local_day(row.get("applied_at")),
+                                                                    local_day(row.get("follow_up_at")) if row["status"] == "applied" else ""))
         self.app_note.configure(text=f"{len(value['applications'])} application(s). Applied ones get a follow-up draft after a week "
                                      "if you hear nothing; nothing is sent on its own.")
         from app.gui_empty import show_empty
@@ -1035,12 +1037,14 @@ class JobsWindow(tk.Toplevel):
         self.say(self.discovery_text, "Discover a company's public careers board by name, then follow it to include its roles in searches. "
                  "Sponsor research shows official references and leads from an imported employer-history CSV. Historical decisions do not prove current sponsorship.")
         table = tk.Frame(frame, bg=p.BLACK)
-        self.source_tree = SafeTreeview(table, columns=("about", "state", "read", "kept", "error"), show="tree headings", height=10,
+        self.source_tree = SafeTreeview(table, columns=("about", "when", "state", "read", "kept", "error"), show="tree headings", height=10,
                                         style="Markets.Treeview")
-        for key, label, width in (("#0", "Source", 140), ("about", "Covers", 300), ("state", "Last read (UTC)", 130), ("read", "Read", 60),
-                                  ("kept", "Kept", 60), ("error", "Problem", 220)):
+        for key, label, width in (("#0", "Source", 210), ("about", "Covers", 300), ("when", "Read for", 170), ("state", "Last read (UTC)", 120),
+                                  ("read", "Read", 50), ("kept", "Kept", 50), ("error", "Problem", 200)):
             self.source_tree.heading(key, text=label)
-            self.source_tree.column(key, width=width, stretch=key in ("about", "error"))
+            self.source_tree.column(key, width=width, stretch=key in ("about", "when", "error"))
+        self.source_tree.tag_configure("group", foreground=p.GOLD, font=("Segoe UI Semibold", 9))
+        self.source_tree.tag_configure("idle", foreground=p.MUTED)
         ybar = ttk.Scrollbar(table, orient="vertical", command=self.source_tree.yview)
         xbar = ttk.Scrollbar(table, orient="horizontal", command=self.source_tree.xview)
         self.source_tree.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
@@ -1052,7 +1056,8 @@ class JobsWindow(tk.Toplevel):
         bar = ButtonRow(frame, p)
         bar.pack(side="bottom", fill="x")
         bar.add("Search & prepare round", self.round_now, "Compact.Hayat.TButton")
-        bar.add("Enable / pause selected", self.toggle_source, "Compact.Hayat.TButton")
+        self.toggle_button = bar.add("Pause selected", self.toggle_source, "Compact.Hayat.TButton")
+        self.toggle_button.configure(state="disabled")
         bar.add("Sponsor research", lambda: self.run("sponsor_overview", self.center.sponsorship), "Compact.Hayat.TButton")
         bar.add("Import sponsor CSV…", self.import_sponsors, "Compact.Hayat.TButton")
         self.open_source_button = bar.add("Open official site", self.open_selected_source, "Compact.Hayat.TButton")
@@ -1067,11 +1072,19 @@ class JobsWindow(tk.Toplevel):
         page.adopt(frame)
         return page
 
-    def inspect_source(self) -> None:
+    def _picked_source(self) -> str:
+        """The feed or followed board selected in the list; "" for nothing or a group's own row."""
         selected = self.source_tree.selection()
-        self.open_source_button.configure(state="normal" if selected else "disabled")
-        if selected:
-            source = selected[0]
+        return selected[0] if selected and not selected[0].startswith("group:") else ""
+
+    def inspect_source(self) -> None:
+        source = self._picked_source()
+        used = getattr(self, "_source_settings", {}).get("used", {}).get(source, "")
+        self.open_source_button.configure(state="normal" if source else "disabled")
+        self.toggle_button.configure(state="normal" if source else "disabled",
+                                     text="Add its key…" if used == "needs_key" else "Use selected" if used in ("paused", "off")
+                                     else "Stop following" if source and not used else "Pause selected")
+        if source:
             self.run("source_access", lambda: self.center.source_access(source))
         else:
             self.say(self.source_access_text, "Choose a source to inspect its access state, cooldown and official manual route.")
@@ -1083,9 +1096,7 @@ class JobsWindow(tk.Toplevel):
         self.say(self.source_access_text, "\n".join(report_lines(value)))
 
     def open_selected_source(self) -> None:
-        selected = self.source_tree.selection()
-        if selected:
-            source = selected[0]
+        if source := self._picked_source():
             self.run("source_open", lambda: self.center.open_source(source), "Opening the official source in your browser...")
 
     def show_source_open(self, value: dict[str, Any]) -> None:
@@ -1094,7 +1105,7 @@ class JobsWindow(tk.Toplevel):
     def discover_company(self) -> None:
         company, follow = self.company_query.get().strip(), self.follow_company.get()
         if not company:
-            self.say(self.discovery_text, "Enter an employer name to check its public Greenhouse, Lever or Ashby board.")
+            self.say(self.discovery_text, "Enter an employer name to look for its public careers board (Greenhouse, Lever, Personio and eight more systems).")
             return
         self.run("discovery", lambda: self.center.discover_company(company, follow), "Checking public employer boards…")
 
@@ -1122,28 +1133,40 @@ class JobsWindow(tk.Toplevel):
 
     def show_sources(self, value: dict[str, Any]) -> None:
         tree = self.source_tree
+        from app.jobs.center import SOURCE_GROUPS
+        from app.jobs.sources import cooldown_key
         selected, vertical, horizontal = tree.selection(), tree.yview()[0], tree.xview()[0]
+        folded = {iid for iid in tree.get_children() if not tree.item(iid, "open")}
         tree.delete(*tree.get_children())
-        self._source_settings = {"enabled": list(value["enabled"]), "companies": list(value["companies"]),
-                                 "feeds": {item["name"] for item in value["catalog"] if item["kind"] == "feed"}}
+        feeds = [item for item in value["catalog"] if item["kind"] == "feed"]
+        self._source_settings = {"companies": list(value["companies"]), "used": {item["name"]: item["used"] for item in feeds}}
         state = value["state"]
         cooldowns = value.get("cooldowns", {})
         def problem(name, seen):
-            retry = cooldowns.get(name.split(":", 1)[0], {}).get("retry_at")
+            retry = cooldowns.get(cooldown_key(name), {}).get("retry_at")
             return (seen.get("error") or "") + (f" · Retry after {retry}" if retry else "")
-        for item in value["catalog"]:
-            if item["kind"] != "feed":
+        def group(key, heading, count):
+            iid = "group:" + key
+            tree.insert("", "end", iid=iid, text=f"{heading} ({count})", open=iid not in folded, tags=("group",))
+            return iid
+        for used, heading in SOURCE_GROUPS:
+            members = [item for item in feeds if item["used"] in used]
+            if not members:
                 continue
-            seen = state.get(item["name"]) or {}
-            on = item["name"] in value["enabled"]
-            tree.insert("", "end", iid=item["name"], text=("● " if on else "○ ") + item["title"],
-                        values=(item["about"], str(seen.get("fetched_at") or "")[:16].replace("T", " "), seen.get("read", ""),
-                                seen.get("kept", ""), problem(item["name"], seen)))
+            parent = group(used[0], heading, len(members))
+            mark = {"every": "● ", "fits": "◐ ", "key": "● "}.get(used[0], "○ ")
+            for item in members:
+                seen = state.get(item["name"]) or {}
+                tree.insert(parent, "end", iid=item["name"], text=mark + item["title"], tags=("idle",) if mark == "○ " else (),
+                            values=(item["about"], item["when"], local_minute(seen.get("fetched_at")), seen.get("read", ""),
+                                    seen.get("kept", ""), problem(item["name"], seen)))
+        if value["companies"]:
+            parent = group("companies", "Employers you follow", len(value["companies"]))
         for company in value["companies"]:
             seen = state.get(company) or {}
-            tree.insert("", "end", iid=company, text="● " + company, values=("a company's own careers board",
-                                                                             str(seen.get("fetched_at") or "")[:16].replace("T", " "),
-                                                                             seen.get("read", ""), seen.get("kept", ""), problem(company, seen)))
+            tree.insert(parent, "end", iid=company, text="● " + company, values=("a company's own careers board", "every search",
+                                                                                 local_minute(seen.get("fetched_at")),
+                                                                                 seen.get("read", ""), seen.get("kept", ""), problem(company, seen)))
         watcher = value["watcher"]
         schedule = (f"Automatic round every {watcher['every_hours']:g} h" if watcher.get("running")
                     else "Searches run when you start them")
@@ -1158,24 +1181,20 @@ class JobsWindow(tk.Toplevel):
         tree.xview_moveto(horizontal)
 
     def toggle_source(self) -> None:
-        selection = self.source_tree.selection()
+        name = self._picked_source()
         settings = getattr(self, "_source_settings", {})
-        if not selection or not settings:
-            self.source_note.configure(text="Choose a feed to enable or pause it. Choose a followed employer board to stop following it.")
+        if not name or not settings:
+            self.source_note.configure(text="Choose a feed to use or pause it. Choose a followed employer board to stop following it.")
             return
-        name = selection[0]
-        if name in settings["feeds"]:
-            sources = list(settings["enabled"])
-            if name in sources:
-                sources.remove(name)
-            else:
-                sources.append(name)
-            changes = {"sources": sources}
+        used = settings["used"].get(name)
+        if used == "needs_key":
+            from app.jobs.keyed import PROVIDERS
+            self.gui._open_keys(PROVIDERS[name].keys[0])
+        elif used is not None:
+            self.run("source_settings", lambda: self.center.switch_source(name, used in ("paused", "off")), "Saving the selected source...")
         elif name in settings["companies"]:
-            changes = {"companies": [company for company in settings["companies"] if company != name]}
-        else:
-            return
-        self.run("source_settings", lambda: self.center.set_preferences(changes), "Saving the selected source...")
+            companies = [company for company in settings["companies"] if company != name]
+            self.run("source_settings", lambda: self.center.set_preferences({"companies": companies}), "Saving the selected source...")
 
     def show_source_settings(self, value: dict[str, Any]) -> None:
         self.show_onboarding(value)

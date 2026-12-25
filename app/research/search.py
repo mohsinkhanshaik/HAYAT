@@ -4,9 +4,13 @@ import abc
 import os
 import ipaddress
 import re
+import threading
+import time
+from collections import deque
 from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import replace
+from app.http_trust import verify_for
 from app.security import xml as ET
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -15,6 +19,7 @@ from bs4 import BeautifulSoup
 
 from app.research.models import SearchResult
 from app.research.deduplication import canonicalize_url
+from app.research.on_topic import OFF_TOPIC, answering
 from app.research.sources import score_source
 from app import concurrency
 
@@ -60,7 +65,7 @@ def _routed_search_get(url: str, *, require_tor: bool = False, **kwargs):
     route = ROUTE.snapshot()
     if route[0] is None and not require_tor:
         kwargs["timeout"] = request_timeout(kwargs.get("timeout", 20), kind="search_http")
-        response = httpx.get(url, trust_env=False, **kwargs)
+        response = httpx.get(url, trust_env=False, verify=verify_for(url), **kwargs)
         if ROUTE.snapshot() != route:
             response.close()
             raise PermissionError('Privacy route changed during search; start a new request.')
@@ -111,6 +116,9 @@ class DuckDuckGoHtmlSearch(WebSearchProvider):
             if "uddg" in params:
                 url = unquote(params["uddg"][0])
             if urlsplit(url).scheme not in {"http", "https"}:
+                continue
+            # Paid places stand among the results; HAYAT read a shop's advertisement as a source (22 December 2026).
+            if "result--ad" in (node.get("class") or []) or re.search(r"(?i)(?:^|\.)duckduckgo\.com/y\.js", f"{urlsplit(url).hostname}{urlsplit(url).path}"):
                 continue
             title = anchor.get_text(" ", strip=True)
             snippet_node = node.select_one(".result__snippet")
@@ -170,6 +178,88 @@ class BingRssSearch(WebSearchProvider):
         return results
 
 
+class MwmblSearch(WebSearchProvider):
+    """Mwmbl, an open-source, non-profit index. Its owners offer use without an account: 1,000 requests a month from one
+    address, one a second (developer.mwmbl.org, read on 22 December 2026). Asked last, so the month's requests last.
+
+    A job of thirty searches gets ``BURST`` answers a minute from it, not a second's wait and a request for each. While it
+    can't be reached nobody waits for a turn: the certificate of 24 December 2026 found a search for freelance work that
+    took 37 seconds with the network cut instead of 2, all of it spent on waiting to ask what could not be reached.
+    """
+    name = "mwmbl"
+    PACE_SECONDS = 1.0
+    BURST, BURST_SECONDS = 6, 60.0
+    UNREACHED_SECONDS = 20.0
+    REST_SECONDS = 3600.0
+    USED_UP = "this month's free Mwmbl requests are used up, or too many were sent at once"
+    _turn = threading.Lock()
+    _next = 0.0
+    _rest_until = 0.0
+    _resting = USED_UP
+    _asked: deque[float] = deque()
+
+    def __init__(self, timeout: float = 20, user_agent: str = "AI-Research/1.0", *, require_tor: bool = False) -> None:
+        self.timeout = timeout
+        self.user_agent = user_agent
+        self.require_tor = require_tor
+
+    @staticmethod
+    def supports(query: str) -> bool:
+        """It has no "site:" filter: such a query finds nothing there, and would spend a request."""
+        return not re.search(r"(?i)(?<!\S)\(?(?:site|intitle|inurl|filetype):", str(query or ""))
+
+    @classmethod
+    def _wait_for_turn(cls) -> None:
+        with cls._turn:
+            now = time.monotonic()
+            if now < cls._rest_until:
+                raise ValueError(cls._resting)
+            while cls._asked and now - cls._asked[0] >= cls.BURST_SECONDS:
+                cls._asked.popleft()
+            if len(cls._asked) >= cls.BURST:
+                raise ValueError("Mwmbl was asked often enough for this minute; its free requests have to last the month")
+            pause = cls._next - now
+            if pause > 0:
+                time.sleep(min(pause, cls.PACE_SECONDS))
+            asked = time.monotonic()
+            cls._next = asked + cls.PACE_SECONDS
+            cls._asked.append(asked)
+
+    @classmethod
+    def _rest(cls, seconds: float, why: str) -> None:
+        with cls._turn:
+            cls._rest_until, cls._resting = time.monotonic() + seconds, why
+
+    def search(self, query: str, limit: int = 10, recency: str | None = None, domains: list[str] | None = None) -> list[SearchResult]:
+        self._wait_for_turn()
+        try:
+            response = _search_get("https://api.mwmbl.org/api/v2/search/", params={"q": query.strip()}, require_tor=self.require_tor, timeout=self.timeout,
+                                   follow_redirects=True, headers={"User-Agent": self.user_agent, "Accept": "application/json"})
+        except (httpx.TransportError, OSError):
+            self._rest(self.UNREACHED_SECONDS, "Mwmbl could not be reached a moment ago")
+            raise
+        if response.status_code == 429:
+            self._rest(self.REST_SECONDS, self.USED_UP)
+            raise ValueError(self.USED_UP)
+        if response.status_code >= 500:
+            self._rest(self.UNREACHED_SECONDS, "Mwmbl had a fault of its own a moment ago")
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            raise ValueError("Mwmbl's reply has no results list")
+        results: list[SearchResult] = []
+        for item in payload["results"]:
+            url = str(item.get("url") or "") if isinstance(item, dict) else ""
+            if urlsplit(url).scheme not in {"http", "https"}:
+                continue
+            title = str(item.get("title") or "")
+            quality, _ = score_source(url, title, query)
+            results.append(SearchResult(title, url, str(item.get("content") or ""), (urlsplit(url).hostname or "").lower(), None, len(results) + 1, self.name, quality))
+            if len(results) >= max(1, min(limit, 50)):
+                break
+        return results
+
+
 class SearxngSearch(WebSearchProvider):
     """The owner's own SearXNG instance (open-source metasearch, AGPL-3.0), through its JSON API.
 
@@ -198,7 +288,7 @@ class SearxngSearch(WebSearchProvider):
         params = {"q": _scoped_query(query, None, domains), "format": "json"}
         if recency in ("day", "week", "month", "year"):
             params["time_range"] = recency
-        response = httpx.get(self.base_url + "/search", params=params, timeout=self.timeout, trust_env=False,
+        response = httpx.get(self.base_url + "/search", params=params, timeout=self.timeout, trust_env=False, verify=verify_for(self.base_url),
                              headers={"User-Agent": self.user_agent, "Accept": "application/json"})
         response.raise_for_status()
         payload = response.json()
@@ -333,8 +423,15 @@ class SearchProviderChain(WebSearchProvider):
                                    or any(char.isspace() for char in domain) for domain in domains):
             raise ValueError('Search domains must be host names, not URLs.')
         errors = []
+        spare: list[SearchResult] = []                              # the few results that fit in a list about something else
         from app.privacy_masks import ROUTE
         initial_route = ROUTE.snapshot()
+
+        def with_spare(found: list[SearchResult]) -> list[SearchResult]:
+            held = {canonicalize_url(item.url) for item in found}
+            rows = [*found, *(item for item in spare if canonicalize_url(item.url) not in held)][:limit]
+            return [replace(item, rank=index + 1) for index, item in enumerate(rows)]
+
         try:
             for provider in self.providers:
                 if ROUTE.snapshot() != initial_route:
@@ -378,12 +475,19 @@ class SearchProviderChain(WebSearchProvider):
                     if ROUTE.snapshot() != initial_route:
                         raise PermissionError('Privacy route changed during search; retrieved results were discarded.')
                     errors.extend(f'{provider.name}: {problem}' for problem in getattr(provider, 'last_errors', []))
+                    found, answered = answering(query, found)
+                    if not answered:
+                        # Bing's feed answers many questions by their first word only; that is not a search that found
+                        # nothing, and its pages are not sources (app/research/on_topic.py).
+                        errors.append(f'{provider.name}: {OFF_TOPIC}')
+                        spare.extend(found)
+                        continue
                     if found:
-                        return found
+                        return with_spare(found) if spare else found
                     errors.append(f'{provider.name}: no usable results')
                 except Exception as exc:  # one provider cannot suppress the remaining fallback providers
                     errors.append(f'{provider.name}: {type(exc).__name__}: {str(exc)[:240]}')
-            return []
+            return with_spare([])
         finally:
             self._errors.set(tuple(errors))
 
@@ -473,6 +577,7 @@ def build_search_provider(settings: dict) -> WebSearchProvider:
     if requested not in {'duckduckgo', 'duckduckgo_html'}:
         providers.append(BingRssSearch(timeout, user_agent))
     if requested == 'auto':
+        providers.append(MwmblSearch(timeout, user_agent))
         providers.append(PublicRegistrySearch(timeout, user_agent))
         providers.append(EuropePmcSearch(timeout, user_agent))
     return SearchProviderChain(providers)

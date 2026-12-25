@@ -116,3 +116,15 @@ def test_a_background_search_reports_what_it_sent():
     while job.status not in {"done", "failed"} and time.monotonic() < deadline:
         time.sleep(0.02)
     assert job.answer.rstrip().endswith("Sent out: 1 web search (“tokio worker threads”); 1 page from 1 site (docs.rs).")
+
+
+def test_what_was_sent_out_is_said_once_under_a_research_answer():
+    """2026-12-24: the answer ended with "Sent out: …", and the chat's own line under it said the same again."""
+    from app.outbound import without_sent_line
+
+    report = {"nothing_sent": False, "model_runs_on": "this computer", "searches": [{"query": "mayor of Lisbon", "engines": ["bing"]}], "pages": 1, "sites": {"example.org": 1}, "actions": []}
+    answer = "The mayor is Carlos Moedas [1].\n\nSources\n[1] Example"
+    assert without_sent_line(answer + "\n\nSent out: 1 web search (“mayor of Lisbon”).", report) == answer
+    kept = answer + "\n\nSent out: 1 web search (“mayor of Lisbon”)."
+    assert without_sent_line(kept, {"nothing_sent": True, "model_runs_on": "this computer"}) == kept          # nothing under it says so: it stays
+    assert without_sent_line(answer, report) == answer and without_sent_line("Sent out: a letter.", report) == "Sent out: a letter."

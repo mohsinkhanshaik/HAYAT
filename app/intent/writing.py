@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 
+from app.code_completion import other_program
+
 _LEAD = re.compile(
     r"(?i)^\W*(?:(?:hey|hi|hello|ok(?:ay)?|so|and|now|then|also|please|hayat|alright|right|well|quick(?:ly)?|just|maybe)\b[\s,!.:-]+)*"
     r"(?:(?:can|could|would|will)\s+(?:you|u)\s+(?:please\s+|maybe\s+|just\s+)?|"
@@ -65,6 +67,16 @@ _WITH_A_KIND = {
     "release": r"press",
     "tale": r".*",
 }
+#: A text or a reply to someone: "write a short text to her confirming Thursday", "draft a reply to my boss". What is
+#: asked for is the words. The first was taken for a question about HAYAT's abilities ("I don't have a tool that sends
+#: texts"), and "write a text to my landlord about the heating" for a message to send that said "about the heating"
+#: (field exam and probe, 2026-12-21). "Write some text in Notepad" and "write a text file" are not this.
+_TO_SOMEONE = re.compile(
+    r"(?i)^(?:(?:her|him|them|my\s+\w+|[a-z]+)\s+)?(?:an?|the|one|another)\s+(?:[\w-]+[\s,]+){0,4}?"
+    r"(?P<piece>text|sms|dm|reply|response|answer|e-?mail\s+reply)(?:\s+(?:message|back))?"
+    r"(?:\s+(?:to|for|saying|confirming|asking|telling|thanking|about|that\s+(?:says|tells|asks)|inviting|letting|declining|accepting|"
+    r"apologi[sz]ing|reminding)\b|[\s.?!]*$)")
+_WRITES = re.compile(r"(?i)^(?:write|compose|draft|pen|craft|draw\s+up|put\s+together)$")
 #: Verbs that only ever ask for words: "come up with a name", "make up a game for the car", "think of a gift".
 _ONLY_WORDS = re.compile(r"(?i)^(?:make\s+up|come\s+up\s+with|think\s+(?:of|up)|dream\s+up)$")
 #: Where it would go if it is not the chat: programs, services and the business tools' own objects. Those keep their routes.
@@ -100,16 +112,22 @@ def _business_ideas(head: str, value: str) -> bool:
     return head == "idea" and idea_request(value) is not None
 
 
+#: "A script for a YouTube video", "a title for my Instagram reel": the words for it are wanted, not the site.
+_FOR_A_VIDEO = re.compile(r"(?i)\bfor\s+(?:an?|my|the|our|some)\s+(?:[\w-]+\s+){0,3}?(?:youtube|tiktok|instagram|facebook)\s+(?:video|short|reel|channel|clip)s?\b")
+
+
 def _read(text: str) -> tuple[str, str]:
     value = re.sub(r"(?i)\bthank\s+you\b(?=\s+(?:note|card|letter|message|speech|poem|email))", "thank-you",
                    " ".join(str(text or "").split()))
-    if not value or len(value) > 1200 or _ELSEWHERE.search(value):
+    if not value or len(value) > 1200 or _ELSEWHERE.search(_FOR_A_VIDEO.sub(" ", value)):
         return "", ""
     rest = value[_LEAD.match(value).end():]
     verb = _VERB.match(rest)
     if verb is None:
         return "", ""
     wanted = rest[verb.end():]
+    if _WRITES.match(" ".join(verb["verb"].split())) and (someone := _TO_SOMEONE.match(wanted)):
+        return someone["piece"].lower(), "short"
     end = _ENDS.search(wanted)
     phrase = (wanted[:end.start()] if end else wanted).strip().lower().split()
     # "A short, menacing monologue": a comma between words that describe the thing does not end the phrase. Until
@@ -140,6 +158,8 @@ def _read(text: str) -> tuple[str, str]:
         there = phrase[0] in {"the", "this", "that", "these", "those", "its"} and verb["verb"].lower().startswith(("give", "tell"))
         return ("", "") if there or _business_ideas(head, value) else (head, found.lastgroup or "")
     if head in _WITH_A_KIND and re.search(rf"(?i)(?:^|\s)(?:{_WITH_A_KIND[head]})\s+{head}$", " ".join(phrase)):
+        return " ".join(phrase[-2:]), "long"
+    if re.fullmatch(r"(?:script|program|programme)s?", head) and other_program(value):   # a workout program, the script of a video
         return " ".join(phrase[-2:]), "long"
     if (_ONLY_WORDS.match(" ".join(verb["verb"].split())) and phrase[0] not in {"the", "this", "that", "these", "those"}
             and not _business_ideas("idea", value)):

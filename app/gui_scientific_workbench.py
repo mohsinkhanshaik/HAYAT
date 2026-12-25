@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from app.gui_resources import StringVar
 from app.gui_windows import place_over
-from app.scientific_workbench import TABLE_FILETYPES, AnalysisCancelled, demo_profile, profile_table, report_markdown
+from app.scientific_workbench import TABLE_FILETYPES, AnalysisCancelled, demo_profile, demo_text, profile_table, report_markdown
 from app import concurrency
 
 
@@ -28,6 +28,19 @@ def _number(value: Any) -> str:
     if isinstance(value, int):
         return f"{value:,}"
     return f"{value:,.5g}" if isinstance(value, float) and math.isfinite(value) else str(value)
+
+
+def _questions(result: dict[str, Any]) -> list[str]:
+    """Questions this table can answer (app/table_questions.py), from its measured columns and the first rows."""
+    from app.table_questions import examples
+    from app.tables import moment
+
+    def kind(index: int, column: dict[str, Any]) -> str:
+        cells = [str(row[index]) for row in result.get("preview", []) if index < len(row) and str(row[index]).strip()]
+        dated = bool(cells) and all(moment(cell, True) or moment(cell, False) for cell in cells)
+        return "number" if column["kind"] == "numeric" else "date" if dated else "text"
+
+    return examples([(column["name"], kind(index, column), int(column.get("unique") or 0)) for index, column in enumerate(result["columns"])], result["rows"])
 
 
 def _p_text(p: Any) -> str:
@@ -68,6 +81,7 @@ class ScientificWorkbench(tk.Toplevel):
         self._selected_column: dict[str, Any] | None = None
         self._bars: list[tuple[float, float, dict[str, Any]]] = []
         self._compact: bool | None = None
+        self._asked_before: dict[str, str] | None = None                # the question and the query before, for "and by month?"
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Destroy>", self._on_destroy, add="+")
@@ -137,11 +151,12 @@ class ScientificWorkbench(tk.Toplevel):
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True)
         self.pages = {}
-        for title in ("Profile", "Relationships", "Preview"):
+        for title in ("Profile", "Relationships", "Ask", "Preview"):
             page = self.pages[title] = tk.Frame(self.tabs, bg=p.BLACK)
             self.tabs.add(page, text=title)
         self._build_profile()
         self._build_relationships()
+        self._build_ask()
         self._build_preview()
         footer = tk.Frame(self, bg=p.BLACK)
         footer.pack(side="bottom", fill="x", pady=(8, 0), before=self.tabs)
@@ -237,6 +252,100 @@ class ScientificWorkbench(tk.Toplevel):
         detail.pack(fill="x", pady=(7, 0))
         self._set_text(self.relationship_detail, "A correlation describes linear association, not cause and effect. Select a pair to inspect the coefficient and the number of usable rows.")
 
+    def _build_ask(self):
+        """A question in the owner's words; the brain writes the calculation and it runs here on every row (app/table_questions.py)."""
+        from app.gui_panels import ButtonRow
+        p, page = self.palette, self.pages["Ask"]
+        self.ask_note = self._label(page, "Ask in your own words. HAYAT's brain writes the calculation, and this computer works it out on every row. The table is only read.", colour=p.MUTED, size=9, wraplength=1000)
+        self.ask_note.pack(fill="x", pady=(10, 8))
+        row = tk.Frame(page, bg=p.BLACK)
+        row.pack(fill="x")
+        self.question = StringVar(self, value="")
+        self.chart_button = ttk.Button(row, text="Draw it", command=lambda: self.ask(chart=True), style="Hayat.TButton", state="disabled")
+        self.chart_button.pack(side="right")
+        self.ask_button = ttk.Button(row, text="Ask", command=self.ask, style="Hayat.TButton", state="disabled")
+        self.ask_button.pack(side="right", padx=8)
+        self.question_box = ttk.Entry(row, textvariable=self.question)
+        self.question_box.pack(side="left", fill="x", expand=True)
+        self.question_box.bind("<Return>", lambda _event: (self.ask(), "break")[1])
+        self.example_row = ButtonRow(page, p)
+        self.example_row.configure(bg=p.BLACK)
+        self.example_row.pack(fill="x", pady=(6, 0))
+        details, self.answer_text = self._text(page, height=5)
+        details.pack(fill="x", pady=(8, 7))
+        self.answer_frame, self.answer_tree = self._tree(page, (("empty", "The rows of an answer appear here", 600),))
+        self.answer_frame.pack(fill="both", expand=True)
+        self._set_text(self.answer_text, "Open a table or load the demo, then ask: totals, averages, rankings, changes over time, differences between groups.")
+
+    def _offer_questions(self, result):
+        for button in self.example_row.buttons:
+            button.destroy()
+        self.example_row.buttons.clear()
+        self._asked_before = None
+        for example in _questions(result):
+            self.example_row.add(example, lambda asked=example: (self.question.set(asked), self.ask(chart=asked.startswith("chart ")))[1])
+        self._set_text(self.answer_text, f"Ask about {'the demo' if result.get('demo') else result['name']}: totals, averages, rankings, changes over time, differences between groups.")
+        self._fill_rows([], {}, [])
+
+    def _fill_rows(self, columns, units, rows):
+        from app.table_questions import _name, shown
+        self.answer_tree.delete(*self.answer_tree.get_children())
+        keys = tuple(f"c{index}" for index in range(len(columns))) or ("empty",)
+        self.answer_tree.configure(columns=keys)
+        if not columns:
+            self.answer_tree.heading("empty", text="The rows of an answer appear here")
+            self.answer_tree.column("empty", width=600, anchor="w")
+        for index, column in enumerate(columns):
+            figures = all(isinstance(row[index], (int, float, type(None))) for row in rows)
+            self.answer_tree.heading(keys[index], text=_name(column))
+            self.answer_tree.column(keys[index], width=170, minwidth=90, stretch=True, anchor="e" if figures else "w")
+        for row in rows:
+            self.answer_tree.insert("", "end", values=tuple(shown(value, units.get(column, ""), column) for column, value in zip(columns, row, strict=True)))
+
+    def ask(self, chart: bool = False) -> bool:
+        question, result = " ".join(self.question.get().split()), self.result
+        if self._busy:
+            return False
+        if result is None or not question:
+            self.status.set("Open a table first, or load the demo." if result is None else "Type a question about the table.")
+            return False
+        runtime, before = getattr(self.gui, "runtime", None), self._asked_before
+        model = getattr(runtime, "model", None)
+        if model is None:
+            self.status.set("My brain isn't running, and it writes the calculation. Start it and ask again.")
+            return False
+
+        def work(_cancelled):
+            from app.models.streaming import cancel_scope
+            from app.table_questions import answer
+            from app.tables import from_text
+            with cancel_scope(self._cancel_event):
+                if result.get("demo"):
+                    return answer(from_text(demo_text(), "Demo"), question, model, chart=chart, before=before)
+                done = runtime.registry.execute("table_question", {"path": result["path"], "question": question, "chart": chart, **({"before": before} if before else {})})
+                if not done.success:
+                    raise ValueError(str(done.error or "The question could not be answered.").removeprefix("NoTable: "))
+                return done.output
+
+        return self._start(work, "Working it out on every row…", asked=True)
+
+    def _show_answer(self, value: dict[str, Any]):
+        self._set_text(self.answer_text, value.get("said") or value["text"])
+        found = value.get("result") or {}
+        if value.get("sql"):
+            self._asked_before = {"question": str(value["question"])[:400], "sql": str(value["sql"])[:1500]}
+            self.answer_text.configure(state="normal")
+            self.answer_text.insert("end", f"\n\nCalculation: {' '.join(str(value['sql']).split())}")
+            self.answer_text.configure(state="disabled")
+        rows, hidden = found.get("rows") or [], set(found.get("hidden") or ())
+        kept = [index for index, column in enumerate(found.get("columns") or []) if column.casefold() not in hidden]
+        several = len(rows) > 1
+        self._fill_rows([found["columns"][index] for index in kept] if several else [], found.get("units") or {}, [[row[index] for index in kept] for row in rows] if several else [])
+        self.status.set("Answered from every row of the table.")
+        if value.get("picture"):
+            from app.gui_image_viewer import open_viewer
+            open_viewer(self.gui, [Path(value["picture"])], Path(value["picture"]))
+
     def _build_preview(self):
         p, page = self.palette, self.pages["Preview"]
         self.preview_note = self._label(page, "A bounded preview of the first rows; source files stay unchanged.",
@@ -282,7 +391,7 @@ class ScientificWorkbench(tk.Toplevel):
             self.status_label.configure(height=1 if compact else 2)
             self._update_metrics()
         wrap = max(240, width - 45)
-        for widget in (self.status_label, self.relationship_note, self.preview_note):
+        for widget in (self.status_label, self.relationship_note, self.preview_note, self.ask_note):
             widget.configure(wraplength=wrap)
         self.selection_label.configure(wraplength=max(180, self.distribution.winfo_width() - 8))
         heading_font = ttk.Style(self).lookup("Treeview.Heading", "font") or "TkDefaultFont"
@@ -341,7 +450,7 @@ class ScientificWorkbench(tk.Toplevel):
     def load_demo(self) -> bool:
         return self._start(lambda _cancelled: demo_profile(), "Preparing the built-in demo…")
 
-    def _start(self, work: Callable, message: str) -> bool:
+    def _start(self, work: Callable, message: str, asked: bool = False) -> bool:
         if self._closed or self._busy:
             return False
         self._generation += 1
@@ -354,11 +463,11 @@ class ScientificWorkbench(tk.Toplevel):
         def worker():
             try:
                 value = work(cancelled.is_set)
-                outbox.put((generation, "cancelled" if cancelled.is_set() else "result", value))
+                outbox.put((generation, "cancelled" if cancelled.is_set() else "answer" if asked else "result", value))
             except AnalysisCancelled:
                 outbox.put((generation, "cancelled", None))
             except Exception as error:
-                outbox.put((generation, "error", f"{type(error).__name__}: {error}"))
+                outbox.put((generation, "cancelled" if cancelled.is_set() else "no answer" if asked else "error", str(error) if asked else f"{type(error).__name__}: {error}"))
 
         concurrency.thread(target=worker, name="hayat-scientific-workbench", daemon=True, context=concurrency.FRESH).start()
         return True
@@ -367,7 +476,8 @@ class ScientificWorkbench(tk.Toplevel):
         for button in (self.open_button, self.demo_button):
             button.configure(state="disabled" if busy else "normal")
         self.cancel_button.configure(state="normal" if busy else "disabled")
-        self.export_button.configure(state="disabled" if busy or self.result is None else "normal")
+        for button in (self.export_button, self.ask_button, self.chart_button, *self.example_row.buttons):
+            button.configure(state="disabled" if busy or self.result is None else "normal")
         if busy:
             self.progress.pack(fill="x", pady=(4, 0))
             self.progress.start(18)
@@ -387,6 +497,11 @@ class ScientificWorkbench(tk.Toplevel):
                 self._busy = False
                 if kind == "result" and not self._cancel_event.is_set():
                     self._show_result(value)
+                elif kind == "answer" and not self._cancel_event.is_set():
+                    self._show_answer(value)
+                elif kind == "no answer" and not self._cancel_event.is_set():
+                    self._set_text(self.answer_text, value)
+                    self.status.set("No answer to that question. The reason is in the answer box.")
                 elif kind == "cancelled" or self._cancel_event.is_set():
                     self.status.set("Analysis cancelled. The previous result is still available." if self.result else "Analysis cancelled. Choose a table when ready.")
                 else:
@@ -404,6 +519,7 @@ class ScientificWorkbench(tk.Toplevel):
 
     def _show_result(self, result):
         self.result = result
+        self._offer_questions(result)
         columns, rows = result["columns"], result["rows"]
         self._update_metrics()
         if result.get("demo"):

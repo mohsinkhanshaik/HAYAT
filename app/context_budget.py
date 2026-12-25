@@ -468,8 +468,7 @@ def compress_history(history: list[dict[str, Any]], budget_tokens: int,
         chosen = topics if len(topics) <= head + tail else topics[:head] + ["…"] + topics[-tail:]
         return {
             "role": "system",
-            "content": ("Earlier in this conversation, condensed to fit -- the opening, "
-                        "then the most recent of what came before: " + " | ".join(chosen)),
+            "content": f"{RECAP_MARK} " + " | ".join(chosen),
         }
 
     # If it overruns, fewer exchanges are kept -- never fewer characters.
@@ -483,6 +482,83 @@ def compress_history(history: list[dict[str, Any]], budget_tokens: int,
         head, tail = max(1, head - 1), max(1, tail - 1)
         summary = recap_for(head, tail)
     return [summary, *recent]
+
+
+class HistoryWindow:
+    """Which messages of a conversation a prompt shows, moved now and then instead of on every turn.
+
+    A window of the last N messages loses its first message at every turn, so the conversation part of the prompt began
+    differently each time and the model server read all of it again: 2,500 to 7,000 tokens, 5 to 15 seconds before the
+    first word at the owner's Deep setting (measured 2026-12-21). This window keeps its first message while it holds
+    LEAST to MOST messages and fits its room, then moves up to the last LEAST in one step. In between, the
+    conversation so far reads the same from turn to turn and only what is new is read.
+    """
+
+    #: Messages kept when the window moves: what the largest turn asks for (`ContextBudget._history_for`).
+    LEAST = 20
+    #: Messages shown before it moves.
+    MOST = 30
+    #: Never folded away, however long they are: the thread being spoken in.
+    KEEP = 8
+    SPARE = 6
+    #: Tokens of conversation shown when the model's window has the space for them.
+    ROOM = 6000
+
+    def __init__(self) -> None:
+        #: session -> (id of the first message shown, the recap that stands for the ones folded before it)
+        self._at: dict[str, tuple[Any, dict[str, Any] | None]] = {}
+
+    @classmethod
+    def room(cls, prompt_tokens: int, model_window: int | None) -> int:
+        """Tokens the conversation may take: the turn's own allowance, or ROOM where the model's window is large."""
+        own = int(prompt_tokens * 0.6)
+        return max(own, min(cls.ROOM, int(model_window * 0.25))) if model_window else own
+
+    def show(self, session_id: str, rows: list[dict[str, Any]], room: int) -> list[dict[str, Any]]:
+        """The messages to show of ``rows``, a conversation's latest messages, oldest first (the newest is this one)."""
+        if not rows or rows[-1].get("id") is None:
+            return compress_history(rows[-self.LEAST:], room, keep_recent=self.KEEP)
+        first, recap = self._at.get(session_id, (None, None))
+        at = next((index for index, row in enumerate(rows) if row.get("id") == first), None)
+        if at is None:
+            at, recap = max(0, len(rows) - self.MOST), None
+        shown = rows[at:]
+        spent = sum(estimate_tokens(str(row.get("content", ""))) for row in shown)
+        # Where the window is large, a few messages more than KEEP may overrun the room before it moves again: one very
+        # long message among them would otherwise move it on every turn.
+        spare = self.SPARE if room >= self.ROOM else 0
+        if len(shown) > self.MOST or (spent > room and len(shown) > self.KEEP + spare):
+            folded = spent > room
+            keep = min(len(shown), self.LEAST)
+            while keep > self.KEEP and sum(estimate_tokens(str(row.get("content", "")))
+                                           for row in shown[-keep:]) > room * (0.6 if folded else 1):
+                keep -= 1
+            # A window that opens on a reply shows an answer without its question.
+            while keep > self.KEEP and shown[-keep].get("role") != "user":
+                keep -= 1
+            older, shown = shown[:-keep], shown[-keep:]
+            recap = recap_of(older, before=recap) if folded and older else None
+        self._at[session_id] = (shown[0].get("id"), recap)
+        while len(self._at) > 64:
+            self._at.pop(next(iter(self._at)))
+        return [recap, *shown] if recap else list(shown)
+
+
+def recap_of(older: list[dict[str, Any]], *, before: dict[str, Any] | None = None, head: int = 5,
+             tail: int = 9) -> dict[str, Any]:
+    """One short message that stands for ``older`` messages: how the conversation opened, then the latest of them."""
+    lines = [f"{'you' if item.get('role') == 'user' else 'I'}: {content[:110]}" for item in older
+             if (content := " ".join(str(item.get("content", "")).split()))]
+    if before is not None:
+        # The recap it already had stands first: how the conversation opened is in there.
+        said = str(before.get("content", "")).split(RECAP_MARK, 1)[-1].strip()
+        lines = [line for line in said.split(" | ") if line and line != "…"] + lines
+    chosen = lines if len(lines) <= head + tail else [*lines[:head], "…", *lines[-tail:]]
+    return {"role": "system", "content": f"{RECAP_MARK} " + " | ".join(chosen)}
+
+
+RECAP_MARK = ("Earlier in this conversation, condensed to fit -- the opening, then the most recent of what came "
+              "before:")
 
 
 def fit_to_budget(items: list[str], budget_tokens: int) -> list[str]:

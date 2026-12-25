@@ -138,6 +138,8 @@ def test_without_a_cancel_in_scope_the_call_is_exactly_what_it_was(monkeypatch):
     assert cancel_events() == ()
     response = post_cancellable("http://127.0.0.1:9/api/chat", payload={"a": 1}, timeout=7)
     assert response.json() == {"ok": True}
+    trust = seen[0][1].pop("verify")                                      # reads no certificates (tests/test_http_trust.py)
+    assert trust.get_ca_certs() == []
     assert seen == [("http://127.0.0.1:9/api/chat", {"json": {"a": 1}, "timeout": 7, "trust_env": False})]
 
 

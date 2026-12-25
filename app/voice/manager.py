@@ -481,7 +481,12 @@ class VoiceManager:
         normalized = transcript.lower().strip(" .!?")
         remember_match = re.fullmatch(r"remember(?: that)? (.+)", transcript.strip(), re.IGNORECASE)
         if remember_match:
+            from app.safety.sensitive import NOT_KEPT, too_secret_to_keep
+
             fact = remember_match.group(1).strip().rstrip(".")
+            if secret := too_secret_to_keep(fact):
+                self.session.record("user", "remember …", kind="voice_memory")
+                return VoiceResponse(NOT_KEPT.format(what=secret), f"I didn't save that. {secret} doesn't belong in my memory.")
             memory_id = self.runtime.memory.store_memory("semantic", fact, 0.9, "voice_user")
             self.session.record("user", transcript, kind="voice_memory")
             self.session.record("assistant", "Remembered.", memory_id=memory_id)

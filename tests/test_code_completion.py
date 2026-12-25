@@ -5,7 +5,7 @@ import pytest
 
 from app.agent.conversation import ConversationService
 from app.answers import assess
-from app.code_completion import code_issue, merge_code_continuation
+from app.code_completion import code_issue, code_task, merge_code_continuation
 from app.memory.database import MemoryDatabase
 from app.models.base import ModelError, ModelProvider, ModelResponse
 from app.models.streaming import GenerationCancelled
@@ -229,3 +229,29 @@ def test_assistant_sends_program_request_through_completion_path(monkeypatch):
         assert 'print("done")' in reply.display_response
     finally:
         runtime.close()
+
+
+@pytest.mark.parametrize("text", [
+    "Write a function that converts Roman numerals to integers, test it and run the tests", "write a function that adds two numbers", "write code that sorts a list, with tests",
+    "make a program that prints primes and run it", "write a javascript function to debounce clicks", "write an sql query that finds duplicate emails", "write a regex for email addresses",
+    "write html for a login page", "implement binary search in C++", "write a class that models a bank account", "write a training program in python", "can you code a calculator",
+    "write a python script for a youtube downloader", "Write a script to rename my photos", "write a program",
+])
+def test_code_is_asked_for(text):
+    assert code_task(text), text
+
+
+@pytest.mark.parametrize("text", [
+    "Create a 4-week workout program for beginners", "Write a training program for my dog", "build a loyalty program for my cafe", "make a training program that fits my schedule", "create an exchange program for students",
+    "write a script for a youtube video about cats", "write a script for a youtube video about python", "write a phone script for my sales calls", "write a script about a lost dog", "write a program for my wedding ceremony",
+    "give me a discount code for nike", "create a QR code for my website", "show me the function of the liver", "write a poem about code", "write a story about a function that feels sad", "write a class schedule for monday", "can you code",
+])
+def test_what_is_no_software(text):
+    """"Create a 4-week workout program for beginners" ended after two minutes in "could not complete and validate the requested code answer" (live, 2026-12-24)."""
+    assert not code_task(text), text
+
+
+def test_words_are_an_answer_when_no_software_was_named():
+    plan = "Week 1: three sessions of squats, push-ups and rows. Week 2: add a set."
+    assert code_issue(plan, "write a program for the first weeks") == ("", "") and code_issue(plan, "Write a Python program that prints a plan")[0] == "missing_program"
+    assert code_issue("Use `SELECT email FROM users GROUP BY email HAVING count(*) > 1`.", "write an sql query that finds duplicate emails") == ("", "")

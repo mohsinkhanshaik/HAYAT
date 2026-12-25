@@ -85,6 +85,13 @@ class BoundedFallbackProvider(ModelProvider):
         if not str(getattr(result, "content", "") or "").strip() and not getattr(result, "tool_calls", None):
             raise ModelError("Model returned neither public text nor a tool call")
 
+    def sure_of(self, messages, keys):
+        """Asked of the first model that may answer now: another model's certainty says nothing about this one's words."""
+        for provider in self.providers:
+            if self.admission is None or self.admission(str(provider.model)):
+                return provider.sure_of(messages, keys)
+        raise ModelError("No model may answer right now")
+
     def generate(self, messages, tools=None, temperature=None, response_schema=None, max_tokens=None):
         from app.models.streaming import GenerationCancelled, check_cancelled
         errors = []

@@ -142,6 +142,8 @@ I'm new here
 | 🧠 **Remember and recall** | Keep what you tell it and what it learns, and bring it back when it matters, with where it came from. | "Remember that my sister's birthday is on 12 May" |
 | 📁 **Files and documents** | Read, write, find and organise files, and make PDF or Word documents. | "Make a PDF of my meeting notes" |
 | 🔤 **Analyze text** | Measure a text's readability, key words, tone and parts of speech, from pasted text or a file, on this computer. | "Sentiment of: I love this phone but the battery is awful" |
+| 📊 **Draw charts** | Turn figures into a line, bar or pie chart right in the chat, from figures you type, from the answer above ("chart that") or from a CSV or Excel file. | "Make a pie chart: rent 800, food 300, fun 150" |
+| 🧮 **Ask your spreadsheets** | Exact answers from your own Excel, CSV or JSON tables: totals, rankings, changes over time, differences and links, counted on every row. | "Total sales by month in sales.xlsx" |
 | 🎨 **Make images and videos** | Create pictures and short videos from a description, and look through what you made. | "Create an image of a sunset over mountains" |
 | 👁 **See through the camera and screen** | Look through the webcam or at your screen and say what is there, including reading text. | "Turn on the camera and tell me what you see" |
 | 🔐 **Confirm it's really you** | Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows answers only yes or no; HAYAT never sees the biometric, and only you are enrolled. | "Confirm it's me with Windows Hello" |
@@ -156,12 +158,15 @@ I'm new here
 | 🛰 **Keep your location private** | See who can learn where you are, and keep HAYAT from giving it away. | "Who can see my location?" |
 | 🎭 **Masks: Tor and a masked browser** | Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser. | "How untrackable am I?" |
 | 🛡 **Check an email address's setup** | Check an address's mail provider, SPF, DMARC and DKIM, and whether it is printed on its website. | "Check my email address me@mydomain.com" |
-| 💰 **Earn and manage money** | Start a business or service, price it, get a website and marketing kit, find clients, invoice them, sell digital products, and keep your earnings in a wallet you can withdraw from. | "Create an invoice for Acme for 3 hours at 40 dollars" |
+| 🛡 **Check a link or message for scams** | Tell whether a text, an email, a screenshot or a QR code looks like a scam, and whose a link really is, before you open it. | "Is this a scam? Royal Mail: your parcel is waiting, pay £1.45 at royalmail-fee.top" |
+| 🔒 **Keep your computer and accounts safe** | See whether this computer is protected and who uses its camera, start a virus scan, find out whether a password has been leaked, and get the right steps after a scam. | "Is my computer safe?" |
+| 💰 **Earn and manage money** | Start a business or service, price it, get a website and marketing kit, find clients, invoice them, sell digital products, keep your earnings in a wallet you can withdraw from, and ask your own books who owes you or what you spent. | "Create an invoice for Acme for 3 hours at 40 dollars" |
 | 🏦 **Portfolio & net worth (USD)** | Everything you own in US dollars: cash, stocks and crypto you hold at your own bank, broker and exchange, valued live, with gains and net worth by day. HAYAT holds and trades nothing and keeps no keys. | "Show my portfolio" |
 | 🗣 **Learn languages** | Learn to read, write, listen to and speak Arabic, and chat or hear replies in other languages. | "Teach me Arabic" |
 | 📦 **Install apps and add-ons** | Find and install programs, Python packages and AI models, after you say yes. | "Install VLC" |
 | 🔌 **Connect other services** | Link services such as GitHub through connectors and MCP servers, with keys kept in the Windows credential store. | "Show available connectors" |
-| ⏰ **Automate and remind** | Countdown timers, alarms and reminders that go off when due (in the chat, aloud and with a chime), rules that react to events, and jobs that run later or every day. | "Start a timer for 10 minutes called tea" |
+| 🌙 **Dates, holidays, Sun and Moon** | Dates of holidays and feasts, clock changes, days between dates, sunrise, sunset, prayer times, Moon phases and eclipses, calculated on this computer. | "What time is sunset in Leeds?" |
+| ⏰ **Automate and remind** | Countdown timers, alarms and reminders that go off when due (in the chat, aloud and with a chime), once or on days of the week, of the month or of the year, rules that react to events, and jobs that run later or every day. | "Start a timer for 10 minutes called tea" |
 | 🩺 **Check itself and stay healthy** | Check its own parts, models and resources, explain its tools, and back up its data. | "Run a self check" |
 | 📚 **Keep learning** | Learn new topics in the background while you are away, and review what it learned. | "What did you learn today?" |
 | 🔑 **Accounts & sign-in** | Connect your own Google, Microsoft, GitHub, Notion and Slack accounts (a code you approve, your browser, or a pasted token; HAYAT never sees your password), then read mail, calendar, files, repositories and channels. Sending waits for your confirmation. | "Check my gmail" |

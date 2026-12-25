@@ -6,6 +6,7 @@ from app.gui_output import DisplayVar
 import tkinter as tk
 from tkinter import ttk
 
+from app.gui_help import Tooltip
 from app.task_graph import GraphStore, ordered_nodes, plan_text
 
 
@@ -22,8 +23,12 @@ class TaskGraphEditor(tk.Frame):
         top.pack(fill="x", pady=8)
         self.saved = ttk.Combobox(top, textvariable=self.name, width=22)
         self.saved.pack(side="left")
-        for label, action in (("New", self.new), ("Load", self.load), ("Save", self.save), ("Delete draft", self.delete)):
-            ttk.Button(top, text=label, command=lambda fn=action: self.attempt(fn)).pack(side="left", padx=2)
+        # "Save" alone means the conversation elsewhere in the main window: these buttons say what they do here.
+        for label, action, says in (("New", self.new, "Start an empty plan."), ("Load", self.load, "Open the saved plan of that name."),
+                                    ("Save", self.save, "Keep this plan as a draft under that name. It does not run."), ("Delete draft", self.delete, "Remove the saved plan of that name.")):
+            button = ttk.Button(top, text=label, command=lambda fn=action: self.attempt(fn))
+            button.pack(side="left", padx=2)
+            Tooltip(button, says, palette)
         self.tree = ttk.Treeview(self, columns=("goal", "after"), show="tree headings", height=5)
         self.tree.heading("#0", text="Step")
         self.tree.column("#0", width=45, stretch=False)

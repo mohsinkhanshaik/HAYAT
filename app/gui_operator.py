@@ -242,10 +242,9 @@ class BrainOperatorMixin:
         controls = tk.Frame(brain_column, bg=self.BLACK)
         self._brain_time_controls = controls
         controls.pack(side="bottom", fill="x", pady=(5, 0))
-        range_controls = FlowRow(controls, self.BLACK, gap=4, height=36)
-        range_controls.pack(fill="x", pady=(0, 4))
-        playback_controls = FlowRow(controls, self.BLACK, gap=4, height=36)
-        playback_controls.pack(fill="x")
+        # One row, wrapped only when it must be: two rows of buttons and the timeline left the brain a fifth of the page (on screen, 2026-12-24).
+        range_controls = playback_controls = FlowRow(controls, self.BLACK, gap=4, height=36)
+        range_controls.pack(fill="x")
         self.brain_timeline = BrainTimeline(brain_column, type(self), self._brain_moment,
                                             on_replay=self._brain_replay_state)
         self.brain_timeline.pack(side="bottom", fill="x", pady=(6, 0))
@@ -255,7 +254,7 @@ class BrainOperatorMixin:
         self._brain_history_loading_generation = None
         self._brain_history_loading = False
         self.brain_range_buttons: dict[int, ttk.Button] = {}
-        for seconds, title in ((900, "15 min"), (3600, "1 hour"), (21600, "6 hours"), (86400, "24 hours")):
+        for seconds, title in ((900, "15 min"), (3600, "1 h"), (21600, "6 h"), (86400, "24 h")):
             button = ttk.Button(range_controls, text=title, width=0, style="Hayat.TButton",
                                 command=lambda value=seconds: self._set_brain_window(value))
             button.pack(side="left", padx=(0, 4))
@@ -283,10 +282,9 @@ class BrainOperatorMixin:
         self.brain_motion_button.pack(side="left", padx=(0, 4))
         ttk.Button(playback_controls, text="Fit", width=0, style="Hayat.TButton",
                    command=lambda: self.brain_timeline.fit()).pack(side="right", padx=(0, 4))
-        for row in (range_controls, playback_controls):
-            for widget in row.winfo_children():
-                widget.pack_forget()
-                row.add(widget)
+        for widget in range_controls.winfo_children():
+            widget.pack_forget()
+            range_controls.add(widget)
         self.brain_graph = BrainGraph(brain_column, type(self), self._select_brain_node, height=200,
                                       on_drill=self._drill_brain_node, on_motion=self._brain_motion_state)
         self.brain_graph.set_motion(self.depth_nav.motion)
@@ -449,6 +447,7 @@ class BrainOperatorMixin:
             return
         height = self._brain_row.winfo_height()
         short = 1 < height < 400  # Unmapped widgets have not received their real geometry yet.
+        self.brain_timeline.compact(1 < height < 640)
         enabled = self.brain_graph.view_mode == '5D'
         history_only = enabled and short and self._brain_history_focus
         signature = (short, enabled, history_only)

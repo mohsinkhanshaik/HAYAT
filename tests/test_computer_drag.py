@@ -158,8 +158,12 @@ def test_clamped_drag_start_never_presses_a_button():
 
 def test_unicode_typing_cannot_silently_drop_characters():
     backend = _FakeBackend()
-    with pytest.raises(ValueError, match='Unicode'):
-        _tools(backend).type_text('مرحبا')
+    typed = []
+    unicode_tools = _tools(backend)
+    unicode_tools._send_unicode = lambda sequence, interval: typed.append((sequence, interval))
+    before = len(getattr(backend, 'calls', []) or [])
+    assert unicode_tools.type_text('مرحبا (a+b)')['typed_characters'] == 11        # typed as characters; it was refused until 2026-12-22
+    assert typed == [('مرحبا {(}a{+}b{)}', 0.02)] and len(getattr(backend, 'calls', []) or []) == before
     assert backend.calls == []
 
 

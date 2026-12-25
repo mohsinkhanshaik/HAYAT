@@ -409,12 +409,16 @@ today's moves could not be read instead of leaving them blank.
 | You say | You get |
 |---|---|
 | "Bitcoin price", "how much is ETH?", "price of solana in euros", "PEPE price" | Price on Kraken, change since 00:00 UTC, 24 h range and volume, and Coinbase's price as a cross-check |
-| "Show me the bitcoin chart", "ETH chart for the last month" | The change, high and low over 1D / 1W / 1M / 3M / 1Y |
+| "Show me the bitcoin chart", "ETH chart for the last month" | The chart as a picture, with the change, high and low over 1D / 1W / 1M / 3M / 1Y |
+| "Is Apple up today?", "how did bitcoin do this week?" | Yes or no first, then the change since the last close, or over the span you name |
+| "How is the stock market doing?", "S&P 500", "Nasdaq chart for the year" | The last close of the big US indexes and the Nikkei, with their change |
+| "Gold price per gram in rupees", "oil price", "convert 100 dollars to rupees" | Metals, oil and currencies from their own sources |
+| "Is the stock market open?" | Yes or no, and when it opens or closes on your clock |
 | "Bitcoin order book", "recent BTC trades" | Bids and asks with the spread; the latest trades |
 | "How is the crypto market?", "biggest crypto gainers today", "crypto losers" | The top markets by volume, by gain or by fall |
 | "Bitcoin fees", "ETH gas", "mempool", "web3 stats" | Bitcoin fees, mempool and block height; Ethereum gas, block time and load |
 | "Add solana to my watchlist", "show my watchlist" | A local watchlist |
-| "Alert me when bitcoin goes above 90000", "tell me if eth drops below 2k", "check my price alerts", "delete alert 2" | Local price alerts |
+| "Alert me when bitcoin goes above 90000", "tell me if eth drops below 2k", "tell me when gold goes above 4000", "check my price alerts", "delete alert 2" | Local price alerts on coins, shares, metals, oil and currencies |
 | "Apple stock price", "nvidia shares", "SPY price", "how are stocks doing" | Tokenized share price (and the exchange price with a Finnhub key) |
 | "Bitcoin forecast", "will bitcoin go up", "NVDA prediction" | Expected ranges, trend and HAYAT's measured track record |
 | "Which markets are affected by today's events", "how are world events affecting markets" | Industries touched by today's events, with their funds' moves |
@@ -437,9 +441,13 @@ past does not lean either way." It says "coin flip" whenever the interval spans
 answered normally; only price, chart, book, trade and chain questions read the
 markets.
 
+Exchange rates, raw materials, share indexes, opening hours and the charts in the chat have their own page:
+[prices, exchange rates, opening hours and charts](prices-and-charts.md).
+
 ## The Trade Center window
 
-Open it from **Studios → Trade Center (crypto, stocks, world events)**.
+Open it from **Studios → Trade Center (crypto, stocks, world events)**. It has two pages: **Crypto & stocks**, described
+here, and [**World prices**](#world-prices).
 
 **Advanced views (2026-10-11):**
 - **Live ticker strip.** It shows Bitcoin, Ether, Solana, the S&P 500, Nasdaq,
@@ -474,7 +482,7 @@ Open it from **Studios → Trade Center (crypto, stocks, world events)**.
 - **The watchlist mixes coins and shares.** ☆ Watch now works for a stock (it used to
   refuse), and the ★ Watchlist view shows both together.
 - **Keys:** Ctrl+F search, 1–5 chart range, H heatmap, D 3D, S signals (each pressed again goes
-  back to the chart), W watch, A alerts. They do nothing while you type in the search box.
+  back to the chart), W watch, A alerts, P world prices and back. They do nothing while you type in the search box.
 
 **Fixed:** "check my price alerts" never reported a reached alert. Reading the price
 marked the alert as reached first, so the check that followed found nothing. It now
@@ -504,6 +512,38 @@ The coin on screen refreshes every 10 seconds, and the market list, chart and
 chain every 60. Requests go one at a time from a background thread, and
 answers are cached, so the window stays responsive and the public APIs are
 not hammered.
+
+## World prices
+
+Added 23 December 2026. Open it with **World prices** at the top of the Trade Center, with **P**, from **Studios → World prices**,
+or by saying "open world prices".
+
+One table with 45 prices, and a chart for the one you choose:
+
+| Group | What is in it |
+|---|---|
+| Metals | Gold, silver, platinum, palladium, copper, aluminium, nickel, zinc, tin, lead, iron ore |
+| Energy | Brent and WTI oil, natural gas in the US and in Europe, coal, uranium |
+| Farm goods | Wheat, corn, rice, soybeans, coffee, cocoa, sugar, cotton, palm oil, olive oil |
+| Currencies, for 1 US dollar | Euro, pound, rupee, dirham, yen, yuan, Swiss franc, Canadian, Australian and Singapore dollar, Pakistani rupee, real |
+| Share indexes | S&P 500, Dow Jones, Nasdaq, Nasdaq 100, Nikkei 225, VIX |
+
+- Each row says how far the price is from a day, a week, a month and a year ago. ▲ and ▼ tell the direction, so colour is not needed.
+- **avg Nov 2026** marks a monthly average. Farm goods and industrial metals are published once a month, so they have no change for a day
+  or a week, and the table shows a dash.
+- The chart covers a month, 3 months, a year, 5 or 10 years (keys 1 to 5). Point at it to read any day. On a wide window it stands
+  beside the table, on a narrow one below it.
+- **Price alert…** works for metals, oil and currencies.
+- **Ask why it moved** puts the question into the chat, for example "Why has the price of gold fallen over the last 12 months?".
+- A price that can't be read is named above the table and left out. It is never filled in.
+
+The page reads again every two minutes while it is open. Each source is asked at most as often as it changes: gold every 30 seconds,
+oil every half hour, monthly figures every six hours. While this page is open, the other one rests.
+
+Where the prices come from is listed in [prices, exchange rates, opening hours and charts](prices-and-charts.md#where-the-figures-come-from).
+
+Code: [app/world_prices.py](../app/world_prices.py), [app/gui_markets_world.py](../app/gui_markets_world.py),
+tests in [test_world_prices](../tests/test_world_prices.py).
 
 ## Sources
 

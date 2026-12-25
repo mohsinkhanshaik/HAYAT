@@ -8,12 +8,13 @@ import time
 import uuid
 from collections.abc import Sequence
 import httpx
-from concurrent.futures import as_completed
+from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import fields
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.answer_format import without_answer_form
 from app.models.base import Message, ModelProvider
 from app.research.citations import citation_list, markdown_sources
 from app.research.citation_validator import CitationValidator
@@ -25,8 +26,9 @@ from app.research.freshness import classify_freshness
 from app.research.independence import SourceIndependenceAnalyzer
 from app.research.injection import assess_prompt_injection, detect_prompt_injection, sanitize_for_synthesis
 from app.research.knowledge import KnowledgeStore
-from app.research.models import Claim, ClaimStatus, ResearchBudget, ResearchMetrics, ResearchResult, SearchResult, SourceDocument, SupportType
-from app.research.query_planner import ResearchQueryPlanner
+from app.research.models import (NOTHING_READ, NOTHING_VALIDATED, Claim, ClaimStatus, ResearchBudget, ResearchMetrics, ResearchResult,
+                                 SearchResult, SourceDocument, SupportType)
+from app.research.query_planner import BARE, PlannedQuery, ResearchQueryPlanner
 from app.research.ranking import score_for_query
 from app.research.safety import check_public_query, validate_public_url
 from app.research.search import SearchProviderChain, WebSearchProvider, build_search_provider
@@ -38,6 +40,7 @@ from app.research.text import jaccard, stable_id, token_set
 from app.research.verifier import EvidenceVerifier
 from app.logging import log_swallowed
 from app import concurrency
+from app.localtime import day as local_day
 
 _log = logging.getLogger(__name__)
 
@@ -263,7 +266,10 @@ class ResearchManager:
         return research_tor_web(self, query, level)
 
     def research(self, query: str, level: str = "normal", official_only: bool = False, remember: bool = True,
-                 *, _budget: ResearchBudget | None = None, _person=None, _catalog: bool = False) -> ResearchResult:
+                 *, _budget: ResearchBudget | None = None, _person=None, _catalog: bool = False, _fact: str = "", _told: Any = None) -> ResearchResult:
+        """``_fact``: the owner's question when it asks for one value, name or date (app/research/quick_fact.py): it is looked up
+        quickly first, and this run only does the rest when that settles nothing. ``_told``: a reply told from memory that is only
+        compared with a few pages (app/research/details.py)."""
         from app.research.request_budget import RequestBudget, active
 
         mode = self.normalize_mode(level)
@@ -275,12 +281,12 @@ class ResearchManager:
         budget = _budget or self.budget(mode, query)
         outer = active.get()
         if outer is not None:
-            return self._research(query, mode, official_only, remember, budget, _person, _catalog)
-        limit = int(self.settings.get("max_http_requests", 5 * budget.pages + 3 * budget.searches + 2))
+            return self._research(query, mode, official_only, remember, budget, _person, _catalog, _fact, _told)
+        limit = int(self.settings.get("max_http_requests", 5 * budget.pages + 3 * budget.searches + 2 + (40 if _fact else 0)))
         requests = RequestBudget(budget.max_seconds, max(0, limit), allowed)
         token = active.set(requests)
         try:
-            result = self._research(query, mode, official_only, remember, budget, _person, _catalog)
+            result = self._research(query, mode, official_only, remember, budget, _person, _catalog, _fact, _told)
             self._record_request_counts(result, requests.counts)
             return result
         finally:
@@ -292,11 +298,11 @@ class ResearchManager:
         result.metrics.browser_navigations = counts.get("browser", 0)
         result.metrics.http_requests = sum(counts.values()) - result.metrics.browser_navigations
 
-    def _research(self, query, level, official_only, remember, budget, _person, catalog) -> ResearchResult:
+    def _research(self, query, level, official_only, remember, budget, _person, catalog, fact="", told=None) -> ResearchResult:
         mode = self.normalize_mode(level)
         official_only = official_only or mode == "PRIMARY_ONLY"
         from app.research.world_brief import requested_sectors, research_world
-        if mode != "LOCAL_KNOWLEDGE_ONLY" and _person is None and not self.settings.get('onion_research') and requested_sectors(query):
+        if mode != "LOCAL_KNOWLEDGE_ONLY" and _person is None and told is None and not self.settings.get('onion_research') and requested_sectors(query):
             return research_world(self, query, mode, budget,
                                   official_only=official_only, remember=remember)
         started = time.perf_counter()
@@ -306,10 +312,12 @@ class ResearchManager:
         errors: list[str] = []
         trace: dict[str, Any] = {"started_at": started_at, "mode": mode, "budget": {name: getattr(budget, name) for name in budget.__slots__}, "known": [], "unknown": [query], "uncertain": [], "disputed": [], "needs_current_check": []}
 
-        local = self._local_answer(query, mode, metrics, run_id, started, trace) if _person is None or mode == "LOCAL_KNOWLEDGE_ONLY" else None
-        if local:
-            return local
+        if told is not None:
+            from app.research.details import details_result
 
+            if mode == "LOCAL_KNOWLEDGE_ONLY":
+                raise PermissionError("External research requests are disabled.")
+            return details_result(self, query, told, budget, metrics, errors, trace, run_id=run_id, started=started, mode=mode, remember=remember)
         # A word with several meanings is read from the words around it ("jaguar speed" is the animal), then from
         # the conversation, then as most people mean it; only the searches carry the added meaning.
         readings = []
@@ -325,13 +333,27 @@ class ResearchManager:
             readings = resolve(query, context)
             trace["meanings"] = [{"word": item.word, "meaning": item.meaning.name, "chosen_by": item.chosen_by}
                                  for item in readings]
+        from app.research.us_authorities import government_source, leads as government_leads, sections, source_passages
+        found: list[SearchResult] = government_leads(query) if _person is None and not self.settings.get("onion_research") else []
+        if fact and mode != "LOCAL_KNOWLEDGE_ONLY" and _person is None and not (official_only or catalog or found or self.settings.get("onion_research")):
+            from app.research.quick_fact import quick_result
+            from app.research.studies import asks_for_studies, studies_result
+
+            if asks_for_studies(fact):
+                settled = studies_result(self, query, fact, budget, metrics, errors, trace, run_id=run_id, started=started, mode=mode, remember=remember)
+            else:
+                settled = quick_result(self, query, fact, budget, metrics, errors, trace, run_id=run_id, started=started, mode=mode,
+                                       meant=search_text(fact, readings) if readings else "", remember=remember)
+            if settled is not None:
+                return settled
+        local = self._local_answer(query, mode, metrics, run_id, started, trace) if _person is None or mode == "LOCAL_KNOWLEDGE_ONLY" else None
+        if local:
+            return local
         search_query = search_text(query, readings) if readings else query
         planned = (_person.plan(budget) if _person
                    else self.query_planner.plan(search_query, mode, budget, official_only))
         metrics.queries_generated = len(planned)
         trace["queries"] = [item.to_dict() for item in planned]
-        from app.research.us_authorities import government_source, leads as government_leads, sections, source_passages
-        found: list[SearchResult] = government_leads(query) if _person is None and not self.settings.get("onion_research") else []
         seed_urls = {item.url for item in found}
         government_only = bool(seed_urls and re.search(r"(?i)\bofficial sources\b", query))
         coverage_sections = sections(query) if seed_urls else []
@@ -339,7 +361,12 @@ class ResearchManager:
         if _person and _person.profile_url:
             found.append(SearchResult(_person.name, _person.profile_url, '', urlsplit(_person.profile_url).hostname or '', rank=0))
         search_started = time.perf_counter()
-        for planned_query in planned:
+        # What somebody who knows the subject would type, written by the brain while the first search runs (app/research/search_words.py).
+        own_words = self._own_words(query, mode) if _person is None and not government_only else None
+        # One after the other, because what the first ones find decides whether more are needed; the brain's own go out together.
+        waiting = [[item] for item in planned]
+        while waiting:
+            together = waiting.pop(0)
             if time.perf_counter() - started >= budget.max_seconds * (.45 if seed_urls else 1):
                 break
             if (metrics.searches + metrics.queries_reused >= max(1, budget.searches - 1)
@@ -349,27 +376,55 @@ class ResearchManager:
             if _person:
                 search = (self.search.search_wide if mode in {'DEEP', 'ADVERSARIAL'}
                           and isinstance(self.search, SearchProviderChain) else self.search.search)
-                results = search(planned_query.text, limit=min(10, 2 * budget.pages))
+                results = search(together[0].text, limit=min(10, 2 * budget.pages))
                 for item in results:
-                    item.query_intent = planned_query.intent
-                cache_hit = False
+                    item.query_intent = together[0].intent
+                came = [(together[0], results, False, getattr(self.search, 'last_coverage', []),
+                         self.search.last_errors if isinstance(self.search, SearchProviderChain) else [])]
+                failed = None
             else:
-                try:
-                    results, cache_hit = self._search_cached(planned_query.text, budget, planned_query.intent,
-                                                           wide=mode in {'DEEP', 'ADVERSARIAL'} and metrics.searches == 0)
-                except (OSError, httpx.HTTPError) as exc:
-                    errors.append(f"Search: {type(exc).__name__}: {exc}")
-                    metrics.failures += 1
-                    break
-            metrics.searches += 0 if cache_hit else 1
-            metrics.cache_hits += int(cache_hit)
-            metrics.queries_reused += int(cache_hit)
-            trace.setdefault('search_rounds', []).append({'query': planned_query.text, 'cache_hit': cache_hit,
-                                                         'usable_results': len(results),
-                                                         'indexes': [] if cache_hit else getattr(self.search, 'last_coverage', [])})
-            found.extend(results)
-            if isinstance(self.search, SearchProviderChain) and not cache_hit:
-                errors.extend(self.search.last_errors)
+                came, failed = self._searched(together, budget, wide=mode in {'DEEP', 'ADVERSARIAL'} and metrics.searches == 0)
+            for planned_query, results, cache_hit, indexes, problems in came:
+                metrics.searches += 0 if cache_hit else 1
+                metrics.cache_hits += int(cache_hit)
+                metrics.queries_reused += int(cache_hit)
+                trace.setdefault('search_rounds', []).append({'query': planned_query.text, 'cache_hit': cache_hit,
+                                                             'usable_results': len(results), 'indexes': indexes})
+                found.extend(results)
+                errors.extend(problems)
+            if failed is not None:
+                errors.append(f"Search: {type(failed).__name__}: {failed}")
+                metrics.failures += 1
+                break
+            if own_words is not None:
+                known = {item.text.casefold() for item in planned}
+                own = [PlannedQuery(text, "primary", 0.999, "The brain's own search words") for text in own_words() if text.casefold() not in known]
+                own_words = None
+                if own:
+                    # The bare words are for an index that could do nothing with the question; it could, or the brain's words do that.
+                    later = [item for item in planned[1:] if item.rationale != BARE]
+                    waiting = [own, *([item] for item in later)]
+                    planned = [planned[0], *own, *later]
+                    metrics.queries_generated = len(planned)
+                    trace["queries"] = [item.to_dict() for item in planned]
+        asked = without_answer_form(query).strip(" ?.!")
+        if (_person is None and not found and isinstance(self.search, SearchProviderChain) and time.perf_counter() - started < budget.max_seconds * .5
+                and 2 <= len(asked.split()) <= 24
+                and asked.casefold() not in {item.text.casefold().rstrip("?") for item in planned}):
+            # Nothing was found for the phrases above: the question once more, as it was asked.
+            try:
+                results, cache_hit = self._search_cached(asked, budget, "primary")
+            except (OSError, httpx.HTTPError) as exc:
+                errors.append(f"Search: {type(exc).__name__}: {exc}")
+                metrics.failures += 1
+            else:
+                metrics.searches += 0 if cache_hit else 1
+                metrics.cache_hits += int(cache_hit)
+                trace.setdefault('search_rounds', []).append({'query': asked, 'cache_hit': cache_hit, 'usable_results': len(results),
+                                                              'indexes': [] if cache_hit else getattr(self.search, 'last_coverage', [])})
+                found.extend(results)
+                if not cache_hit:
+                    errors.extend(self.search.last_errors)
         metrics.search_ms = int((time.perf_counter() - search_started) * 1000)
 
         unique: dict[str, SearchResult] = {}
@@ -574,7 +629,9 @@ class ResearchManager:
             )
             trace["uncovered_sections"] = uncovered
         else:
-            answer = self._synthesize_checked(query, documents, claims, confidence, metrics)
+            from app.stray_script import repaired
+
+            answer = repaired(self._synthesize_checked(query, documents, claims, confidence, metrics), query, self.model, material="\n".join(source.text for source in documents))
             # Whether the brain's explanation was used, what was wrong with it, and what a second version fixed.
             trace["explanation"] = getattr(self, "last_explanation", None) or {}
         if not documents and access_notes:
@@ -604,7 +661,6 @@ class ResearchManager:
         metrics.total_ms = int((time.perf_counter() - started) * 1000)
         gaps = self._knowledge_gaps(query, claims, documents, budget)
         if catalog and _person is None and not self.settings.get("onion_research"):
-            from app.answer_format import without_answer_form
             from app.research.catalogs import find_books
 
             trace["catalogue_results"] = find_books(without_answer_form(query))  # a catalogue search, like the rest
@@ -746,7 +802,7 @@ class ResearchManager:
                 if not all(source.final_url in content for source in sources):
                     content += "\n\nSources:\n" + markdown_sources(sources)
                 metrics = ResearchMetrics()
-                answered_at = str(previous.get("created_at") or "")[:10]
+                answered_at = local_day(previous.get("created_at"))
                 return ResearchResult(
                     run_id=run_id, query=query,
                     answer=content
@@ -783,6 +839,35 @@ class ResearchManager:
             return None
         result = self.research(query, level="local_knowledge_only", remember=False)
         return result if result.complete and result.stop_reason == "fresh_local_knowledge" else None
+
+    def _told_from_stored(self, query: str, selected: list[dict[str, Any]], sources: list[SourceDocument], metrics: ResearchMetrics) -> str | None:
+        """Stored statements told by the brain as an answer: "" when they don't answer the question, None when it can't be told here.
+
+        A question asked a second time was answered with "Answer (recently verified local knowledge):" and the statements one below the
+        other, whether or not they said what was asked."""
+        from app.policy.cost import is_local_endpoint
+        from app.research import explain
+
+        endpoint = getattr(self.model, "base_url", None)
+        if self.model is None or not (endpoint is None or is_local_endpoint(endpoint)) or not self.settings.get("explain_answers", True):
+            return None
+        statements = []
+        for item in selected[:explain.MAX_EVIDENCE]:
+            urls = {entry["final_url"] for entry in item.get("evidence", []) if entry["support_type"] != SupportType.UNSUPPORTED.value}
+            if numbers := [number for number, source in enumerate(sources, 1) if source.final_url in urls]:
+                statements.append(explain.Statement(item["claim_text"], numbers))
+        if not statements:
+            return None
+        try:
+            metrics.model_calls += 1
+            written = explain.explain(self.model, query, statements, len(sources), rule=EXTERNAL_DATA_RULE,
+                                      titles=[source.title for source in sources], today=date.today(), needs_answer=True)
+        except Exception:
+            log_swallowed(_log, "telling what is stored")
+            return None
+        if explain.says_nothing(written.text):
+            return ""
+        return written.text if written.usable else None
 
     @staticmethod
     def _has_direct_support(item: dict[str, Any]) -> bool:
@@ -833,11 +918,18 @@ class ResearchManager:
         sources = self.independence.annotate(self._deduplicate_documents(sources))
         stale_selected = any(item["stale"] for item in selected)
         unresolved = any(item.get("has_unresolved_conflict") or item["status"] == ClaimStatus.DISPUTED.value for item in selected)
+        told = None if unresolved or stale_selected else self._told_from_stored(query, selected, sources, metrics)
+        if told == "" and not local_only:
+            # Two stored statements can be about the question's subject without answering it: then the pages are read after all.
+            trace["known"] = [item["claim_text"] for item in selected]
+            trace["needs_current_check"] = ["What is stored does not answer the question."]
+            return None
+        read_on = local_day(max(str(item.get("updated_at") or item.get("created_at") or "") for item in selected))
         answer_lines = [
             "Answer (stored evidence conflicts; no single side is treated as settled):"
             if unresolved else
             "Answer (cached local knowledge; freshness check required):" if stale_selected else
-            "Answer (recently verified local knowledge):"
+            f"What I know about this from pages I read on {read_on}:"
         ]
         for item in selected[:5]:
             evidence_urls = {entry["final_url"] for entry in item.get("evidence", []) if entry["support_type"] != SupportType.UNSUPPORTED.value}
@@ -860,7 +952,12 @@ class ResearchManager:
                         f"({conflict['reason']})"
                     )
             answer_lines.append("I will not choose a winner without newer or stronger scoped evidence.")
-        answer_lines.extend(["", f"Reason: reused {len(selected)} provenance-backed stored claim(s), avoiding a network search.", "", "Sources:", markdown_sources(sources)])
+        answer_lines.extend(["", f"I kept {'this statement' if len(selected) == 1 else f'these {len(selected)} statements'} from earlier research and did not search again. "
+                             "Ask me to look again if you want it checked anew.", "", "Sources:", markdown_sources(sources)])
+        if told:
+            cited = {int(number) for number in re.findall(r"\[(\d{1,3})\]", told)}
+            answer_lines = [told, "", f"This is from pages I read on {read_on}. Ask me to look again if you want it checked anew.", "", "Sources",
+                            markdown_sources(sources, {number for number in cited if 0 < number <= len(sources)})]
         if stale_selected:
             answer_lines.insert(-2, "Important caveat: at least one selected claim is stale; internet-disabled mode cannot refresh it.")
         confidence = sum(float(item["confidence"]) for item in selected) / len(selected)
@@ -885,6 +982,30 @@ class ResearchManager:
         trace["stop_reason"] = "offline_cached_knowledge"
         return ResearchResult(run_id, query, answer, sources, [], citation_list(sources), float(cached["confidence"]) * (0.75 if cached.get("stale") else 0.9), bool(sources), "offline_cached_knowledge", metrics, ["Network evidence unavailable; cached answer requires freshness review."], errors[-20:], mode, trace)
 
+    def _searched(self, together: list[PlannedQuery], budget: ResearchBudget, *, wide: bool = False
+                  ) -> tuple[list[tuple[PlannedQuery, list[SearchResult], bool, list[Any], list[str]]], Exception | None]:
+        """What each of these searches found, sent at the same time, and the failure of one that got no connection.
+
+        What the indexes said about a search is kept for the thread that made it, so it is read there."""
+        def one(item: PlannedQuery) -> tuple[PlannedQuery, list[SearchResult], bool, list[Any], list[str]]:
+            results, cache_hit = self._search_cached(item.text, budget, item.intent, wide=wide)
+            said = [] if cache_hit else list(getattr(self.search, 'last_coverage', []) or [])
+            return item, results, cache_hit, said, list(self.search.last_errors) if isinstance(self.search, SearchProviderChain) and not cache_hit else []
+
+        came, failed = [], None
+        if len(together) == 1:
+            try:
+                return [one(together[0])], None
+            except (OSError, httpx.HTTPError) as exc:
+                return [], exc
+        with concurrency.Pool(len(together), context=concurrency.CALLER, thread_name_prefix="research-search") as pool:
+            for future in [pool.submit(one, item) for item in together]:
+                try:
+                    came.append(future.result())
+                except (OSError, httpx.HTTPError) as exc:
+                    failed = exc
+        return came, failed
+
     def _search_cached(self, query: str, budget: ResearchBudget, intent: str, *, wide: bool = False) -> tuple[list[SearchResult], bool]:
         from app.models.streaming import check_cancelled
 
@@ -893,7 +1014,9 @@ class ResearchManager:
         freshness, _ = classify_freshness(query)
         from app.privacy_masks import ROUTE
         proxy, route_version = ROUTE.snapshot()
-        strategy = 'wide' if wide and hasattr(self.search, 'search_wide') else 'fallback'
+        wide = wide and hasattr(self.search, 'search_wide')
+        # "on-topic": lists kept before 22 December 2026 may be about one word of the query (app/research/on_topic.py).
+        strategy = ('wide' if wide else 'fallback') + ' on-topic'
         limit = min(20 if wide else 10, 2 * budget.pages)
         key = stable_id("query", getattr(self.search, "name", "search"), strategy,
                         f'tor:{route_version}' if proxy else 'direct', str(limit), query.lower())
@@ -901,7 +1024,7 @@ class ResearchManager:
         if cached is not None:
             return [SearchResult(**{**item, 'query_intent': intent}) for item in cached], True
         started = time.perf_counter()
-        search = self.search.search_wide if strategy == 'wide' else self.search.search
+        search = self.search.search_wide if wide else self.search.search
         results = search(query, limit=limit)
         elapsed = int((time.perf_counter() - started) * 1000)
         for result in results:
@@ -914,8 +1037,13 @@ class ResearchManager:
             self.knowledge.cache_query(key, query, provider, [result.to_dict() for result in results], expiry.isoformat())
         return results, False
 
+    #: With enough other pages read, one that has not come after this long is left out: one slow server among ten held an answer
+    #: up for twenty seconds (23 December 2026).
+    SLOW_PAGE_SECONDS = 6.0
+
     def _retrieve_bounded(self, ranked: list[SearchResult], query: str, budget: ResearchBudget, started: float, metrics: ResearchMetrics,
                           errors: list[str], *, cache_sources: bool = True, notes: list[Any] | None = None) -> list[SourceDocument]:
+        """The pages of these results, a few at a time: the next one starts as soon as one has come."""
         from app.models.streaming import check_cancelled
 
         documents: list[SourceDocument] = []
@@ -923,21 +1051,35 @@ class ResearchManager:
         known_tokens: set[str] = set()
         fetch_started = time.perf_counter()
         notes = notes if notes is not None else []
-        for offset in range(0, len(ranked), budget.max_workers):
-            check_cancelled()
-            remaining_bytes = budget.max_bytes - metrics.bytes_downloaded
-            if time.perf_counter() - started >= budget.max_seconds or low_gain_streak >= 3 or remaining_bytes <= 0:
-                break
-            batch = ranked[offset:offset + budget.max_workers]
-            per_page_bytes = max(1, min(4 * 1024 * 1024, remaining_bytes // len(batch)))
-            # What is left of the run's time, shared by a refused page's alternatives so recovery never overruns.
-            spare_seconds = max(1.0, min(20.0, budget.max_seconds - (time.perf_counter() - started)))
-            with concurrency.Pool(max_workers=budget.max_workers, thread_name_prefix="research-fetch", context=concurrency.CALLER) as pool:
-                fetch = self._fetch_extract_cached if cache_sources else self._fetch_extract_uncached
-                futures = {pool.submit(self._read_or_recover, fetch, item, query, per_page_bytes, notes, spare_seconds): item
-                           for item in batch}
-                for future in as_completed(futures):
-                    item = futures[future]
+        fetch = self._fetch_extract_cached if cache_sources else self._fetch_extract_uncached
+        one_by_one = budget.max_workers == 1 and bool(ResearchQueryPlanner.simple_lookup(query) or STATUS_QUESTION.search(query))
+        enough = max(budget.min_sources + 1, min((len(ranked) + 1) // 2, max(5, budget.pages // 3)))
+        waiting = list(ranked)
+        reading: dict[Any, tuple[SearchResult, float]] = {}
+        pool = concurrency.Pool(max_workers=budget.max_workers, thread_name_prefix="research-fetch", context=concurrency.CALLER)
+        try:
+            while True:
+                check_cancelled()
+                now = time.perf_counter()
+                remaining_bytes = budget.max_bytes - metrics.bytes_downloaded
+                if now - started >= budget.max_seconds or low_gain_streak >= 3 or remaining_bytes <= 0:
+                    waiting.clear()
+                while waiting and len(reading) < budget.max_workers:
+                    item = waiting.pop(0)
+                    per_page_bytes = max(1, min(4 * 1024 * 1024, remaining_bytes // min(3, budget.max_workers, len(waiting) + 1)))
+                    # What is left of the run's time, shared by a refused page's alternatives so recovery never overruns.
+                    spare_seconds = max(1.0, min(20.0, budget.max_seconds - (now - started)))
+                    reading[pool.submit(self._read_or_recover, fetch, item, query, per_page_bytes, notes, spare_seconds)] = (item, now)
+                if not reading:
+                    break
+                come, _still = wait(reading, timeout=.25, return_when=FIRST_COMPLETED)
+                if not come and not waiting and len(documents) >= enough and all(
+                        time.perf_counter() - begun >= self.SLOW_PAGE_SECONDS for _item, begun in reading.values()):
+                    metrics.pages_attempted += len(reading)
+                    errors.extend(f"{item.url}: not waited for, it had not come after {self.SLOW_PAGE_SECONDS:.0f} seconds" for item, _begun in reading.values())
+                    break
+                for future in come:
+                    item, _begun = reading.pop(future)
                     metrics.pages_attempted += 1
                     try:
                         document, extraction_ms, cache_hit = future.result()
@@ -959,9 +1101,10 @@ class ResearchManager:
                         errors.append(detail)
                         if cache_sources:
                             self.knowledge.record_failure(item.url, type(exc).__name__, str(exc))
-            if (budget.max_workers == 1 and (ResearchQueryPlanner.simple_lookup(query) or STATUS_QUESTION.search(query))
-                    and any(doc.primary and self._has_direct_answer(doc, query) for doc in documents)):
-                break
+                if one_by_one and any(doc.primary and self._has_direct_answer(doc, query) for doc in documents):
+                    break
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         metrics.fetch_ms += int((time.perf_counter() - fetch_started) * 1000)
         return documents
 
@@ -1198,6 +1341,26 @@ class ResearchManager:
             list(data.get("links", [])), list(data.get("tables", [])), {"rendered_with": "playwright", "page_metadata": data.get("metadata", {}), "scroll_capture": scroll_result, "prompt_injection_indicators": detect_prompt_injection(text)},
             score, reasons, "untrusted_external_data", source_type, None, primary,
         )
+
+    def _own_words(self, query: str, mode: str) -> Any:
+        """Reads the brain's search phrases for the question, which it begins to write now; None where none are wanted."""
+        if (not self.settings.get("own_search_words", False) or self.model is None or mode not in {"NORMAL", "DEEP", "ADVERSARIAL"}
+                or self.settings.get("onion_research")):
+            return None
+        from app.research.search_words import PATIENCE, search_words
+
+        pool = concurrency.Pool(1, context=concurrency.CALLER, thread_name_prefix="search-words")
+        writing = pool.submit(search_words, self.model, query, date.today(), most=4 if mode in {"DEEP", "ADVERSARIAL"} else 2)
+        pool.shutdown(wait=False)
+
+        def read() -> list[str]:
+            try:
+                return writing.result(timeout=PATIENCE)
+            except Exception:
+                log_swallowed(_log, "waiting for the brain's search phrases")
+                return []
+
+        return read
 
     def _second_look(self, query: str, mode: str, budget: ResearchBudget, started: float, metrics: ResearchMetrics,
                      errors: list[str], trace: dict[str, Any], documents: list[SourceDocument], claims: list[Claim],
@@ -1542,7 +1705,7 @@ class ResearchManager:
     summarise summarize please can could would should will is are was were do does did has have had current latest
     recent today official write make create get help need want know learn read study analyse analyze evaluate assess
     review verify confirm collect gather report provide outline discuss define identify dig deep quick quickly briefly
-    hayat jarvis""".split())
+    cite quote reference include mention name attach link add keep use state hayat jarvis""".split())
 
     @classmethod
     def _unmentioned_names(cls, query: str, sources: list[SourceDocument]) -> list[str]:
@@ -1618,7 +1781,7 @@ class ResearchManager:
         self.last_explanation = {}
 
         if not sources:
-            return "No readable public evidence was retrieved for this question."
+            return NOTHING_READ
         supported = [claim for claim in claims
                      if claim.status != ClaimStatus.UNVERIFIED
                      and relevant_to_question(query, claim.text)
@@ -1656,7 +1819,7 @@ class ResearchManager:
         if any(score > 0 for score in directness.values()):
             supported = [claim for claim in supported if directness[id(claim)] >= 0]
         if not supported:
-            return "I retrieved pages but could not validate any factual claim against their contents."
+            return NOTHING_VALIDATED
         # The answer in HAYAT's own words, every figure, name and citation checked against the verified claims; the
         # verified list below stays the answer whenever the explanation fails a check (app/research/explain.py).
         explained = self._explained(query, sources, supported, metrics, unsupported_premise=unsupported_premise,
@@ -1732,6 +1895,12 @@ class ResearchManager:
 
     #: "What will Bitcoin's closing price be on 3 March 2027?" / "Who will win the 2034 World Cup?"
     _FUTURE_QUESTION = re.compile(r"(?i)^(?:what|who|which|how much|how many|when)\b[^?]*\bwill\b|^will\b")
+    #: What turns out only then. Who hosts the games of 2034 and on which day an eclipse of 2027 falls is known today.
+    _TURNS_OUT_THEN = re.compile(
+        r"(?i)\b(?:win|wins|winner|won|beat|defeat|champions?|elect(?:ed|ion)|become|score|result|medals?|prices?|worth|costs?|rates?|value|clos(?:e|ing)|reach|hit|trad(?:e|ing)|rise|fall|crash|"
+        r"grow|weather|temperature|population|gdp|inflation|unemployment)\b|\bbe\s+(?:the\s+)?(?:next\s+)?(?:president|prime\s+minister|chancellor|king|queen|pope|mayor|governor|ceo)\b")
+    #: "On which day will Easter fall in 2030?": worked out long before.
+    _FALLS_ON_A_DAY = re.compile(r"(?i)\bfall\s+on\b|\b(?:when|day|date|weekday)\b[^?]*\bfall\b")
 
     @classmethod
     def _future_value_note(cls, query: str, today: date | None = None) -> str | None:
@@ -1742,7 +1911,7 @@ class ResearchManager:
         showing, but not as the answer.
         """
         value = str(query or "")
-        if not cls._FUTURE_QUESTION.search(value):
+        if not cls._FUTURE_QUESTION.search(value) or not cls._TURNS_OUT_THEN.search(cls._FALLS_ON_A_DAY.sub(" ", value)):
             return None
         today = today or date.today()
         years = [int(year) for year in re.findall(r"\b(20\d\d)\b", value)]
@@ -1921,7 +2090,7 @@ class ResearchManager:
                 metrics.model_calls += 1
             result = explain.explain(self.model, query, statements, len(sources), premise=premise,
                                      future=bool(future_note), rule=EXTERNAL_DATA_RULE,
-                                     titles=[source.title for source in sources])
+                                     titles=[source.title for source in sources], today=date.today())
             if metrics is not None and result.corrected:
                 metrics.model_calls += 1
         except Exception:

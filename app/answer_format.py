@@ -31,18 +31,26 @@ ANSWER_FORM_LEAD = re.compile(
     r"(?:word|words|sentence|sentences|number|numbers|letter|letters|line|lines)\b"
     r"|^(?:in\s+(?:one|a single|1)\s+word)\s*[,:]")
 
+_FINAL = r"(?:answer|number|result|value|word|day)"
 #: Trailing sentences that say how to answer, not what. Removed one at a time from the end.
 _FORM_TAIL = re.compile(
     r"(?is)(?:^|(?<=[.?!])|\s)\s*(?:"
     r"(?:please\s+)?(?:reply|respond|answer)\s+(?:with\s+)?(?:only|just)\s+(?:with\s+)?(?:the\s+)?(?:final\s+)?"
-    r"(?:answer|number|result|value|word|day)(?:\s+please)?"
+    rf"{_FINAL}(?:\s+please)?"
     r"|(?:just|only)\s+(?:give\s+(?:me\s+)?|say\s+|write\s+)?(?:the\s+)?(?:final\s+)?(?:answer|number|result|value)"
     r"(?:\s*,?\s*(?:please|nothing else))?"
     r"|(?:no|without)\s+(?:explanation|working|steps)s?"
     r"|count the days between them(?:\s*\([^)]{0,80}\))?"
     r"|after your answer, add one last line:\s*confidence:[^\n]*"
     r")\s*[.!]?\s*$")
-_BARE = re.compile(r"(?i)\b(?:only|just)\b[^.?!]{0,40}\b(?:answer|number|result|value|word|day)\b|"
+#: The one thing an answer is to be cut down to, in a sentence of its own: "Just the date.", "The time only, please.", "Reply with
+#: only the name." Inside a sentence the same words are the question's ("I have only the time").
+_THING = r"(?:answer|number|result|value|word|day|date|time|hour|year|month|weekday|names?|figure|price|amount|total|percentage|city|country)"
+_ONE_THING = re.compile(
+    rf"(?is)(?<=[.?!,:;])\s*(?:please\s+)?(?:(?:(?:reply|respond|answer)\s+(?:with\s+)?|give\s+me\s+|tell\s+me\s+|i\s+(?:just\s+|only\s+)?(?:want|need)\s+)?"
+    rf"(?:just|only)\s+(?:with\s+)?(?:give\s+me\s+|tell\s+me\s+)?(?:the\s+)?(?:final\s+|exact\s+)?{_THING}|(?:(?:reply|respond|answer)\s+with\s+|give\s+me\s+)?(?:the\s+)?{_THING}\s+only|"
+    rf"i\s+(?:just|only)\s+(?:want|need)\s+the\s+(?:final\s+|exact\s+)?{_THING})(?:\s*,?\s*(?:please|nothing\s+else|thanks))?\s*[.!]?\s*$")
+_BARE = re.compile(rf"(?i)\b(?:only|just)\b[^.?!]{{0,40}}\b{_THING}\b|\b{_THING}\s+only\b|"
                    r"\b(?:no|without)\s+(?:explanation|working|steps)")
 _CONFIDENCE = re.compile(r"(?i)add one last line:\s*confidence")
 
@@ -52,7 +60,7 @@ def split_form(text: str) -> tuple[str, bool, bool]:
     core = str(text or "").strip()
     removed = []
     while True:
-        found = _FORM_TAIL.search(core)
+        found = _FORM_TAIL.search(core) or _ONE_THING.search(core)
         if not found or not core[:found.start()].strip():
             break  # nothing more to remove, or the whole message is the instruction
         removed.append(found.group(0))
@@ -103,13 +111,34 @@ _FORM_SENTENCE = re.compile(
     rf"(?:{_FORM}|{_SHORT}|{_COUNT}\s+{_UNIT})|"
     r"keep\s+(?:it|your\s+answer|the\s+answer)\s+(?:short|brief|simple|concise)|be\s+(?:brief|concise|quick)|"
     r"(?:short|brief|simple)\s+answer|"
+    r"(?:explain|describe|go\s+through|walk\s+me\s+through|show(?:\s+me)?|take\s+me\s+through|answer|think)\s+(?:(?:it|this|that|your\s+(?:reasoning|working|answer))\s+)?"
+    r"(?:step\s+by\s+step|in\s+(?:more\s+|full\s+|great\s+)?detail|clearly|thoroughly|carefully)|"
     r"(?:(?:return|give(?:\s+me)?|write|say|reply\s+with|answer\s+with)\s+)?(?:just|only)\s+(?:the\s+)?(?:final\s+)?"
-    r"(?:answer|number|result|value))"
+    r"(?:answer|number|result|value|date|time|name|year|price|figure))"
     r"(?:\s*,?\s*please)?\s*[.!]*\s*$")
 #: At the end of the question: "Explain photosynthesis in one paragraph.", "How do tides work, in simple terms?". A
 #: layout only after a comma: "format this document as a table" asks for the table.
 _FORM_END = re.compile(rf"(?i)(?:\s*,\s*(?:{_FORM})|\s+(?:{_SIZE}|{_PLAIN}))(?:\s*,?\s*please)?(?=\s*[.?!]*\s*$)")
 _SHORT_END = re.compile(rf"(?i)\s*,\s*(?:{_SHORT}|simply)(?:\s*,?\s*please)?(?=\s*[.?!]*\s*$)")
+#: What an answer is asked to bring along: a source, a case, a study. "Is card counting legal in New Jersey casinos? Cite a
+#: court case." was searched as "New Jersey Cite" and "... casinos? Cite a court case", and read dictionaries for "card"
+#: (live, 2026-12-22). A second question ("Give me the population too.") is none of these and stays.
+_PROOF = (r"(?:(?:relevant|specific|actual|real|recent|key|good|reliable|credible|official|primary|original|scientific|clinical|academic|peer[- ]reviewed|published|concrete|real[- ]world)\s+){0,2}"
+          r"(?P<proof>(?:(?:court|legal|supreme\s+court|appeals\s+court)\s+)?(?:cases?|rulings?|decisions?|judge?ments?|precedents?)|case\s+law|"
+          r"(?:statutes?|laws?|code|sections?|regulations?|rules?|acts?)(?:\s+(?:numbers?|sections?))?|(?:civil|penal|criminal|tax|labou?r|building)\s+codes?|"
+          r"stud(?:y|ies)|papers?|trials?|research|evidence|literature|books?|experts?|figures?|numbers?|statistics|stats|data|"
+          r"sources?|references?|citations?|links?|urls?|pages?|web\s?sites?|documentation|docs|documents?|examples?|quotes?)")
+_PROOF_MORE = (r"(?:\s+(?:in\s+(?:a\s+)?(?:table|list)|for\s+(?:it|that|this|each(?:\s+(?:one|claim|point))?|them|every\s+\w+)|if\s+(?:you\s+can|possible|(?:there\s+(?:is|are)\s+)?any)|please|too|as\s+well|"
+               r"with\s+(?:links?|dates?|page\s+numbers?|years?)|to\s+(?:back|support)\s+(?:it|that|this|your\s+answer)(?:\s+up)?|where\s+(?:you\s+can|possible)|"
+               r"(?:and|but)\s+(?:keep\s+(?:it|your\s+answer)\s+(?:short|brief|simple|concise)|be\s+(?:brief|concise|quick)|explain\s+(?:it\s+)?(?:briefly|simply))))*")
+_COUNTED = r"(?:(?:a|an|the|some|any|at\s+least|one|two|three|four|five|\d{1,2}|a\s+few|a\s+couple\s+of|several|your|its|their)\s+){0,3}"
+_PROOF_SENTENCE = re.compile(
+    r"(?i)(?<=[.?!;])\s*(?:(?:please|and|also|then)\s+)*(?:(?:can|could|would)\s+you\s+)?(?:cite|quote|reference|include|add|attach|mention|name|link(?:\s+to)?|give(?:\s+me)?|"
+    r"show(?:\s+me)?|list|provide|state|back\s+(?:it|that|this|your\s+answer)\s+up\s+with|support\s+(?:it|that|this|your\s+answer)\s+with|use|with)\s+"
+    rf"{_COUNTED}{_PROOF}{_PROOF_MORE}\s*[.!?]*\s*$")
+_PROOF_END = re.compile(rf"(?i)\s*,?\s+(?:and\s+)?(?:citing|quoting|including|with\s+(?=(?:{_COUNTED})(?:sources?|references?|citations?|links?)\b))\s*{_COUNTED}{_PROOF}{_PROOF_MORE}(?=\s*[.?!]*\s*$)")
+#: Asked for everywhere, so nothing to search for.
+_ANY_PROOF = re.compile(r"(?i)(?:sources?|references?|citations?|links?|urls?|pages?|web\s?sites?|documents?|examples?|quotes?|evidence|research|data|numbers?|experts?)$")
 #: A form's unit, named as a subject elsewhere in the question: "What is the longest word in one sentence?".
 _UNIT_WORD = re.compile(r"(?i)\b(?:words?|lines?|sentences?|paragraphs?|points?|bullets?)\b")
 
@@ -143,6 +172,7 @@ def without_answer_form(text: str) -> str:
         core = _unless_the_subject(_FORM_SENTENCE, core, "")
         core = _unless_the_subject(_FORM_END, core, "")
         core = _SHORT_END.sub("", core, count=1)
+        core = _PROOF_END.sub("", _PROOF_SENTENCE.sub("", core, count=1), count=1)
         core = split_form(core)[0]  # "... Reply with only the final answer."
         if core == before:
             break
@@ -151,6 +181,26 @@ def without_answer_form(text: str) -> str:
     # Only what a removal can leave behind: the colon of "Define entropy: a single sentence".
     core = re.sub(r"\s*[:;,]\s*$", "", " ".join(core.split()))
     return core if re.search(r"[^\W\d_]{2}", core) else value
+
+
+def proof_wanted(text: str) -> str:
+    """What a question asks its answer to cite, when it can be searched for: "court case", "statute", "studies"; else "".
+
+    "... Include sources." asks for what every answer gives, so it adds nothing to a search."""
+    value = " ".join(str(text or "").split())
+    for _ in range(3):
+        found = _PROOF_SENTENCE.search(value) or _PROOF_END.search(value)
+        if found is None:
+            shorter = split_form(value)[0]
+            if shorter == value:
+                return ""
+            value = shorter
+            continue
+        proof = re.sub(r"(?i)\s+(?:numbers?|sections?)$", "", " ".join(found["proof"].split()).lower())
+        if not _ANY_PROOF.match(proof):
+            return proof
+        value = value[:found.start()] + value[found.end():]
+    return ""
 
 
 #: How each exact tool states its value, to keep only the value when asked to.
@@ -163,13 +213,26 @@ _VALUE = (
 )
 
 
-def bare_value(answer: str) -> str:
+_DAY = r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d{1,2} [A-Z][a-z]+ \d{4}"
+_HOUR = r"\d{1,2}:\d{2} (?i:[ap]m)"
+
+
+def bare_value(answer: str, asked: str = "") -> str:
     """The value an exact answer states, without its working ("82 * 13 - 15 * 6 = 976." -> "976")."""
     first = str(answer or "").strip().splitlines()[0] if str(answer or "").strip() else ""
+    # "When is Easter 2027? Just the date." and "What time is sunset in Paris? Only the time." (app/calendar_facts.py).
+    if re.search(r"(?i)\b(?:leap|what|which)\s+years?\b", asked) and (found := re.search(r"\b(?:1[89]|2[01])\d\d\b", first)) and not first.startswith(("Yes", "No,")):
+        return found.group(0)
+    if re.match(r"(?i)\W*(?:(?:at\s+)?what\s+time|what(?:'s|\s+is)\s+the\s+(?:current\s+|local\s+)*time|(?:current\s+|local\s+)*time\s+(?:in|at)|when\s+does\s+the\s+sun|sun(?:rise|set))\b", asked) and (found := re.search(_HOUR, first)):
+        return found.group(0)
+    if re.search(r"(?i)\b(?:when|dates?|day)\b", asked) and (found := re.search(_DAY, first)) and not re.search(r"(?i)\bhow\s+many\b", asked):
+        return found.group(0)
+    if found := re.match(r"(?:Yes|No)(?=[,.:])", first):                 # "Is 2028 a leap year? Just the answer."
+        return found.group(0)
     for pattern in _VALUE:
         found = pattern.search(first)
         if found:
-            return found.group(1).strip()
+            return re.sub(r"\s+\([^()]*\)$", "", found.group(1).strip())    # "12 (80 × 15 / 100)" keeps its working out
     return first
 
 
@@ -187,18 +250,24 @@ def _untypo(text: str) -> str:
 def exact_local_answer(text: str) -> str | None:
     """A computed answer to the question inside ``text``, in the form it asked for; None if none applies."""
     from app.calculation import calculation_answer
+    from app.calendar_facts import calendar_answer
     from app.conversions import convert_answer
     from app.dates import date_answer, letter_count_answer
     from app.exact_answers import exact_answer
+    from app.intent.framing import unframed
+    from app.intent.normalize import led_in, ungreeted
 
     value = str(text or "")
+    value = ungreeted(value) or value                                     # "Hi! What is 15% of 340?"
+    while behind := led_in(value):                                        # "Thanks! And what's 15% of 80?"
+        value = behind
     core, bare, confidence = split_form(value)
-    for candidate in dict.fromkeys((value, core, _untypo(core))):
+    for candidate in dict.fromkeys((value, core, _untypo(core), *unframed(core))):       # "do you know what 15% of 80 is?" is the sum inside it
         answer = (calculation_answer(candidate) or convert_answer(candidate) or date_answer(candidate)
-                  or letter_count_answer(candidate) or exact_answer(candidate))
+                  or calendar_answer(candidate) or letter_count_answer(candidate) or exact_answer(candidate))
         if answer is not None:
             if candidate is value and core == value:
                 return answer
-            result = bare_value(answer) if bare else answer
+            result = bare_value(answer, core) if bare else answer
             return result + ("\nConfidence: 100%" if confidence else "")
     return None

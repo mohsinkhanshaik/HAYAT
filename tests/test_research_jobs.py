@@ -102,9 +102,13 @@ def test_a_replaced_turn_does_not_lose_the_answer():
 
 
 def test_a_failed_search_says_so_plainly():
-    jobs, delivered = jobs_with(FakeResearch(fail=True), inline_seconds=0.1)
+    jobs, delivered = jobs_with(FakeResearch(fail=True), inline_seconds=2)
     job = jobs.start("nothing findable")
-    jobs.wait_inline(job)
+    assert jobs.wait_inline(job) and "before a supported answer" in jobs.result_text(job)
+    time.sleep(0.1)
+    assert delivered == []                                               # it is the turn's reply and no message of its own beside it
+    jobs, delivered = jobs_with(FakeResearch(fail=True), inline_seconds=2)
+    assert jobs.wait_inline(jobs.start("nothing findable"), still_wanted=lambda: False) is False
     assert wait_for(lambda: delivered) and "before a supported answer" in delivered[0][1]
 
 

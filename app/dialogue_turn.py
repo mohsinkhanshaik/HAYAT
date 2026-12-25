@@ -29,6 +29,7 @@ from typing import Any
 from app.intent.models import IntentKind, RequestIntent, TaskComplexity
 from app.logging import log_swallowed
 from app import concurrency
+from app.localtime import day as local_day
 
 _log = logging.getLogger(__name__)
 
@@ -286,6 +287,9 @@ def _unclear_action_turn(service: Any, text: str, intent: RequestIntent) -> Any 
     """'Book it' with nothing bookable in the last few turns: ask what, instead of letting the model invent it."""
     from app.unclear_action import LOOK_BACK, unclear_action
 
+    if getattr(intent, "classification_source", "") == "reminders":     # "cancel that", right after a reminder was set
+        return None
+
     if not text or len(text) > 160:
         return None
     memory = service.runtime.memory
@@ -487,7 +491,7 @@ def after_reply(service: Any, text: str, reply: Any) -> Any:
 
 def _instead_of_a_copy(service: Any, text: str, reply: Any, copied: dict[str, Any]) -> Any | None:
     """The routed path produced a reply the owner already refused: answer by another route and say why."""
-    when = str(copied.get("rejected_at", ""))[:10]
+    when = local_day(copied.get("rejected_at"))
     lead = (f"I was about to give you the same answer you refused on {when} "
             f"({str(copied.get('rejected_as', '')).replace(',', ', ') or 'refused'}), so I stopped and did this instead.")
     # A complaint's own words are never the question: search what the refused reply was answering.

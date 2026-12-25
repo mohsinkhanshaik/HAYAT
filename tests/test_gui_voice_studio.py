@@ -9,6 +9,7 @@ import pytest
 
 from app.gui_theme import Palette
 from app.gui_voice_studio import STAGE_OF, VoicePage, decibels
+from app.localtime import minute
 from app.voice.models import VoiceState
 from tests.conftest import close_window, open_window
 
@@ -151,7 +152,8 @@ def test_conversation_and_live_events_come_from_the_session(voice_page):
     page._conversation_checked = 0
     page.update({}, status("transcribing"))
     text = page.transcript.get("1.0", "end")
-    assert "You  02:29\nLatest earthquake news?" in text and "HAYAT  02:29\nA magnitude 5.0" in text
+    clock = minute("2026-10-05T02:29:00")[11:16]                       # stored in UTC, shown on the owner's clock
+    assert f"You  {clock}\nLatest earthquake news?" in text and f"HAYAT  {clock}\nA magnitude 5.0" in text
     labels = [child.cget("text") for line in page.doing.winfo_children() for child in line.winfo_children()]
     assert "Transcribing…" in labels and "Listening…" in labels
 
@@ -243,3 +245,18 @@ def test_isolated_and_bilingual_voices_carry_the_speed():
     bilingual = BilingualTTS(primary, lambda: None)
     bilingual.speed = 1.3
     assert primary.speed == 1.3 and bilingual.speed == 1.3 and bilingual.voice_name == "en_US-lessac-medium"
+
+
+def test_the_conversation_reads_as_text_on_the_owners_clock(voice_page):
+    """Replies showed "[Phoenix weather](https://...)" and times in UTC (live audit, 2026-12-20)."""
+    page, voice, _studio, _examples, _parent = voice_page
+    stamp = "2026-12-21T01:40:12+00:00"
+    history = [{"role": "user", "content": "what's the weather in *Phoenix*?", "timestamp": stamp},
+               {"role": "assistant", "content": "It is **19 °C**. Source: [Phoenix weather](https://example.org/w)\n- clear", "timestamp": stamp}]
+    voice.session = SimpleNamespace(session_id="s", memory=SimpleNamespace(conversation_history=lambda *_a, **_k: history))
+    page._paint_conversation()
+    shown = page.transcript.get("1.0", "end")
+    assert "It is 19 °C. Source: Phoenix weather\n• clear" in shown and "https://" not in shown and "**" not in shown
+    assert "what's the weather in *Phoenix*?" in shown                       # the owner's words are shown as they were said
+    assert shown.count(minute(stamp)[11:16]) == 2
+    assert page.transcript.tag_ranges("md_bold") and page.transcript.tag_ranges("md_link")

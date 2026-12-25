@@ -58,6 +58,25 @@ def catalog() -> list[dict[str, Any]]:
          "unlocks": "USAJOBS requires it with every request; it is sent only to data.usajobs.gov.",
          "signup": "https://developer.usajobs.gov/apirequest/", "test": "jobs:usajobs",
          "pattern": r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}"},
+        # 2026-12-21
+        {"name": "HAYAT_KEY_FINDWORK", "title": "Findwork · tech and remote jobs", "group": "Jobs",
+         "unlocks": "Findwork's collected developer, design and data jobs, in searches and automatic rounds.",
+         "signup": "https://findwork.dev/developers/", "test": "jobs:findwork"},
+        {"name": "HAYAT_KEY_REED", "title": "Reed · jobs in the United Kingdom", "group": "Jobs",
+         "unlocks": "Reed.co.uk's jobs, for searches you make in the UK.",
+         "signup": "https://www.reed.co.uk/developers/jobseeker", "test": "jobs:reed"},
+        {"name": "HAYAT_KEY_JSEARCH", "title": "JSearch · LinkedIn, Indeed and others through Google for Jobs", "group": "Jobs",
+         "unlocks": "Jobs from many boards at once, for searches you make: HAYAT asks at most 6 times a day, inside the free plan's 200 a month.",
+         "signup": "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch", "test": "jobs:jsearch"},
+        {"name": "HAYAT_KEY_SERPAPI", "title": "SerpApi · Google Jobs", "group": "Jobs",
+         "unlocks": "Google's job search, for searches you make: HAYAT asks at most 8 times a day, inside the free plan's 250 a month.",
+         "signup": "https://serpapi.com/users/sign_up", "test": "jobs:google_jobs"},
+        {"name": "HAYAT_KEY_CAREERONESTOP_ID", "title": "CareerOneStop · user ID", "group": "Jobs",
+         "unlocks": "The US Department of Labor's job search: state job banks and employers across the US (with the token below).",
+         "signup": "https://www.careeronestop.org/Developers/WebAPI/registration.aspx", "test": "jobs:careeronestop"},
+        {"name": "HAYAT_KEY_CAREERONESTOP_TOKEN", "title": "CareerOneStop · API token", "group": "Jobs",
+         "unlocks": "The second half of CareerOneStop's free registration.",
+         "signup": "https://www.careeronestop.org/Developers/WebAPI/registration.aspx", "test": "jobs:careeronestop"},
     ]
     for name, host, title in KEYED_511:
         keys.append({"name": f"HAYAT_KEY_511_{name.upper()}", "title": f"{title} · traffic cameras", "group": "Cameras",
@@ -84,15 +103,16 @@ def mask(value: str | None) -> str:
     return "set · ends …" + value[-4:] if len(value) > 8 else "set"
 
 
-def status(path: Path = ENV_PATH) -> list[dict[str, Any]]:
+def status(path: Path | None = None) -> list[dict[str, Any]]:
     values = read_env(path)
     return [{**item, "state": mask(os.environ.get(item["name"]) or values.get(item["name"]))} for item in catalog()]
 
 
-def read_env(path: Path = ENV_PATH) -> dict[str, str]:
+def read_env(path: Path | None = None) -> dict[str, str]:
+    """The saved keys. Without a path: the project's .env, looked up at each call, so that a test's own file is the one that is read."""
     values = {}
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in (path or ENV_PATH).read_text(encoding="utf-8").splitlines():
             key, separator, value = line.partition("=")
             if separator and _NAME.fullmatch(key.strip()):
                 values[key.strip()] = value.strip().strip('"')
@@ -101,8 +121,9 @@ def read_env(path: Path = ENV_PATH) -> dict[str, str]:
     return values
 
 
-def save(name: str, value: str, path: Path = ENV_PATH) -> str:
+def save(name: str, value: str, path: Path | None = None) -> str:
     """Write one key into .env (other lines untouched) and apply it now. Returns the masked state."""
+    path = path or ENV_PATH
     value = _valid(name, value)
     with _lock:
         lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
@@ -115,7 +136,8 @@ def save(name: str, value: str, path: Path = ENV_PATH) -> str:
     return mask(value)
 
 
-def remove(name: str, path: Path = ENV_PATH) -> None:
+def remove(name: str, path: Path | None = None) -> None:
+    path = path or ENV_PATH
     if name not in {item["name"] for item in catalog()}:
         raise ValueError("Unknown key name.")
     with _lock:

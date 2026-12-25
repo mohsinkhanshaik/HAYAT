@@ -17,6 +17,7 @@ The rules here:
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 US_STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
@@ -119,6 +120,114 @@ def country_of(want: str) -> str | None:
     return subdivision[0] if subdivision else _country(value)
 
 
+#: Country names people type -> the name used here, for the countries the job reading (REGIONS) has no name for.
+_OTHER_COUNTRIES = {
+    **dict.fromkeys(("england", "scotland", "wales", "northern ireland", "great britain"), "UK"), "ireland": "Ireland", "sweden": "Sweden",
+    "norway": "Norway", "denmark": "Denmark", "finland": "Finland", "switzerland": "Switzerland", "austria": "Austria", "italy": "Italy",
+    "portugal": "Portugal", "belgium": "Belgium", "romania": "Romania", "czechia": "Czechia", "czech republic": "Czechia",
+    "greece": "Greece", "hungary": "Hungary", "ukraine": "Ukraine", "turkey": "Turkey", "new zealand": "New Zealand", "japan": "Japan",
+    "china": "China", "south korea": "South Korea", "indonesia": "Indonesia", "malaysia": "Malaysia", "vietnam": "Vietnam",
+    "thailand": "Thailand", "bangladesh": "Bangladesh", "sri lanka": "Sri Lanka", "nepal": "Nepal", "saudi arabia": "Saudi Arabia",
+    "qatar": "Qatar", "israel": "Israel", "egypt": "Egypt", "kenya": "Kenya", "nigeria": "Nigeria", "south africa": "South Africa",
+    "argentina": "Argentina", "chile": "Chile", "colombia": "Colombia",
+}
+_BY_CODE = {"in": "India", "gb": "UK", "us": "US", "de": "Germany", "ca": "Canada", "au": "Australia", "fr": "France", "nl": "Netherlands",
+            "sg": "Singapore", "es": "Spain", "pl": "Poland", "mx": "Mexico", "br": "Brazil", "ch": "Switzerland", "at": "Austria",
+            "be": "Belgium", "it": "Italy", "nz": "New Zealand", "za": "South Africa", "ae": "UAE", "ph": "Philippines", "pk": "Pakistan",
+            "se": "Sweden", "ro": "Romania", "ie": "Ireland"}
+_OTHER_CITIES = {
+    **dict.fromkeys(("stockholm", "gothenburg", "göteborg", "malmo", "malmö", "uppsala"), "se"),
+    **dict.fromkeys(("bucharest", "cluj napoca", "timisoara", "iasi"), "ro"), **dict.fromkeys(("basel", "bern", "lausanne"), "ch"),
+    "dublin": "ie", "cork": "ie", "dubai": "ae", "abu dhabi": "ae", "manila": "ph", "karachi": "pk", "lahore": "pk",
+}
+_NOT_ONE_COUNTRY = frozenset({"EU", "LATAM", "APAC", "Worldwide"})
+
+
+@lru_cache(maxsize=512)
+def country_for(place: str) -> str:
+    """The country a place is in, also when a city is named without it: "Leeds" -> "UK", "Bengaluru" -> "India"; "" when unknown.
+
+    The job boards' cities and the countries' own names come first ("Morocco" was a town in Indiana, and so the US, until 2026-12-24),
+    then the GeoNames list on this computer (when it is there), and only a name that belongs to one country there counts: a name
+    several countries share stays unknown rather than guessed.
+    """
+    value = " ".join(str(place or "").split())
+    found = country_of(value)
+    if found and found not in _NOT_ONE_COUNTRY:
+        return found
+    parts = [part for part in (_norm(piece) for piece in value.split(",")) if part]
+    for part in reversed(parts):
+        if part in _OTHER_COUNTRIES:
+            return _OTHER_COUNTRIES[part]
+    from app.jobs.keyed import CITY_COUNTRY
+    for part in parts:
+        code = next((cities[name] for name in _aliases(part) for cities in (CITY_COUNTRY, _OTHER_CITIES) if name in cities), None)
+        if code:
+            return _BY_CODE[code]
+    from app.calendar_facts import _code as letters_of
+    from app.location_privacy import country_name
+    for part in reversed(parts):
+        if len(part) > 3 and (letters := letters_of(part)):              # UK, USA and UAE are known by now, and "are" is no country
+            return _BY_CODE.get(letters.lower()) or country_name(letters)
+    codes = _countries_named(parts[0]) if parts else frozenset()
+    return next(iter(codes)) if len(codes) == 1 else ""
+
+
+def split_places(text: str) -> list[str]:
+    """The places a search names, one by one: "Leeds; Toronto" is two, "Detroit, MI" is one."""
+    return [part.strip() for part in re.split(r"[;|]", str(text or "")) if part.strip()]
+
+
+def province_code(place: str) -> str:
+    """The two letters of the Canadian province a place names ("Toronto, ON", "Ontario" -> "ON"); "" when it names none."""
+    found = next((part for part in map(_subdivision, str(place or "").split(",")) if part and part[0] == "Canada"), None)
+    return found[1] if found else ""
+
+
+def country_code(place: str) -> str:
+    """The two letters of the country a place is in, for the job APIs that search by country; "" when unknown."""
+    return next((code for code, name in _BY_CODE.items() if name == country_for(place)), "")
+
+
+@lru_cache(maxsize=1)
+def _town_countries(path: str, _changed: float) -> dict[str, str]:
+    """Every place name of the local GeoNames list -> its country's code, "" when several countries have one of that name. A region bears its name like a town: Goa is
+    a town in the Philippines and a state of India.
+
+    Read once (under a second, about 14 MB): looking through the file again for each of hundreds of postings' places took
+    a second each.
+    """
+    import csv
+
+    from app.location_privacy import region_words
+
+    found: dict[str, str] = {}
+    regions: set[tuple[str, str]] = set()
+    with open(path, encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            name, code = _norm(row.get("name") or ""), str(row.get("cc") or "").strip()
+            regions.add((row.get("admin1") or "", code))
+            if name:
+                found[name] = code if found.get(name, code) == code else ""
+    for region, code in sorted(regions):
+        own = _norm(region)
+        for word in {own, *map(_norm, region_words(region))} - {""}:
+            if word in found or word == own:                       # the part of a longer name only casts doubt on a town: "Java" of West Java
+                found[word] = code if found.get(word, code) == code else ""
+    return found
+
+
+def _countries_named(city: str) -> frozenset[str]:
+    """The country that has a place of exactly this name in the local GeoNames list (data/places/places.csv)."""
+    from app.location_privacy import PLACES_FILE, country_name
+
+    try:
+        code = _town_countries(str(PLACES_FILE), PLACES_FILE.stat().st_mtime).get(city, "")
+    except OSError:  # the list is optional; without it a town outside the boards' cities stays unknown
+        return frozenset()
+    return frozenset(filter(None, [_BY_CODE.get(code.lower()) or country_name(code)])) if code else frozenset()
+
+
 def remote_open_to(place: str, want: str, *, regions: list[str] | tuple[str, ...] = ()) -> bool:
     """Whether a *remote* posting may be done from the filter place.
 
@@ -135,8 +244,8 @@ def remote_open_to(place: str, want: str, *, regions: list[str] | tuple[str, ...
         # not recognise ("Portugal", "Panama") is a restriction to that place, not an open door.
         leftover = re.sub(r"[^A-Za-z]+", " ", _REMOTE.sub(" ", str(place or ""))).strip()
         return not leftover
-    country = country_of(want)
-    if country is None:
+    country = country_of(want) or country_for(want)  # "Leeds" can take a remote job open to the UK
+    if not country:
         return False
     return country in allowed or ("EU" in allowed and country in _EU)
 
@@ -163,5 +272,9 @@ def place_matches(place: str, want: str, *, regions: list[str] | tuple[str, ...]
         return known_city and any(f" {alias} " in text for alias in aliases)
     country = _country(value)
     if country:
-        return country in _countries_in(place) or country in (regions or ())
+        named = _countries_in(place)
+        if country in named or country in (regions or ()):
+            return True
+        # A town without its country ("London") is still in the UK.
+        return not named and not regions and any(country_for(part) == country for part in split_places(place))
     return any(f" {alias} " in text for alias in aliases)

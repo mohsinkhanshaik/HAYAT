@@ -525,3 +525,15 @@ def test_a_conversation_reply_never_shows_an_invented_phone_number(tmp_path):
 def test_history_told_in_the_passive_is_not_a_contact_check(text, claim):
     from app.action_claims import unbacked_claims
     assert bool(unbacked_claims(text)) is claim
+
+
+def test_quoted_wording_for_the_owner_is_no_claim():
+    """Advice on asking for a pay rise was written twice, 13 seconds more, and still got "Not done ... sent a message" (live, 2026-12-23)."""
+    from app.action_claims import unbacked_claims
+
+    advice = ('Strong framing:\n- "I\'ve taken on more responsibility…"\n- "Here\'s what I\'ve delivered…"\n\nInstead of “I sent you an email about it last week”, ask for a time.\n\n'
+              '4. Ask clearly\n"We\'ve delivered three projects early. Can we discuss my pay?"')
+    assert unbacked_claims(advice) == []
+    for claim in ('I sent "Hello Sarah, I miss you" to Sarah.', "I've emailed Sarah. “Great news”, she says."):
+        assert unbacked_claims(claim)
+    assert unbacked_claims('I saved the report to "D:\\nothing\\here\\x.pdf".', exists=lambda _path: False)

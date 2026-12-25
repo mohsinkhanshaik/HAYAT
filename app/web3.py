@@ -116,6 +116,8 @@ class Web3Data:
                                   "networks": [], "gaps": [], "refused": [{"network": name, "host": host,
                                   "why": "its explorer answers automated requests with a browser challenge; HAYAT does not get around it"}
                                   for name, host in REFUSED], "basis": READ_ONLY}
+        from app.research.access import after_its_name
+
         try:
             fees = self._json(MEMPOOL + "v1/fees/recommended", 64 * 1024, ttl)
             pool = self._json(MEMPOOL + "mempool", 512 * 1024, ttl)
@@ -148,7 +150,7 @@ class Web3Data:
             result["networks"].append(bitcoin)
         except Exception as exc:  # one network unreachable leaves the others standing
             log_swallowed(_log, "reading Bitcoin network state")
-            result["gaps"].append(f"Bitcoin (mempool.space): {type(exc).__name__}")
+            result["gaps"].append(f"Bitcoin: mempool.space {after_its_name(exc)}")
         for key, name, base, coin in EVM:
             try:
                 stats = self._json(base + "stats", 256 * 1024, ttl)
@@ -165,9 +167,9 @@ class Web3Data:
                     "source": base.split("/")[2]})
             except Exception as exc:
                 log_swallowed(_log, f"reading {name} network state")
-                result["gaps"].append(f"{name} ({base.split('/')[2]}): {type(exc).__name__}")
+                result["gaps"].append(f"{name}: {base.split('/')[2]} {after_its_name(exc)}")
         if not result["networks"]:
-            raise ValueError("No blockchain source answered: " + "; ".join(result["gaps"]))
+            raise ValueError("No blockchain figures now. " + ". ".join(result["gaps"]) + ".")
         return result
 
     def blocks(self, chain: str = "bitcoin", limit: int = 10) -> dict[str, Any]:

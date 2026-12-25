@@ -10,12 +10,14 @@ from __future__ import annotations
 import gc
 import logging
 import os
+import sys
 import threading
 from enum import StrEnum
 from typing import Any, Iterable
 
 import httpx
 
+from app.http_trust import verify_for
 from app.logging import log_swallowed
 from app import concurrency
 from app.portable import CONTEXT_LENGTH
@@ -77,7 +79,7 @@ class ResourceController:
         endpoints = {str(provider.base_url).rstrip("/") for provider in self._ollama_providers()}
         for base_url in sorted(endpoints):
             try:
-                response = httpx.get(f"{base_url}/api/ps", timeout=3.0)
+                response = httpx.get(f"{base_url}/api/ps", timeout=3.0, verify=verify_for(base_url, env=True))
                 response.raise_for_status()
                 names = [str(row.get("name") or row.get("model") or "").strip()
                          for row in response.json().get("models", [])]
@@ -85,6 +87,7 @@ class ResourceController:
                     result = httpx.post(
                         f"{base_url}/api/generate",
                         json={"model": name, "prompt": "", "stream": False, "keep_alive": 0},
+                verify=verify_for(base_url, env=True),
                         timeout=15.0,
                     )
                     result.raise_for_status()
@@ -102,7 +105,8 @@ class ResourceController:
                 "external_processes_terminated": False,
             }
             cleared = self._clear_runtime_caches()
-            collected = gc.collect()
+            window = sys.modules.get("app.gui_resources")          # with a window open, only its own thread may free what Tk made
+            collected = window.collect_unused() if window is not None else gc.collect()
             trimmed = self._trim_working_set()
             after = self._memory_snapshot()
             report = {

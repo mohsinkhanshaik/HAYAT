@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.logging import log_swallowed
+from app.localtime import day as local_day
 
 _log = logging.getLogger(__name__)
 #: How far back tool calls are counted.
@@ -115,7 +116,7 @@ def usefulness_report(runtime: Any, now: datetime | None = None) -> dict[str, An
             parts.append(f"prediction lift {measured['prediction_lift'] * 100:+.0f} points over the usual rate")
         if measured.get("calibration_error") is not None:
             parts.append(f"calibration error {measured['calibration_error']:.3f}")
-        lines.append(f"- Last measured on {str(measured['measured_at'])[:10]}: " + ", ".join(parts) + ".")
+        lines.append(f"- Last measured on {local_day(measured['measured_at'])}: " + ", ".join(parts) + ".")
     else:
         lines.append("- Abilities: never measured on this computer. Say \"show me your scorecard\" to measure them.")
     if tools.get("started"):

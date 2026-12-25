@@ -8,13 +8,19 @@ Everything is local and free. Nothing new needs to be installed: the toolkit use
 
 ## Set it up once
 
-1. Tell HAYAT your business details. These are printed on every invoice.
-   - "Set my business profile: business name Mohsin Studio, email me@example.com, default currency USD, payment instructions: pay by bank transfer to ..."
+1. Tell HAYAT your business details: open the Business window and press **My details**, or say it. These are printed on every invoice.
+   Until they are filled in, an invoice carries no sender, and HAYAT tells you so beside it (never on the paper your client gets). Once
+   they are there, the PDFs of your unpaid invoices and open quotes are made again with your name on them.
+   - "Set my business profile: business name Bluebird Studio, email me@example.com, default currency USD, payment instructions: pay by bank transfer to ..."
    - Put only what a client needs to pay you. Never put passwords or card numbers in the profile.
 2. Set a monthly income goal: "Set my income goal to 2000 dollars."
 3. To email invoices from HAYAT, open the Business window and press **Email setup**. Give your email address and an app password. For Gmail, make the app password under Google Account, Security, App passwords, which needs 2-step verification. Gmail, Outlook, Yahoo, iCloud and Zoho servers are filled in for you; for another provider, give its mail server. The password is kept in the Windows credential store, never in a file. HAYAT then logs in once to check it works, without sending anything. Advanced setups can still use the `email` section of `config/settings.yaml`, which takes priority.
 
 ## Everyday use
+
+Say it in your own words. "I spent 38.50 on printer ink yesterday", "Harbour Cafe has paid the invoice", "who owes me money?" and
+"how many hours did I work this week?" are understood as they are, and "undo that" takes the last entry back. All of it is
+described in [your own books](own-books.md).
 
 | You want to | Say something like |
 | --- | --- |
@@ -22,13 +28,17 @@ Everything is local and free. Nothing new needs to be installed: the toolkit use
 | Track time | "Log 2.5 hours for Acme on the landing page" |
 | Time as you work | "Start a work timer for Acme: homepage design", then "Stop the work timer" |
 | Quote a job | "Create a quote for Acme: logo design 150, two revisions 40 each, 5% tax" |
-| Turn the quote into an invoice | "Create an invoice for Acme from quote Q-2026-0001" |
+| Turn the quote into an invoice | "Create an invoice for Acme from quote Q-2026-0001", or just "Acme accepted the quote" |
+| Write an invoice | "Create an invoice for Acme for 3 hours at 40 dollars for web design" |
+| Remind someone to pay | "Write a payment reminder to Acme" |
 | Bill your hours | "Create an invoice for Acme with my unbilled time, due in 14 days" |
 | Send it | "Email invoice INV-2026-0001 to Acme", or select it and press **Email invoice** in the Business window (the email tool's approval rules apply) |
 | Record payment | "Mark invoice INV-2026-0001 as paid, reference bank-1234" |
 | See who owes you | "Show my unpaid invoices" or "Show my overdue invoices" |
 | Record a cost | "Record an expense of 12.50 for software: domain renewal" |
 | See the month | "Show my business report" or "How much did I earn last month?" |
+| Ask about anything in it | "What did I spend on software this year?", "Who is my best client?" |
+| Take an entry back | "Undo that", or "it was 48.50" right after it |
 | Prepare taxes | "Export my business records for taxes for 2026" |
 
 Invoices are numbered INV-YYYY-NNNN and quotes Q-YYYY-NNNN, with no gaps. A mistaken invoice is voided, never deleted, and any hours on it become unbilled again. A payment can be partial, and a repeated payment reference is not counted twice.
@@ -44,12 +54,29 @@ accounting books. No paying customers remains a lack of paid evidence, and a sma
 cohort does not establish future conversion or market size. The assistant can use
 the same `business_pilot` and `business_pilot_save` tools. Verification and limits.
 
+## How likely is it to work?
+
+"How likely is my business to make a profit?", "simulate my business plan", "how much money do I need up front for my
+business?", or **Business → Business model → How likely is it?** HAYAT plays the first year of the plan you saved 4,000
+times. In each one every number except your price is a little different from the plan (up to 50% for rough guesses, 25%
+for fair estimates, 10% for tested numbers), and each lead buys or does not, as in life. From that it says:
+
+- how likely a month is to cover everything, your own time included, and to reach your target;
+- the middle month, and the range eight months in ten fall in;
+- how much money is needed before sales carry the costs, in nine years out of ten;
+- which number decides the result, and how much of it is luck;
+- which single change would help most, tried on the same played years.
+
+A saved paid pilot counts at once: with 3 buyers from 40 leads, the planned 10% conversion becomes about 8%, and a plan
+that looked like 71% is 51%. Say how many customers buy again each month for subscriptions and regulars. These are the
+odds of the plan as you wrote it, not a forecast of the market: taxes, late payment, seasons and competitors are not in it.
+
 ## Start a business or service
 
 Not sure what to sell yet? HAYAT can take you from an idea to your first invoice. Open the Business window's **Launch** tab, or just ask.
 
 1. **Find an idea that fits.** "Give me business ideas for someone who knows Arabic and design." HAYAT matches 16 low-cost businesses one person can start (writing, design, social media, websites, tutoring, translation, virtual assistance, video editing, bookkeeping, IT help, CVs, data work, digital products, photography, handmade goods, coaching) to your skills, hours and budget. Each comes with what you need to start, where first clients are, a first offer, and how to check demand. It promises no income and recites no prices: check real rates with research.
-2. **Start it.** "Start a business called Mohsin Designs offering logos and brand kits for small businesses." You get a 12-step launch plan. HAYAT ticks steps off by itself when your books show them done: a service priced, your business details filled in, ten leads found, three contacted, the first invoice sent, withdrawals set up. You tick the rest, such as checking demand and local rules.
+2. **Start it.** "Start a business called Bluebird Designs offering logos and brand kits for small businesses." You get a 12-step launch plan. HAYAT ticks steps off by itself when your books show them done: a service priced, your business details filled in, ten leads found, three contacted, the first invoice sent, withdrawals set up. You tick the rest, such as checking demand and local rules. **Do this step** (or a double-click on it) opens what the chosen step needs: a form (your offer, a service with its price, your details), the leads or products, the website or the marketing kit, or a question for HAYAT that is ready in the chat box.
 3. **Price it.** "Calculate my hourly rate for 2000 dollars a month at 20 hours a week." The price calculator works back from what you want to keep, after tax, costs and four weeks off a year. Then add your services with their prices and what is included.
 4. **Show it.** "Make a website for my business" writes a one-page website with your services, prices and contact email. "Make my marketing kit" writes your pitch, a profile or gig description, an outreach email, a follow-up, social posts and a price list, ready to edit.
 5. **Sell it.** Track leads, review the outreach, then "quote from service" makes a quote PDF that becomes an invoice when they say yes. Payments happen through a separately configured provider; the wallet records actual receipts and withdrawals.
@@ -249,7 +276,7 @@ Supported currencies: USD, INR, EUR, GBP, AED, SAR, PKR, BDT, SGD, MYR, CHF, ZAR
 
 ## Tools
 
-`business_profile_set`, `business_profile`, `client_add`, `client_list`, `time_log`, `time_timer_start`, `time_timer_stop`, `time_unbilled`, `quote_create`, `invoice_create`, `invoice_get`, `invoice_list`, `invoice_record_payment`, `invoice_void`, `expense_record`, `expense_list`, `lead_add`, `lead_update`, `lead_list`, `income_goal_set`, `business_report`, `business_export`, `wallet_balance`, `wallet_record_income`, `wallet_payout_setup`, `wallet_payout_clear`, `wallet_withdraw`, `wallet_withdrawal_done`, `wallet_withdrawal_cancel`, `business_ideas`, `venture_start`, `venture_status`, `venture_step_done`, `service_add`, `service_list`, `quote_from_service`, `rate_calculator`, `landing_page_create`, `marketing_kit_create`, `publish_website_prepare`, `form_fill_prepare`, `pending_actions`, `income_streams`, `business_brief`, `find_prospects`.
+`business_profile_set`, `business_profile`, `client_add`, `client_list`, `time_log`, `time_timer_start`, `time_timer_stop`, `time_unbilled`, `quote_create`, `invoice_create`, `invoice_reminder`, `invoice_get`, `invoice_list`, `invoice_record_payment`, `invoice_void`, `expense_record`, `expense_list`, `lead_add`, `lead_update`, `lead_list`, `income_goal_set`, `business_report`, `business_export`, `wallet_balance`, `wallet_record_income`, `wallet_payout_setup`, `wallet_payout_clear`, `wallet_withdraw`, `wallet_withdrawal_done`, `wallet_withdrawal_cancel`, `business_ideas`, `venture_start`, `venture_status`, `venture_step_done`, `service_add`, `service_list`, `quote_from_service`, `rate_calculator`, `landing_page_create`, `marketing_kit_create`, `publish_website_prepare`, `form_fill_prepare`, `pending_actions`, `income_streams`, `business_brief`, `find_prospects`, `books_question`, `books_undo`.
 
 `find_prospects` uses the `web_search` permission (already allowed; privacy mode switches it off) and writes only to the books and `data/artifacts/business/leads/`.
 

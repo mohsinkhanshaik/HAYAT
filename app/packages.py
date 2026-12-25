@@ -397,9 +397,28 @@ class PackageInstaller:
                 continue
         return rows[-max(1, limit):]
 
-    def status(self) -> dict[str, Any]:
+    @staticmethod
+    def installed_here(name: str) -> dict[str, Any]:
+        """Whether a program or a Python package of this name is on this computer. Looks it up nowhere else."""
+        import importlib.metadata as metadata
+
+        from app.windows.programs import installed_programs
+
+        package = None
+        for candidate in dict.fromkeys((name, name.replace(" ", "-"), name.replace(" ", "_"))):
+            try:
+                found = metadata.distribution(candidate)
+            except (metadata.PackageNotFoundError, ValueError):
+                continue
+            package = {"name": found.metadata["Name"] or candidate, "version": found.version}
+            break
+        return {"asked": name, "package": package, "programs": installed_programs(name)}
+
+    def status(self, name: str = "") -> dict[str, Any]:
+        """What was installed and refused; with a name, whether that program or package is on this computer."""
         rows = self.history(200)
         return {
+            **(self.installed_here(name) if name.strip() else {}),
             "installed_this_session": self._installed_this_session,
             "session_limit": self.session_limit,
             "installed_total": sum(1 for row in rows if row.get("ok")),

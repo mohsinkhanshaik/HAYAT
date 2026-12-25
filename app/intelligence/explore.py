@@ -1149,12 +1149,18 @@ WAVE5_TOOLS = ("offshore_sites", "water_levels", "radiation_levels", "tectonic_p
 #: Sixth wave (2026-12-19): radio (radio.py, listening through radio_player.py), electricity and connectivity
 #: (utilities.py).
 WAVE6_TOOLS = ("radio_stations", "radio_station", "radio_play", "radio_stop", "electricity_access", "connectivity_near")
-EXPLORE_TOOLS = OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS + WAVE4_TOOLS + WAVE5_TOOLS + WAVE6_TOOLS
+#: Seventh wave (2026-12-20): everyday facts (everyday.py). Their APIs close themselves to robots, so a sentence goes to
+#: them only when the owner chose to skip robots.txt for their own requests; otherwise it is answered as before.
+WAVE7_TOOLS = ("public_holidays", "air_quality", "chemical_compound")
+#: Eighth wave (2026-12-21): the weather question itself answered (weather_answer.py), a place's guide, the day's headlines.
+WAVE8_TOOLS = ("weather_forecast", "place_guide", "news_headlines")
+EXPLORE_TOOLS = (OWN_TOOLS + NEIGHBOUR_TOOLS + WAVE3_TOOLS + WAVE4_TOOLS + WAVE5_TOOLS + WAVE6_TOOLS + WAVE7_TOOLS
+                 + WAVE8_TOOLS)
 #: Asked before the deep look, fusion and world requests in tools.direct_plan: naming an airport is more specific
 #: than "the weather at a place", and a water level, a dose rate, a plate, a power plant or the rocks under a place
 #: more specific than the picture around it.
 EXPLORE_FIRST = ("airport_weather", "water_levels", "radiation_levels", "tectonic_plates", "power_plants", "geology_at",
-                 "offshore_sites", "travel_reach") + WAVE6_TOOLS
+                 "offshore_sites", "travel_reach") + WAVE6_TOOLS + WAVE7_TOOLS
 #: explore kind → the module whose report_lines writes its reply.
 REPORTERS = {"transit": "transit", "gnss": "gnss", "gnss_world": "gnss", "airspace": "airspace", "perimeters": "ground",
              "whales": "ground", "street_photo": "ground", "camera_check": "camera_health",
@@ -1164,7 +1170,9 @@ REPORTERS = {"transit": "transit", "gnss": "gnss", "gnss_world": "gnss", "airspa
              "offshore": "seas", "water_levels": "waterways", "radiation": "radiation", "plates": "plates",
              "power_plants": "power_plants", "geology": "geology", "reach": "reach",
              "radio": "radio", "radio_station": "radio", "radio_play": "radio", "radio_stop": "radio",
-             "electricity": "utilities", "connectivity": "utilities"}
+             "electricity": "utilities", "connectivity": "utilities",
+             "holidays": "everyday", "air": "everyday", "compound": "everyday", "weather_forecast": "weather_answer",
+             "place_guide": "place_guide", "headlines": "headlines"}
 
 
 def register_explore_tools(registry: Any, explore: Explore) -> None:
@@ -1262,6 +1270,11 @@ def register_explore_tools(registry: Any, explore: Explore) -> None:
     from app.intelligence.everyday import Everyday, register_everyday_tools
     explore.everyday = Everyday(explore)
     register_everyday_tools(registry, explore.everyday)
+    # Eighth (2026-12-21): what a town has, named by a travel guide or the open map instead of from memory.
+    from app.intelligence.place_guide import PlaceGuide, register_place_guide
+    from app.research.people_finder import WIKIMEDIA_HEADERS
+    explore.place_guide = PlaceGuide(explore, WIKIMEDIA_HEADERS)
+    register_place_guide(registry, explore.place_guide)
 
 
 # ---------------------------------------------------------------------- chat
@@ -1269,6 +1282,8 @@ _LEAD = r"^(?:(?:hey\s+)?hayat[\s,.!:-]*)?(?:please\s+)?(?:(?:can|could|would)\s
 _END = r"\s*[?.!]*$"
 _PLACE = r"(?P<place>(?!(?:the\s+)?(?:last|next)\s)[^\s,?.!].{0,60}?)"
 _NOW = r"(?:\s+(?:now|right\s+now|today|tonight|currently))?"
+#: "How high is Mount Rainier in metres?" looked for a place called "Mount Rainier in metres" (22 December 2026).
+_IN_UNITS = r"(?:\s+in\s+(?:met(?:re|er)s?|feet|foot|ft|m|kilomet(?:re|er)s?|km|miles))?"
 _AURORA = r"(?:the\s+)?(?:aurora(?:\s+(?:borealis|australis))?|auroras|northern\s+lights|southern\s+lights|polar\s+lights)"
 #: Fifth wave. The federal waterways PEGELONLINE measures, in English and German (waterways.RIVERS maps them).
 _RIVER = (r"(?P<river>rhine|rhein|danube|donau|elbe|moselle|mosel|main|weser|oder|odra|neckar|ems|saar|havel|spree|saale|"
@@ -1297,6 +1312,30 @@ def _sea_kind(word: str) -> str:
 
 def _c(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.IGNORECASE)
+
+
+def _everyday(tool: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """A seventh-wave step, or None while the owner obeys robots.txt: then the question is answered as it was before."""
+    from app.research.access_routes import owner_settings
+
+    return (tool, arguments) if owner_settings().get("robots") == "skip_for_owner" else None
+
+
+def _holiday_year(words: str | None) -> dict[str, int]:
+    from datetime import date
+
+    said = " ".join(str(words or "").lower().split())
+    if found := re.search(r"\b(?:19|20)\d\d\b", said):
+        return {"year": int(found.group())}
+    return {"year": date.today().year + 1} if "next year" in said else {"year": date.today().year - 1} if "last year" in said else {}
+
+
+#: What stands before "holidays": public, bank, national; plain "holidays in Spain" is a trip as often as a list.
+_HOLIDAYS = r"(?:public|bank|national|federal|statutory|official|legal)\s+holidays?"
+_COUNTRY = r"(?:the\s+)?(?P<country>[A-Za-z][A-Za-z .'-]{1,40}?)"
+_YEAR = r"(?P<year>\s+(?:(?:in|for|of)\s+)?(?:(?:19|20)\d\d|this\s+year|next\s+year|last\s+year))?"
+_AIR = r"(?:air\s+quality(?:\s+index)?|air\s+pollution(?:\s+levels?)?|aqi|pm\s?2[.,]?5(?:\s+levels?)?|pm\s?10(?:\s+levels?)?|smog)"
+_COMPOUND = r"(?P<name>(?!the\b|a\b|an\b|this\b|that\b|my\b|it\b)[A-Za-z0-9][A-Za-z0-9 ,'()\[\]-]{1,60}?)"
 
 
 ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[str, Any]]]], ...] = (
@@ -1422,13 +1461,13 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
      lambda m: ("place_elevation", {"place": m["a"], "to": m["b"]})),
     (_c(_LEAD + r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:elevation|height\s+above\s+sea\s+level|altitude\s+above\s+sea\s+level)\s+"
         r"(?:of|at|in|for)\s+(?!(?:a\s+|the\s+)?(?:privileges?|rights?|admin|administrator|permissions?|process|the\s+sun|the\s+moon)\b)"
-        + _PLACE + _END),
+        + _PLACE + _IN_UNITS + _END),
      lambda m: ("place_elevation", {"place": m["place"]})),
-    (_c(_LEAD + r"how\s+(?:high|far)\s+above\s+sea\s+level\s+is\s+" + _PLACE + _END),
+    (_c(_LEAD + r"how\s+(?:high|far)\s+above\s+sea\s+level\s+is\s+" + _PLACE + _IN_UNITS + _END),
      lambda m: ("place_elevation", {"place": m["place"]})),
     (_c(_LEAD + r"how\s+(?:high|low)\s+is\s+" + _PLACE + r"\s+(?:above|below)\s+sea\s+level" + _END),
      lambda m: ("place_elevation", {"place": m["place"]})),
-    (_c(_LEAD + r"how\s+high\s+is\s+(?P<place>(?:mount|mt\.?|mont|monte|the\s+summit\s+of|the\s+top\s+of)\s+[^\s,?.!].{0,50}?)" + _END),
+    (_c(_LEAD + r"how\s+high\s+is\s+(?P<place>(?:mount|mt\.?|mont|monte|the\s+summit\s+of|the\s+top\s+of)\s+[^\s,?.!].{0,50}?)" + _IN_UNITS + _END),
      lambda m: ("place_elevation", {"place": m["place"]})),
     (_c(_LEAD + r"is\s+" + _PLACE + r"\s+(?:below|under|above)\s+sea\s+level" + _END),
      lambda m: ("place_elevation", {"place": m["place"]})),
@@ -1614,6 +1653,32 @@ ROUTES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, dict[s
         r"phone\s+masts?|telecom(?:munication)?s?\s+masts?|telecom\s+towers?|internet\s+access)\s+(?:near|in|around|close\s+to)\s+"
         + _PLACE + _END),
      lambda m: ("connectivity_near", {"place": m["place"]})),
+    # Seventh wave (2026-12-20), everyday facts (everyday.py). "What is the air quality in Delhi right now?" was
+    # answered from 53 web pages in three minutes; the source made for it needs one request (live audit, 2026-12-20).
+    (_c(_LEAD + r"(?:(?:what|how)(?:['’]?s|\s+is|\s+are)\s+|show\s+(?:me\s+)?|check\s+|tell\s+me\s+|get\s+(?:me\s+)?)?(?:the\s+)?(?:current\s+|"
+        r"live\s+)?" + _AIR + r"\s+(?:like\s+)?(?:in|at|for|near|around|of)\s+" + _PLACE + _NOW + _END),
+     lambda m: _everyday("air_quality", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:how(?:['’]?s|\s+is)\s+the\s+air|is\s+(?:the\s+)?air\s+(?:(?:very|too)\s+)?(?:safe|clean|bad|good|polluted|ok(?:ay)?|"
+        r"healthy|breathable)(?:\s+to\s+breathe)?)\s+(?:in|at|near|around)\s+" + _PLACE + _NOW + _END),
+     lambda m: _everyday("air_quality", {"place": m["place"]})),
+    (_c(_LEAD + r"(?P<place>[A-Za-z][A-Za-z .'-]{1,40}?)\s+(?:air\s+quality(?:\s+index)?|aqi|air\s+pollution)" + _NOW + _END),
+     lambda m: None if re.match(r"(?i)(?:what|how|is|the|define|explain|improve|indoor|check|my|our|good|bad|poor|clean|current)\b",
+                                m["place"]) else _everyday("air_quality", {"place": m["place"]})),
+    (_c(_LEAD + r"(?:(?:what|which)(?:['’]?s|\s+are|\s+is)?\s+|show\s+(?:me\s+)?|list\s+|tell\s+me\s+|give\s+me\s+)?(?:all\s+)?(?:the\s+)?"
+        r"(?:next\s+|upcoming\s+)?" + _HOLIDAYS + r"\s+(?:(?:are\s+there\s+)?(?:in|for|of))\s+" + _COUNTRY + _YEAR + _END),
+     lambda m: _everyday("public_holidays", {"country": m["country"], **_holiday_year(m["year"])})),
+    (_c(_LEAD + r"when(?:['’]?s|\s+is|\s+are)\s+(?:the\s+)?(?:next\s+)?" + _HOLIDAYS + r"\s+(?:in|for|of)\s+" + _COUNTRY + _YEAR + _END),
+     lambda m: _everyday("public_holidays", {"country": m["country"], **_holiday_year(m["year"])})),
+    (_c(_LEAD + r"is\s+(?:today|tomorrow|it)\s+a\s+" + _HOLIDAYS + r"\s+in\s+" + _COUNTRY + r"(?:\s+(?:today|tomorrow))?" + _END),
+     lambda m: _everyday("public_holidays", {"country": m["country"]})),
+    (_c(_LEAD + r"(?P<country>[A-Za-z][A-Za-z .'-]{1,40}?)(?:['’]s)?\s+" + _HOLIDAYS + _YEAR + _END),
+     lambda m: None if re.match(r"(?i)(?:what|which|when|is|are|the|next|list|show|define|explain|how|why|all|upcoming|any)\b",
+                                m["country"]) else
+     _everyday("public_holidays", {"country": m["country"], **_holiday_year(m["year"])})),
+    (_c(_LEAD + r"(?:what(?:['’]?s|\s+is)\s+|show\s+(?:me\s+)?|find\s+|look\s+up\s+|give\s+me\s+)?(?:the\s+)?(?:(?:chemical|molecular)\s+formula|"
+        r"(?:molecular|molar|formula)\s+(?:weight|mass)|iupac\s+name|smiles(?:\s+(?:string|code))?|pubchem\s+(?:entry|page|record|id))\s+"
+        r"(?:of|for)\s+" + _COMPOUND + _END),
+     lambda m: _everyday("chemical_compound", {"name": m["name"]})),
     (_c(_LEAD + r"is\s+there\s+(?:any\s+)?(?:mobile|phone|cell|internet|network|wi-?fi)\s+(?:signal|coverage|network|access|service)\s+"
         r"(?:in|at|near|around)\s+" + _PLACE + _END),
      lambda m: ("connectivity_near", {"place": m["place"]})),
@@ -1631,7 +1696,9 @@ def explore_request(text: str) -> dict[str, Any] | None:
             if isinstance(place, str) and place.lower() in ("me", "us", "my location", "where i am"):
                 arguments["place"] = "here"
             return {"tool": tool, "arguments": arguments}
-    return None
+    # "Museums in Vienna", "restaurants near me": asked last, so every more specific reading comes first.
+    from app.intelligence.place_guide import place_request
+    return place_request(value)
 
 
 # ---------------------------------------------------------------------- replies

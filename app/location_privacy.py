@@ -84,6 +84,16 @@ def country_name(code: str) -> str:
         return code
 
 
+#: What stands beside a region's own name: West Java, Baja California Sur, Upper Austria.
+_SIDE = re.compile(r"(?i)\b(?:(?:north|south)?-?(?:north|south|east|west)(?:ern)?|central|upper|lower|greater|sur|norte|region|province|state)\b")
+
+
+def region_words(region: str) -> set[str]:
+    """What a region is called, in small letters: its own name, and the part of a longer one that is said alone ("West Java": java; "North Rhine-Westphalia": westphalia)."""
+    bare = " ".join(_SIDE.sub(" ", region).split()).strip(" -")
+    return {word.strip().casefold() for word in (region, bare, *bare.split("-")) if len(word.strip()) > 2}
+
+
 # ------------------------------------------------------------------ place names on this computer
 
 class PlaceIndex:
@@ -796,7 +806,7 @@ class LocationPrivacy:
             if apps.get("service") == "Allow":
                 findings.append({"level": "info", "what": f"The Windows location service is on; {len(apps['allowed'])} "
                                  f"apps may use it and {len(recent)} did in the last 30 days.",
-                                 "fix": "Settings → Privacy & security → Location: switch off apps that do not need it.",
+                                 "fix": "Windows Settings → Privacy & security → Location: switch off apps that do not need it.",
                                  "action": "windows"})
             # HAYAT reads the location through PowerShell and scans Wi-Fi through netsh; Windows counts both.
             others = [row for row in recent if row["app"].lower() not in HAYAT_PROGRAMS]
@@ -804,7 +814,7 @@ class LocationPrivacy:
             if others:
                 findings.append({"level": "watch", "what": "In the last 30 days these apps read your location: "
                                  + ", ".join(f"{row['app']} ({_when(row['last_used'])})" for row in others[:10]) + ".",
-                                 "fix": "Settings → Privacy & security → Location: switch off any that do not need it.",
+                                 "fix": "Windows Settings → Privacy & security → Location: switch off any that do not need it.",
                                  "action": "windows"})
             if own:
                 findings.append({"level": "info", "what": "HAYAT's own reads show up as "

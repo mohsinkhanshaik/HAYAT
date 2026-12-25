@@ -61,7 +61,11 @@ class SpeechWorker:
             if process.is_alive():
                 process.kill()
                 process.join(timeout=2)
-            process.close()
+            # Once HAYAT is closing, Python's own exit handler waits for the same process; closing the handle under it
+            # wrote "The handle is invalid" into the log of an otherwise clean exit (seen on 2026-12-24, when HAYAT was
+            # closed five seconds after it had opened). Windows takes the handle back with the program.
+            if threading.main_thread().is_alive():
+                process.close()
         if connection is not None:
             connection.close()
 

@@ -128,7 +128,7 @@ def test_one_bad_sentence_is_left_out_instead_of_the_whole_explanation():
 @pytest.mark.parametrize("text", [
     "It is 6,100 metres tall [1]. It is a dormant volcano in Tanzania [2]. Its glaciers have shrunk since 1912 [3].",
     "Mount Kilimanjaro is 5,895 metres tall [1]. Hans Meyer climbed it first [2]. Ludwig Purtscheller went along [2].",
-    "- Mount Kilimanjaro is 5,895 metres tall [1].\n- It is a volcano in Tanzania [2].",
+    "What the pages say about Kilimanjaro:\n- 5,895 metres [1]\n- a volcano\n- in Tanzania [2]",
 ], ids=["the direct answer is wrong", "most of it is", "it is a list"])
 def test_an_explanation_that_cannot_stand_without_its_bad_sentences_is_not_used(text):
     made = explain(Replies(text, text), QUESTION, KILI, 3)
@@ -370,3 +370,86 @@ def test_a_subject_no_page_mentions_is_checked_and_a_fictional_one_is_said_to_be
     off.settings = {"subject_check": False}
     assert not off._synthesize_checked(question, sources, [], .8, None).startswith("Wakanda")
     assert off.model.calls == []
+
+
+# ------------------------------------------------------------- only the failed sentences are written again (2026-12-23)
+LONG = GOOD + " Shira is the oldest of its three cones and was climbed by Hans Meyer [2]."
+
+
+def test_only_the_failed_sentence_is_written_again():
+    model = Replies(LONG, "1: Kibo, Mawenzi and Shira are its three volcanic cones [2].")
+    made = explain(model, QUESTION, KILI, 3)
+    assert made.usable and made.text == GOOD + " Kibo, Mawenzi and Shira are its three volcanic cones [2]."
+    assert made.corrected == ["name Hans is not in the evidence", "name Meyer is not in the evidence"] and made.left_out == []
+    asked, options = model.calls[1]
+    assert asked[-1].content.count("\n1: ") == 1 and "Shira is the oldest" in asked[-1].content and "5,895" not in asked[-1].content
+    assert "name Hans is not in the evidence; name Meyer is not in the evidence" in asked[-1].content and options["max_tokens"] <= 150
+
+
+def test_a_corrected_sentence_keeps_its_source_when_the_brain_forgets_it():
+    made = explain(Replies(LONG, "1. Kibo, Mawenzi and Shira are its three volcanic cones."), QUESTION, KILI, 3)
+    assert made.usable and made.text.endswith("Kibo, Mawenzi and Shira are its three volcanic cones [2].")
+
+
+@pytest.mark.parametrize("reply", ["1: -", "1: Shira was first climbed by Hans Meyer in 1889 [2].", "I am not sure what you mean."])
+def test_a_sentence_that_cannot_be_put_right_is_left_out(reply):
+    model = Replies(LONG, reply)
+    made = explain(model, QUESTION, KILI, 3)
+    assert made.usable and made.text == GOOD and len(model.calls) == 2
+    assert made.left_out and "Shira" in made.left_out[0]
+
+
+def test_an_answer_that_is_wrong_as_a_whole_is_written_again():
+    listed = "- Mount Kilimanjaro: 5,895 metres [1]\n- a volcano\n- in Tanzania [2]"
+    model = Replies(listed, GOOD)
+    made = explain(model, QUESTION, KILI, 3)
+    assert made.usable and made.text == GOOD and len(model.calls) == 2
+    assert "Write the whole answer again" in model.calls[1][0][-1].content
+
+
+def test_the_opening_sentence_is_put_right_too():
+    opening = GOOD.replace("Mount Kilimanjaro is 5,895 metres tall", "Mount Kilimanjaro is 5,985 metres tall")
+    made = explain(Replies(opening, "1: Mount Kilimanjaro is 5,895 metres tall, measured at Uhuru Peak [1]."), QUESTION, KILI, 3)
+    assert made.usable and made.text == GOOD
+
+
+def test_its_looks_do_not_cost_a_second_writing():
+    parts = GOOD.split(". ")
+    listed = "**What the pages say**\n\n" + parts[0] + ".\n\n### Details\n\n" + "\n".join(f"{number}. {part.rstrip('.')}." for number, part in enumerate(parts[1:], 1))
+    model = Replies(listed, "never asked for")
+    made = explain(model, QUESTION, KILI, 3)
+    assert made.usable and len(model.calls) == 1 and "#" not in made.text and "**" not in made.text and " ".join(made.text.split()) == " ".join(GOOD.split())
+
+
+def test_an_answer_over_the_limit_loses_its_last_details_not_its_end():
+    more = [f"Kibo, Mawenzi and Shira are its three volcanic cones, and page {word} says so [2]." for word in "two one two one two one two one two one two one two one two one two one two one two one two one".split()]
+    end = "So Kilimanjaro is 5,895 metres tall [1]."
+    model = Replies(" ".join([GOOD, *more, end]), "never asked for")
+    made = explain(model, QUESTION, KILI, 3)
+    assert made.usable and len(model.calls) == 1 and made.text.startswith(GOOD) and made.text.endswith(end) and len(made.text.split()) <= 330 and made.left_out
+    cut = Replies(" ".join([GOOD, *more, "And the last sentence stops in the mid"]))
+    cut.truncated = True
+    assert explain(cut, QUESTION, KILI, 3).usable and "in the mid" not in explain(cut, QUESTION, KILI, 3).text
+
+
+def test_a_few_words_too_many_do_not_cost_a_second_writing():
+    more = "Kibo, Mawenzi and Shira are its three volcanic cones [2]. "
+    longer = GOOD + " " + (more * 22).strip()                          # about 270 words
+    assert 260 < len(longer.split()) <= 330 and check(longer, QUESTION, KILI, 3) == []
+    assert "too long" in check(GOOD + " " + (more * 30).strip(), QUESTION, KILI, 3)
+    model = Replies(longer, GOOD)
+    assert explain(model, QUESTION, KILI, 3).text == longer and len(model.calls) == 1
+    assert "under 180 words" in model.calls[0][0][0].content
+
+
+def test_a_number_written_as_a_word_has_to_be_in_the_evidence_too():
+    # "John Ford won four Academy Awards — three for Best Director plus two in Best Documentary", from a page that only said four (2026-12-23).
+    ford = [Statement("John Ford holds the record with 4 Academy Awards for Best Director.", [1]), Statement("Frank Capra and William Wyler each won three.", [2])]
+    question = "Who won the most Oscars as a director?"
+    assert check("John Ford won four Academy Awards for Best Director [1].", question, ford, 2) == []
+    assert check("Capra and Wyler won 3 each, Ford four [1][2].", question, ford, 2) == []
+    assert "figure five is not in the evidence" in check("John Ford won four Academy Awards for Best Director and was nominated for five [1].", question, ford, 2)
+    assert "figure twenty-five is not in the evidence" in check("John Ford directed twenty-five films and won four Academy Awards [1].", question, ford, 2)
+    films = [Statement("John Ford directed 25 silent films before 1930.", [1])]
+    assert check("John Ford directed twenty-five silent films before 1930 [1].", question, films, 1) == []
+    assert check("There were two ways to win, and one was John Ford's: 25 films [1].", question, films, 1) == []

@@ -1,4 +1,4 @@
-"""Trade Center: crypto and stocks live, charts with expected ranges, world events by industry, chain state. Read-only.
+"""Trade Center: crypto and stocks live, charts with expected ranges, world prices, world events by industry, chain state. Read-only.
 
 The window shows markets and never trades. There is no order button, no wallet
 and no exchange login; the banner says so. Data comes from app/markets.py on a
@@ -7,6 +7,7 @@ public APIs are not hammered.
 """
 from __future__ import annotations
 
+import logging
 import math
 import queue
 import time
@@ -18,9 +19,12 @@ from app.gui_intelligence_parts import FlowRow, blend
 from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import MARGIN, place_over, work_area
-from app.markets import QUOTES, RANGES, money, signed_pct
+from app.markets import QUOTES, RANGES, alert_line, money, signed_pct
 from app.gui_fonts import DISPLAY
 from app import concurrency
+from app.logging import log_swallowed
+
+_log = logging.getLogger(__name__)
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 AMBER_TC = '#E8C46A'
@@ -30,14 +34,18 @@ VIEWS = (('all', 'All markets'), ('watch', '★ Watchlist'), ('gainers', 'Gainer
 #: Seconds between refreshes: the coin on screen, the market list, the chart, the chain, the outlook and events.
 #: The price itself streams live (app/markets_live.py); these are the slower panels around it.
 REFRESH = {'coin': 10, 'list': 60, 'chart': 60, 'chain': 60, 'outlook': 300, 'events': 180, 'heatmap': 60, 'compare': 60,
-           'scenarios': 60, 'calendar': 1800, 'news': 300, 'periods': 120, 'signals': 600, 'influences': 300, 'space': 300}
+           'scenarios': 60, 'calendar': 1800, 'news': 300, 'periods': 120, 'signals': 600, 'influences': 300, 'space': 300, 'world': 120}
 LEANING = {'up': ('▲ leans up', '#4ADE80'), 'down': ('▼ leans down', '#F05D5E'), 'risk': ('◆ adds risk', '#E8C46A'),
            'neutral': ('· neutral', '#9AA4AE')}
 ASSETS = (('crypto', 'Crypto'), ('stock', 'Stocks'))
+#: What each job reads, for the line that says it could not (the jobs' own names, "coin" or "list", are the program's).
+READS = {'list': 'The market list', 'coin': 'This market', 'chart': 'The chart', 'events': 'The events', 'heatmap': 'The heatmap', 'compare': 'The comparison'}
+#: The two pages of the window: (value, button label). The second one: app/gui_markets_world.py.
+PAGES = (('markets', 'Crypto & stocks'), ('world', 'World prices'))
 #: Chart overlays: (key, label, colour). Moving averages over the candles on screen; the S&P 500 rescaled to start level.
 OVERLAYS = (('ma20', 'MA 20', '#60A5FA'), ('ma50', 'MA 50', '#C084FC'), ('compare', 'vs S&P 500', '#CBD5E1'))
 #: Keys that work anywhere in the window except while typing in a box.
-SHORTCUTS = 'Ctrl+F search · 1–5 range · H heatmap · D 3D · S signals · W watch · A alerts'
+SHORTCUTS = 'Ctrl+F search · 1–5 range · H heatmap · D 3D · S signals · W watch · A alerts · P world prices'
 #: The centre views: (value, button label).
 CENTER_VIEWS = (('chart', 'Chart'), ('heatmap', 'Heatmap'), ('space', '3D'), ('signals', 'Signals'))
 
@@ -70,6 +78,7 @@ class TradeCenter(tk.Toplevel):
         self._pending_context = {}
         self._job_serial = 0
         self._due = {key: 0.0 for key in REFRESH}
+        self._unread = ''                              # the job whose failure the footer names
         self.rows: dict[str, dict] = {}
         self.symbol, self.quote_view, self.chart_data, self.book_data = 'BTC', None, None, None
         self.asset, self.selected_asset = StringVar(self, 'crypto'), 'crypto'
@@ -79,6 +88,7 @@ class TradeCenter(tk.Toplevel):
         self.rumours_only = BooleanVar(self, False)
         self.this_market = BooleanVar(self, False)
         self.center_view = StringVar(self, 'chart')
+        self.page, self.world_panel, self._side_tab = StringVar(self, 'markets'), None, 0
         self.overlay = {key: BooleanVar(self, key == 'ma20') for key, _label, _colour in OVERLAYS}
         self.compare_data = None
         self._event_marks: list = []
@@ -121,9 +131,13 @@ class TradeCenter(tk.Toplevel):
         header.pack(fill='x')
         words = tk.Frame(header, bg=p.BLACK)
         words.pack(side='left', fill='x', expand=True)
-        self.header_title = tk.Label(words, text='Trade Center', bg=p.BLACK, fg=p.WHITE, font=(DISPLAY, 19), anchor='w')
-        self.header_title.pack(fill='x')
-        self.header_subtitle = tk.Label(words, text='Crypto and stocks, streamed live · charts with expected ranges · world events by industry · chain state',
+        top = tk.Frame(words, bg=p.BLACK)
+        top.pack(fill='x')
+        self.header_title = tk.Label(top, text='Trade Center', bg=p.BLACK, fg=p.WHITE, font=(DISPLAY, 19), anchor='w')
+        self.header_title.pack(side='left', padx=(0, 14))
+        for value, label in PAGES:
+            ttk.Radiobutton(top, text=label, value=value, variable=self.page, style='Segment.Toolbutton', command=self.switch_page).pack(side='left', padx=(0, 4))
+        self.header_subtitle = tk.Label(words, text='Crypto and stocks, streamed live · metals, oil and currencies · charts with expected ranges · world events · chain state',
                  bg=p.BLACK, fg=p.MUTED, font=('Segoe UI', 9), anchor='w')
         self.header_subtitle.pack(fill='x')
         self.header_shortcuts = tk.Label(words, text='Keys: ' + SHORTCUTS, bg=p.BLACK, fg=blend(p.MUTED, p.BLACK, .35), font=('Segoe UI', 8), anchor='w')
@@ -150,8 +164,10 @@ class TradeCenter(tk.Toplevel):
         self.footer = tk.Label(self, text=SOURCES, bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), anchor='w', padx=14, pady=5)
         self.footer.pack(side='bottom', fill='x')
         self.footer.bind('<Configure>', lambda event: self.footer.configure(wraplength=max(300, event.width - 28)))
-        body = tk.PanedWindow(self, orient='horizontal', bg=p.BLACK, sashwidth=6, bd=0)
-        body.pack(fill='both', expand=True, padx=16, pady=8)
+        self.stage = tk.Frame(self, bg=p.BLACK)
+        self.stage.pack(fill='both', expand=True, padx=16, pady=8)
+        body = tk.PanedWindow(self.stage, orient='horizontal', bg=p.BLACK, sashwidth=6, bd=0)
+        body.pack(fill='both', expand=True)
         self.body = body
         self.list_pane, self.coin_pane, self.side_pane = self._build_list(body), self._build_coin(body), self._build_side(body)
         body.add(self.list_pane, minsize=300, width=350, stretch='never')
@@ -175,7 +191,7 @@ class TradeCenter(tk.Toplevel):
             else:
                 self.header_subtitle.pack(fill='x')
                 self.header_shortcuts.pack(fill='x')
-                self.ticker.pack(fill='x', padx=16, pady=(6, 0), before=self.body)
+                self.ticker.pack(fill='x', padx=16, pady=(6, 0), before=self.stage)
         show_list = mode == 'Markets + chart' or mode == 'Auto' and width >= 950
         show_side = mode == 'Chart + details' or mode == 'Auto' and width >= 1200 and self.center_view.get() == 'chart'
         signature = (show_list, show_side)
@@ -250,6 +266,7 @@ class TradeCenter(tk.Toplevel):
         self.live_badge.pack(side='right', pady=(8, 0))
         self.facts = tk.Label(frame, text='', bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), anchor='w', justify='left')
         self.facts.pack(fill='x', pady=(2, 6))
+        self.facts.bind('<Configure>', lambda event: self.facts.configure(wraplength=max(200, event.width - 4)))      # the bid and ask stood outside the window
         spans = tk.Frame(frame, bg=p.PANEL)
         spans.pack(fill='x')
         for value in RANGES:
@@ -306,7 +323,7 @@ class TradeCenter(tk.Toplevel):
         model = getattr(getattr(getattr(self.gui, 'runtime', None), 'intelligence', None), 'model', None)
         self.periods_panel = PeriodsPanel(self.side_tabs, p, self._submit, self.markets, model)
         self.side_tabs.add(self.periods_panel.frame, text='Periods')
-        self.side_tabs.bind('<<NotebookTabChanged>>', lambda _event: [self._request(kind, force=True) for kind in ('scenarios', 'news', 'periods')])
+        self.side_tabs.bind('<<NotebookTabChanged>>', self.side_changed)
         tk.Label(frame, text='Order book', bg=p.BLACK, fg=p.WHITE, font=('Segoe UI Semibold', 11), anchor='w').pack(fill='x')
         self.book = tk.Canvas(frame, bg=p.PANEL, highlightthickness=0, height=250)
         self.book.pack(fill='x', pady=(4, 8))
@@ -519,8 +536,10 @@ class TradeCenter(tk.Toplevel):
         self._jobs.put((kind, self._job_serial, context, call))
 
     def _job_context(self, kind):
-        if kind in {'chain', 'events', 'heatmap', 'calendar', 'alerts'}:
+        if kind in {'chain', 'events', 'heatmap', 'calendar', 'alerts', 'world'}:
             return ()
+        if kind == 'world_history':
+            return self.world_panel.current, self.world_panel.span.get()
         if kind == 'list':
             return self.asset.get(), self.query.get(), self.quote.get(), self.view.get()
         selected = (self.symbol, self.selected_asset)
@@ -555,7 +574,11 @@ class TradeCenter(tk.Toplevel):
                 self._results.put((kind, serial, context, None, f'{type(exc).__name__}: {exc}'))
 
     def _schedule(self):
-        now = time.monotonic()
+        if self.page.get() == 'world':                 # what the other page shows is not read while nobody sees it
+            if (rates := getattr(self.markets, 'rates', None)) is not None:
+                from app.world_prices import table
+                self._submit_due({'world': lambda: table(rates)})
+            return
         # Tk variables are read here, on the UI thread; the worker only gets plain values.
         markets, symbol, quote = self.markets, self.symbol, self.quote.get()
         query, span, listing, asset = self.query.get(), self.span.get(), self.asset.get(), self.selected_asset
@@ -635,6 +658,10 @@ class TradeCenter(tk.Toplevel):
             jobs['news'] = lambda: markets.news.news(symbol if mine else '', 72, rumours, 30)
         if self.overlay['compare'].get() and symbol != 'SPY':
             jobs['compare'] = lambda: markets.chart('SPY', span, 'USD', 'stock')
+        self._submit_due(jobs)
+
+    def _submit_due(self, jobs):
+        now = time.monotonic()
         for kind, call in jobs.items():
             current = self._pending_context.get(kind)
             changed = current is not None and current[1] != self._job_context(kind)
@@ -643,50 +670,80 @@ class TradeCenter(tk.Toplevel):
                 self._submit(kind, call)
 
     def _tick(self):
+        """Five times a second: read what is due and show what has arrived. A part that fails is logged and left out: the next look
+        used to be planned at the very end, so one error would have stopped the prices of this window for good (2026-12-23)."""
         if self._closed:
             return
-        self._schedule()
-        while not self._results.empty():
-            kind, serial, context, value, error = self._results.get_nowait()
-            if self._pending_context.get(kind) != (serial, context):
-                continue
-            self._pending_context.pop(kind, None)
-            self._pending.discard(kind)
-            if context != self._job_context(kind):
-                self._due[kind] = 0
-                continue
-            if error:
-                if kind == 'outlook':
-                    self.outlook_data = None
-                    self._set_outlook_text('Outlook unavailable: ' + error.split(': ', 1)[-1][:300])
-                    self.draw_chart()
-                    continue
-                if kind in ('calendar', 'news'):
-                    self.calendar_note.configure(text=f"{'Calendar' if kind == 'calendar' else 'News'} unavailable: "
-                                                      + error.split(': ', 1)[-1][:200])
-                    continue
-                if kind in ('periods', 'periods_compare', 'periods_explain'):
-                    self.periods_panel.say(error.split(': ', 1)[-1][:300])
-                    if kind == 'periods':
-                        self.periods_panel.head.configure(text='No periods for this market right now.')
-                    continue
-                if kind in ('signals', 'influences', 'signals_explain', 'space'):
-                    message = error.split(': ', 1)[-1][:300]
-                    if kind == 'space' or kind == 'influences' and self.space_panel.mode.get() == 'links':
-                        self.space_panel.failed(message)
-                    if kind != 'space':
-                        self.signals_panel.say(message)
-                    if kind == 'signals':
-                        self.signals_panel.head.configure(text='No signal lab for this market right now.')
-                    continue
-                if kind in ('scenarios', 'explain'):
-                    self.scenario_note.configure(text=error.split(': ', 1)[-1][:300])
-                    if kind == 'scenarios':
-                        self.scenario_head.configure(text='No scenarios for this market right now.')
-                    continue
-                self.footer.configure(text=f'{kind}: {error[:200]} · retrying at the next refresh', fg=DOWN)
-                continue
-            getattr(self, 'show_' + kind)(value)
+        try:
+            self._schedule()
+            while not self._results.empty():
+                result = self._results.get_nowait()
+                try:
+                    self._arrived(*result)
+                except Exception:
+                    log_swallowed(_log, f"showing {result[0]} in the Trade Center", level=logging.WARNING)
+            self._show_stream()
+        except Exception:
+            log_swallowed(_log, "refreshing the Trade Center", level=logging.WARNING)
+        if not self._closed:
+            self._tick_id = self.after(200, self._tick)
+
+    def _arrived(self, kind, serial, context, value, error):
+        """One result of the readers, shown, unless another market or range has been chosen since."""
+        if self._pending_context.get(kind) != (serial, context):
+            return
+        self._pending_context.pop(kind, None)
+        self._pending.discard(kind)
+        if context != self._job_context(kind):
+            self._due[kind] = 0
+            return
+        if error:
+            if kind == 'outlook':
+                self.outlook_data = None
+                self._set_outlook_text('Outlook unavailable: ' + error.split(': ', 1)[-1][:300])
+                self.draw_chart()
+                return
+            if kind in ('world', 'world_history'):
+                self.world_panel.say(error.split(': ', 1)[-1][:300])
+                return
+            if kind in ('calendar', 'news'):
+                self.calendar_note.configure(text=f"{'Calendar' if kind == 'calendar' else 'News'} unavailable: "
+                                                  + error.split(': ', 1)[-1][:200])
+                return
+            if kind in ('periods', 'periods_compare', 'periods_explain'):
+                self.periods_panel.say(error.split(': ', 1)[-1][:300])
+                if kind == 'periods':
+                    self.periods_panel.head.configure(text='No periods for this market right now.')
+                return
+            if kind in ('signals', 'influences', 'signals_explain', 'space'):
+                message = error.split(': ', 1)[-1][:300]
+                if kind == 'space' or kind == 'influences' and self.space_panel.mode.get() == 'links':
+                    self.space_panel.failed(message)
+                if kind != 'space':
+                    self.signals_panel.say(message)
+                if kind == 'signals':
+                    self.signals_panel.head.configure(text='No signal lab for this market right now.')
+                return
+            if kind in ('scenarios', 'explain'):
+                self.scenario_note.configure(text=error.split(': ', 1)[-1][:300])
+                if kind == 'scenarios':
+                    self.scenario_head.configure(text='No scenarios for this market right now.')
+                return
+            if kind == 'chain':                        # in its own panel: these figures are only an extra beside the markets
+                self.chain.configure(text=error.split(': ', 1)[-1][:300] + '\n\nHAYAT tries again by itself.')
+                return
+            if self.page.get() == 'markets':           # the other page's footer names that page's sources
+                from app.research.jobs import plain_source_errors
+                self._unread = kind
+                self.footer.configure(text=f"{READS.get(kind, 'This part')} could not be read now. {plain_source_errors([('', error)])[:240]} HAYAT tries again by itself.", fg=DOWN)
+            return
+        if self._unread == kind:
+            self._unread = ''
+            if self.page.get() == 'markets':
+                self.footer.configure(text=SOURCES, fg=self.palette.MUTED)
+        getattr(self, 'show_' + kind)(value)
+
+    def _show_stream(self):
         self.show_live()
         self._ticks += 1
         stream = getattr(self.markets, 'live', None)
@@ -695,7 +752,6 @@ class TradeCenter(tk.Toplevel):
             self.ticker.update_from(stream.snapshot(TickerStrip.stream_names()))
         if stream is not None and self._ticks % 25 == 0 and self.markets.path:
             self._announce(self.markets.check_alerts(self.live_prices(stream)))
-        self._tick_id = self.after(200, self._tick)
 
     def live_prices(self, stream):
         """{symbol: last streamed price} for the ticker markets and the one on screen (USD), for price alerts."""
@@ -709,18 +765,23 @@ class TradeCenter(tk.Toplevel):
 
     # ------------------------------------------------------------------ keys
     def shortcut(self, event):
-        """1–5 chart range, H heatmap, D 3D, S signals (again: back to the chart), W watch, A alerts; never while typing."""
+        """1–5 chart range, H heatmap, D 3D, S signals (again: back to the chart), W watch, A alerts, P world prices; never while typing."""
         if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox)) or event.state & 0x4:
             return None
         key = (event.char or '').lower()
-        ranges = list(RANGES)
-        if key.isdigit() and 1 <= int(key) <= len(ranges):
-            self.span.set(ranges[int(key) - 1])
+        world, ranges = self.page.get() == 'world', list(RANGES)
+        if key == 'p':
+            self.open_page('markets' if world else 'world')
+        elif key.isdigit() and 1 <= int(key) <= len(ranges):
+            if world:
+                self.world_panel.choose_span(int(key))
+            else:
+                self.span.set(ranges[int(key) - 1])
         elif key in ('h', 'd', 's'):
             view = {'h': 'heatmap', 'd': 'space', 's': 'signals'}[key]
-            self.center_view.set('chart' if self.center_view.get() == view else view)
+            self.center_view.set('chart' if not world and self.center_view.get() == view else view)
             self.switch_center()
-        elif key == 'w':
+        elif key == 'w' and not world:
             self.toggle_watch()
         elif key == 'a':
             self.alerts_dialog()
@@ -728,8 +789,79 @@ class TradeCenter(tk.Toplevel):
             return None
         return 'break'
 
+    # ------------------------------------------------------------------ the two pages
+    def open_page(self, page, row=''):
+        """Bring up "markets" or "world"; ``row`` is a row of the world prices to choose ("metal:gold")."""
+        self.page.set(page)
+        self.switch_page()
+        if row and page == 'world':
+            self.world_panel.select(row)
+
+    def reveal_pages(self, tabs):
+        """A page beside the chart was opened by its name: with the 3D view, the signals or the world prices on view, or in
+        a narrow window, it stayed hidden (found while every page was photographed, 24 December 2026)."""
+        if tabs is not self.side_tabs:
+            return
+        self.open_page('markets')
+        if self.center_view.get() != 'chart':
+            self.center_view.set('chart')
+            self.switch_center()
+        self.update_idletasks()
+        if not self._pane_layout[1]:
+            self.layout.set('Chart + details')
+            self._layout_panes()
+
+    def switch_page(self):
+        world = self.page.get() == 'world'
+        if world and self.world_panel is None:
+            from app.gui_markets_world import WorldPricesPanel
+            self.world_panel = WorldPricesPanel(self.stage, self.palette, self._submit, lambda: getattr(self.markets, 'rates', None), self.alert_dialog, self.ask_in_chat)
+        if self.world_panel is None or world == bool(self.world_panel.frame.winfo_manager()):
+            return
+        shown, hidden = (self.world_panel.frame, self.body) if world else (self.body, self.world_panel.frame)
+        hidden.pack_forget()
+        shown.pack(fill='both', expand=True)
+        if world:                                      # it arranges the panes of the other page
+            self.layout_choice.pack_forget()
+        else:
+            self.layout_choice.pack(side='left', padx=(8, 0))
+        from app.world_prices import SOURCES as WORLD_SOURCES
+        self._unread = ''
+        self.footer.configure(text=WORLD_SOURCES if world else SOURCES, fg=self.palette.MUTED)
+        if world:
+            if getattr(self.markets, 'rates', None) is None:
+                self.world_panel.say('World prices are not available here.')
+            self._request('world', force=True)
+            self.world_panel.tree.focus_set()
+        else:
+            self._request('list', force=True)
+        self._layout_panes()
+
+    def ask_in_chat(self, question):
+        """Put a question about a price into the chat box, the main window in front."""
+        self.gui.use_example(question)
+        self.gui.root.lift()
+
+    def side_changed(self, _event=None):
+        tab, before = self.side_tabs.index('current'), self._side_tab
+        self._side_tab = tab
+        if self.page.get() == 'world' and tab != before:     # opened by its name ("the Outlook page"): bring its page back. The tabs also say
+            self.open_page('markets')                        # "changed" when they first appear, and World prices opened from the menu was gone again
+        for kind in ('scenarios', 'news', 'periods'):
+            self._request(kind, force=True)
+
+    def show_world(self, value):
+        self.world_panel.show(value)
+        if self.page.get() == 'world':
+            self.status.set(f"World prices · read at {datetime.now():%H:%M}")
+
+    def show_world_history(self, value):
+        self.world_panel.show_history(value)
+
     # ------------------------------------------------------------------ chart or heatmap
     def switch_center(self):
+        if self.page.get() == 'world':
+            self.open_page('markets')
         view = self.center_view.get()
         for widget in (self.chart, self.overlay_row, self.heatmap, self.space_panel.frame, self.signals_panel.frame):
             widget.pack_forget()
@@ -1431,19 +1563,27 @@ class TradeCenter(tk.Toplevel):
         self._update_watch_button()
         self._request('list', force=True)
 
-    def alert_dialog(self):
+    def new_alert(self):
+        """From the list of alerts: for the market on screen, or for the world price chosen there."""
+        if self.page.get() != 'world':
+            self.alert_dialog()
+        elif not self.world_panel.alert():
+            self.alerts_message.configure(text='Alerts work for metals, oil and currencies: choose one of those first.', fg=DOWN)
+
+    def alert_dialog(self, symbol='', current=None, shown=''):
+        """For the market on screen, or for a world price ("gold", "USD/INR") with its price now and how it is written."""
         p = self.palette
+        symbol, current = symbol or self.symbol, current if symbol else (self.quote_view or {}).get('price')
         dialog = tk.Toplevel(self)
-        dialog.title('Price alert · ' + self.symbol)
+        dialog.title('Price alert · ' + symbol)
         dialog.configure(bg=p.PANEL, padx=16, pady=14)
         dialog.transient(self)
-        current = (self.quote_view or {}).get('price')
-        tk.Label(dialog, text=f"Tell me when {self.symbol} reaches", bg=p.PANEL, fg=p.WHITE, font=('Segoe UI Semibold', 11)).pack(anchor='w')
+        tk.Label(dialog, text=f"Tell me when {symbol} reaches", bg=p.PANEL, fg=p.WHITE, font=('Segoe UI Semibold', 11)).pack(anchor='w')
         target = StringVar(dialog, f"{current:.6g}" if current else '')
         entry = ttk.Entry(dialog, textvariable=target, width=20)
         entry.pack(anchor='w', pady=6)
         entry.focus_set()
-        tk.Label(dialog, text=f"Now {money(current)} · above or below is worked out from the current price.\n"
+        tk.Label(dialog, text=f"Now {shown or money(current)} · above or below is worked out from the current price.\n"
                               'Checked whenever HAYAT reads prices; nothing is sent and nothing is traded.',
                  bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), justify='left').pack(anchor='w')
         message = tk.Label(dialog, text='', bg=p.PANEL, fg=DOWN, font=('Segoe UI', 9))
@@ -1452,11 +1592,11 @@ class TradeCenter(tk.Toplevel):
         def save():
             try:
                 value = float(target.get().replace(',', '').replace('$', ''))
-                created = self.markets.alerts('add', self.symbol, price=value)['created']
+                created = self.markets.alerts('add', symbol, price=value)['created']
             except Exception as exc:  # stays in the dialog
                 message.configure(text=str(exc)[:160])
                 return
-            self.footer.configure(text=f"Price alert #{created['id']} set: {created['symbol']} {created['direction']} {money(created['price'])}",
+            self.footer.configure(text=f"Price alert #{created['id']} set: {alert_line(created)}",
                                   fg=self.palette.GOLD_SOFT)
             dialog.destroy()
             self.fill_alerts()
@@ -1492,7 +1632,7 @@ class TradeCenter(tk.Toplevel):
         self.alerts_tree = tree
         row = tk.Frame(dialog, bg=p.PANEL)
         row.pack(fill='x', pady=(8, 0))
-        ttk.Button(row, text='New alert…', style='Compact.Hayat.TButton', command=self.alert_dialog).pack(side='left')
+        ttk.Button(row, text='New alert…', style='Compact.Hayat.TButton', command=self.new_alert).pack(side='left')
         ttk.Button(row, text='Delete', style='Compact.Hayat.TButton', command=self.delete_alert).pack(side='left', padx=6)
         ttk.Button(row, text='Check now', style='HayatAccent.TButton', command=self.check_alerts_now).pack(side='right')
         self.alerts_message = tk.Label(dialog, text='', bg=p.PANEL, fg=p.MUTED, font=('Segoe UI', 9), anchor='w')
@@ -1504,6 +1644,13 @@ class TradeCenter(tk.Toplevel):
     def open_symbol(self, symbol):
         """Open a market by ticker alone: a listed row says its kind; otherwise a known share name means a stock."""
         from app.markets import STOCK_NAMES
+        from app.money_rates import alert_key
+        if alert_key(symbol):                          # gold, oil and currencies have their chart on the other page
+            from app.gui_markets_world import row_of
+            self.open_page('world', row_of(symbol))
+            return
+        if self.page.get() == 'world':
+            self.open_page('markets')
         asset = (self.rows.get(symbol) or {}).get('asset') or ('stock' if symbol in STOCK_NAMES else 'crypto')
         self.select(symbol, asset)
 
@@ -1515,10 +1662,10 @@ class TradeCenter(tk.Toplevel):
         tree.delete(*tree.get_children())
         for row in rows:
             reached = bool(row['triggered_at'])
-            state = (f"reached {row['triggered_at'][5:16].replace('T', ' ')} UTC at {money(row['triggered_price'])}" if reached
+            state = (f"reached {row['triggered_at'][5:16].replace('T', ' ')} UTC at {alert_line(row, 'triggered_price')}" if reached
                      else 'waiting')
             tree.insert('', 'end', iid=str(row['id']), text=f"#{row['id']} {row['symbol']}", tags=('reached',) if reached else (),
-                        values=(row['direction'], money(row['price']), state))
+                        values=(row['direction'], alert_line(row, 'level'), state))
         waiting = sum(1 for row in rows if not row['triggered_at'])
         self.alerts_message.configure(text=f"{len(rows)} alerts · {waiting} waiting" if rows else
                                       'No alerts yet: choose a market and press New alert….', fg=self.palette.MUTED)
@@ -1546,8 +1693,7 @@ class TradeCenter(tk.Toplevel):
 
     def _announce(self, reached):
         for alert in reached:
-            self.footer.configure(text=f"Price alert #{alert['id']} reached: {alert['symbol']} {alert['direction']} "
-                                       f"{money(alert['price'])} (now {money(alert['triggered_price'])})", fg=self.palette.GOLD)
+            self.footer.configure(text=f"Price alert #{alert['id']} reached: {alert_line(alert)} (now {alert_line(alert, 'triggered_price')})", fg=self.palette.GOLD)
             self.bell()
         if reached:
             self.fill_alerts()

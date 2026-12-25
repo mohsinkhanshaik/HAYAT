@@ -29,6 +29,7 @@ from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
 from app import concurrency
+from app.localtime import minute as local_minute
 
 UP, DOWN = '#4ADE80', '#F05D5E'
 COLOURS = {'google': '#4285F4', 'microsoft': '#00A4EF', 'github': '#8B949E', 'linkedin': '#0A66C2', 'notion': '#A0A0A0',
@@ -481,7 +482,7 @@ class AccountsCenter(tk.Toplevel):
             self.state_label.configure(text=f"◌ Saved as {row['connected_as']} · " + row['connection_note'], fg=self.p.GOLD_SOFT)
         elif row['connected']:
             self.state_label.configure(text=f"● Connected as {row['connected_as']} · {self.method_name(row['method'])} · since "
-                                            f"{row['connected_at'][:16].replace('T', ' ')} UTC", fg=UP)
+                                            f"{local_minute(row['connected_at'])}", fg=UP)
         else:
             self.state_label.configure(text='○ Not connected yet: choose a way to sign in below', fg=self.p.MUTED)
         self.paint_stepper(row)

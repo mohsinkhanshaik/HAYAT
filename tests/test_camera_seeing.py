@@ -138,7 +138,7 @@ class Camera:
 
 def _manager(tmp_path, camera, calls):
     manager = CameraManager({"retain_frames": False}, vision=SimpleNamespace(
-        analyze=lambda path, prompt: calls.append(prompt) or {"interpretation": "A person at a desk."}))
+        analyze=lambda path, prompt, **_more: calls.append(prompt) or {"interpretation": "A person at a desk."}))
     manager.temp_root = tmp_path
     manager.ocr = SimpleNamespace(status=lambda: {"available": True},
                                   read=lambda path: {"available": True, "text": "WELCOME TO\nWtuCOMtTO\n. auz"})
@@ -183,7 +183,7 @@ def test_a_busy_vision_model_keeps_the_text_reading_instead_of_failing(tmp_path)
     calls = []
     manager = _manager(tmp_path, Camera(), calls)
 
-    def busy(path, prompt):
+    def busy(path, prompt, **_more):
         calls.append(prompt)
         raise TimeoutError("Ollama request failed: timed out")
     manager.vision = SimpleNamespace(analyze=busy)

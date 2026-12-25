@@ -51,7 +51,10 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
+from app.intent.normalize import ungreeted
 from app.logging import log_swallowed
+from app.localtime import minute as local_minute
+from app.pointing_words import without_false_pointers
 
 _log = logging.getLogger(__name__)
 
@@ -157,12 +160,18 @@ _YEAR = re.compile(r"\b(19[5-9]\d|20\d\d|21\d\d)\b")
 
 
 def expand(text: str) -> str:
-    """The message with chat shorthand spelled out ("predict for nxt yr" -> "predict for next year")."""
+    """The message with chat shorthand spelled out ("predict for nxt yr" -> "predict for next year").
+
+    A piece of an address, a file's name or a code is no shorthand: a follow-up about https://www.gov.uk/... was sent to
+    www.government.uk, a parked domain (live, 2026-12-22), and "yr.csv" became "year.csv". Neither is the "v." of a case.
+    """
     def fix(match: re.Match[str]) -> str:
         word = match.group(0)
         replacement = SHORTHAND.get(word.lower())
-        return replacement if replacement is not None else word
-    return re.sub(r"(?<![\w/])[A-Za-z0-9/]+(?![\w/])", fix, " ".join(str(text or "").split()))
+        if replacement is None or (word.lower() in ("v", "vs") and match.string[match.end():match.end() + 1] == "."):
+            return word
+        return replacement
+    return re.sub(r"(?<![\w/\\@])(?<!\w[.:_-])[A-Za-z0-9/]+(?![\w/\\@])(?![.:_-]\w)", fix, " ".join(str(text or "").split()))
 
 
 def resolve_relative_years(text: str, today: date | None = None) -> str:
@@ -180,6 +189,14 @@ def _stem(word: str) -> str:
             word = word[: -len(suffix)] + ("y" if suffix == "ies" else "")
             break
     return word[:7]
+
+
+def _as_said(stems: list[str], said: str) -> list[str]:
+    """The words as they were said, where the engine compares stems: "prices", not "pric" (the Mind window, 2026-12-24)."""
+    spoken: dict[str, str] = {}
+    for word in content_words(said):
+        spoken.setdefault(_stem(word), word)
+    return [spoken.get(stem, stem) for stem in stems]
 
 
 def content_words(text: str) -> list[str]:
@@ -208,6 +225,57 @@ def similarity(message: dict[str, float], topic: dict[str, float]) -> float:
     # Presence, not accumulated weight: a concept the topic has met counts in full for the message.
     matched = sum(weight for key, weight in message.items() if topic.get(key, 0.0) >= 0.3)
     return round(matched / total, 3) if total else 0.0
+
+
+#: What only means something with what it belongs to: "the current price", "the next match", "who won last year?". A
+#: question about one of these leans on its topic; one about any other single thing ("what is the latest iPhone?", "how
+#: old is the current Pope?", "when is Easter 2027?") names its subject, however few words it has. Asked after the
+#: president of Mexico, all of those were answered with the president of Mexico (24 everyday questions, 2026-12-22).
+_BELONGS_TO_SOMETHING = frozenset("""
+price prices cost costs costing fee fees fare fares rate rates value values worth charge charges salary salaries pay pays paid wage wages
+income revenue revenues sales profit profits earnings turnover budget debt deficit share shares stock dividend dividends tax taxes
+score scores result results winner winners loser champion champions title titles holder record records rank ranking rankings
+standings position place version versions release releases released edition editions model models generation build patch
+season seasons match matches game games fixture fixtures round rounds race races leg final finals episode episodes chapter chapters
+issue issues volume part parts step steps stage stages phase phases level levels level round session sessions lesson lessons
+news headline headlines status situation state condition progress development developments plan plans deadline deadlines date dates
+schedule timetable time times timing opening closing election elections vote votes poll polls president presidents ceo cfo cto boss
+leader leaders manager managers coach captain chairman chair chairwoman minister ministers owner owners founder head director
+king queen prince princess emperor mayor governor chancellor senator secretary ambassador bishop chief champion speaker
+member members team squad lineup player players opponent opponents host venue sponsor successor predecessor name names
+population size height length width weight age speed distance area number numbers figure figures amount amounts total totals count
+percentage average rating ratings review reviews statistics stats data report reports statement statements announcement
+law laws rule rules policy policies guideline guidelines guidance advice recommendation recommendations requirement requirements
+treatment treatments therapy therapies cure cures vaccine drug drugs medication symptoms symptom outbreak cases deaths
+study studies research evidence findings theory technology technologies feature features product products phone phones laptop laptops
+tablet watch car cars console app apps movie movies film films show shows series album albums song songs book books novel concert tour
+tours exhibition event events meeting meetings appointment call payment payments bill bills invoice delivery shipment order
+offer offers discount deal deals contract contracts agreement term terms capital currency language flag address location
+option options choice choices reason reasons cause causes effect effects impact risk risks problem problems solution solutions
+won win wins winning lost lose loses scored score happen happens happened happening change changed made make makes sold sell sells played
+play plays started start starts began begin begins ended end ends finished finish finishes launched launch launches published
+opened open opens closed close closes said say says done go goes went gone come comes came arrived arrive arrives leave leaves left due
+better best worse worst high higher highest low lower lowest big bigger biggest cheap cheaper cheapest expensive popular
+question questions answer answers topic subject thing things person people man woman guy company companies country countries city cities
+""".split())
+
+
+_HOW_IT_IS = frozenset("wrong right correct true false new good bad ok okay fine safe real normal left behind inside open closed free full empty broken stuck slow fast".split())
+
+
+def names_one_thing(text: str) -> str:
+    """The one word a question is about, when that word is a whole subject: "iphone" of "what is the latest iPhone?".
+
+    "" for a question about something that belongs to its topic ("what's the current price?") and for any other message.
+    """
+    value = " ".join(str(text or "").split())
+    own = own_subject_words(value)
+    if (len(own) != 1 or own[0] in _BELONGS_TO_SOMETHING or not _QUESTION.search(value) or _PERSONAL_SUBJECT.search(value)
+            or _POINTER.search(value)):
+        return ""
+    # "whats wrong?", "who is responsible?", "what's missing?" ask about what was just said, not about a thing by that name.
+    of_this = re.search(r"(?:ing|ed|ible|able|ary|ent|ful)$", own[0]) or own[0] in _HOW_IT_IS
+    return own[0] if _SLICE.search(value) or _WHO_OR_WHAT.match(value) and not of_this else ""
 
 
 def own_subject_words(text: str) -> list[str]:
@@ -240,7 +308,8 @@ _SMALL_TALK = re.compile(
     r"(?i)^\s*(?:hi|hello|hey|salam|salaam|assalamu\s*alaikum|good\s+(?:morning|afternoon|evening|night)|thanks?(?:\s+you)?"
     r"|thank\s+you(?:\s+so\s+much)?|thx|ty|ok(?:ay)?|k|cool|nice|great|awesome|perfect|got\s+it|i\s+see|alright|sure"
     r"|yes|yeah|yep|yup|no|nope|nah|hmm+|lol|haha+|wow|bye|see\s+you|good\s+job|well\s+done|exactly|right)"
-    r"(?:[\s,.!]+(?:hayat|thanks?|thank\s+you|man|bro|dude|mate))*[\s.!?]*$")
+    r"(?:[\s,.!]+(?:hayat|thanks?|thank\s+you|man|bro|dude|mate|so\s+much|a\s+lot|very\s+much|that\s+(?:really\s+)?help(?:s|ed)(?:\s+a\s+lot)?|"
+    r"that(?:'|’)?s\s+(?:great|perfect|helpful|good|fine|nice|all|it|what\s+i\s+needed)|good\s+to\s+know))*[\s.!?]*$")
 _NEW_TOPIC = re.compile(
     r"(?i)\b(?:new\s+(?:topic|question|subject)|different\s+(?:topic|question|subject|thing)|(?:something|anything)\s+else"
     r"|unrelated(?:\s+question)?|change\s+(?:of\s+)?(?:the\s+)?subject|switch(?:ing)?\s+(?:gears|topics?)|on\s+another\s+note"
@@ -250,6 +319,8 @@ _RETURN = re.compile(
     r"(?i)\b(?:(?:let'?s\s+)?(?:go(?:ing)?|get(?:ting)?|come|coming)\s+back\s+to|back\s+to|return(?:ing)?\s+to|revisit(?:ing)?"
     r"|(?:as|like)\s+(?:i|we|you)\s+(?:said|asked|discussed|mentioned)\s+(?:earlier|before|yesterday|last\s+time)"
     r"|(?:remember|recall)\s+(?:when|what|the|that|our|my)\b"
+    r"|remind\s+me\s+(?:again\s+)?(?:of\s+)?what\s+(?:i|we|you)\s+(?:said|asked|told|decided|agreed|discussed|talked|wanted)\b"
+    r"|what\s+did\s+(?:i|we|you)\s+(?:say|decide|agree|discuss|talk|tell\s+(?:me|you))\s+(?:about|on)\b"
     r"|(?:earlier|before|yesterday|last\s+time)\s+(?:you|we|i)\s+(?:said|asked|discussed|talked|mentioned|were)"
     r"|(?:we|i|you)\s+(?:discussed|talked\s+about|were\s+discussing|were\s+talking\s+about|mentioned|asked\s+about)"
     r"\s+(?:earlier|before|yesterday|last\s+time|this\s+morning)"
@@ -278,7 +349,7 @@ _PERSON = re.compile(
     r"(?i)\b(?:my|our)\s+(?P<who>(?:little\s+|big\s+|older\s+|younger\s+)?(?:brother|sister|mother|father|mom|mum|mam|dad|"
     r"wife|husband|son|daughter|friend|cousin|uncle|aunt|boss|colleague|coworker|co-worker|neighbou?r|grandmother|"
     r"grandfather|grandma|grandpa|nephew|niece|fiance|fiancée|partner|teacher|student|client|manager|roommate))\b"
-    r"(?:\s+(?P<name>[A-Z][a-z]{2,}))?")
+    r"(?:\s+(?P<name>(?-i:[A-Z][a-z]{2,})))?")
 #: Someone or something joining the plan under discussion ("my wife is coming too. How many of us now?"). Live chat,
 #: 2026-11-11: that message shared no word with "a trip to Lisbon with my two kids", so it became a new topic about
 #: the wife, the trip's history was set aside, and "how many of us" was answered as two instead of four.
@@ -330,18 +401,28 @@ _SELF_CONTAINED = re.compile(
     r"|\b\d{4}-\d{2}-\d{2}\b"
     r"|\b\d+\s+(?:days?|weeks?|months?|years?|hours?|minutes?)\s+(?:from|after|before|since|ago|until|till)\b"
     r"|\b(?:from|since|until|till)\s+(?:today|now|tomorrow|yesterday)\b|\bday\s+of\s+the\s+week\b"
-    r"|\d\s*[-+*/x×÷^]\s*\d|\b\d+(?:\.\d+)?\s*%\s+of\s+\d")
+    r"|\d\s*[-+*/x×÷^]\s*\d|\b\d+(?:\.\d+)?\s*%\s+of\s+\d"
+    r"|\bwhat\s+(?:time|day|date|year)\s+(?:is\s+it|it\s+is)(?:\s+(?:now|right\s+now|today|here))?\s*[?.!]*\s*$")
 #: Messages that start by pointing at the topic instead of naming a subject.
 _LEANING_START = re.compile(
     r"(?i)^\s*(?:(?:and|but|also|so|or|plus|ok(?:ay)?|then|hmm+|aur|phir|toh)[,\s]+)*(?:"
     r"(?:what|how)\s+about|and\s+(?:for|in|with|on)|same\s+(?:for|with|thing\s+for)|what\s+if|compared?\s+(?:to|with)|"
     r"versus|vs\.?|(?:and|but|also|so|plus|aur|phir)\b|(?:for|in)\s+(?:19|20)\d\d\b)")
+#: Only a preposition and what it belongs to, asked: "in Germany?", "for two people?", "without the oven?".
+_BARE_PART = re.compile(r"(?i)^\s*(?:in|at|for|with|without|on|from|near|during|by|under|over)\s+"
+                        r"(?!(?:that|this|it|what|which|who|whom|how|short|general|detail|total|fact|case|example|real|"
+                        r"sure|god)\b)[^?.!]{2,40}\?+\s*$")
 _POINTER = re.compile(
     r"(?i)\b(?:it|its|it's|that|this|they|them|their|those|these|there|same|such|one|he|she|him|her|his|hers)\b")
 _PERSONAL_SUBJECT = re.compile(r"(?i)\b(?:you|u|ya|i|i'?m|im|we|we'?re|you'?re|yourself|myself)\b")
+#: Events that belong to a country, a sport or a company: "who won the election this year?" is about the one that was spoken of.
+_ITS_EVENT = frozenset("election elections vote cup final league race match game season title award prize derby tournament playoffs won win wins lost happened "
+                       "changed".split())
 _SLICE = re.compile(
     r"(?i)\b(?:latest|newest|recent(?:ly)?|current(?:ly)?|now|update[sd]?|predict(?:ion|ions|ed)?|forecast(?:s|ing)?|"
     r"projection|outlook|trend|estimate|next|last|previous|coming|(?:19|20)\d\d|compare|versus|vs)\b")
+#: "who is Beyoncé?", "what is photosynthesis?": the form says that what follows is the subject.
+_WHO_OR_WHAT = re.compile(r"(?i)^\s*(?:(?:hey|hi|ok(?:ay)?|so|and|but|please|hayat|also|oh|well)[,\s]+)*(?:who|what)(?:['’]?s|\s+(?:is|are|was|were))\s+(?!(?:the|my|your|our|his|her|their|its)\b)[^?]{2,60}\??\s*$")
 #: Messages that ask the computer to do something are never re-read through a topic ("open it" stays "open it").
 _DEVICE_COMMAND = re.compile(
     r"(?i)^\s*(?:please\s+)?(?:open|close|click|type|press|save|delete|remove|send|email|mail|post|play|pause|stop|run|"
@@ -350,6 +431,9 @@ _DEVICE_COMMAND = re.compile(
     r"remember|forget|note|remind|schedule|set)\b")
 _QUESTION = re.compile(r"(?i)^\s*(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|will|"
                        r"would|can|could|should|has|have)\b|\?\s*$")
+#: "Can you tell me about X", "could you explain X": a request whose opening the pattern below takes off whole.
+_LEADING_QUESTION_ASKS = re.compile(r"(?i)^(?:can|could|would)\s+(?:you|u)\s+(?:please\s+)?(?:tell\s+me|find|look\s+up|search|"
+                                    r"check|give\s+me|show\s+me|explain|describe)\b")
 _LEADING_QUESTION = re.compile(
     r"(?i)^\s*(?:(?:hey|hi|ok(?:ay)?|so|and|please|hayat|btw|by\s+the\s+way|anyway|also|oh)[,\s]+)*"
     r"(?:(?:(?:can|could|would)\s+(?:you|u)\s+(?:please\s+)?)?(?:tell\s+me(?:\s+about)?|find(?:\s+(?:out|me))?|"
@@ -360,14 +444,68 @@ _LEADING_QUESTION = re.compile(
     r"(?:(?:the|a|an|some)\s+)?(?:(?:good|best|great|nice|decent)\s+)?")
 
 
+#: A message that opens with a pronoun for someone or something already named: "she doesn't eat fish. where should we eat
+#: then?" after a weekend in Porto with a sister, "is it still worth it when it is minus 10 outside?" after a heat
+#: pump. Nobody opens a new subject with "she": filed by their own words, both became new topics (2026-12-21).
+_OPENS_WITH_KNOWN = re.compile(
+    r"(?i)^\s*(?:(?:and|but|so|also|ok(?:ay)?|well|hmm+|oh|yes|yeah|no|nah|then)[,\s]+)*"
+    r"(?:(?:(?:when|where|why|how|what|which\s+\w+)\s+)?(?:is|are|was|were|does|do|did|has|have|had|can|could|will|would|should|"
+    r"isn['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t)\s+)?(?:(?P<person>he|she|they|him|her|his|their)|(?P<thing>it))(?:['’](?:s|re|ll|d|ve))?\b")
+#: "it" that stands for nothing: "it's raining", "is it safe to ...", "it takes an hour", "is it true that ...".
+_EMPTY_IT = re.compile(
+    r"(?i)\bit(?:['’]s|['’]ll|\s+(?:is|was|will|would|has|gets?|got|takes?|took|seems?|looks?|feels?|turns?|happens?))?\b"
+    r"(?:\s+(?:be|been|not|so|very|really|too|still|just|always|going\s+to|gonna|like|a|an|the|bit|quite|about|almost|nearly))*\s*"
+    r"(?:rain\w*|snow\w*|cold|colder|hot|hotter|warm|warmer|dark|late|early|windy|sunny|cloudy|foggy|humid|freez\w*|storm\w*|"
+    r"\d|(?:mon|tues|wednes|thurs|fri|satur|sun)day|noon|midnight|weekend|summer|winter|spring|autumn|christmas|time\b|day\b|night\b|"
+    r"easter|ramadan|eid|diwali|halloween|that\b|worth\s+\w+ing\b|(?:[\w'’]+\s+){0,3}(?:birthday|anniversary|wedding|first\s+(?:day|time))\b|"
+    r"(?:\w+\s+){1,3}(?:to|that|if|when|for\s+(?:me|you|us|him|her|them|someone|a|an|the)\b)|out\s+that|just\s+me)")
+_PEOPLE_IN_GENERAL = re.compile(r"(?i)^\s*(?:and\s+|but\s+|so\s+)?(?:do\s+)?they(?:\s+(?:say|said|call|claim|always\s+say)|(?:['’]re|\s+are)\s+\w+ing)\b")
+
+
+def opens_with_someone_known(text: str) -> str:
+    """Why a message belongs to what was just said though it shares no word with it ('' when it does not)."""
+    value = " ".join(expand(text).split())
+    found = _OPENS_WITH_KNOWN.match(value)
+    if found is None or _PEOPLE_IN_GENERAL.match(value) or _NEW_TOPIC.search(value):
+        return ""
+    if found["person"]:
+        return "starts with a pronoun for someone already named"
+    # "is it still worth it ...": where the first "it" could stand for nothing, a later "it" still has to stand for something.
+    first = re.search(r"(?i)\bit\b", value)
+    if first and _EMPTY_IT.match(value, first.start()):
+        return ("" if not re.search(r"(?i)\b(?:worth|about|with|for|of|on|do|use|fix|try|get|keep|buy|make|eat|wear|need|want)\s+it\b", value)
+                else "speaks of something already named")
+    return "starts with a pronoun for something already named"
+
+
 def is_small_talk(text: str) -> bool:
     return bool(_SMALL_TALK.match(" ".join(str(text or "").split())))
+
+
+#: "Client Fenwick Bakery paid me 250 pounds", "Ana told me she is leaving": what others did to or for the owner is theirs too.
+_DONE_TO_ME = re.compile(r"(?i)\b(?:paid|pays|gave|gives|sent|told|tells|owes?|owed|asked|called|e?mailed|texted|messaged|wrote|invited|hired|fired|offered|charged|billed|lent|promised|visited|left|helped|met)\s+(?:me|us)\b")
 
 
 def about_the_owner(subject: str) -> bool:
     """A topic whose subject is the owner telling about himself: his day, plans or circumstances ("I have 3 meetings
     today: ...", "I'm planning a trip to Lisbon with my two kids"). No web page knows those."""
-    return bool(_ABOUT_HIMSELF.match(" ".join(str(subject or "").split())))
+    said = " ".join(str(subject or "").split())
+    return bool(_ABOUT_HIMSELF.match(said) or _DONE_TO_ME.search(said))
+
+
+#: A name as it is written: "Fenwick Bakery", "Lisbon", "Bank of England".
+_NAMED = re.compile(r"\b[A-Z][\w&'’-]*(?:\s+(?:(?:of|the|and|de|&)\s+)?[A-Z][\w&'’-]*)*")
+
+
+def search_words(message: str, subject: str) -> str:
+    """What may go to a search engine for a follow-up to something the owner told about themselves, or "".
+
+    "What went out this month?" after "I worked 2 hours for Fenwick Bakery" was searched for as "I worked 2 hours for Fenwick Bakery went"
+    (2026-12-23). Their day and their money are no search terms: of what they told, only a name that "there", "it" or "their" stands for goes along."""
+    asked = " ".join(str(message or "").split()).rstrip(" ?.!")
+    told = re.sub(r"(?i)^(?:(?:my|our|the)\s+)?(?:client|customer|friend|boss|colleague)\s+", "", " ".join(str(subject or "").split()))
+    names = [name for name in _NAMED.findall(told) if not re.match(r"(?i)(?:i|my|we|our|the|yes|no|so|and|but)\b", name)]
+    return f"{asked} {names[-1]}" if names and _POINTER.search(without_false_pointers(asked)) else ""
 
 
 #: What he says he is doing names the subject inside it: "I'm reading Dune right now" is about Dune. Kept whole, the
@@ -383,11 +521,74 @@ _DOING_WHEN = re.compile(r"(?i)[\s,]+(?:right\s+now|now|today|tonight|at\s+the\s
                          r"this\s+(?:week|month|year|morning|afternoon|evening)|again|for\s+fun)$")
 
 
+#: "How much free space is left on drive D" is about "free space left on drive D": the amount asked for and its verb
+#: go, the thing counted stays. "Did you send that email ...": who is asked goes with the auxiliary.
+_HOW_MUCH = re.compile(r"(?i)^how\s+(?:much|many)\s+((?:(?!(?:is|are|was|were|do|does|did|can|could|will|would|should)\b)[\w'’-]+\s+){1,5}?)"
+                       r"(?:is|are|was|were)\s+(?:there\s+)?")
+_ASKED_OF = re.compile(r"(?i)^(?:does|do|did|will|would|can|could|should|has|have|had|am|are|is|were|was|may|might|shall)\s+"
+                       r"(?:you|i|we|he|she|they|it)\s+(?:(?:ever|already|just|really|actually|still|even)\s+)?")
+_OPENING_WORDS = re.compile(r"(?i)^(?:(?:hey|hi|hello|ok(?:ay)?|so|and|but|please|hayat|btw|by\s+the\s+way|anyway|also|oh|well|"
+                            r"um+|uh+|quick\s+question)\b[,:\s]+)+")
+_ASKED_POLITELY = re.compile(r"(?i)^(?:can|could|would|will)\s+you\s+(?:please\s+|kindly\s+)?(?=(?:tell|show|give|find|explain|"
+                             r"describe|write|make|create|look|search|check|help|compare|list|summari[sz]e|translate|draw|plan|draft|"
+                             r"calculate|work|read|open|teach|suggest|recommend)\b)|^please\s+")
+_ASKS_ABOUT = re.compile(r"(?i)^(?:tell\s+me(?:\s+(?:more|a\s+bit|something))?\s+about|explain(?:\s+to\s+me)?|describe|search(?:\s+the\s+web)?"
+                         r"\s+for|look\s+up|find(?:\s+me)?|show\s+me|give\s+me|what(?:['’]s|\s+is|\s+are|\s+was|\s+were)|"
+                         r"who(?:['’]s|\s+is|\s+are|\s+was|\s+were))\s+")
+_ASKS_AGAIN = re.compile(r"(?i)^(?:tell\s+me|explain(?:\s+to\s+me)?|show\s+me|find\s+out|check|i\s+(?:want|need|would\s+like|['’]d\s+like)\s+to\s+know)"
+                         r"\s+(?=(?:what|who|how|why|when|where|which|whether|if)\b)")
+_HOW_TO = re.compile(r"(?i)^how\s+(?:do|can|could|should|would|might)\s+(?:i|we|you|one|someone)\s+")
+#: What "what is ..." can go on with that is no name for a subject: "what is wrong with my build", "what's going on".
+_NO_SUBJECT = re.compile(r"(?i)^(?:it|this|that|these|those|there|wrong|going|happening|happened|new|up|next|better|best|worse|left|"
+                         r"on|in|at|like|so|not|your|you|i|we|he|she|they)\b")
+_IS_ASKED = re.compile(r"(?i)^(?:what|who|whom|whose|how|why|when|where|which|do|does|did|is|are|am|was|were|can|could|will|would|"
+                       r"should|has|have|had|may|might|shall)\b(?!\s+to\b)")
+
+
+def topic_title(text: str) -> str:
+    """What a topic is called in the owner's list, from the message that started it: a name that reads on its own.
+
+    Titles were the search subject, the question with its opening words cut off: "Did you send that email to my landlord
+    yesterday?" became "You send that email to my landlord yesterday" and "How much free space is left on drive D?"
+    became "Much free space is left on drive D" (live audit, 2026-12-20). A question whose opening cannot go stays
+    the question."""
+    text = ungreeted(text) or text
+    value = _OPENING_WORDS.sub("", " ".join(expand(text).split()))
+    if not value:
+        return _title(text)
+    if _DOING.match(value):
+        return _title(subject_phrase(text))
+    value = _ASKED_POLITELY.sub("", value, count=1)
+    value = re.split(r"(?<=[?!])\s+|(?<=[a-z0-9)]\.)\s+(?=[A-Z])", value, maxsplit=1)[0]
+    clause = _ASKS_AGAIN.sub("", value, count=1)
+    if clause != value:                                 # "tell me what the difference between TCP and UDP is"
+        clause = re.sub(r"(?i)^if\b", "whether", clause.strip(" ?!."))
+        named = re.match(r"(?i)^what\s+(?:the|a|an)\s+(.+?)\s+(?:is|are|was|were)$", clause)
+        return _title(named.group(1) if named else clause)
+    if much := _HOW_MUCH.match(value):
+        value = much.group(1) + value[much.end():]
+    elif to := _HOW_TO.match(value):
+        value = "How to " + value[to.end():]
+    elif about := _ASKS_ABOUT.match(value):
+        rest = re.sub(r"(?i)^(?:the|a|an|some)\s+", "", value[about.end():])
+        if rest.strip(" ?!.") and not _NO_SUBJECT.match(value[about.end():]):
+            value = rest
+    asked = bool(_IS_ASKED.match(value))
+    title = _title(value)
+    return title + "?" if asked and not title.endswith("…") else title
+
+
 def subject_phrase(text: str) -> str:
     """The subject of a question with its question words removed: 'What is the GDP forecast ...?' -> 'GDP forecast ...'.
 
     A statement of what he is doing gives what he is doing it with: "I'm reading Dune right now" -> "Dune".
     """
+    from app.research.linked_pages import linked_request
+
+    text = ungreeted(text) or text                       # "hi there, can you show me the euro rate" had "there" as its subject (2026-12-24)
+    # A question about a web page has the page as its subject: "what does it say about errors, about the wrote https://...".
+    if (page := linked_request(text)) is not None:
+        return page.addresses[0][:200]
     value = " ".join(expand(text).split()).strip(" ?!.")
     if _DOING.match(value):
         doing = _DOING.sub("", value, count=1)
@@ -396,6 +597,15 @@ def subject_phrase(text: str) -> str:
         doing = doing.strip(" ,;:?!.")
         if len(doing) >= 2 and len(doing.split()) <= 8:
             return doing[:160]
+    opened = _OPENING_WORDS.sub("", value)
+    if much := _HOW_MUCH.match(opened):
+        value = much.group(1) + opened[much.end():]
+    elif costs := re.match(r"(?i)^how\s+(?:much|many)\s+(?:(?:is|are|was|were|does|do|did)\s+)?", opened):
+        value = opened[costs.end():]                    # "how much is a visa to Japan", "how many people live in India"
+    elif (asked := _HOW_TO.match(opened) or (_ASKED_OF.match(opened) if _ASKED_POLITELY.sub("", opened) == opened
+                                             or not _LEADING_QUESTION_ASKS.match(opened) else None)):
+        if len(rest := opened[asked.end():].strip(" ,;:?!.")) >= 3:
+            return rest[:160]
     stripped = _LEADING_QUESTION.sub("", value, count=1).strip(" ,;:?!.")
     if stripped != value:
         # "Check that all your systems work" lost its verb and kept "that": the topic was titled "That all your
@@ -408,6 +618,23 @@ def _entities(phrase: str) -> list[str]:
     """Names in a subject phrase: capitalised words after the first, but not acronyms ('India', not 'GDP')."""
     words = phrase.split()
     return [word.strip(",.;:") for word in words[1:] if re.fullmatch(r"[A-Z][a-z][\w'-]+[,.;:]?", word)]
+
+
+#: "Draw that as a bar chart", "translate this into Spanish", "email it to Ana", "chart these figures": an order whose object was only pointed at.
+_WORKS_ON_IT = re.compile(
+    r"(?i)^(?:(?:ok(?:ay)?|now|and|so|then|please|pls|great|thanks|perfect|good)[,\s]+)*(?:(?:can|could|would|will)\s+(?:you|u)\s+(?:please\s+)?)?"
+    r"(?!(?:is|was|are|were|does|did|has|had|will|would|can|could|should|isn|wasn|who|what|when|where|why|how|which|like|love|hate|know|think|and|but|that|this)\b)[a-z]{3,12}"
+    r"(?:\s+(?:up|out|down|off|over|me|only|just))?\s+(?:all\s+(?:of\s+)?)?(?:(?:that|this|it|them|these|those)"
+    r"(?=\s+(?:as|into|in|to|on|off|with|out|aloud|loud|for|from|again|back|down|up|through|over|by|using|like|here|there|now|please|instead|too)\b|\s*[.!]*$)"
+    r"|(?:the|these|those)\s+(?:same\s+)?(?:figures|numbers|results|values|data|rows|amounts|points|answers?|list)\b(?=\s+(?:as|into|in|to|on|with|for|by|again|out|from\s+(?:above|before))\b|\s*[.!]*$))"
+    r"|^(?:(?:ok(?:ay)?|now|and|so|then|please|pls)[,\s]+)*(?:make|draw|create|give\s+me|show\s+me|write|do|build|plot|chart)\s+(?:me\s+)?(?:an?|the|some)\s+(?:[\w-]+\s+){1,4}?(?:of|from|out\s+of|with|for)\s+(?:it|that|this|them|these|those)\s*[.!]*$")
+
+
+def works_on_what_was_said(text: str) -> bool:
+    """An order about the reply just given that names nothing itself. "Draw that as a bar chart" after a table was filed as a subject of
+    its own, away from the figures it meant, and so was "translate that into Spanish" (on screen, 2026-12-24)."""
+    value = " ".join(str(text or "").split())
+    return bool(_WORKS_ON_IT.match(value)) and not re.search(r"[:\"“]\s*\S", value)          # "translate this: ..." brings its own text
 
 
 def _about_the_last_answer(text: str) -> bool:
@@ -449,8 +676,11 @@ def answers(text: str, asked: str) -> bool:
     return bool(_ANSWER_OPENING.match(value) or (_ABOUT_HIMSELF.match(value) and not _QUESTION.search(value)))
 
 
-def leans_on_topic(text: str) -> str:
-    """Why a message cannot be read on its own ('' when it names its own subject or is a command)."""
+def leans_on_topic(text: str, known: dict[str, float] | None = None) -> str:
+    """Why a message cannot be read on its own ('' when it names its own subject or is a command).
+
+    ``known``: the words of the topic it would lean on. "what's the latest inflation?" is a view of a talk about GDP,
+    "what's the latest iPhone?" is not one."""
     value = " ".join(expand(text).split())
     if (not value or _DEVICE_COMMAND.match(value) or is_small_talk(value) or _SELF_CONTAINED.search(value)
             or _about_the_last_answer(text)):
@@ -458,16 +688,22 @@ def leans_on_topic(text: str) -> str:
     own = own_subject_words(value)
     # Only a question leans this way ("and for 2028?", "what about china"). "but finally weekend hai" is a statement;
     # re-read as "..., about the bro aaj office mein bahut kaam tha" it was answered three times (live, 2026-11-12).
+    if _BARE_PART.match(value) and len(own) <= 3:
+        return "names one part of the previous question"        # "in Germany?", "with milk?"
     if (_LEANING_START.match(value) and len(own) <= 3
             and (_QUESTION.search(value) or re.match(r"(?i)^\s*(?:(?:and|but|so|ok(?:ay)?)[,\s]+)?(?:(?:what|how)\s+about|"
                                                        r"(?:and|same)\s+(?:for|in|with)|for\s+(?:19|20)\d\d)\b", value))):
         return "starts from the previous subject"
     # "are you sad right now?", "i'm so tired now": a person is the subject and "now" says when, not which view of the
     # topic's subject. Read as "..., about the everything going in the background", the first was searched (2026-12-08).
-    if _SLICE.search(value) and len(own) <= 1 and not _PERSONAL_SUBJECT.search(value):
+    alone = names_one_thing(value)
+    if (_SLICE.search(value) and len(own) <= 1 and not _PERSONAL_SUBJECT.search(value) and not re.search(r"(?i)\b(?:my|our|mine|ours)\b", value)
+            and (not alone or bool(known) and similarity(terms(alone), known) > 0)):
         return "asks for a time or view of the subject without naming it"
     if _QUESTION.search(value) and _POINTER.search(value) and len(own) <= 2:
-        return "points at the subject with a pronoun"
+        named = [word for word in own if word not in _ITS_EVENT and word not in _BELONGS_TO_SOMETHING]
+        if _POINTER.search(without_false_pointers(value)) or not named:      # "who won Wimbledon this year?" points at nothing said before
+            return "points at the subject with a pronoun"
     return ""
 
 
@@ -489,6 +725,10 @@ class TopicDecision:
     anchored: str = ""
     #: A search query for the anchored reading.
     query: str = ""
+    #: The topic's last question that stands on its own: what a follow-up changes one part of.
+    question: str = ""
+    #: The anchored reading is that question with one part changed ("how much can a translator earn in Germany?").
+    swapped: bool = False
     person: str = ""
     original: str = ""
     restored: list[dict[str, Any]] = field(default_factory=list)
@@ -498,6 +738,8 @@ class TopicDecision:
     feedback: dict[str, Any] = field(default_factory=dict)
     #: The owner said the subject changed ("by the way", "different question"), not just used new words.
     said_new_subject: bool = False
+    #: The set-aside messages are still in the prompt, because the last one showed them and they are few.
+    still_shown: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -513,7 +755,9 @@ class TopicDecision:
                          "set aside: do not bring them into this answer unless the owner connects them.")
         elif self.relation == "new_topic" and self.set_aside:
             # Only new words, not the owner's say-so: the recent exchanges are kept and the brain judges them.
-            parts.append(f"Older messages about other subjects ({titles}) are not shown; the recent exchanges are.")
+            parts.append(f"The conversation above still shows older messages about other subjects ({titles}); this "
+                         "message is not about them unless it says so." if self.still_shown else
+                         f"Older messages about other subjects ({titles}) are not shown; the recent exchanges are.")
         elif self.relation == "return":
             parts.append(f"The owner went back to an earlier topic, “{self.title}”. "
                          + ("Its earlier exchange is restored below; continue from it, without repeating it."
@@ -668,9 +912,27 @@ class ConversationTopics:
         subject = subject_phrase(text) if own_subject_words(text) else ""
         db.execute("INSERT INTO topics(topic_id,conversation_id,session_id,title,subject,subject_intent,terms_json,"
                    "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                   (topic_id, conversation_id, session_id, _title(subject), subject, intent,
+                   (topic_id, conversation_id, session_id, topic_title(text) if subject else _title(""), subject, intent,
                     json.dumps(terms(text)), now.isoformat(), now.isoformat()))
         return topic_id
+
+    @staticmethod
+    def _last_question(db: sqlite3.Connection, topic_id: str) -> tuple[str, bool]:
+        """The topic's last question that stands on its own: the owner's words, or a follow-up already read as a whole question
+        (True: one part of an earlier question changed)."""
+        rows = db.execute("SELECT text, anchored FROM topic_messages WHERE topic_id=? AND role='user' ORDER BY id DESC "
+                          "LIMIT 8", (topic_id,)).fetchall()
+        for row in rows:
+            reading = str(row["anchored"] or "")
+            if reading:
+                if reading.endswith("?") and ", about " not in reading and ": " not in reading:
+                    return reading, True
+                continue
+            said = str(row["text"] or "")
+            said = ungreeted(said) or said
+            if len(said) <= 240 and _QUESTION.search(said) and own_subject_words(said):
+                return said, False
+        return "", False
 
     @staticmethod
     def _learn_terms(db: sqlite3.Connection, topic: sqlite3.Row, text: str, weight: float, now: datetime) -> None:
@@ -900,10 +1162,14 @@ class ConversationTopics:
                     and not _NEW_TOPIC.search(value)):
                 relation, topic, confidence = "continue", active, 0.7
                 reasons.append("carries on what he was saying")
-            lean = "" if relation else leans_on_topic(value)
-            if not relation and lean and active is not None and gap is not None and gap <= ANCHOR_WINDOW:
+            topic_terms = json.loads(active["terms_json"] or "{}") if active is not None else {}
+            lean = "" if relation else leans_on_topic(value, topic_terms)
+            known = "" if relation or lean else opens_with_someone_known(value)
+            if not relation and (lean or known) and active is not None and gap is not None and gap <= ANCHOR_WINDOW:
                 relation, topic, confidence = "continue", active, 0.8
-                reasons.append(lean)
+                reasons.append(lean or known)
+                # "is it still worth it when it is minus 10 outside?" is about the heat pump: said in full for a search.
+                lean = lean or (known if _QUESTION.search(value) and "something" in known else "")
             asked = self._asked.get(session_id)
             if (not relation and asked and active is not None and asked[0] == active["topic_id"] and not fresh
                     and gap is not None and gap <= ANCHOR_WINDOW and not _NEW_TOPIC.search(value)
@@ -928,7 +1194,7 @@ class ConversationTopics:
                     relation, confidence = "new_topic", 0.85
                     reasons.append("says it is a new subject")
             if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
-                    and _about_the_last_answer(value)):
+                    and (_about_the_last_answer(value) or works_on_what_was_said(value))):
                 # "work on it", "do it", "go on": about the reply just given. One shared verb ("work") once sent
                 # this to a day-old topic about something else, and "can u fix it?" followed it there.
                 relation, topic, confidence = "continue", active, 0.7
@@ -954,7 +1220,7 @@ class ConversationTopics:
                     reasons.append(f"matches an earlier topic, “{other['title']}” (match {score:.2f})")
                 # Two words of its own subject, none shared: a new topic. One new word is kept in the current topic,
                 # because splitting wrongly drops context the answer needed ("why do some need boosters?").
-                elif len(own_subject_words(value)) >= 2:
+                elif len(own_subject_words(value)) >= 2 or names_one_thing(value):
                     relation, confidence = "new_topic", round(0.75 - active_score, 2)
                     reasons.append("names a subject unrelated to the current topic")
                 else:
@@ -993,7 +1259,7 @@ class ConversationTopics:
             subject_source = feedback.restated if feedback is not None else value
             if not topic["subject"] and subject_source and own_subject_words(subject_source):
                 db.execute("UPDATE topics SET subject=?, title=?, subject_intent=? WHERE topic_id=?",
-                           (subject_phrase(subject_source), _title(subject_phrase(subject_source)), intent,
+                           (subject_phrase(subject_source), topic_title(subject_source), intent,
                             topic["topic_id"]))
                 topic = db.execute("SELECT * FROM topics WHERE topic_id=?", (topic["topic_id"],)).fetchone()
             db.execute("UPDATE conversations SET last_at=?, active_topic_id=? WHERE conversation_id=?",
@@ -1014,7 +1280,18 @@ class ConversationTopics:
             # A topic about a person is never turned into a search query ("what should she pack?").
             if lean and relation == "continue" and topic["subject"] and topic["subject"] != subject_phrase(value) \
                     and not _PERSON.search(topic["subject"]):
-                decision.anchored, decision.query = anchor(value, topic["subject"], today=today)
+                decision.question, changed_before = self._last_question(db, topic["topic_id"])
+                from app.followup_question import swapped
+
+                changed = swapped(decision.question, resolve_relative_years(expand(value), today)) if decision.question else ""
+                # "and gold?" after the price of silver: "was it higher last week?" is about gold now.
+                reading, query = anchor(value, decision.question if changed_before else topic["subject"], today=today)
+                # A translation or a unit conversion is already one plain question of its own.
+                decision.swapped = bool(changed) and not reading.lower().startswith(("translate ", "how many "))
+                if decision.swapped:
+                    # The question itself is the search, without the words that only make it a question.
+                    query = re.sub(r"(?i)^what(?:['’]s|\s+is|\s+are|\s+was|\s+were)\s+(?:the\s+)?", "", changed.rstrip("?"))
+                decision.anchored, decision.query = (changed if decision.swapped else reading), query
             cursor = db.execute(
                 "INSERT INTO topic_messages(conversation_id,session_id,topic_id,role,text,content_hash,relation,anchored,"
                 "person,confidence,reasons,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1138,14 +1415,15 @@ class ConversationTopics:
                     set_aside.append(title)
         if decision.restored:
             present = {_hash(item.get("content", "")) for item in kept}
-            restored = [{"role": item["role"], "content": item["content"]} for item in decision.restored
-                        if _hash(item["content"]) not in present]
+            # Marked, so the reply writer can put them next to the message that went back to them.
+            restored = [{"role": item["role"], "content": item["content"], "restored": True}
+                        for item in decision.restored if _hash(item["content"]) not in present]
             if restored:
-                when = str(decision.restored[0].get("at", ""))[:16].replace("T", " ")
-                marker = {"role": "system", "content": f"Restored from the earlier topic “{decision.title}” "
-                          f"(from {when} UTC). This is that topic's own earlier exchange:"}
-                kept = [marker, *restored, {"role": "system", "content": "End of the restored topic. The owner's "
-                                            "messages since then follow."}, *kept]
+                when = local_minute(decision.restored[0].get("at"))
+                marker = {"role": "system", "restored": True, "content": f"Restored from the earlier topic "
+                          f"“{decision.title}” (from {when}). This is that topic's own earlier exchange:"}
+                kept = [marker, *restored, {"role": "system", "restored": True, "content": "End of the restored topic. "
+                                            "The owner's message now follows."}, *kept]
         return kept, set_aside
 
     # ---- the owner's controls
@@ -1228,15 +1506,16 @@ class ConversationTopics:
     def topics(self, session_id: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
         with self._lock, closing(self._db()) as db:
             rows = db.execute(
-                "SELECT t.*, (SELECT COUNT(*) FROM topic_messages m WHERE m.topic_id=t.topic_id AND m.role='user') AS asked "
+                "SELECT t.*, (SELECT COUNT(*) FROM topic_messages m WHERE m.topic_id=t.topic_id AND m.role='user') AS asked, "
+                "(SELECT GROUP_CONCAT(SUBSTR(m.text, 1, 400), ' ') FROM topic_messages m WHERE m.topic_id=t.topic_id AND m.role='user') AS said "
                 "FROM topics t WHERE merged_into='' " + ("AND session_id=? " if session_id else "")
                 + "ORDER BY updated_at DESC LIMIT ?", ((session_id, limit) if session_id else (limit,))).fetchall()
             active = {row["active_topic_id"] for row in db.execute("SELECT active_topic_id FROM conversations")}
         return [{"topic_id": row["topic_id"], "title": row["title"], "subject": row["subject"], "status": row["status"],
                  "messages": int(row["asked"]), "updated_at": row["updated_at"], "created_at": row["created_at"],
                  "open_task": row["open_task"], "current": row["topic_id"] in active,
-                 "words": [key for key, _ in sorted(json.loads(row["terms_json"] or "{}").items(),
-                                                    key=lambda kv: kv[1], reverse=True) if not key.startswith("#")][:6]}
+                 "words": _as_said([key for key, _ in sorted(json.loads(row["terms_json"] or "{}").items(),
+                                                             key=lambda kv: kv[1], reverse=True) if not key.startswith("#")][:6], f"{row['subject']} {row['said'] or ''}")}
                 for row in rows]
 
     def messages(self, topic_id: str, limit: int = 40) -> list[dict[str, Any]]:
@@ -1279,8 +1558,7 @@ class ConversationTopics:
         errors = overrides.get("separate", 0) + overrides.get("same_topic", 0)
         return {"decisions": decided, "by_relation": by_relation, "topics": topics, "conversations": conversations,
                 "anchored_follow_ups": anchored, "topics_returned_to": returned, "owner_fixes": overrides,
-                "flagged_wrong": errors,
-                "owner_checked_accuracy": round(1 - errors / decided, 3) if decided else None}
+                "flagged_wrong": errors}
 
     def report(self, session_id: str | None = None) -> dict[str, Any]:
         return {"stats": self.stats(), "topics": self.topics(session_id, 12),
@@ -1291,6 +1569,9 @@ def _title(subject: str) -> str:
     value = " ".join(str(subject or "").split()).strip(" ?!.,")
     if not value:
         return "Conversation"
+    if re.match(r"(?i)https?://\S+$", value):
+        value = re.sub(r"(?i)^https?://(?:www\.)?", "", value).rstrip("/")
+        return value if len(value) <= 60 else value[:57] + "…"
     value = value[0].upper() + value[1:]
     return value if len(value) <= 60 else value[:57].rsplit(" ", 1)[0] + "…"
 
@@ -1319,13 +1600,14 @@ def anchor(text: str, subject: str, *, today: date | None = None) -> tuple[str, 
     # used to append "for five hours" to the old quantity, then the answer
     # checker mistook the mixed quantities for multiple unanswered topics.
     units = r"seconds?|minutes?|hours?|days?|weeks?"
-    conversion = re.search(rf"(?i)\b(?:how\s+)?many\s+(?P<unit>{units})\s+(?:are\s+)?in\s+.+\b(?:{units})\b", focus)
+    conversion = re.search(rf"(?i)(?:^|\b(?:how\s+)?many\s+)(?P<unit>{units})\s+(?:are\s+)?in\s+.+\b(?:{units})\b", focus)
     follow = re.fullmatch(rf"(?i)(?:(?:and|also|same)\s+)?(?:in|for)\s+(?P<amount>[\w. -]{{1,50}}\s+(?:{units}))[?.!]*", message)
     if conversion and follow:
         reading = f"How many {conversion['unit']} are in {follow['amount'].strip()}?"
         return reading, reading.rstrip("?")
+    linked = bool(re.match(r"(?i)https?://\S+$|www\.\S+$", focus))
     years = _YEAR.findall(message)
-    if years:
+    if years and not linked:
         focus = _YEAR.sub(years[-1], focus, count=1) if _YEAR.search(focus) else f"{focus} in {years[-1]}"
     swap = re.match(r"(?i)^\s*(?:(?:and|but|so|also|ok(?:ay)?)[,\s]+)?(?:what|how)\s+about\s+(?P<x>.+?)[\s?.!]*$"
                     r"|^\s*(?:and|same)\s+(?:for|in|with)\s+(?P<y>.+?)[\s?.!]*$", message)
@@ -1353,7 +1635,7 @@ def anchor(text: str, subject: str, *, today: date | None = None) -> tuple[str, 
         reading = f"{message.rstrip(' ?.!')}: {reading}"
     else:
         # "about the GDP growth forecast", but "about Dune" and "about my thesis": a name or a possessive takes no "the".
-        article = "" if re.match(r"(?:[A-Z][a-z]|(?:my|his|her|their|our|your|the|a|an)\b)", focus) else "the "
+        article = "" if linked or re.match(r"(?:[A-Z][a-z]|(?:my|his|her|their|our|your|the|a|an)\b)", focus) else "the "
         reading = (f"{message.rstrip(' ?.!')}, about {article}{focus}" if not message.lower().endswith(focus.lower())
                    else message)
     return " ".join(reading.split()), query

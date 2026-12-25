@@ -2,7 +2,7 @@
 import pytest
 from jsonschema import validate
 
-from app.intelligence.tools import TOOL_NAMES, direct_plan
+from app.intelligence.tools import ROUTED_NAMES, direct_plan
 from app.intelligence.world_requests import world_request
 from app.intent.live_web import needs_live_web
 from app.intent.models import IntentKind
@@ -17,15 +17,26 @@ WORLD = [
     ("track flights near JFK", "intelligence_aircraft", {"place": "JFK"}),
     ("planes near me", "intelligence_aircraft", {"place": "here"}),
     ("what is flying over Paris right now", "intelligence_aircraft", {"place": "Paris"}),
-    ("is it going to rain in Lahore tomorrow", "intelligence_around", {"place": "Lahore", "include": ["weather"]}),
-    ("how windy is Chicago today", "intelligence_around", {"place": "Chicago", "include": ["weather"]}),
-    ("what's the weather in Paris", "intelligence_around", {"place": "Paris", "include": ["weather"]}),
-    ("weather forecast for Karachi", "intelligence_around", {"place": "Karachi"}),
-    ("what is the weather like today", "intelligence_around", {"place": "here"}),
-    ("will it snow in Toronto this weekend", "intelligence_around", {"place": "Toronto"}),
-    ("how hot is it in Delhi", "intelligence_around", {"place": "Delhi"}),
-    ("temperature in Riyadh", "intelligence_around", {"place": "Riyadh"}),
-    ("do I need an umbrella in London tomorrow", "intelligence_around", {"place": "London"}),
+    ("is it going to rain in Lahore tomorrow", "weather_forecast", {"place": "Lahore", "when": "tomorrow", "about": "rain"}),
+    ("how windy is Chicago today", "weather_forecast", {"place": "Chicago", "when": "today", "about": "wind"}),
+    ("what's the weather in Paris", "weather_forecast", {"place": "Paris", "when": "now", "about": "general"}),
+    ("weather forecast for Karachi", "weather_forecast", {"place": "Karachi", "when": "today", "about": "general"}),
+    ("what is the weather like today", "weather_forecast", {"place": "here", "when": "today"}),
+    # "Leeds for the next 7 days" and "Leeds as a chart" were taken for the place's name (2026-12-23).
+    ("weather in Leeds for the next 7 days", "weather_forecast", {"place": "Leeds", "when": "next 7 days", "about": "general"}),
+    ("7 day forecast Leeds", "weather_forecast", {"place": "Leeds", "when": "next 7 days", "about": "general"}),
+    ("give me a five-day forecast for New York", "weather_forecast", {"place": "New York", "when": "next five days", "about": "general"}),
+    ("10 day forecast", "weather_forecast", {"place": "here", "when": "next 10 days", "about": "general"}),
+    ("will it rain in Leeds in the next 3 days?", "weather_forecast", {"place": "Leeds", "when": "next 3 days", "about": "rain"}),
+    ("hourly forecast for Leeds tomorrow", "weather_forecast", {"place": "Leeds", "when": "tomorrow", "about": "general"}),
+    ("show me the weather in Leeds as a chart", "weather_forecast", {"place": "Leeds", "when": "now", "about": "general"}),
+    ("draw a chart of the temperature in Leeds this week", "weather_forecast", {"place": "Leeds", "when": "this week", "about": "general"}),
+    ("plot the temperature in Oslo tomorrow", "weather_forecast", {"place": "Oslo", "when": "tomorrow", "about": "general"}),
+    ("draw the forecast for Leeds", "weather_forecast", {"place": "Leeds", "when": "today", "about": "general"}),
+    ("will it snow in Toronto this weekend", "weather_forecast", {"place": "Toronto", "when": "this weekend", "about": "snow"}),
+    ("how hot is it in Delhi", "weather_forecast", {"place": "Delhi", "when": "now", "about": "temperature"}),
+    ("temperature in Riyadh", "weather_forecast", {"place": "Riyadh", "when": "now", "about": "temperature"}),
+    ("do I need an umbrella in London tomorrow", "weather_forecast", {"place": "London", "when": "tomorrow", "about": "umbrella"}),
     ("what happened near Karachi in the last week", "intelligence_region_changes", {"place": "Karachi", "hours": 168.0}),
     ("any wildfires in California", "intelligence_objects", {"category": "wildfires", "place": "California"}),
     ("any storms near Florida", "intelligence_objects", {"category": "severe_weather", "place": "Florida"}),
@@ -44,7 +55,7 @@ WORLD = [
     ("what are the latest alerts", "intelligence_alerts", {}),
     ("show me the map of current events", "intelligence_map", {}),
     ("show me the world map", "intelligence_map", {}),
-    ("what is happening in the world today", "intelligence_assess", {}),
+    ("what is happening in the world today", "news_headlines", {}),            # headlines since 2026-12-24: the count of stored events told nobody the news
     ("watch Istanbul for earthquakes and tell me", "intelligence_watch", {"action": "save", "key": "istanbul"}),
     ("alert me about earthquakes near Istanbul", "intelligence_watch", {"action": "save", "key": "istanbul"}),
     ("monitor Japan for tsunamis", "intelligence_watch", {"action": "save", "key": "japan"}),
@@ -64,7 +75,7 @@ NOT_WORLD = [
 
 @pytest.mark.parametrize(("text", "tool", "expected"), WORLD)
 def test_world_requests_choose_the_tool_and_its_scope(text, tool, expected):
-    step = direct_plan(text, TOOL_NAMES)
+    step = direct_plan(text, ROUTED_NAMES)
     assert step and step["tool"] == tool
     assert {key: step["arguments"].get(key) for key in expected} == expected
 
@@ -79,7 +90,7 @@ def test_world_requests_route_as_actions(text, tool, expected):
 @pytest.mark.parametrize("text", NOT_WORLD)
 def test_questions_about_a_subject_are_not_world_requests(text):
     assert world_request(text) is None
-    assert direct_plan(text, TOOL_NAMES) is None
+    assert direct_plan(text, ROUTED_NAMES) is None
 
 
 def test_watch_rules_are_bounded_to_the_place_and_the_hazard():
@@ -207,3 +218,39 @@ def test_a_weather_only_look_says_nothing_about_events():
     assert "earthquakes" not in text
     assert "Tomorrow: 21.0–29.7°C, no rain forecast, wind up to 2.2 m/s." in text
     assert "No reported earthquakes" in Fusion.interpret(where, 16, {"events": []}, [], [])
+
+
+@pytest.mark.parametrize("text, place, when", [
+    ("Show me the 7-day forecast for Lisbon as a picture", "Lisbon", "next 7 days"),        # looked for a town called "Lisbon as a picture", then searched the web for 49 s
+    ("7 day forecast for Paris, France with a chart", "Paris, France", "next 7 days"),
+    ("the two-week forecast for Rome", "Rome", "next 14 days"), ("a weekly forecast for Rome", "Rome", "next 7 days"),
+    ("Lisbon weather", "Lisbon", "now"), ("leeds weather tomorrow", "leeds", "tomorrow"), ("Lisbon weather this week as a graph", "Lisbon", "this week"),
+    ("What's Lisbon's weather like?", "Lisbon", "now"), ("what's the New York weather tomorrow?", "New York", "tomorrow"), ("Berlin forecast", "Berlin", "today"),
+    ("tomorrow's weather in Oslo", "Oslo", "tomorrow"), ("the weekend forecast for Oslo", "Oslo", "this weekend"), ("Friday's weather in Leeds", "Leeds", "friday"),
+    ("show the weather forecast for Oslo", "Oslo", "today"), ("show me the weather forecast for Oslo", "Oslo", "today"), ("weather in Leeds tomorrow please", "Leeds", "tomorrow"),
+    ("weather", "here", "now"), ("Today's weather", "here", "today"), ("weather tomorrow", "here", "tomorrow"), ("the forecast for tomorrow", "here", "tomorrow"),
+    ("weather forecast", "here", "today"),
+])
+def test_the_weather_the_way_people_type_it(text, place, when):
+    assert world_request(text) == {"tool": "weather_forecast", "arguments": {"place": place, "when": when, "about": "general"}}
+
+
+@pytest.mark.parametrize("text", [
+    "sales forecast for next month", "Sales forecast", "Election forecast tomorrow", "room temperature", "body temperature", "What is the boiling temperature of water",
+    "stormy weather", "severe weather", "nice weather today", "explain weather", "the weather is nice", "I love the weather", "British weather", "weather balloon", "under the weather",
+    "forecast", "my cash flow forecast for this week", "What is the difference between weather and climate?", "public weather research", "Show the weather around the world on a map",
+    "airport weather at Dubai",
+])
+def test_what_only_sounds_like_the_weather_is_left_alone(text):
+    assert (world_request(text) or {}).get("tool") != "weather_forecast"
+
+
+def test_the_one_word_weather_answers_a_question_hayat_has_just_asked():
+    from types import SimpleNamespace
+
+    from app.intelligence.tools import ROUTED_NAMES, direct_plan
+
+    def step(said):
+        return direct_plan("weather", ROUTED_NAMES, SimpleNamespace(last_response=said))
+
+    assert "weather_forecast" in str(step("The mayor of Lisbon is Carlos Moedas.")) and step("What should the poem be about?") is None

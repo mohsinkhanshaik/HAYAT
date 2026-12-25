@@ -255,6 +255,16 @@ def test_a_note_in_brackets_is_not_a_list_of_users():
     assert check(answer, "What is peak throughput?", nothing).text == answer
 
 
+def test_half_a_name_is_not_the_subject():
+    """"What is the Rosetta Stone?" ended "I've left out the examples I'd have given of who uses the Rosetta" (22 December 2026)."""
+    reply = "A stele inscribed in 196 BC, found at Rosetta by French soldiers. The Rosetta is used by companies like Pearson."
+    assert subject_of("What is the Rosetta Stone?", reply) is None and subject_of("what is the rosetta stone?", reply) is None
+    assert check(reply, "What is the Rosetta Stone?", lambda names, terms: []).text == reply
+    assert subject_of("How does Kafka guarantee the order?", "Kafka keeps the order within a partition.").phrase == "Kafka"
+    assert subject_of("what is recursion in programming?", "Recursion is a function calling itself.").phrase == "recursion"
+    assert subject_of("When would you use Redis Streams?", "Redis is fast.") is None
+
+
 @pytest.mark.parametrize("question", [
     "plan a picnic in a park for 6 people",
     "What's 15% of 80?",

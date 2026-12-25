@@ -149,7 +149,7 @@ def test_window_buttons_keep_their_icons_after_a_global_pass(explorer):  # noqa:
 def test_alerts_sources_watches_and_events_read_as_words():
     assert alert_title({'title': 'southeast of Easter Island', 'details': {'magnitude': 5.3}}) == 'M5.3 · southeast of Easter Island'
     assert alert_title({'title': 'M 5.3 - Fiji', 'details': {'magnitude': 5.3}}) == 'M 5.3 - Fiji'
-    assert readable_time('2026-10-10T22:04:41.340355+00:00').endswith('2026-10-10 22:04 UTC') and readable_time(None) == 'Unknown'
+    assert readable_time('2026-10-10T22:04:41.340355+00:00').endswith(' (22:04 UTC)') and readable_time(None) == 'Unknown'
     assert bounds_text([26.38, 39.01, 31.58, 43.01]) == '39.0°N–43.0°N, 26.4°E–31.6°E' and bounds_text(None) == ''
     assert without_provider('Indiana DOT (TrafficWise) · Indiana · warning', 'Indiana DOT (TrafficWise)') == 'Indiana · warning'
     sources = [{'key': 'ok', 'title': 'USGS', 'status': 'ok', 'stale': False},

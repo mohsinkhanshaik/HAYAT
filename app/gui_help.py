@@ -75,7 +75,7 @@ BUTTON_HELP: dict[str, str] = {
     "Conversation": "Back to the conversation.",
     "Brain 5D": "See HAYAT's parts, how they connect, what they did over time, and whether each was checked.",
     "Eye": "Open the camera view. The camera turns on only when you ask.",
-    "Studios ▾": "Windows for Voice, Models, languages, searches, global intelligence, knowledge, security and Business.",
+    "Studios ▾": "All of HAYAT's windows, in sections: everyday, the world, money & work, HAYAT itself, science & pictures, safety & keys.",
     "Reset": "Put the 3D view back to its start position.",
     "Pause motion": "Stop the 3D view from moving.",
     "Enable motion": "Let the 3D view move again.",
@@ -93,9 +93,9 @@ BUTTON_HELP: dict[str, str] = {
     "Focus links": "Show only the connections of the chosen part.",
     "Reset view": "Put the brain back to its start position.",
     "15 min": "Show the last 15 minutes of activity.",
-    "1 hour": "Show the last hour of activity.",
-    "6 hours": "Show the last 6 hours of activity.",
-    "24 hours": "Show the last day of activity.",
+    "1 h": "Show the last hour of activity.",
+    "6 h": "Show the last 6 hours of activity.",
+    "24 h": "Show the last day of activity.",
     "Evidence on": "Rings around each part: green checked, gold has gaps, grey not checked yet.",
     "Evidence off": "Show the evidence rings again.",
     "Heat on": "Make busier parts glow.",
@@ -263,16 +263,16 @@ class CapabilityGuide(tk.Toplevel):
 
     def _build(self) -> None:
         p = self.palette
-        header = tk.Frame(self, bg=p.BLACK, padx=18, pady=12)
-        header.pack(fill="x")
+        header = tk.Frame(self, bg=p.BLACK, padx=18)
+        header.pack(fill="x", pady=(12, 2))
         titles = tk.Frame(header, bg=p.BLACK)
         titles.pack(side="left")
         tk.Label(titles, text="What can HAYAT do?", bg=p.BLACK, fg=p.WHITE,
                  font=(DISPLAY, 17)).pack(anchor="w")
         from app.identity import CREATOR, PROJECT_URL
-        # The creator's credit, kept by the licence's attribution term (NOTICE) in every copy.
-        tk.Label(titles, text=f"Created by {CREATOR} · free, open-source software (AGPL-3.0) · {PROJECT_URL}",
-                 bg=p.BLACK, fg=p.MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+        # The creator's credit, kept by the licence's attribution term (NOTICE) in every copy. It has a line of its own: beside it "How HAYAT works" was cut to "Ho".
+        tk.Label(self, text=f"Created by {CREATOR} · free, open-source software (AGPL-3.0) · {PROJECT_URL}",
+                 bg=p.BLACK, fg=p.MUTED, font=("Segoe UI", 9), padx=18).pack(anchor="w", pady=(0, 10))
         ttk.Button(header, text="Close", style="Hayat.TButton", command=self.destroy).pack(side="right")
         ttk.Button(header, text="What HAYAT won't do", style="Hayat.TButton",
                    command=self.show_limits).pack(side="right", padx=(0, 6))
@@ -354,7 +354,7 @@ class CapabilityGuide(tk.Toplevel):
         query = self.query.get().strip().lower()
         runtime = self.gui.runtime
         shown = []
-        for capability in capabilities.CATALOG:
+        for capability in capabilities.in_order():
             haystack = " ".join((capability.title, capability.summary, " ".join(capability.keywords),
                                  " ".join(capability.examples))).lower()
             if query and not all(word in haystack for word in query.split()):

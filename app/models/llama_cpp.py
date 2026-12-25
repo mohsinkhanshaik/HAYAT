@@ -32,6 +32,7 @@ from typing import Any
 
 import httpx
 
+from app.http_trust import verify_for
 from app.config import PROJECT_ROOT
 from app.models.base import ModelError, ModelProvider, ModelResponse, normalize_messages
 
@@ -102,7 +103,7 @@ class LlamaCppProvider(ModelProvider):
 
         endpoint = f"{self.base_url}/v1/models"
         try:
-            response = httpx.get(endpoint, timeout=discovery_timeout(self.base_url))
+            response = httpx.get(endpoint, timeout=discovery_timeout(self.base_url), verify=verify_for(endpoint, env=True))
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise self._error(
@@ -136,7 +137,7 @@ class LlamaCppProvider(ModelProvider):
 
         try:
             with ACTIVITY.track("model", "thinking", f"llama.cpp/{self.model or 'local'}"):
-                response = httpx.post(endpoint, json=payload, timeout=self.timeout)
+                response = httpx.post(endpoint, json=payload, timeout=self.timeout, verify=verify_for(endpoint, env=True))
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise self._error(
@@ -268,7 +269,7 @@ class LlamaCppEngine:
             if self._process.poll() is not None:
                 return False, f"the engine exited during load with code {self._process.returncode}"
             try:
-                if httpx.get(f"{self.base_url}/health", timeout=3).status_code == 200:
+                if httpx.get(f"{self.base_url}/health", timeout=3, verify=verify_for(self.base_url, env=True)).status_code == 200:
                     self.load_seconds = time.perf_counter() - started
                     return True, f"loaded in {self.load_seconds:.1f}s"
             except httpx.HTTPError:

@@ -58,12 +58,24 @@ def long_form_note(query: str) -> str:
 #: Search sources by their internal names, as the owner knows them.
 _SOURCE_NAMES = {"duckduckgo_html": "DuckDuckGo", "duckduckgo": "DuckDuckGo", "bing_rss": "Bing", "bing": "Bing",
                  "google": "Google", "wikipedia": "Wikipedia", "searxng": "SearXNG", "brave": "Brave",
-                 "mojeek": "Mojeek", "ahmia": "Ahmia (onion index)",
+                 "mojeek": "Mojeek", "mwmbl": "Mwmbl", "europe_pmc": "Europe PMC", "ahmia": "Ahmia (onion index)",
                  # Job boards (app/jobs/sources.py)
                  "remoteok": "RemoteOK", "jobicy": "Jobicy", "himalayas": "Himalayas", "workingnomads": "Working Nomads",
                  "themuse": "The Muse", "arbeitnow": "Arbeitnow", "greenhouse": "Greenhouse", "lever": "Lever",
                  "ashby": "Ashby", "workday": "Workday", "workable": "Workable", "hnhiring": "Hacker News: Who is hiring?",
-                 "company_boards": "Company career boards", "jobtech": "Arbetsförmedlingen JobTech"}
+                 "company_boards": "Company career boards", "jobtech": "Arbetsförmedlingen JobTech",
+                 "weworkremotely": "We Work Remotely", "remotefirstjobs": "Remote First Jobs", "fourdayweek": "4 Day Week",
+                 "authenticjobs": "Authentic Jobs", "jobspresso": "Jobspresso", "devitjobs": "DevITjobs", "nhsjobs": "NHS Jobs",
+                 "teachingvacancies": "Teaching Vacancies", "jobbank_ca": "Job Bank Canada", "pythonorg": "Python.org jobs",
+                 "cryptojobslist": "Crypto Jobs List", "recruitee": "Recruitee", "personio": "Personio", "breezy": "Breezy HR",
+                 "pinpoint": "Pinpoint", "teamtailor": "Teamtailor", "rippling": "Rippling", "bamboohr": "BambooHR",
+                 "jooble": "Jooble", "jooble_in": "Jooble India", "adzuna": "Adzuna", "usajobs": "USAJOBS", "findwork": "Findwork",
+                 "reed": "Reed", "jsearch": "JSearch", "google_jobs": "Google Jobs", "careeronestop": "CareerOneStop"}
+
+
+#: What a site's status number means, in words.
+_SITE_SAID = {"401": "wants a sign-in", "403": "refused to answer", "404": "has no such page", "410": "has taken that page away",
+              "429": "asked for fewer requests"}
 
 
 def plain_errors(error: str) -> str:
@@ -100,9 +112,15 @@ def plain_source_errors(pairs) -> str:
         return ""
     reasons: dict[str, list[str]] = {}
     for source, detail in pairs:
-        detail = re.sub(r"^(?:httpx\.)?[A-Z]\w*(?:Error|Exception|Timeout)\s*:\s*", "", detail)  # exception class
+        detail = re.sub(r"^(?:httpx\.)?[A-Z]\w*(?:Error|Exception|Timeout|Refused|Disallowed)\s*:\s*", "", detail)  # exception class
         detail = re.sub(r"^\[[a-z_]+;\s*route=\w+\]\s*", "", detail)  # diagnostic tag
-        if re.search(r"WinError 10061|actively refused|connection_refused", detail):
+        refused = re.search(r"(?:Client|Server) error '(\d{3})\b.*?' for url '\w+://([^'/?#]+)", detail)
+        if refused:  # httpx's sentence, with a link to a developers' page (seen in the Web3 window, 24 December 2026)
+            detail = f"the site {refused[2]} {_SITE_SAID.get(refused[1], 'has a fault of its own now' if refused[1] >= '500' else 'refused the request')} ({refused[1]})"
+        elif closed := re.search(r"robots\.txt disallows retrieval: \w+://([^/?#\s]+)", detail):
+            detail = (f"the site {closed[1]} closes this address to automatic readers (robots.txt). "
+                      "Studios → Research access decides whether HAYAT may read such pages when you ask for them")
+        elif re.search(r"WinError 10061|actively refused|connection_refused", detail):
             detail = "the connection was refused (the network, a firewall, or a Tor/proxy route that isn't running)"
         elif re.search(r"(?i)timed? ?out|ReadTimeout|ConnectTimeout", detail):
             detail = "it took too long to answer"
@@ -131,6 +149,40 @@ def access_section(result: Any) -> str:
 
     lines = access_lines(notes)
     return ("Sources that refused HAYAT:\n" + "\n".join(f"- {line}" for line in lines)) if lines else ""
+
+
+def no_answer(job: Any) -> bool:
+    """Whether the search ran, and nothing it read answers the question (a lost connection, a person or an onion search is another matter)."""
+    from app.research.models import NOTHING_READ, NOTHING_VALIDATED
+
+    return (job.status == "failed" and job.result is not None and job.person is None and job.public_data is None
+            and not (job.onion or job.tor_web) and (NOTHING_READ in job.answer or NOTHING_VALIDATED in job.answer))
+
+
+def nothing_answers_it(job: Any, from_memory: str = "") -> str:
+    """What is told when no page answers the question: what was read, who refused, and what the brain itself is certain of.
+
+    "I retrieved pages but could not validate any factual claim against their contents." was the whole reply to "Who scored the
+    winning goal in the 1978 FA Cup Final?", though the brain knew parts of it (2026-12-22)."""
+    read: dict[str, str] = {}
+    for source in getattr(job.result, "sources", None) or []:
+        if url := str(getattr(source, "final_url", "") or ""):
+            read.setdefault(url, " ".join(str(getattr(source, "title", "") or "").split()) or url)
+    shown = [f"- [{title.replace('[', '(').replace(']', ')')[:90]}]({url})" for url, title in list(read.items())[:4]]
+    if len(read) == 1:
+        parts = ["I looked this up, but the one page I could read doesn't answer it:\n" + shown[0]]
+    elif read:
+        parts = [f"I looked this up, but none of the {len(read)} pages I could read answers it"
+                 + (", these among them" if len(read) > len(shown) else "") + ":\n" + "\n".join(shown)]
+    else:
+        parts = ["I looked this up, but found no page I could read that answers it."]
+    if refused := access_section(job.result):
+        parts.append(refused)
+    if from_memory:
+        parts.append(f"From memory, not checked on a page: {from_memory}")
+    parts.append(("" if from_memory else "I won't guess at it. ")
+                 + "Give me one more detail (a full name, a place, a year), or say \"search again\" and I'll try other sources.")
+    return "\n\n".join(parts)
 
 
 def compose_answer(query: str, asked: str, result: Any) -> str:
@@ -222,6 +274,11 @@ class ResearchJob:
     public_data: dict[str, str] | None = None
     onion: bool = False
     tor_web: bool = False
+    #: The question when a quicker way comes first: one value, name or date (app/research/quick_fact.py), or what published studies found
+    #: (app/research/studies.py).
+    fact: str = ""
+    #: A reply told from memory that is compared with pages (app/research/details.Told). It is said in its own turn or not at all.
+    told: Any = field(default=None, repr=False)
     #: Where he wants to be asked whether the answer is saved, "" for no file named, None for no such wish.
     offer_save: str | None = field(default=None, repr=False)
     _started: float = field(default_factory=time.monotonic, repr=False)
@@ -236,7 +293,7 @@ class ResearchJob:
 
     def to_dict(self) -> dict[str, Any]:
         data = {item.name: getattr(self, item.name) for item in fields(self)
-                if item.name not in ('result', 'offer_save', '_started', '_done', '_cancel', '_context', '_delivering')}
+                if item.name not in ('result', 'offer_save', 'told', '_started', '_done', '_cancel', '_context', '_delivering')}
         if self.person is not None:
             data['person'] = dict(self.person)
         if self.public_data is not None:
@@ -291,7 +348,7 @@ class ResearchJobs:
 
     # ------------------------------------------------------------ jobs
     def start(self, query: str, *, asked: str = "", level: str = "normal", person: dict[str, str] | None = None,
-              public_data: dict[str, str] | None = None, onion: bool = False, tor_web: bool = False) -> ResearchJob:
+              public_data: dict[str, str] | None = None, onion: bool = False, tor_web: bool = False, fact: str = "", told: Any = None) -> ResearchJob:
         if self.interlock is not None:
             self.interlock.ticket()  # PermissionError while Emergency stop is active
         if (type(onion) is not bool or type(tor_web) is not bool or (onion and tor_web)
@@ -311,6 +368,8 @@ class ResearchJobs:
         job.public_data = public_data
         job.onion = onion
         job.tor_web = tor_web
+        job.fact = "" if person is not None or public_data is not None or onion or tor_web else fact
+        job.told = told
         with self._lock:
             self._jobs.append(job)
             del self._jobs[:-self.keep]
@@ -345,11 +404,13 @@ class ResearchJobs:
             else:
                 from app.research.catalogs import looks_like_a_book
 
-                options = {"_catalog": True} if looks_like_a_book(job.query, job.asked) else {}
+                options = {"_told": job.told} if job.told is not None else {"_catalog": True} if looks_like_a_book(job.query, job.asked) else {}
+                if job.fact and job.told is None:
+                    options["_fact"] = job.fact
                 result = manager.research(job.query, level=job.level, remember=True, **options)
             if job.status == "cancelled":
                 return
-            answer = compose_answer(job.query, job.asked, result)
+            answer = result.answer if job.told is not None else compose_answer(job.query, job.asked, result)
             from app.outbound import describe as outbound_lines, summary as outbound_summary
 
             activity = outbound_summary(task_id=job.job_id)
@@ -387,7 +448,7 @@ class ResearchJobs:
                 self._publish("RESEARCH_RESULT", job)
             job._done.set()
             self._changed(job)
-            if job.status != "cancelled" and not job.delivered and self._handed_off(job):
+            if job.status != "cancelled" and not job.delivered and job.told is None and self._handed_off(job):
                 self._deliver(job)
 
     def _handed_off(self, job: ResearchJob) -> bool:
@@ -405,7 +466,7 @@ class ResearchJobs:
                                   "Say \"cancel the search\" to stop it.")
 
     def wait_inline(self, job: ResearchJob, *, still_wanted: Callable[[], bool] = lambda: True) -> bool:
-        """Wait briefly for a quick answer. True when it is ready to be returned in the turn.
+        """Wait briefly for a quick answer. True when the search has ended and what came of it belongs into the turn: an answer, or why there is none (``result_text``).
 
         Stop reaches the search while its turn waits. The turn's stop events (app.models.streaming.cancel_events: the
         window's Stop reply, the cancel or correction that took the turn back, a cancelled task) are watched here; when
@@ -420,7 +481,7 @@ class ResearchJobs:
         deadline = time.monotonic() + self.inline_seconds
         while time.monotonic() < deadline and not cancelled(stops):
             if job._done.wait(0.05):
-                if job.status == "done" and still_wanted() and not cancelled(stops):
+                if job.status in ("done", "failed") and still_wanted() and not cancelled(stops):
                     job.delivered = True
                     return True
                 break
@@ -442,7 +503,7 @@ class ResearchJobs:
     def release(self, job: ResearchJob) -> None:
         """Hand a job to background delivery, including one that already finished."""
         job._released = True
-        if job._done.is_set() and job.status != "cancelled":
+        if job._done.is_set() and job.status != "cancelled" and job.told is None:
             self._deliver(job)
 
     def redeliver(self, job_id: str) -> None:
@@ -481,11 +542,14 @@ class ResearchJobs:
         if job.status == "done":
             note = long_form_note(job.asked)
             return job.answer + ("\n\n" + note if note else "")
-        if job.result is not None and not (job.onion or job.tor_web):
-            if job.answer:
-                return job.answer
+        from app.research.network_diagnostics import failed_search_guidance
+
+        # Search services that could not be reached are told as that, not as a question without an answer.
+        if no_answer(job) and (job.sources or not failed_search_guidance(job.error)):
+            return nothing_answers_it(job)
+        if job.result is not None and job.answer and not (job.onion or job.tor_web or no_answer(job)):
+            return job.answer
         if not job.sources:
-            from app.research.network_diagnostics import failed_search_guidance
             guidance = failed_search_guidance(job.error, tor_required=job.onion or job.tor_web)
             if guidance:
                 return (f'I could not retrieve search evidence for "{job.query}".\n\n'

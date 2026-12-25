@@ -395,6 +395,31 @@ def test_a_reply_disowning_a_real_capability_is_detected():
         "I can't check your calendar. You'll need to open it yourself.",
     ):
         assert not denies_a_real_capability(registry, honest), honest
+    # What a camera doesn't show is no denied ability (held-out set, 2026-12-24); having none at all is.
+    tools["camera_capture"] = "Capture one explicitly requested camera frame inside the project."
+    for honest in ("I can't see outside your house, so I don't know. If you turn on the camera I can look.", "I can't see that from here: the camera is off.",
+                   "I don't have access to a camera feed of your street, so I can't tell what colour it is right now.", "I can't look at your street at the moment."):
+        assert not denies_a_real_capability(registry, honest), honest
+    for denial in ("I can't use a camera or a webcam.", "I don't have access to a camera, so I can't see outside.", "I can't see you, because I am only text."):
+        assert denies_a_real_capability(registry, denial) == "see through the camera", denial
+    # A word of an ability isn't the ability: these are true limits and were all told to be false (1,629 real replies, 2026-12-24).
+    tools.update(read_file="Read a file inside the workspace.", generate_image="Generate a picture from a text description, locally.")
+    for honest in ("I can't hear that café from here: I don't have a real-time audio feed of it.", "I can't see the balance of your savings account in real-time.",
+                   "I don't have access to your real-time GPS location.", "I can't log in to your online banking.", "I can't buy it online for you.", "I can't see how many people are online right now.",
+                   "I don't have access to your phone's health app, so I can't tell you your steps.\n**iPhone:** tap *Browse* > *Activity*.", "I can't recall a source for that. I have no record of browsing an article about it.",
+                   "I can't open a file that is locked with a password.", "I can't access files on your phone.", "I can't generate an image of a real person like that.",
+                   "I can't look at the code you mean until you paste it.", "I can't tell who is standing in the background of the photo.", "I can't sign that for you by myself.",
+                   "I can't see the error itself. Copy and paste the message here.", "I can't read it from here, so paste the last lines of the log.",
+                   "I can't sum it up until you provide me with the text."):
+        assert not denies_a_real_capability(registry, honest), honest
+    for ability, denials in {
+            "browse or scrape the web": ("I can't look that up online.", "I cannot access the internet.", "I don't have internet access.", "I can't search the web for you.", "I can't go online.",
+                                         "I can't do that. I have no internet access.", "I can’t browse the web.", "I don't have access to live information from the internet."),
+            "run background learning": ("I can't learn anything on my own.", "I cannot run background tasks.", "I don't have the ability to keep working in the background.", "I can't update my knowledge in real time."),
+            "read files on this machine": ("I can't open files.", "I cannot access your files.", "I don't have the ability to read a file."),
+            "generate images and video": ("I can't generate images.", "I cannot create a video for you.", "I don't have the ability to make pictures.")}.items():
+        for denial in denials:
+            assert denies_a_real_capability(registry, denial) == ability, denial
     # A real denial beside a true one is still caught.
     assert denies_a_real_capability(
         registry, "I don't have a tool that reads your inbox. Also, I cannot browse the web for you.")

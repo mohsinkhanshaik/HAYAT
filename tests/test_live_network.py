@@ -385,7 +385,7 @@ class FakeVision:
     def __init__(self):
         self.prompts = []
 
-    def analyze(self, path, prompt):
+    def analyze(self, path, prompt, shown=None, most=None):
         from pathlib import Path
 
         assert Path(path).is_file()
@@ -411,7 +411,7 @@ def test_hayat_looks_through_any_public_camera_and_remembers_what_it_saw(network
     assert "Do not identify or describe individual people" in eyes.vision.prompts[0]
     stream = eyes.look(event_id="cameras_delaware:KCAM001", question="Is it snowing?")
     assert grabbed and grabbed[0].endswith(".m3u8") and "live stream" in stream["picture"]["method"]
-    assert "The owner asks: Is it snowing?" in eyes.vision.prompts[1]
+    assert "Question: Is it snowing?" in eyes.vision.prompts[1] and "public camera" in eyes.vision.prompts[1]
     again = eyes.look(event_id="cameras_delaware:KCAM001")
     assert again["previous"]["seen"].startswith("Look 2")
 

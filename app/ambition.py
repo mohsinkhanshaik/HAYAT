@@ -32,6 +32,7 @@ from datetime import date
 from typing import Any
 
 from app.dialogue_state import parse_amount, parse_horizon
+from app.localtime import day as local_day
 
 #: Asking about money, income or wealth at all.
 _MONEY = re.compile(
@@ -396,7 +397,7 @@ def evaluate(amount: float | None = None, horizon: int | None = None, *, today: 
     if circumstances:
         for row in circumstances:
             label = str(row.get("label") or row.get("attribute") or "")
-            out.append(f"- {label}: {row.get('value')} (you said this on {str(row.get('at', ''))[:10]}; tell me when it changes)")
+            out.append(f"- {label}: {row.get('value')} (you said this on {local_day(row.get('at'))}; tell me when it changes)")
         out.append("These decide the first step only. A plan that needs capital, a move or a team says so, and the "
                    "question becomes how to get them, not whether to leave the plan out.")
     else:

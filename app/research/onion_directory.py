@@ -227,9 +227,70 @@ def describe_results(results: list[Any], directory: OnionDirectory | None) -> di
 # ------------------------------------------------------------------ chat
 _CHECK_ASK = re.compile(r"(?i)\b(?:is|check|verify|safe|real|legit|genuine|trust)\b.*?(https?://\S*?[a-z2-7]{56}\.onion\S*|[a-z2-7]{56}\.onion\S*)")
 _LIST_ASK = re.compile(
-    r"(?i)^(?:(?:please\s+)?(?:show|list|give|find|get|recommend|suggest)(?:\s+me)?\s+)?(?:some\s+|the\s+|good\s+|safe\s+|verified\s+|"
+    r"(?i)^(?:(?:please\s+)?(?:show|list|give|find|get|recommend|suggest)(?:\s+me)?\s+|are\s+there\s+(?:any\s+)?)?(?:some\s+|the\s+|good\s+|best\s+|top\s+|popular\s+|safe\s+|verified\s+|"
     r"real\s+|official\s+|legit(?:imate)?\s+)*(?:onion|tor|dark\s*web|\.onion)\s+(?:sites?|links?|services?|addresses|websites?|pages?)"
     r"(?:\s+(?:for|about|on|of|related\s+to|in)\s+(?P<topic>.{2,60}?))?\s*[.?!]*$")
+
+
+#: "What is the BBC's onion address?", "does DuckDuckGo have an onion site?": an address given from memory is as likely a
+#: thief's copy or no address at all, and it was answered from memory (2026-12-22).
+_ONION_THING = r"(?:(?:\.?onion|tor|dark\s*web)\s+(?:sites?|links?|services?|address(?:es)?|websites?|pages?|mirrors?|urls?|versions?|domains?)|\.?onion)"
+_OF_WHOM = [re.compile(pattern, re.I) for pattern in (
+    rf"\bwhat(?:'?s|\s+is|\s+are)?\s+(?:the\s+)?(?:(?:official|real|right|correct)\s+)*{_ONION_THING}\s+(?:of|for|from|does|do)\s+(?P<who>.{{2,60}}?)(?:\s+(?:have|has|use|run|publish))?$",
+    rf"\bwhat(?:'?s|\s+is|\s+are)\s+(?P<who>.{{2,60}}?)(?:'s|s')?\s+(?:(?:official|real)\s+)?{_ONION_THING}$",
+    rf"\b(?:does|do|did|has|have|is|are)\s+(?P<who>.{{2,60}}?)\s+(?:have|has|run|got|offer|publish|got|available|reachable|also)?\s*(?:as\s+|on\s+|at\s+)?(?:an?\s+|any\s+|its\s+own\s+|their\s+own\s+)?(?:official\s+)?{_ONION_THING}$",
+    r"^\W*(?:is|are)\s+(?P<who>.{2,60}?)\s+(?:(?:available|reachable|accessible|also)\s+)*(?:on|through|via|over|in)\s+(?:tor|the\s+(?:dark\s*web|tor\s+network))$",
+    rf"\bis\s+there\s+(?:an?\s+|any\s+)?(?:official\s+)?{_ONION_THING}\s+(?:of|for|from|by)\s+(?P<who>.{{2,60}})$",
+    rf"\b(?:give|send|show|find|get|tell)\s+(?:me\s+)?(?:the\s+)?(?:(?:official|real)\s+)?{_ONION_THING}\s+(?:of|for|from)\s+(?P<who>.{{2,60}})$",
+    rf"\b(?:give|send|show|find|get|tell)\s+(?:me\s+)?(?:the\s+)?(?P<who>.{{2,40}}?)(?:'s|s')?\s+(?:(?:official|real)\s+)?{_ONION_THING}$",
+)]
+_NOBODY = re.compile(r"(?i)^(?:an?|the|this|that|it|its|my|your|how|there|tor|onion|links?|sites?|they|them|you|i|we|(?:any|some|every|no)(?:thing|one|body)|(?:i|you|we|they|it|there|people|anyone|my|our|your|his|her)\s.*|this\s.*|that\s.*)$|"
+                     r"\b(?:how|why|when|open|work|works|legal|illegal|dangerous|safe\s+to|difference|between)\b")
+#: "The best onion sites", "some safe onion links": no organisation, the whole list.
+_ANY = re.compile(r"(?i)^(?:(?:the|some|any|a|few|good|best|top|safest|safe|verified|real|official|legit(?:imate)?|working|popular|useful|interesting|known|most|main|trusted|trustworthy|new)\s*)+$")
+
+
+#: "What onion sites are there for news?", "which newspapers have an onion address?", "list onion news sites": a kind of site.
+_KIND_ASK = [re.compile(pattern, re.I) for pattern in (
+    rf"^\W*(?:what|which)\s+(?:(?:good|safe|real|verified|official|known)\s+)*{_ONION_THING}\s*(?:are\s+there|exist|do\s+you\s+know(?:\s+of)?|can\s+i\s+(?:trust|use|visit))?(?:\s+(?:for|about|on|of|in|with)\s+(?P<topic>.{{2,60}}?))?\W*$",
+    rf"^\W*(?:what|which)\s+(?P<topic>[\w& -]{{2,40}}?)\s+(?:have|has|offer|offers|run|runs|got)\s+(?:an?\s+|any\s+|their\s+own\s+|its\s+own\s+)?(?:official\s+)?{_ONION_THING}\W*$",
+    r"^\W*(?:please\s+)?(?:show|list|give|find|get|recommend|suggest)\s+(?:me\s+)?(?:some\s+|the\s+)?(?:onion|tor|dark\s*web)\s+(?P<topic>[a-z]{3,20})\s+(?:sites?|websites?|pages?|links?)\W*$",
+)]
+
+
+def _category(topic: str) -> str:
+    """The directory's category that a topic belongs to ("news", "newspapers" -> "News"), or ""."""
+    wanted = topic.casefold()
+    if re.search(r"whistle-?blow|\bleak", wanted):
+        return "SecureDrop"
+    return next((name for name in ABOUT if wanted and (wanted in name.casefold() or any(len(word) > 3 and wanted.startswith(word) for word in name.casefold().split()))), "")
+
+
+def _kind_of(value: str) -> dict[str, Any] | None:
+    for pattern in _KIND_ASK:
+        if match := pattern.match(value):
+            topic = re.sub(r"(?i)^(?:the|any|some)\s+|\s+(?:web)?(?:sites?|pages?|services?|organi[sz]ations?|companies)$", "", (match["topic"] or "").strip())
+            if re.match(r"(?i)(?:sites?|websites?|companies|organi[sz]ations?|ones?)$", topic):
+                topic = ""
+            return {"query": "", "category": name} if (name := _category(topic)) else {"query": topic}
+    return None
+
+
+def _whose(value: str) -> str:
+    """The organisation whose onion address is asked for, or ""."""
+    asked = value.strip(" .?!").replace("’", "'")
+    for pattern in _OF_WHOM:
+        if (match := pattern.search(asked)) and not _onion_key(asked):
+            who = match["who"].strip(" ,'\"")
+            if not _ANY.match(who):
+                who = re.sub(r"(?i)^(?:the|an?)\s+(?=\w)", "", who)
+            who = re.sub(r"(?i)^(?:https?://)?(?:www\.)?([\w-]{2,})\.(?:com|org|net|io|co\.uk|de|fr|ch|info|gov)$", r"\1", who)          # "bbc.com": the name is looked for
+            who = re.sub(r"(?i)\s+(?:have|has|website|site|company|newspaper)$", "", who)
+            if _ANY.match(who):
+                return "*"
+            if who and not _NOBODY.search(who):
+                return who[:60]
+    return ""
 
 
 def request(text: str) -> dict[str, Any] | None:
@@ -238,12 +299,15 @@ def request(text: str) -> dict[str, Any] | None:
         return None
     if match := _CHECK_ASK.search(value):
         return {"check_url": match[1].rstrip(".,;)?!")}
+    if (kind := _kind_of(value)) is not None:
+        return kind
+    if (match := _LIST_ASK.match(value)) and re.fullmatch(r"[a-z ]{4,40}", topic := (match["topic"] or "").strip()) and (name := _category(topic)):
+        return {"query": "", "category": name}                                                   # "onion sites for news" is a kind, no organisation called News
+    if who := _whose(value):
+        return {"query": "" if who == "*" else who}
     if match := _LIST_ASK.match(value):
         topic = (match["topic"] or "").strip()
-        for name in ABOUT:  # "onion sites for news" -> the News category as well as the words
-            if topic and topic.casefold() in name.casefold():
-                return {"query": "", "category": name}
-        return {"query": topic}
+        return {"query": "", "category": name} if (name := _category(topic)) else {"query": topic}
     return None
 
 
@@ -265,6 +329,11 @@ def report(history: list[dict[str, Any]]) -> str | None:
     if value.get("onion_check"):
         return value.get("text", "")
     rows = value.get("directory") or []
+    asked = str(value.get("query") or "")
+    if asked and not rows and not value.get("results"):
+        return (f'The verified directory lists no onion site for "{asked}". That does not prove there is none: look for one on {asked}\'s own website. '
+                "An onion address found anywhere else, or given from memory, may be a copy made to steal logins or money, so I name none.\n"
+                "It can also be searched by kind: " + ", ".join(name for name, _count in value.get("categories") or []) + ".")
     lines = [f"{len(rows)} verified onion site{'s' if len(rows) != 1 else ''}"
              + (f" for \"{value.get('query') or value.get('category')}\"" if value.get("query") or value.get("category") else "")
              + ". Each is the organisation's own onion service, with its published proof:"]

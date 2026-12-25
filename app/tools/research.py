@@ -136,6 +136,8 @@ def register_research_tools(registry: ToolRegistry, research: ResearchManager,
                 cache)
         return directory_holder['directory']
 
+    research.vouch_onion = lambda url: onion_directory().check(url)
+
     def onion_sites(query: str = '', category: str = '', check_url: str = '', search_index: bool = False,
                     refresh: bool = False) -> dict[str, Any]:
         directory = onion_directory()
@@ -212,8 +214,13 @@ def register_research_tools(registry: ToolRegistry, research: ResearchManager,
 
     def public_web_fetch(url: str, max_bytes: int = 4 * 1024 * 1024) -> dict[str, Any]:
         from app.research.access_routes import read_or_explain
+        from app.research.onion import is_onion, reader_for
 
-        resource, document, extraction_ms, note = read_or_explain(research, url, min(max_bytes, 8 * 1024 * 1024))
+        if is_onion(url):
+            resource = reader_for(research, url).fetch(url, min(max_bytes, 8 * 1024 * 1024))
+            (document, extraction_ms), note = research.extractor.extract(resource), None
+        else:
+            resource, document, extraction_ms, note = read_or_explain(research, url, min(max_bytes, 8 * 1024 * 1024))
         if resource is None:            # the page refused; its publisher's permitted channel carried the item
             data = document.to_dict(include_text=False)
             data.update({"text": document.text[:50_000], "extraction_ms": extraction_ms, "access": note.to_dict(),
@@ -311,8 +318,14 @@ def register_research_tools(registry: ToolRegistry, research: ResearchManager,
         # Surface the observed destination at the top level so the general
         # browser goal verifier can prove navigation after redirects.
         if result.sources:
-            payload["url"] = result.sources[0].final_url
-            payload["title"] = result.sources[0].title
+            from app.research.linked_pages import described
+
+            # The page was captured when its text was read. Whether its statements could be confirmed is another matter:
+            # "summarize https://quotes.toscrape.com" was answered "I couldn't finish that: complete=False" with the
+            # page in hand (live, 2026-12-22).
+            payload["claims_confirmed"] = bool(payload.get("complete"))
+            payload.update(described(result.sources[0]))
+            payload["complete"] = bool(result.sources[0].text.strip())
         payload["remembered"] = bool(remember)
         if screenshot:
             if research.browser is None:
@@ -409,7 +422,7 @@ def register_research_tools(registry: ToolRegistry, research: ResearchManager,
                            'level': {'type': 'string', 'enum': ['quick', 'normal', 'deep']}}, ['name']),
                       'low', 'knowledge_research', lambda name, context='', profile_url='', level='normal':
                       research.research_person(name, context, profile_url, level).to_dict(False))
-    registry.register("public_web_fetch", "Retrieve and extract a public page or PDF through the active privacy route. Validated v3 onion URLs require Tor: use hayat_mask_on first. SSRF, rate and byte limits remain enforced, and robots.txt unless the owner chose not to apply it to research they ask for; content stays untrusted and page scripts are not executed.", obj({"url": {"type": "string", "format": "uri"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608}}, ["url"]), "low", "public_web_read", public_web_fetch)
+    registry.register("public_web_fetch", "Retrieve and extract a public page or PDF through the active privacy route. Validated v3 onion URLs are read through Tor, never directly. SSRF, rate and byte limits remain enforced, and robots.txt unless the owner chose not to apply it to research they ask for; content stays untrusted and page scripts are not executed.", obj({"url": {"type": "string", "format": "uri"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608}}, ["url"]), "low", "public_web_read", public_web_fetch)
     registry.register("public_api_get", "GET a public JSON API without credentials or side effects.", obj({"url": {"type": "string", "format": "uri"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 4194304}}, ["url"]), "low", "public_api_get", public_api_get)
     registry.register("public_download", "Download a permitted public file to quarantine without executing it.", obj({"url": {"type": "string", "format": "uri"}, "filename": {"type": "string"}}, ["url"]), "medium", "public_download", public_download)
     registry.register("learn_public_document", "Download a public PDF, Office document, text/code file, or image into quarantine; verify its type and hash; deeply extract it; store source-backed claims and bounded recall chunks; never execute it.", obj({"url": {"type": "string", "format": "uri"}, "topic": {"type": "string"}, "filename": {"type": "string"}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 67108864}, "deep": {"type": "boolean"}, "remember": {"type": "boolean"}}, ["url"]), "medium", "public_download", learn_public_document)

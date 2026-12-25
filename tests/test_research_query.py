@@ -84,3 +84,69 @@ def test_a_subject_is_still_looked_up_on_the_web(text):
 @pytest.mark.parametrize("text", ["look through the camera", "look through your camera at my desk", "look at me", "can you see me"])
 def test_the_camera_still_looks_when_asked(text):
     assert IntentRouter().route(text, SessionState()).entities.get("modality") == "camera"
+
+
+@pytest.mark.parametrize("question, plain, proof", [
+    ("Is card counting legal in New Jersey casinos? Cite a court case.", "card counting legal in New Jersey casinos", "court case"),
+    ("Is melatonin safe for children? Cite two peer-reviewed studies and keep it short.", "melatonin safe for children", "studies"),
+    ("Can my landlord enter without notice in California? Reference the civil code.", "Can my landlord enter without notice in California", "civil code"),
+    ("How long do solar panels last? Include sources.", "How long do solar panels last", ""),
+    ("What caused the 2025 Iberian blackout? Explain it step by step.", "What caused the 2025 Iberian blackout", ""),
+    ("What is the capital of France? Give me the population too.", "capital of France? Give me the population too", ""),
+    ("What are the problems with studies?", "problems with studies", ""),
+])
+def test_what_an_answer_should_cite_is_searched_for_on_its_own(question, plain, proof):
+    from app.research.models import ResearchBudget
+    from app.research.query_planner import ResearchQueryPlanner
+
+    texts = [query.text for query in ResearchQueryPlanner().plan(question, "NORMAL", ResearchBudget())]
+    assert plain in texts
+    assert not any("cite" in text.lower() or "?" in text and "too" not in text for text in texts)
+    assert (f"{plain} {proof}" in texts) == bool(proof)
+
+
+def test_a_state_law_question_still_asks_the_states_own_agencies():
+    from app.research.models import ResearchBudget
+    from app.research.query_planner import ResearchQueryPlanner
+
+    texts = [query.text for query in ResearchQueryPlanner().plan("What does the law in Texas say about security deposits? Give me the statute number.", "NORMAL", ResearchBudget())]
+    assert any(text.startswith("site:") for text in texts) and not any("Give me" in text for text in texts)
+
+
+def test_the_word_that_asks_for_a_source_is_not_a_name_the_pages_must_mention():
+    from app.research.manager import ResearchManager
+
+    assert ResearchManager._unmentioned_names("Is card counting legal in New Jersey casinos? Cite a court case.", []) == [
+        name for name in ResearchManager._unmentioned_names("Is card counting legal in New Jersey casinos?", [])]
+
+
+@pytest.mark.parametrize("question, searched", [
+    ("Name three books about the history of Hyderabad.", "books about the history of Hyderabad"),
+    ("Can you name three good books about the history of Hyderabad?", "books about the history of Hyderabad"),
+    ("recommend five novels set in Istanbul", "novels set in Istanbul"),
+    ("What are the best books on negotiation? Name five with their authors.", "best books on negotiation"),
+    ("Are there any court cases where card counters sued a casino? Name them with the year.", "court cases where card counters sued a casino"),
+    ("Cite two studies on cold showers and mood.", "studies on cold showers and mood"), ("name the capital of Peru", "capital of Peru"),
+    ("Tell me something about the history of tea.", "history of tea"), ("give me the recipe for shakshuka", "recipe for shakshuka"),
+    ("How do I claim compensation for a delayed flight in the EU?", "how to claim compensation for a delayed flight in the EU"),
+])
+def test_how_many_are_to_be_named_is_for_the_answer_not_for_the_search(question, searched):
+    """"Hyderabad name three" was one of the searches for three books about its history (22 December 2026)."""
+    from app.research.models import ResearchBudget
+    from app.research.query_planner import ResearchQueryPlanner
+
+    assert ResearchQueryPlanner().plan(question, "NORMAL", ResearchBudget())[0].text == searched
+
+
+@pytest.mark.parametrize("question, bare", [
+    ("Are there any court cases where card counters sued a casino?", "court cases card counters sued casino"),
+    ("What studies compare handwritten and typed notes?", "studies compare handwritten typed notes"),
+    ("What is the population of Lisbon?", ""), ("recommend five novels set in Istanbul", ""), ("solar panel recycling", ""),
+])
+def test_a_long_question_is_searched_in_its_bare_words_too(question, bare):
+    """One index gave a bot check for the whole question and the next ten pages on what a court is; the bare words found the rulings."""
+    from app.research.models import ResearchBudget
+    from app.research.query_planner import ResearchQueryPlanner
+
+    texts = [item.text for item in ResearchQueryPlanner().plan(question, "NORMAL", ResearchBudget())]
+    assert (texts[1] if len(texts) > 1 else "") == bare

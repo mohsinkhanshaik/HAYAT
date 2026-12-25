@@ -15,7 +15,7 @@ class Computer:
 
 
 class Vision:
-    def analyze(self, path, prompt):
+    def analyze(self, path, prompt, *, shown=None, most=None):
         return {"path": path, "interpretation": "Notepad is visible.", "provider": "test", "model": "vision-test"}
 
 

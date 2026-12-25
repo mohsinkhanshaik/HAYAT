@@ -54,6 +54,37 @@ def test_learning_a_language_downloads_its_voice_and_queues_study(tmp_path):
     assert skills.note("es") == 1 and skills.note("es") == 2
 
 
+# ------------------------------------------------------------------ the language of the replies
+@pytest.mark.parametrize("text,code", [
+    ("talk to me in Hindi", "hi"), ("speak Urdu please", "ur"), ("answer me in Telugu", "te"), ("reply in Spanish", "es"), ("write to me in Arabic", "ar"), ("English please", "en"), ("switch back to English", "en"),
+])
+def test_the_asked_language_is_read(text, code):
+    intent = IntentRouter(None).route(text, SessionState())
+    assert (intent.control, intent.entities) == ("REPLY_LANGUAGE", {"language": code})
+
+
+@pytest.mark.parametrize("text", ["talk to me in Klingon", "how do you say hello in Hindi?", "answer in one word", "speak to me in a whisper", "write a letter in Spanish"])
+def test_no_change_of_language_is_read_from_these(text):
+    assert IntentRouter(None).route(text, SessionState()).control != "REPLY_LANGUAGE"
+
+
+def test_every_language_can_be_the_language_of_the_replies():
+    """ "Talk to me in Hindi" was answered "Okay, English from now on", whichever language was asked for but Arabic (2026-12-22)."""
+    from app.runtime import build_runtime
+
+    runtime = build_runtime(interactive_approvals=False, use_model=False, start_background_services=False)
+    try:
+        for name, code in (("Hindi", "hi"), ("Urdu", "ur"), ("Spanish", "es")):
+            reply = runtime.assistant.handle(f"talk to me in {name}").response.display_text
+            assert reply.startswith(f"Okay, I'll reply in {name} from now on.") and "English please" in reply
+            assert runtime.session.reply_language == code and runtime.session.reply_language_chosen
+            assert runtime.conversation._reply_language() == code                         # what the brain is told
+        assert "Arabic mode is on" in runtime.assistant.handle("talk to me in Arabic").response.display_text
+        assert runtime.assistant.handle("English please").response.display_text.startswith("Okay, English from now on.") and runtime.session.reply_language == "en"
+    finally:
+        runtime.close()
+
+
 # ------------------------------------------------------------------ software
 TABLE = """   - \\ |
 Name                Id                         Version Match
@@ -285,3 +316,26 @@ def test_install_persona_and_foreign_messages_through_the_assistant(monkeypatch)
     finally:
         runtime.persona.set(False)
         runtime.close()
+
+
+@pytest.mark.parametrize("text", [
+    "Tell me about Bedřich Smetana.", "Who wrote Les Misérables?", "who wrote les misérables", "Tell me about São Paulo", "Who was Simón Bolívar?",
+    "Who won between Beşiktaş and Fenerbahçe?", "Translate 'où est la gare' for me", "What does 'schadenfreude' mean?", "tell me about les misérables",
+])
+def test_a_foreign_name_or_a_quoted_word_does_not_make_an_english_question_foreign(text):
+    from app.languages import clearly_english, in_conversation
+
+    found = in_conversation(text, "")
+    assert found is not None and found.code == "en" and clearly_english(text)
+
+
+@pytest.mark.parametrize("text, code", [
+    ("Kdo byl Bedřich Smetana?", "cs"), ("Wer war Käthe Kollwitz?", "de"), ("Qui a écrit Les Misérables ?", "fr"), ("¿Quién fue Simón Bolívar?", "es"),
+    ("Kim był Fryderyk Chopin?", "pl"), ("Chi ha scritto I promessi sposi?", "it"), ("Wie is de man in Amsterdam?", "nl"), ("Was war das für ein Film?", "de"),
+    ("Was ist in der Dose?", "de"),
+])
+def test_the_same_questions_in_another_language_are_still_recognised(text, code):
+    from app.languages import in_conversation
+
+    found = in_conversation(text, "")
+    assert found is not None and found.reliable and found.code == code

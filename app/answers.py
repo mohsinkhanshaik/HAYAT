@@ -231,6 +231,10 @@ _SPELLING_ASKED = re.compile(r"(?i)^\W*(?:(?:and|so|ok(?:ay)?|wait)[,\s]+)?how\s
                              r"(?:[\w'’-]+\s+){0,6}?(?:spell|spelled|spelt|pronounce|pronounced)\b(?!\s+out\b)")
 
 
+#: "How do I say good morning in Swahili?": the phrase and what it means, not 400 words about greetings (live, 2026-12-24: 20 s).
+_PHRASE_ASKED = re.compile(r"(?i)^\W*(?:(?:and|so|ok(?:ay)?|hey|hi)[,\s]+)*(?:how\s+(?:do|would|can|should)\s+(?:i|you|we|they|people)\s+(?:say|write|greet|thank|ask\s+for)\b.{1,80}\bin\s+(?!(?:an?|the|my|our|his|her|this|that|one|front|person|public|writing|time)\b)[a-z]+(?:\s+[a-z]+)?|what(?:['’]?s|\s+is)\s+(?:the\s+)?(?:[a-z]+\s+)?(?:word|phrase|name)\s+for\b.{1,60})\W*$")
+
+
 def detect_depth(text: str, modes: set[str] | None = None) -> Depth:
     """How much of an answer was asked for.
 
@@ -254,7 +258,7 @@ def detect_depth(text: str, modes: set[str] | None = None) -> Depth:
         # how it works, why, and a concrete example" -- 30 seconds for a reply
         # that should take three.
         return Depth.NORMAL
-    if _SPELLING_ASKED.search(value) and not re.search(r"(?i)\b(?:why|explain|in detail)\b", value):
+    if (_SPELLING_ASKED.search(value) or _PHRASE_ASKED.search(value)) and not re.search(r"(?i)\b(?:why|explain|in detail)\b", value):
         return Depth.NORMAL
     if modes & {"RESEARCH"}:
         return Depth.RESEARCH
@@ -428,6 +432,10 @@ def _is_lookup(text: str) -> bool:
     return len(re.findall(r"\d+(?:\.\d+)?", value)) >= 2 and value.rstrip().endswith("?")
 
 
+#: "Jan Kodeš, the tennis player", "Java, not the language".
+_WHICH_ONE = re.compile(r"(?:not\s+)?(?:the|an?)\s+[a-z]")
+
+
 def required_topics(text: str) -> list[str]:
     """The distinct things this request asks about.
 
@@ -521,6 +529,10 @@ def required_topics(text: str) -> list[str]:
     # "Anyway back to the dog, what should I call him?": the first half steers, it asks nothing. "To the nearest cent"
     # and "don't guess" say how to answer, not what.
     real = [part for part in real if _asks(part) or not (_STEERS.match(part) or _MANNER.match(part) or _TONE.match(part))]
+    # "Tell me about Jan Kodeš, the tennis player": the second half says which one is meant. An account that called him "a Wimbledon
+    # champion" ended "I could not properly cover: the tennis player" (2026-12-22).
+    real = [part for part in real if not (_WHICH_ONE.match(part) and re.search(
+        rf"[A-Z][\w'’.-]*(?:\s+[\w'’.-]+){{0,5}},\s+{re.escape(part)}(?=[\s.?!]*$|,)", text))]
     # A piece of writing is one thing: in "a birthday message for my sister, funny but kind, with one joke" the rest says
     # how it should be, and no good message names it. Only a part that asks for something itself is a second one.
     from app.intent.writing import one_piece
@@ -852,6 +864,14 @@ def _asks_for_detail(body: str) -> bool:
     return len(sentences) <= 6 and any(_CLARIFYING.search(part) for part in questions)
 
 
+#: A sum with what it counts, "121 - 15 = 106 biscoitos", closes a reply. Judged cut off, it was sent back, and the
+#: brain added "...então você fica com 106 biscoitos" (field exam, 2026-12-21).
+_RESULT_WITH_UNIT = re.compile(
+    r"=\s*[-+]?(?:[$£€₹]\s*)?\d+(?:[.,]\d+)*\s*[%°]?(?:\s?(?!(?:because|so|then|which|when|where|while|if|as|by|from|in|on|at|"
+    r"we|you|he|she|it|they|i|that|this|than|plus|minus|times|per|not|its|your|my|our|their)\b)[^\W\d_]{1,24}){1,2}\s*$",
+    re.IGNORECASE)
+
+
 def _ends_finished(body: str) -> bool:
     """Whether this text stops somewhere a sentence can stop.
 
@@ -887,7 +907,7 @@ def _ends_finished(body: str) -> bool:
     # The same under its label on the line above: "Urdu:" then "میٹنگ جمعرات دوپہر کو منتقل ہو گئی" (live probe, 2026-12-15).
     if len(last_line.split()) <= 15 and re.search(r"[^\W\d_]", last_line) and not re.search(r"[A-Za-z]", last_line):
         return True
-    if re.search(r"(?:^|[\s=])[-+]?(?:[$£€₹]\s*)?\d+(?:[.,]\d+)*(?:%)?$", tail):
+    if re.search(r"(?:^|[\s=])[-+]?(?:[$£€₹]\s*)?\d+(?:[.,]\d+)*(?:%)?$", tail) or _RESULT_WITH_UNIT.search(tail):
         return True
     # Anything non-ASCII at the end is an emoji or other symbol closing the
     # thought, not a word broken in half.
@@ -993,6 +1013,8 @@ def merge(previous: str, addition: str) -> str:
     or say that nothing is missing. Then one of the two is the answer, not both.
     """
     first, second = previous.rstrip(), addition.strip()
+    # Going on from where it stopped, the brain can open with the dots it stopped at: "= 106 biscoitos ...então ...".
+    second = re.sub(r"^(?:\.{3,}|…)\s*", "", second)
     if not second:
         return first
     if not first:
@@ -1149,6 +1171,18 @@ def is_degenerate_repeat(previous: str, addition: str) -> bool:
     have = {_block_signature(b) for b in previous.split("\n\n")}
     repeated = sum(1 for b in additions if _block_signature(b) in have)
     return repeated >= max(1, len(additions) * 0.6)
+
+
+#: With a space inside, the marks for bold are shown as asterisks. "a ** b ** c" is a sum and stays.
+_LOOSE_BOLD = re.compile(r"(?<![\w*])\*\*[ \t]+([A-ZÀ-Þ][^*\n`]{1,80}?|[^\W\d_][^*\n`]{0,60}? [^*\n`]{1,60}?)[ \t]+\*\*(?![\w*])")
+
+
+def tight_bold(text: str) -> str:
+    """"The highest mountain is ** Triglav **" with its name in bold; code is left alone."""
+    if "** " not in text:
+        return text
+    parts = re.split(r"(```.*?```|`[^`\n]*`)", text, flags=re.S)
+    return "".join(part if place % 2 else _LOOSE_BOLD.sub(r"**\1**", part) for place, part in enumerate(parts))
 
 
 def drop_repeated_paragraphs(answer: str, previous: str) -> str:

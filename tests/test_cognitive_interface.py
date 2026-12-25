@@ -32,7 +32,7 @@ def test_a_reading_holds_only_what_the_parts_reported(tmp_path):
     assert reading["model"] == {"name": "hayat:latest", "provider": "ollama"}
     assert reading["latency"] == {"turns": 2, "median_ms": 600, "last_ms": 900, "slowest_ms": 900}
     assert reading["research"]["running"] == [{"query": "solid state batteries", "seconds": 12}]
-    assert reading["topics"]["current"] == "GPU should I buy for running local LLMs" and reading["topics"]["topics"] == 1
+    assert reading["topics"]["current"] == "Which GPU should I buy for running local LLMs?" and reading["topics"]["topics"] == 1
     assert reading["errors"][0]["what"] == "TimeoutError: slow"
     assert "learning" not in reading and "memory" not in reading  # a part that failed or is absent is left out
     shown = dict(lines(reading))
@@ -89,3 +89,45 @@ def test_the_new_parts_are_brain_neurons_with_their_own_status_and_events(tmp_pa
     assert "current topic: GDP growth forecast for India in 2026" in brain_components.check(components["svc:topics"], runtime)
     assert "hit rate: 1.0" in brain_components.check(components["svc:forecasts"], runtime)
     assert "retention: 1.0" in brain_components.check(components["svc:retention"], runtime)
+
+
+def test_the_topic_in_the_chat_header_gets_the_room_its_name_needs(shared_tk):
+    """2026-12-24: the header row kept the width the word "Active" had, and a topic's name showed only its middle: "h is 250 d"."""
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from app.gui_intelligence_parts import FlowRow
+    from app.gui_topic_chip import TopicChip
+
+    window = tk.Toplevel(shared_tk)
+    window.geometry("900x80-4000-4000")
+    try:
+        row = FlowRow(window, "#000000", gap=6, height=40)
+        row.pack(fill="x")
+        heading = row.add(tk.Frame(row))
+        tk.Label(heading, text="Conversation").pack(side="left")
+        badge = tk.Label(heading, text="Active")
+        badge.pack(side="left", padx=10)
+        beside = row.add(tk.Button(row, text="Copy chat"))
+        chip = TopicChip(SimpleNamespace(_conversation_actions=row, runtime=SimpleNamespace(), GOLD="#ffffff", BLACK="#000000"), badge)
+        window.update()
+        narrow = badge.winfo_width()
+        for title in ("◈ How much is 250 dollars in rupees", "Active"):
+            assert chip.write(title) == title
+            window.update()
+            window.update()
+            assert badge.winfo_width() >= badge.winfo_reqwidth()
+            assert beside.winfo_x() >= heading.winfo_x() + heading.winfo_reqwidth()                # and nothing is covered by it
+        assert badge.winfo_width() == narrow
+        # A narrow window: the name gives way, the buttons stay in their row; a wider one shows all of it again.
+        name = "◈ How much is 250 dollars in rupees"
+        chip.write(name)
+        for width, whole in ((300, False), (900, True)):
+            window.geometry(f"{width}x80-4000-4000")
+            for _ in range(4):
+                window.update()
+            shown = badge.cget("text")
+            assert (shown == name) is whole and name.startswith(shown.removesuffix("…")), (width, shown)
+            assert beside.winfo_y() == heading.winfo_y() and badge.winfo_width() >= badge.winfo_reqwidth()
+    finally:
+        window.destroy()

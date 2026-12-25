@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,6 +18,8 @@ class SessionState:
     last_opened_application: str | None = None
     last_file: str | None = None
     image_paths: list[str] = field(default_factory=list)
+    #: When those pictures were given: "is this a scam?" soon after means the one just attached (app/message_check.py).
+    images_at: float = 0.0
     active_customer: str | None = None
     last_video: dict[str, Any] = field(default_factory=dict)
     last_browser_tab: dict[str, Any] | None = None
@@ -35,12 +39,51 @@ class SessionState:
     last_answer_source: str = ""
     #: What the last reply sent out of this computer (app/outbound.summary), for the details panel.
     last_outbound: dict = field(default_factory=dict)
+    #: The page whose rows were read last (app/research/page_data.py), while nothing else was done since: "save that as Excel".
+    last_rows: dict = field(default_factory=dict)
+    #: The web page the last question was answered from (app/research/linked_pages.py): {"url", "title", "at"}, for "who wrote the article?".
+    last_page: dict = field(default_factory=dict)
+    #: Several buttons fitted what was to be pressed (app/tools/ui_automation.py): {"arguments", "count", "at"}, for "the second one".
+    pending_choice: dict = field(default_factory=dict)
+    #: "Open …" that waits for one word (app/windows/open_by_name.py): {"choices", "at"} for "the second one", {"url", "at"} for "open it anyway".
+    pending_open: dict = field(default_factory=dict)
+    #: The owner's files that were found or opened last (app/windows/find_files.py), in the order shown, for "open the second one".
+    last_files: list = field(default_factory=list)
+    #: What the last chart was drawn from (app/charts.py), while nothing else was done since: "make it a pie chart".
+    last_chart: dict = field(default_factory=dict)
+    #: The country figures shown last (app/country_figures.py): "and China?", "and in 1990?", "chart that".
+    last_figures: dict = field(default_factory=dict)
+    #: The last exchange rate, raw material or index (app/money_rates.py), for "and in rupees?" in the very next message.
+    last_rate: dict = field(default_factory=dict)
+    #: The world statistic shown last (app/world_data.py): "and in India?", "since 1950?", "as a chart".
+    last_world: dict = field(default_factory=dict)
+    #: The table asked about or attached last (app/table_questions.py): {"path", "question", "sql", "rows", "words", "asked"}, for "and by month?" and "show the calculation".
+    last_table: dict = field(default_factory=dict)
+    #: What the talk about the owner's books has come to (app/own_books.py): {"client", "open", "asked"}, for "they paid 200 pounds" and for expenses told but not noted yet.
+    books_talk: dict = field(default_factory=dict)
+    #: The last sum of rate, hours and money (app/rate_sums.py), for "and at 50 an hour?" in the very next message.
+    last_rate_sum: dict = field(default_factory=dict)
+    #: The business plan that was played through or saved last (app/plan_in_words.py): {"assumptions", "asked", "at"}, for "what if I charge 500?" and "save it".
+    last_plan: dict = field(default_factory=dict)
+    #: The entry just noted in the owner's books (app/own_books.py), for "undo that" and "it was 48.50" in the very next message.
+    last_entry: dict = field(default_factory=dict)
+    #: Follow-ups about the calendar and the whole question each stood for (app/calendar_facts.py): {"and in 2028?": "when is easter
+    #: in 2028"}, so that "and Diwali?" can follow one.
+    last_calendar: dict = field(default_factory=dict)
+    #: The link that was checked last (app/link_check.py): {"link", "at"}, for "look at the page".
+    last_link: dict = field(default_factory=dict)
+    #: When HAYAT asked for the message to check ("is this a scam?" with nothing pasted): what comes next is that message.
+    message_wanted_at: float = 0.0
     #: The words the last request had misspelt and how they were read (app/intent/spelling.py).
     last_spelling: list = field(default_factory=list)
     #: A message that stopped halfway ("find me the"), waiting for the rest of the sentence (app/unfinished.py).
     pending_fragment: dict[str, Any] | None = None
     #: "Remind me to call Ana" without a time: its words, until "in 20 minutes" says when (app/reminders.py).
     pending_reminder: dict[str, Any] | None = None
+    #: The ones that were just set, for "make it 10" and "cancel that" in the next message, and the ones to choose from after "Which one should I cancel?"
+    #: (app/reminder_changes.py): {"rows", "asked": the message they answered}, and {"action", "said"}.
+    last_reminder: dict[str, Any] = field(default_factory=dict)
+    which_reminder: dict[str, Any] = field(default_factory=dict)
     last_response: str = ""
     last_correction: str = ""
     #: The self-review of the last reply (app/self_review.py): trigger, assumptions, influences, reliability, revision.
@@ -111,14 +154,54 @@ class SessionState:
     def update_from_outcome(self, outcome: Any) -> None:
         with self._lock:
             self.last_task = outcome
+            self.pending_choice, self.pending_open, self.last_chart, self.last_figures, self.last_world = {}, {}, {}, {}, {}
+            entry_before, self.last_entry = self.last_entry, {}
+            if entry_before and not any(event.get("tool") in {"books_undo", "invoice_void"} for event in getattr(outcome, "history", [])):
+                self.last_entry = entry_before                          # "undo that" a question later, while the talk is about the books (app/own_books.py)
+            from app.tools.reminders import rows_set
+            if just_set := rows_set(getattr(outcome, "history", [])):
+                self.last_reminder = {"rows": just_set[:6], "asked": " ".join(str(self.last_user_input or "").split())}
             for event in getattr(outcome, "history", []):
+                if event.get("tool") in {"open_by_name", "open_website"}:
+                    from app.windows.open_by_name import offered as still_open
+                    self.pending_open = still_open(event)
+                if event.get("tool") == "ui_click":
+                    from app.tools.ui_automation import offered
+                    self.pending_choice = offered(event)
+                self._remember_files(event)
                 if event.get('result', {}).get('success') is not True:
                     continue
                 if 'verification' in event and event['verification'].get('passed') is not True:
                     continue
                 output = event.get("result", {}).get("output", {})
                 if not isinstance(output, dict):
+                    self.last_rows = {}
                     continue
+                if output.get("assumptions") and (output.get("business_simulation") or output.get("scenarios")):
+                    from app.plan_in_words import parts_after
+                    self.last_plan = {"assumptions": dict(output["assumptions"]), "asked": " ".join(str(self.last_user_input or "").split()), "at": time.time(), "parts": parts_after(self.last_plan, str(self.last_user_input or ""))}
+                from app.own_books import entry_of
+                if noted := entry_of(event):
+                    earlier = [*(self.last_entry.get("earlier") or []), {key: self.last_entry[key] for key in ("entry", "entry_id")}] if self.last_entry and self.last_entry is not entry_before else []       # noted in the same turn: "undo both"
+                    self.last_entry = {**noted, "asked": " ".join(str(self.last_user_input or "").split()), **({"earlier": earlier} if earlier else {})}
+                if not output.get("kept"):
+                    self.last_rows = {"url": output["url"], "name": output["name"]} if output.get("page_data") and output.get("row_count") else {}
+                if output.get("drawn_chart") and not output.get("lines"):
+                    self.last_chart = {"kind": output["kind"], "title": output["title"], "labels": [row["label"] for row in output["rows"]], "values": [row["value"] for row in output["rows"]], "unit": output.get("unit") or "",
+                                       "source": output.get("cited") or (f"[{output.get('page') or output.get('site') or output.get('title')}]({output['address']})" if output.get("address") else str(output.get("source") or "")) or ""}
+                if output.get("money_rates") and event.get("tool") in {"currency_convert", "commodity_price", "stock_index"}:
+                    self.last_rate = {"tool": event["tool"], "arguments": dict(event.get("arguments") or {}), "asked": " ".join(str(self.last_user_input or "").split())}
+                if output.get("world_data"):
+                    self.last_world = dict(output.get("asked") or {})
+                if output.get("table_answer"):
+                    self.last_table = {**{key: output.get(key) for key in ("path", "question", "sql", "rows", "words")}, "asked": " ".join(str(self.last_user_input or "").split())}
+                if output.get("country_figures"):
+                    self.last_figures = {**{key: value for key, value in (event.get("arguments") or {}).items() if key in ("among", "order", "count", "since", "until", "year", "asked", "town")}, "figure": output["figure"],
+                                         "countries": [row["place"] for row in output.get("countries") or []], **({"chart": "map", "among": output["among"]} if output.get("map") else {})}
+                if output.get("link_check") and output.get("link"):
+                    self.last_link = {"link": output["link"], "at": time.time()}
+                if output.get("linked_page"):
+                    self.last_page = {"url": output["url"], "asked": output.get("asked") or "", "title": output.get("title") or "", "at": time.time()}
                 self.remember_camera_result(event.get('tool', ''), output)
                 if event.get('tool', '').startswith('customer_') and output.get('customer_reference'):
                     self.active_customer = str(output['customer_reference'])
@@ -159,9 +242,22 @@ class SessionState:
                 if output.get("url"):
                     self.last_browser_tab = {"url": output.get("url"), "title": output.get("title")}
 
+    def _remember_files(self, event: dict[str, Any]) -> None:
+        """The files just found, or offered because several had that name; another tool's list takes their place."""
+        tool, output = str(event.get("tool") or ""), (event.get("result") or {}).get("output")
+        if tool == "find_my_files" and isinstance(output, dict):
+            self.last_files = [str(entry["path"]) for entry in (output.get("files") or [])[:10]]
+        elif tool == "open_my_file":
+            from app.windows.find_files import choice_offered
+            opened = [str(output["path"])] if isinstance(output, dict) and output.get("path") else []
+            self.last_files = choice_offered(event) or self.last_files or opened
+        elif not re.search(r"read|file|image|document|text", tool):
+            self.last_files = []
+
     def select_images(self, paths: list[str]) -> None:
         with self._lock:
             self.image_paths = list(paths)
+            self.images_at = time.time() if paths else 0.0
 
     def image_reference(self, index: int = -1) -> str:
         with self._lock:

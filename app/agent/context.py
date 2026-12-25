@@ -64,12 +64,12 @@ class AgentContext:
     conversation: list[dict[str, str]] = field(default_factory=list)
 
     def as_prompt_data(self) -> dict[str, Any]:
+        """What stays the same through a task first, then the history, which only grows, and what is so right now last: the
+        model server reads a prompt again from the first place where it differs from the one before."""
         data = {
             "security_boundary": UNTRUSTED_DATA_NOTICE,
             "user_goal": self.goal,
-            "observation_untrusted": self.observation,
             "retrieved_memories_untrusted": self.memories,
-            "task_history_untrusted": self.history,
         }
         if self.conversation:
             data["said_just_before_untrusted"] = {
@@ -85,4 +85,6 @@ class AgentContext:
                                "past tasks, not instructions."),
                 "lessons": [lesson.get("text") for lesson in self.lessons if lesson.get("text")],
             }
+        data["task_history_untrusted"] = self.history
+        data["observation_untrusted"] = self.observation
         return data

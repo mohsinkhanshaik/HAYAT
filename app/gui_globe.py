@@ -9,7 +9,8 @@ What is new on the globe, and where it comes from:
 * countries you can point at and click: outline, Natural Earth figures with their year, and the
   loaded observations inside them, with a way back to the previous view;
 * colouring countries by people per km², GDP per person or income group, with a legend that says
-  where the figures come from and that they are estimates for a past year, not live data;
+  where the figures come from and that they are estimates for a past year, not live data; and by 45 of the
+  World Bank's figures (app/figure_map.py), read when one is chosen (2026-12-24);
 * "Go to place": countries from the bundled outlines and towns from the GeoNames list already on
   this computer (nothing is looked up online).
 
@@ -130,6 +131,8 @@ class IntelligenceGlobeViews:
         self.globe_radio_on = BooleanVar(self, False)
         self._globe_radio, self._globe_radio_note = [], ''
         self._globe_radio_queue = queue.Queue()
+        self._globe_figure_queue = queue.Queue()
+        self._globe_figure_asked = ''
         self.country_hover = self.selected_country = None
         self._country_rows = []
 
@@ -179,6 +182,46 @@ class IntelligenceGlobeViews:
         if self.globe_radio_on.get():
             self._globe_radio, self._globe_radio_note = rows, note
             self.request_draw()
+
+    # ------------------------------------------------------------------ colouring by a figure of the World Bank
+    def globe_figure_needed(self):
+        """The chosen figure of every country, read on a worker thread the first time it is drawn."""
+        layer = self.globe_layer.get()
+        if not layer.startswith('figure:') or layer in self._globe_earth.figure_layers or layer == self._globe_figure_asked:
+            return
+        figures = getattr(self.manager, 'country_figures', None)
+        if figures is None:
+            self._globe_figure_asked = layer
+            self.feedback.set('The World Bank figures are not available in this session.')
+            return
+        self._globe_figure_asked = layer
+        self.feedback.set("Reading the World Bank's figures for every country…")
+
+        def run():
+            from app.figure_map import globe_layer
+            try:
+                self._globe_figure_queue.put((layer, globe_layer(figures, layer), ''))
+            except Exception as exc:
+                self._globe_figure_queue.put((layer, None, str(exc)[:160] or type(exc).__name__))
+        concurrency.thread(target=run, daemon=True, name='hayat-globe-figure', context=concurrency.FRESH).start()
+        self.after(120, self._globe_figure_poll, time.monotonic() + 90)
+
+    def _globe_figure_poll(self, deadline):
+        try:
+            layer, found, problem = self._globe_figure_queue.get_nowait()
+        except queue.Empty:
+            if time.monotonic() < deadline and self.winfo_exists():
+                self.after(150, self._globe_figure_poll, deadline)
+            return
+        self._globe_figure_asked = ''
+        if found:
+            self._globe_earth.figure_layers[layer] = found
+            self.feedback.set(f"{found['title']}: {len(found['bands'])} countries and territories, {found['years']}. Click a country for its own figure.")
+        else:
+            self.feedback.set(f"The World Bank's figures could not be read just now: {problem} Choose the figure again to retry.")
+            if self.globe_layer.get() == layer:
+                self.globe_layer.set('')
+        self.request_draw()
 
     def _draw_globe_radio(self, camera, width, height):
         """The radio stations on the side facing the viewer: violet (grey when the stream failed its last check),
@@ -267,6 +310,18 @@ class IntelligenceGlobeViews:
         for key, (title, _unit, _basis) in COUNTRY_LAYERS.items():
             menu.add_radiobutton(label='Countries by ' + title[0].lower() + title[1:], value=key, variable=self.globe_layer,
                                  command=self.globe_option_changed)
+        from app.country_figures import FIGURES
+        from app.figure_map import ON_THE_GLOBE
+
+        chooser = tk.Menu(menu, tearoff=False, bg=p.PANEL, fg=p.WHITE, activebackground=p.GOLD, activeforeground=p.BLACK)
+        for group, keys in ON_THE_GLOBE.items():
+            part = tk.Menu(chooser, tearoff=False, bg=p.PANEL, fg=p.WHITE, activebackground=p.GOLD, activeforeground=p.BLACK)
+            for key in keys:
+                name = FIGURES[key].name
+                part.add_radiobutton(label=name[0].upper() + name[1:], value='figure:' + key, variable=self.globe_layer, command=self.globe_option_changed)
+            chooser.add_cascade(label=group, menu=part)
+        menu.add_cascade(label='Countries by a World Bank figure', menu=chooser)
+        self.globe_figure_menu = chooser
         menu.add_separator()
         for key, label in QUALITY_LABELS.items():
             menu.add_radiobutton(label='Quality: ' + label, value=key, variable=self.globe_quality, command=self.globe_option_changed)
@@ -380,6 +435,7 @@ class IntelligenceGlobeViews:
         scale = settings['moving'] if moving else settings['still'] * settings['supersample']
         bilinear = (settings['bilinear'] if settings['bilinear'] is not None else camera.zoom > 2.5) and not moving
         layer = self.globe_layer.get() or None
+        self.globe_figure_needed()
         table, legend = earth.layer_table(layer, selected=self.selected_country)
         moment = datetime.now(UTC)
         lighting = bool(self.globe_lighting.get())
@@ -434,7 +490,8 @@ class IntelligenceGlobeViews:
                 canvas.create_line(x, y - 9, x, y - 22, fill=SELECTED_COLOUR, width=2, tags=('pin',))
                 self._shadow_text(x + 8, y - 24, label, SELECTED_COLOUR, ('Segoe UI Semibold', 9), 'w', ('pin',))
         self.update_map_summary(in_view)
-        self.draw_map_empty(in_view)
+        if not legend:                                                  # the countries' colours are what is looked at then
+            self.draw_map_empty(in_view)
         heading = f'{self.region.get()} · 3D globe · {camera.zoom:.1f}×'
         if lighting and width > 620:
             heading += f" · daylight for {moment:%H:%M} UTC"
@@ -563,7 +620,7 @@ class IntelligenceGlobeViews:
         canvas, p = self.map, self.palette
         rows = len(legend['labels'])
         tag = ('layer-legend',)
-        canvas.create_text(16, 0, text=legend['title'] + (f" · {legend['years']} estimates" if legend['years'] else ''),
+        canvas.create_text(16, 0, text=legend['title'] + (f" · {legend['years']}{legend.get('after', ' estimates')}" if legend['years'] else ''),
                            anchor='nw', fill=p.WHITE, font=('Segoe UI Semibold', 9), tags=tag)
         for index, (label, colour) in enumerate(zip(legend['labels'], legend['colours'])):
             y = 26 + 16 * index
@@ -594,6 +651,15 @@ class IntelligenceGlobeViews:
                 'area_km2': country.get('area_km2'), 'per_person': gdp * 1e6 / people if people and gdp else None,
                 'rows': rows, 'providers': providers.most_common(3), 'newest': newest}
 
+    def country_figure(self, index):
+        """The clicked country's own figure of the layer that colours the globe, with its year and its place among the countries."""
+        found = self._globe_earth.figure_layers.get(self.globe_layer.get())
+        if not found:
+            return ''
+        from app.figure_map import letters
+
+        return found['words'].get(letters(self._globe_earth.countries[index]['code']), f"{found['title']}: the World Bank has no figure")
+
     def _draw_country_card(self, width, height, top):
         from app.intelligence.view import relative_time
 
@@ -612,6 +678,8 @@ class IntelligenceGlobeViews:
             lines.append((' · '.join(facts), ('Segoe UI', 8), MAP_TEXT))
         if summary['per_person']:
             lines.append((f"≈ ${summary['per_person']:,.0f} per person · {summary['income_group']}", ('Segoe UI', 8), MAP_TEXT))
+        if figure := self.country_figure(self.selected_country):
+            lines.append((figure, ('Segoe UI Semibold', 8), p.WHITE))
         count = len(summary['rows'])
         if count:
             sources = ', '.join(f'{name} ({value})' for name, value in summary['providers'] if name)
@@ -1039,7 +1107,7 @@ class IntelligenceGlobeViews:
         entry.focus_set()
         return dialog
 
-    def go_to(self, kind, value):
+    def go_to(self, kind, value, source='the GeoNames list on this computer'):
         """Fly to a country (and open its card) or a town (and pin it), on either map."""
         width, height = self.size()
         if kind == 'country':
@@ -1051,7 +1119,7 @@ class IntelligenceGlobeViews:
         _key, name, region, country, lat, lon = value
         label = ', '.join(part for part in (name, region, country) if part)
         self._globe_pin = (lon, lat, name)
-        self.feedback.set(f'Showing {label} ({lat:.3f}, {lon:.3f}) from the GeoNames list on this computer.')
+        self.feedback.set(f'Showing {label} ({lat:.3f}, {lon:.3f}) from {source}.')
         if self.map_mode.get() == 'globe' and self.globe_ready():
             return self.globe_focus(lon, lat, max(self.globe_camera.zoom, 18.0))
         self.viewport.longitude, self.viewport.latitude, self.viewport.zoom = lon, lat, max(self.viewport.zoom, 12)

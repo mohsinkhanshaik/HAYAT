@@ -153,6 +153,7 @@ class BusinessStudio(tk.Toplevel):
                    command=self.show_brief).pack(side="right", padx=4)
         ttk.Button(header, text="Email setup", style="Hayat.TButton",
                    command=self.email_setup_form).pack(side="right", padx=4)
+        ttk.Button(header, text="My details", style="Hayat.TButton", command=self.details_form).pack(side="right", padx=4)
         picker_box = tk.Frame(header, bg=p.BLACK)
         picker_box.pack(side="right", padx=10)
         self.period = StringVar(self, PERIODS[0])
@@ -918,6 +919,24 @@ class BusinessStudio(tk.Toplevel):
                                          ("rate", "Hourly rate (optional)", ""),
                                          ("currency", "Currency", [default] + [c for c in CURRENCY_CHOICES if c != default])],
                           submit, intro="Saved in your local books; nothing is sent to the client.")
+
+    def details_form(self) -> FormDialog:
+        """Who the invoices come from. There was no place for this: an invoice said "(set your business details …)" to the client."""
+        profile = self.ledger.profile()
+
+        def submit(values: dict) -> str:
+            result = self.ledger.set_profile(**values)
+            self.refresh()
+            renewed = result.get("renewed") or []
+            return "Your details are saved." + (f" They are now on {', '.join(renewed)}." if renewed else "")
+        currency = profile["default_currency"]
+        return self._form("My details", [
+            ("business_name", "Business name", profile["business_name"]), ("owner_name", "Your name", profile["owner_name"]),
+            ("address", "Address", profile["address"]), ("email", "Email for clients", profile["email"]),
+            ("payment_instructions", "How clients pay you (bank transfer details, PayPal address…)", profile["payment_instructions"]),
+            ("default_currency", "Currency you charge in", [currency] + [c for c in CURRENCY_CHOICES if c != currency]),
+            ("hourly_rate", "Your usual rate an hour (new clients get it; empty = none)", profile["hourly_rate"]),
+        ], submit, intro="Printed on your quotes and invoices, and used on your website. Kept on this computer. Never enter a card number or a password.")
 
     def add_expense_form(self) -> FormDialog:
         def submit(values: dict) -> str:

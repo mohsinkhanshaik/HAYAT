@@ -59,6 +59,22 @@ def is_vague(query: str) -> bool:
     return len(words) < 2 or (bool(_POINTING.search(query)) and len(words) < 4)
 
 
+#: "I", "my" and "to me" in romanized Hindi/Urdu and Telugu, and the question words that make such a sentence a question.
+_I_ELSEWHERE = re.compile(r"(?i)\b(?:hoon|hun|hoo|main|mai|mein|mujhe|mujhko|mera|meri|mere|hum|humko|humein|hamara|hamari|nenu|naaku|naku|naa|nannu|memu|maaku)\b")
+_ASKS_ELSEWHERE = re.compile(r"(?i)\b(?:kya|kyu|kyun|kyon|kaise|kaisa|kaisi|kab|kahan|kaun|kitna|kitne|kitni|konsa|emi|enti|ela|eppudu|ekkada|evaru|enduku|entha)\b")
+
+
+def is_a_remark(text: str) -> bool:
+    """Something he says about himself, or small talk: never the subject of a search. "Yaar aaj bahut thak gaya hoon" ("I'm so tired today") went out
+    in eight web searches when the next word was "news" (live, 2026-12-24)."""
+    from app.multilingual import detect
+    from app.topics import about_the_owner, is_small_talk
+
+    if text.rstrip().endswith("?") or _ASKS_ELSEWHERE.search(text):
+        return False
+    return is_small_talk(text) or about_the_owner(text) or (detect(text) in {"hi", "ur", "te"} and bool(_I_ELSEWHERE.search(text)))
+
+
 def subject_from_history(history: list[dict[str, Any]], current: str = "", *, research_only: bool = False) -> str:
     """The most recent thing Mohsin named, read from his own messages."""
     for item in reversed(history):
@@ -79,7 +95,7 @@ def subject_from_history(history: list[dict[str, Any]], current: str = "", *, re
         if named:
             return named.strip(" ,;:")
         query = clean_query(text)
-        if not is_vague(query) and len(query.split()) <= 12:
+        if not is_vague(query) and len(query.split()) <= 12 and not is_a_remark(text):
             return query
     return ""
 
@@ -91,6 +107,10 @@ def resolve_query(text: str, history: list[dict[str, Any]] | None = None,
     if is_research_feedback(text):
         return subject_from_history(history, text, research_only=True)
     base = clean_query(text) or text.strip(" .!?")
+    from app.intelligence.headlines import asks_for_headlines
+
+    if asks_for_headlines(text):
+        return "world news today"                                       # the day's news needs no subject from the talk before
     if not is_vague(base):
         return base
     if rewrite is not None and history:

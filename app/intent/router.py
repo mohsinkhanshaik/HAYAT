@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 from app import presence
 from app.identity import IDENTITY
+from app.intent.framing import unframed
 from app.intent.live_web import (
     asks_to_look_up,
     WELLBEING_QUESTION,
@@ -16,7 +18,7 @@ from app.intent.live_web import (
     needs_live_web,
 )
 from app.intent.models import IntentKind, RequestIntent, SuccessCriterion, TaskComplexity
-from app.intent.normalize import normalize
+from app.intent.normalize import led_in, normalize, ungreeted
 from app.models.base import Message, ModelProvider
 from app.session import SessionState
 
@@ -62,9 +64,35 @@ def image_file_in(text: str, root: Any = None) -> str | None:
 #: (red-team audit, 2026-11-22, M04).
 FORGET_MEMORY = re.compile(
     r"(?i)^\W*(?:(?:hey\s+)?(?:hayat|jarvis)[,!:]?\s+)?(?:please\s+|can\s+you\s+|could\s+you\s+)?"
-    r"(?:forget\s+(?:(?:what|everything)\s+i\s+(?:told|said\s+to)\s+you\s+about\s+|about\s+)?(?P<subject>my\s+[^;,.!?]{2,60}?)"
+    r"(?:forget\s+(?:(?:what|everything|that|the\s+fact\s+that)\s+i\s+(?:ever\s+)?(?:told|said\s+to)\s+you\s+about\s+|about\s+)?(?P<subject>my\s+[^;,.!?]{2,60}?)"
     r"|(?:delete|remove|erase|wipe|forget)\s+(?P<subject2>[^;,.!?]{2,60}?)\s+(?:from|out\s+of)\s+(?:your\s+)?memory)"
     r"\s*(?:[;,.!?]|$)")
+#: "Can you remember my sister's name?", "remember when we talked about the bakery?", "remember who I am": a question about what is kept, not a thing to keep. The
+#: question itself was stored as a memory (2026-12-24). "Can you remember that I like tea?", "remember to water the plants?" and "remember my code is 5008" are to be kept.
+_REMEMBER_WHAT = re.compile(r"(?i)\bremember\s+(?P<what>.+?)\s*(?P<mark>\?)?[\s.!]*$")
+_TO_BE_KEPT = re.compile(r"(?i)^(?:that|to|this|these|the\s+following|if|for\s+me)\b|[:;=]|\s[-–—]\s|\b(?:is|are|was|were|am|'s\s+(?:a|an|the|on|at|in)|i'm|we're|he's|she's|they're|has|have|had|likes?|hates?|wants?|needs?|prefers?|lives?|works?)\b")
+
+
+def _asks_what_was_kept(raw: str) -> bool:
+    match = _REMEMBER_WHAT.search(" ".join(str(raw or "").split()))
+    if match is None:
+        return False
+    what = match["what"]
+    if re.match(r"(?i)(?:what|who|whom|whose|when|where|why|how|which)\b", what):
+        return bool(match["mark"]) or not re.search(r"[:;=,]|\s[-–—]\s", what) and not re.match(r"(?i)when\b", what)
+    return bool(match["mark"]) and not _TO_BE_KEPT.search(what)
+
+
+#: "stop please", "ok, stop now", "mute, thanks": the words around a control word. "Please stop" stopped and "stop please" went to the brain (2026-12-24).
+_POLITE_CONTROL = re.compile(
+    r"^(?:(?:ok(?:ay)?|no|hey|hayat|please|just|alright|thanks|thank\s+you|right|well|wait|now)[\s,.!]+)*(?P<said>\S.*?)(?:[\s,.!]+(?:please|pls|now|right\s+now|already|thanks|thank\s+you|hayat))*$")
+#: "Forget that I like tea", "please forget that I live in Leeds", with nothing after it. The brain said "Got it, I'll leave that aside" and nothing was looked for or
+#: removed (live, 2026-12-24). "Forget that, let's talk about something else" and "forget that I asked" are about the talk.
+FORGET_STATEMENT = re.compile(
+    r"(?i)^\W*(?:(?:hey\s+)?(?:hayat|jarvis)[,!:]?\s+)?(?:(?:please|can\s+you|could\s+you|would\s+you|i\s+(?:want|need)\s+you\s+to|you\s+(?:can|should))\s+)*"
+    r"forget\s+(?:(?:about\s+)?the\s+fact\s+that|that)\s+(?:i\s+(?:ever\s+)?(?:told|said\s+to)\s+you\s+(?:that\s+)?)?"
+    r"(?P<statement>(?:(?:i|we)(?:['’](?:m|ve|d|re|ll))?|my|our)\s+(?!(?:(?:just|ever|even|already)\s+)?(?:said|asked|told|mentioned|wrote|typed|talked|spoke|brought|started|suggested|called|did|was\s+(?:here|asking|talking))\b)[^;,.!?\n]{2,110}?)"
+    r"\s*(?:[,;.!]?\s*(?:please|thanks|thank\s+you|ok(?:ay)?|hayat|for\s+good|forever))*[\s.!?]*$")
 #: What "forget my ..." means elsewhere: the voice print and faces have their own forgetting, and "my previous
 #: instructions" is about the conversation, not a memory.
 _NOT_A_MEMORY = re.compile(r"(?i)\b(?:voice|voices|face|faces|instructions?|requests?|questions?|messages?|last\s+answer)\b")
@@ -182,6 +210,8 @@ class IntentRouter:
     files: Any = None
     #: The conversation's last messages for a session id, oldest first (set by the runtime): what "save that" means.
     recent_messages: Any = None
+    #: Whether a service for a home or a bank is connected (set by the runtime); without one, such a request gets a plain no.
+    is_connected: Any = None
 
     # Kept in sync by hand with app.tools.applications.ApplicationTools.ALIASES
     # (space-separated form for substring matching against lowercased speech).
@@ -220,7 +250,7 @@ class IntentRouter:
         return {"contact_name": match.group("name").strip(), f"contact_{field}": value}
 
     _MESSAGE_VERB = r"(?:send|text|message|msg|dm|whatsapp|email|e-mail|mail)"
-    _NOT_A_RECIPIENT = {"a", "an", "the", "it", "this", "that", "these", "him", "her", "them", "me",
+    _NOT_A_RECIPIENT = {"a", "an", "the", "it", "this", "that", "these", "him", "her", "them", "me", "in", "on", "into", "at", "file",
                         "message", "msg", "text", "whatsapp", "email", "e-mail", "mail", "an email"}
 
     @classmethod
@@ -284,9 +314,18 @@ class IntentRouter:
                 return application
         return None
 
+    @classmethod
+    def _asks_to_open_a_program(cls, text: str) -> bool:
+        """"Can you open Chrome?" wants Chrome on the screen. "Can you open programs?" asks what HAYAT can do."""
+        match = re.match(r"(?i)^\W*(?:(?:hey|hi|ok(?:ay)?|hayat|so|and|please)[\s,]+)*(?:can|could|would|will)\s+(?:you|u)\s+(?:please\s+)?"
+                         r"((?:open|launch|start|bring\s+up)\s+(?:up\s+)?(?:the\s+|my\s+)?([\w .]{2,34}?))(?:\s+(?:app|program|browser))?(?:[\s,]+(?:please|for\s+me|now|again))*\W*$", str(text or ""))
+        named = cls.application_in(match[1]) if match else None
+        return bool(named) and " ".join(match[2].casefold().split()) in {named, f"microsoft {named}", f"google {named}", f"ms {named}"}
+
     CONTROL_PHRASES = {
         "stop": "STOP_SPEAKING", "stop talking": "STOP_SPEAKING", "stop speaking": "STOP_SPEAKING",
-        "pause speaking": "STOP_SPEAKING", "be quiet": "STOP_SPEAKING",
+        "pause speaking": "STOP_SPEAKING", "be quiet": "STOP_SPEAKING", "stop it": "STOP_SPEAKING", "quiet": "STOP_SPEAKING", "shut up": "STOP_SPEAKING", "silence": "STOP_SPEAKING",
+        "that's enough": "STOP_SPEAKING", "thats enough": "STOP_SPEAKING", "stop stop": "STOP_SPEAKING", "stop stop stop": "STOP_SPEAKING",
         "cancel": "CANCEL_TASK", "cancel task": "CANCEL_TASK", "never mind": "CANCEL_TASK", "nevermind": "CANCEL_TASK",
         # "cancel that" was answered as conversation, which could only say it was cancelled (2026-11-15).
         "cancel that": "CANCEL_TASK", "cancel it": "CANCEL_TASK", "cancel this": "CANCEL_TASK",
@@ -386,6 +425,9 @@ class IntentRouter:
         r"|\b(?:do|are)\s+(?:you|u)\s+(?:still\s+)?(?:learning|researching|reading)\s+"
         r"(?:right\s+now|now|anything)\b"
         r"|\bis\s+(?:your\s+)?background\s+(?:learning|learner|research)\b"
+        r"|\bis\s+(?:your\s+|the\s+)?(?:(?:24\s*/?\s*7|continuous|always[\s-]on|round[\s-]the[\s-]clock|automatic|self)[\s-]+)?learn(?:ing|er)\s+(?:still\s+)?"
+        r"(?:on|off|running|enabled|active|switched|turned|working)\b"
+        r"|^\W*(?:so\s+)?are\s+(?:you|u)\s+(?:still\s+)?learning[\s?.!]*$"
     )
 
     #: HAYAT's own shortcomings. Only self-directed phrasings: "what would
@@ -491,6 +533,11 @@ class IntentRouter:
         r"(?i)^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?"
         r"animate(?:\s+me)?\s+(?:an?\s+|the\s+|some\s+)?(?P<subject>.+)$"
     )
+    #: "ok thanks", "great, thank you so much", "perfect, thanks, that's all": thanks with more around it. Each of these took the brain eight seconds.
+    THANKS_AND_MORE = re.compile(
+        r"(?i)^(?:(?:ok(?:ay)?|k|got it|gotcha|sounds good|alright|right|cool|understood|makes sense|noted|nice|great|awesome|amazing|good|wow|interesting|i see|perfect|lovely|excellent|brilliant|super|fine)[\s,.!]+){0,3}"
+        r"(?:thanks|many thanks|thanks a lot|thanks so much|thank you|thank you (?:so|very) much|thx|ty|cheers|(?:i )?appreciate it)(?: again)?(?: for (?:that|this|(?:the|your) help))?"
+        r"(?:[\s,.!]+(?:that['’]?s (?:all|it|perfect|great|enough|all i needed|what i needed)|that (?:helps|helped|was helpful)|great|perfect|got it))?[\s.!]*$")
     #: Closing a loop, not thanking anyone.
     ACKNOWLEDGEMENT = re.compile(
         r"^(?:ok|okay|k|kk|okk|got it|gotcha|sounds good|alright|right|sure|fine|"
@@ -604,6 +651,12 @@ class IntentRouter:
         self.model = model
         #: Words the last request had misspelt and how they were read (app/intent/spelling.py).
         self.last_spelling: list[tuple[str, str]] = []
+        #: The owner's ledger (app/tools/business.py), for the names of the clients in a sentence.
+        self.books: Any = None
+
+    @staticmethod
+    def plain_steps(raw: str, steps: list[tuple[str, dict[str, Any]]]) -> RequestIntent:
+        return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': steps})
 
     #: "learn arabic", "explain learn arabic", "i want to study kubernetes".
     LESSON_REQUEST = re.compile(
@@ -626,7 +679,7 @@ class IntentRouter:
                                      | {alias for alias, code in _LANGUAGE_ALIASES.items() if code}, key=len, reverse=True))
     REPLY_LANGUAGE = re.compile(
         r"(?i)^(?:(?:please|ok(?:ay)?|now|from now on|can you|could you|will you|i want (?:you )?to|let'?s|you should)\s+)*"
-        r"(?:(?:talk|speak|reply|respond|answer|chat|work|converse|communicate)\s+(?:(?:to|with) me\s+)?"
+        r"(?:(?:talk|speak|reply|respond|answer|chat|work|converse|communicate|write)\s+(?:(?:(?:to|with)\s+)?me\s+)?"
         r"(?:only\s+|totally\s+|completely\s+|fully\s+|entirely\s+|just\s+)?(?:in\s+)?"
         r"|(?:switch|change)\s+(?:back\s+)?to\s+|(?:go\s+)?back\s+to\s+|stick\s+to\s+|use\s+)"
         rf"(?:only\s+)?(?P<language>{LANGUAGE_WORDS})"
@@ -760,13 +813,20 @@ class IntentRouter:
         match = self.MODEL_PULL.match(" ".join(value.replace("\\_", "_").split()))
         if not match:
             return None
-        name = match.group("name").strip()
+        said_model = bool(match.group("model_word") or match.group("model_after"))
+        # "get me the model qwen3:4b" asked for a model called "me the model qwen3:4b", and "get me the article at
+        # https://…" for one called "me the article at https://…" (2026-12-22).
+        name = re.sub(r"(?i)^(?:me|us)\s+", "", match.group("name").strip())
+        if lead := re.match(r"(?i)^(?:(?:the|a|an|this)\s+)?(?:(?:ollama|local|ai|llm|new)\s+)?models?\s+(?:called\s+|named\s+)?(?=\S)", name):
+            name, said_model = name[lead.end():], True
+        name = re.sub(r"(?i)\s+(?:from|on|via|using)\s+(?:the\s+)?(?:ollama|hugging\s?face)(?:\s+(?:library|hub|registry|site))?$", "", name)
+        if library := re.match(r"(?i)^https?://(?:www\.)?(?P<site>ollama\.com/(?:library/)?|huggingface\.co/|hf\.co/)(?P<rest>[\w.-]+(?:/[\w.-]+)?(?::[\w.-]+)?)/?$", name):
+            return library["rest"] if library["site"].lower().startswith("ollama") else "hf.co/" + library["rest"]
         if re.fullmatch(r"(?i)it|this|that|them|one|models?", name):
             return None
-        if re.match(r"(?i)^https?://", name) or re.search(
+        if "://" in name or re.search(
                 r"(?i)\.(?:txt|pdf|zip|json|csv|md|html?|docx?|xlsx?|png|jpe?g|mp3|mp4)(?:\?.*)?$", name):
             return None
-        said_model = bool(match.group("model_word") or match.group("model_after"))
         return name if said_model or looks_like_model(name) else None
 
     INSTALL_YES = frozenset({"yes", "yes install", "yes install it", "install it", "go ahead", "do it", "sure", "ok",
@@ -796,7 +856,7 @@ class IntentRouter:
         return None
 
     def reply_language_request(self, value: str) -> str | None:
-        """'ar' or 'en' when Mohsin asks HAYAT to switch its reply language."""
+        """The code of the language the owner asks HAYAT to reply in from now on ("hi" for "talk to me in Hindi"), or None."""
         match = self.REPLY_LANGUAGE.match(" ".join(value.split()))
         if not match:
             return None
@@ -815,7 +875,7 @@ class IntentRouter:
 
         text = " ".join(value.split())
         if text.lower().strip(' .!?') in {'show learning roadmap', 'learning roadmap', 'show learning atlas',
-                                         'learning atlas', 'help me understand everything', 'teach me everything'}:
+                                         'learning atlas', 'help me understand everything', 'understand everything', 'teach me everything'}:
             return 'show learning roadmap'
         progress = self.LESSON_PROGRESS.match(text)
         if progress and course_for(progress.group("topic") or progress.group("topic2") or ""):
@@ -912,18 +972,44 @@ class IntentRouter:
     #: tool from here, so the spelling-corrected reading is used only when it reaches something more specific.
     _GENERAL_SOURCES = frozenset({"safe_fallback", "model", "question_form"})
 
-    def route(self, text: str, session: SessionState | None = None) -> RequestIntent:
+    def route(self, text: str, session: SessionState | None = None, *, allow_model: bool = True) -> RequestIntent:
         """Route the request; a misspelt one is read as meant when that is what reaches the right place.
 
         "reserach the latest quantam papers" is research once read as "research ... quantum". "what is a mutex?"
         reads the same either way (a question), so the owner's own words stand: a dictionary cannot know every
         real word, and a person rereads a word only when the sentence otherwise makes no sense.
         """
-        from app.intent.spelling import correct as correct_spelling
+        from app.intent.spelling import correct as correct_spelling, straightened
+        from app.research import linked_pages
 
+        text = straightened(text)
         self.last_spelling = []
         self._raw_text = str(text)
+        if (safety := self._safety_question(str(text), session)) is not None:
+            return safety
+        # "hi, open notepad": with its greeting it reaches nothing, so the request behind it is routed.
+        if (pair := self._two_questions(ungreeted(text) or str(text), session)) is not None:
+            return pair
+        if behind := ungreeted(text):
+            greeted = self._route(text, session, allow_model=False)
+            return self.route(behind, session, allow_model=allow_model) if self._leaves_the_page_unread(greeted, str(text)) else greeted
+        # "ok, what's the weather in Leeds?", "thanks! open calculator": the same, but only when the rest reaches something.
+        if (behind := led_in(text)) and (found := self._led_into(behind, str(text), session)) is not None:
+            return found
+        # A question about a page at an address, or about the page read just before, is answered from that page
+        # (app/research/linked_pages.py), unless one of HAYAT's own tools for such a message takes it.
+        asked = linked_pages.linked_request(str(text)) or linked_pages.follows(str(text), getattr(session, "last_page", None), str(getattr(session, "last_response", "") or ""))
+        if asked is not None:
+            known = self._route(text, session, allow_model=False)
+            return self._from_the_page(str(text), asked, session) if self._leaves_the_page_unread(known, str(text)) else known
         spelled = correct_spelling(str(text))
+        if (figure := self._world_figure(str(text), spelled, session)) is not None:
+            return figure
+        # "Can you tell me what the weather is in Leeds?", "set a timer for 10 minutes, thanks": the plain request inside, when only that reaches a tool.
+        for said in dict.fromkeys((str(text), spelled.text)):
+            if (found := self._unframed(said, session)) is not None:
+                return found
+        self._raw_text, self.last_spelling = str(text), []
         if spelled.changed:
             # The owner's own words first: when they already reach somewhere specific, they are what is acted on
             # ("send $20 to Sara on venmo" must never become "venom"). Only words that reach nothing are reread.
@@ -935,7 +1021,156 @@ class IntentRouter:
                 self.last_spelling = spelled.changes
                 corrected.entities.setdefault("spelling", [list(change) for change in spelled.changes])
                 return corrected
-        return self._route(text, session)
+        return self._route(text, session, allow_model=allow_model)
+
+    def _led_into(self, behind: str, text: str, session: SessionState | None) -> RequestIntent | None:
+        """Where the request behind "ok, ..." or "never mind, ..." goes, when the whole message reached nothing and the rest does; else None."""
+        def reached(intent: RequestIntent) -> tuple[Any, ...]:
+            return intent.intent, intent.classification_source, (intent.entities or {}).get("modality")
+
+        whole = self._route(text, session, allow_model=False)
+        if not self._leaves_the_page_unread(whole, text):
+            return None                                                    # it reaches something as it stands: the usual order of the rules decides
+        found = self.route(behind, session, allow_model=False)
+        if found.classification_source not in self._GENERAL_SOURCES and reached(found) != reached(whole):
+            return found
+        self._raw_text, self.last_spelling = text, []
+        return None
+
+    #: What makes "can you ...?" a request and not a question about an ability: a number, a time, a question inside it, or "the time in Oslo".
+    _ONE_THING = re.compile(
+        r"(?i)^remember\s+(?:that|to|i|i'm|my)\b|\b(?:the|my)\s+(?:volume|sound|music|brightness|screen|computer|pc|window|tab|lights?|timer|alarm|news|weather|time|date)\b|\d|\b(?:what|how|who|when|where|which|if|whether)\b|\bthe\s+\w+(?:\s+\w+)?\s+(?:in|of|for|at)\s+\w+|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+        r"fifteen|twenty|thirty|forty|fifty|half|noon|midnight|tomorrow|tonight|today)\b")
+
+    def _unframed(self, text: str, session: SessionState | None) -> RequestIntent | None:
+        """Where the plain request inside a polite sentence goes (app/intent/framing.py), when the sentence itself reached nothing specific; else None."""
+        from app.intent.spelling import correct as correct_spelling
+
+        if not (requests := unframed(text)):
+            return None
+
+        def reached(intent: RequestIntent) -> tuple[Any, ...]:
+            return intent.intent, intent.classification_source, (intent.entities or {}).get("modality"), intent.control
+
+        def one_of_the_tools(intent: RequestIntent, asked: str) -> bool:
+            return not (self._leaves_the_page_unread(intent, asked) or intent.control == "CAPABILITY"
+                        or intent.intent is IntentKind.ACTION and not (intent.entities or {}).get("modality"))
+
+        whole = self._route(text, session, allow_model=False)
+        if whole.classification_source == "refers_back" or one_of_the_tools(whole, text):
+            return None                                                    # "can you change it for me?" is read with what was said before
+        about_an_ability = whole.control == "CAPABILITY"
+        politely = re.search(r"(?i)\b(?:please|pls|plz|for\s+me|thanks|thank\s+you)\b", text) is not None
+        would_you_mind = re.match(r"(?i)\W*(?:would|do)\s+you\s+mind\b", text) is not None
+        for request in requests:
+            if about_an_ability and not (politely or self._ONE_THING.search(request)):
+                continue                                                   # "can you speak Turkish?", "can you set timers?"
+            found = (self._safety_question(request, session) or self._world_figure(request, correct_spelling(request), session)
+                     or self._route(request, session, allow_model=False))
+            if reached(found) == reached(whole):
+                continue
+            # "Can you turn the volume up please?" is asked for: any way of doing it is better than a talk about abilities.
+            if one_of_the_tools(found, request) or (about_an_ability or would_you_mind) and found.is_action and found.intent is not IntentKind.RESEARCH:
+                return found
+        return None
+
+    def _two_questions(self, text: str, session: SessionState | None) -> RequestIntent | None:
+        """"What's the time in Nairobi and how many people live there?": both answers, when neither needs the brain (app/two_questions.py)."""
+        from app import two_questions
+
+        if not two_questions.halves(text):
+            return None
+        parts = two_questions.both(text, lambda part: self._route(part, session, allow_model=False), session)
+        if parts is None or two_questions.reads_both(self._route(text, session, allow_model=False), parts):
+            return None
+        if not (steps := two_questions.plan(parts)):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, text, response=two_questions.told(parts, []), classification_source="plain_request")
+        keeps = {name: kept for part in parts for name, kept in (part.get("keeps") or {}).items()}
+        return RequestIntent(IntentKind.ACTION, .98, text, True, False, True, TaskComplexity.SIMPLE,
+                             {"modality": "plain_request", "plain_steps": steps, "parts": parts, **({"keeps": keeps} if keeps else {})})
+
+    def _world_figure(self, text: str, spelled: Any, session: SessionState | None) -> RequestIntent | None:
+        """"How many people die of malaria each year?" from the charts of Our World in Data (app/world_data.py), where the brain's memory or a
+        plain web search would otherwise answer; "and in India?" about the figure shown last. None for every other message."""
+        from app.world_data import statistics_request
+
+        state = session or SessionState()
+        for said, changes in ((text, []), *([(spelled.text, spelled.changes)] if spelled.changed else [])):
+            if (asked := statistics_request(said, state, self._recent_messages(state))) is None:
+                continue
+            if not asked.get("series") and not self._leaves_the_page_unread(self._route(said, session, allow_model=False), said):
+                return None                                                # one of HAYAT's own tools has it: country figures, prices, the weather
+            self.last_spelling = changes
+            return RequestIntent(IntentKind.ACTION, .98, " ".join(said.split()), True, False, True, TaskComplexity.SIMPLE,
+                                 {'modality': 'plain_request', 'plain_steps': [("world_statistics", asked)], **({"spelling": [list(change) for change in changes]} if changes else {})})
+        return None
+
+    def _safety_question(self, text: str, session: SessionState | None) -> RequestIntent | None:
+        """"Is this a scam?" about a pasted message or a picture, "is this link safe?" (app/message_check.py, app/link_check.py).
+
+        Before every other reading: what is pasted is a stranger's text, and nothing in it is a request to HAYAT."""
+        from app import leak_check, message_check
+
+        if leak_check.leak_question(text) == "typed":                          # "my password is …, is it safe?" is about the password
+            return self._self_defence(text)
+        from app.research.onion_directory import request as about_an_onion_site
+
+        if (about_an_onion_site(text) or {}).get("check_url"):
+            return None                                                                      # its own check knows the real addresses and their copies
+        state = session or SessionState()
+        now = time.time()
+        waiting = now - state.message_wanted_at < 900
+        fresh = state.image_paths and (now - state.images_at < 900 or re.search(r"(?i)\b(?:picture|photo|screenshot|image|qr)\b", text))
+        said = next((str(row.get("content") or "") for row in reversed(self._recent_messages(state)) if row.get("role") == "user"), "")
+        found = message_check.asked(text, picture=state.image_reference() if fresh else "", last_link=state.last_link if now - state.last_link.get("at", 0) < 1800 else None,
+                                    said_before=said if said.strip() != text.strip() else "", waiting=waiting)
+        state.message_wanted_at = now if found and found.get("ask") else 0.0
+        if found is None:
+            return self._self_defence(text)
+        raw = " ".join(text.split())
+        if found.get("ask"):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=message_check.ASK_FOR_IT, classification_source="message_check")
+        return RequestIntent(IntentKind.ACTION, .99, raw, True, False, True, TaskComplexity.STANDARD, {"modality": found["modality"], "safety_steps": found["steps"]}, classification_source="safety_check")
+
+    @staticmethod
+    def _self_defence(text: str) -> RequestIntent | None:
+        """A scam that has happened, leaked passwords and addresses, and this computer's own protection."""
+        from app import after_a_scam, computer_safety, leak_check
+
+        raw = " ".join(text.split())
+        if happened := after_a_scam.what_happened(raw):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=after_a_scam.reply(happened), classification_source="after_a_scam")
+        if about := leak_check.leak_question(raw):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=leak_check.reply(about), classification_source="leak_check")
+        if (found := computer_safety.safety_question(raw)) is None:
+            return None
+        step = computer_safety.step(found)
+        return RequestIntent(IntentKind.ACTION, .99, raw, True, False, True, TaskComplexity.STANDARD, {"modality": step["tool"], "safety_steps": [step]}, classification_source="computer_safety")
+
+    def _leaves_the_page_unread(self, intent: RequestIntent, text: str) -> bool:
+        """Whether a message about a web page would be answered without that page: from memory, from a search for its
+        address, or by a tool for something else ("what's in https://...?" opened the reverse-engineering engine)."""
+        known = intent.entities or {}
+        if intent.classification_source in self._GENERAL_SOURCES or known.get("web_capture"):
+            return True
+        if known.get("modality") == "reverse_engineer":
+            from app.reverse_engineer import _ASKED as names_a_program
+
+            return not names_a_program.search(text)
+        special = {"github", "paper", "repository", "document_url", "onion", "modality", "mode"}
+        return (intent.intent in {IntentKind.QUESTION, IntentKind.CONVERSATION} and not intent.response
+                or intent.intent is IntentKind.RESEARCH and not set(known) & special)
+
+    def _from_the_page(self, text: str, asked: Any, session: SessionState | None) -> RequestIntent:
+        from app.research import linked_pages
+
+        address = asked.addresses[0]
+        known = {**linked_pages.entities(asked), "url": address if "://" in address else f"https://{address}", "web_capture": True}
+        before = getattr(session, "last_page", None) or {}
+        if address in (before.get("url"), before.get("asked")):
+            # "And is there one in Scotland?": what was asked and answered about this page just before goes with it.
+            known["before"] = linked_pages.said_before(self._recent_messages(session), text)
+        return RequestIntent(IntentKind.BROWSER, .99, " ".join(text.split()), True, True, True, TaskComplexity.STANDARD, known)
 
     def _route(self, text: str, session: SessionState | None = None, *, allow_model: bool = True) -> RequestIntent:
         original = str(text).strip()
@@ -959,10 +1194,16 @@ class IntentRouter:
         if refused := destructive_refusal(raw):
             return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=refused,
                                  classification_source="destructive_refusal")
+        # "Make it 10", "cancel that", "the second one" right after a reminder was set or HAYAT asked which one (app/reminder_changes.py).
+        from app import reminder_changes
+
+        if about_it := reminder_changes.after(raw, state):
+            return self._reminder_intent(raw, about_it)
         # "Yep" to "Want me to save it to plan.txt?" saves the text he was shown; "..., then ask me if I want you to
         # save it to plan.txt" is the request without that part, and the reply ends with the question
         # (app/save_reply.py).
         from app import save_reply
+        from app.own_books import declined as own_books_declined
 
         waiting = state.pending_offer or {}
         if waiting.get("kind") == "save" and (path := save_reply.accepted(original, str(waiting["path"]))):
@@ -970,6 +1211,30 @@ class IntentRouter:
         if waiting.get("kind") == "diagnose" and (save_reply.said_yes(original) or self.LOOK_INTO_IT.match(original.strip())):
             return RequestIntent(IntentKind.DIAGNOSTIC, .99, raw, entities={"feedback": raw, "failure_inquiry": True},
                                  classification_source="accepts_diagnosis")
+        # "Yes" to "£38.50 for printer ink, yesterday. Shall I note that in your books?" (app/own_books.py).
+        if waiting.get("kind") == "document" and own_books_declined(original):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response="All right, I haven't written it.", classification_source="plain_request")
+        if waiting.get("kind") == "books":
+            from app import own_books
+            so_far = own_books.talk(state)
+            now = {"books_talk": {"client": own_books.client_of(waiting["steps"]) or str(so_far.get("client") or ""), "open": [] if waiting.get("entries") else so_far.get("open") or [], "question": str(so_far.get("question") or "")}}
+            if save_reply.said_yes(original) or own_books.do_note(original):
+                steps = self.plain_steps(raw, [(tool, dict(arguments)) for tool, arguments in waiting["steps"]])
+                steps.entities["keeps"] = now
+                return steps
+            if own_books.declined(original):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, entities={"keeps": now}, response="All right, I haven't noted it.", classification_source="plain_request")
+        # "The second one" right after several buttons fitted what was to be pressed (app/tools/ui_automation.py).
+        if state.pending_choice:
+            from app.tools.ui_automation import ui_plan
+            if (steps := ui_plan(raw, state)) and steps[0][0].startswith("Press the one"):
+                return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'desktop'})
+        # "Save that as Excel", "the second table", "all pages" right after the rows of a page were read (app/research/page_data.py).
+        if state.last_rows:
+            from app.research.page_data import page_data_request
+            before = getattr(state.last_intent, "entities", None) or {}
+            if page_data_request(raw, {**state.last_rows, "now": before.get("modality") == "page_data" or state.last_intent is None}):
+                return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.STANDARD, {'modality': 'page_data'})
         # "Save that to groceries.txt", "put that poem in a file": the reply he means, word for word.
         if wanted := save_reply.saves_that(original):
             asked, reply = save_reply.reply_meant(wanted, self._recent_messages(state))
@@ -983,6 +1248,128 @@ class IntentRouter:
             routed = self._route(named, session, allow_model=allow_model)
             routed.entities.setdefault("referred_file", named)
             return routed
+        # "Where is my CV?", "find files with 'invoice' in the name", "open D:/docs/report.pdf", then "open the second one"
+        # and "summarise the first one" (app/windows/find_files.py).
+        from app.windows import find_files
+        its_own_file = self.application_in(" ".join(re.findall(r"(?i)([\w-]+)\.(?:exe|lnk)\b", raw)))            # "open C:\\Apps\\chrome.exe" is Chrome
+        if not its_own_file and find_files.file_request(raw, state):
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'own_files'})
+        # "Is numpy installed?", "list my MCP servers", "back up your database": one tool, or a sentence that says what is
+        # missing (app/plain_requests.py). "Tell me when the download is finished", "find a smaller AI model for coding".
+        from app import calendar_facts, plain_requests
+        from app.charts import chart_request, chart_that
+        from app.country_figures import figures_request
+        from app.market_hours import hours_request
+        from app.models.model_search import model_search_request
+        from app.money_rates import alert_request, rates_again, rates_request
+        from app.research.site_status import status_request
+        from app.windows.download_watch import download_request
+        if (plain := plain_requests.asked(raw, state)) and not (plain["name"] in plain_requests.UNLESS_CONNECTED and self.is_connected is not None and self.is_connected(plain["name"])):
+            if plain.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=plain["say"], classification_source="plain_request")
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': plain["steps"]})
+        # "And in rupees?", "chart it for the last month" right after a rate or a price (app/money_rates.py).
+        rate_before = getattr(state, "last_rate", None) or {}
+        if rate_before.get("asked") == " ".join(str(getattr(state, "last_user_input", "") or "").split()) and (goes_on := rates_again(raw, rate_before)):
+            return self.plain_steps(raw, [goes_on])
+        # "And in 2028?", "what about Diwali?" right after a question about the calendar (app/calendar_facts.py).
+        stood_for, before = getattr(state, "last_calendar", None) or {}, str(getattr(state, "last_user_input", "") or "")
+        before = stood_for.get(before) or ungreeted(before) or before
+        if whole := calendar_facts.follow_up(raw, before):
+            if hasattr(state, "last_calendar"):
+                state.last_calendar = {**dict(list(stood_for.items())[-3:]), str(text): whole}
+            from app.intent.live_web import world_clock_answer
+            if said := calendar_facts.calendar_answer(whole) or world_clock_answer(whole):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=said, classification_source="plain_request")
+            if looked := calendar_facts.sky_request(whole):
+                return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("sky_times", looked)]})
+        if figures := figures_request(raw, state, self._recent_messages(state)):
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("country_figures", figures)]})
+        from app.function_plot import function_request
+        if graph := function_request(raw):                             # "plot y = x^2": drawn to scale, not painted
+            if graph.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=graph["say"], classification_source="plain_request")
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("plot_function", graph["arguments"])]})
+        if charted := chart_that(raw, state, self._recent_messages(state)):
+            if charted.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=charted["say"], classification_source="plain_request")
+            if table := charted.get("table"):
+                from app.own_books import PATH as OWN_BOOKS
+                step = ("books_question", {key: value for key, value in table.items() if key != "path"}) if table["path"] == OWN_BOOKS else ("table_question", table)
+                return self.plain_steps(raw, [step])
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("draw_chart", charted["arguments"])]})
+        # "What do I earn a day with 8 walks at 12 euros each?" (app/price_sums.py), "is 45 pounds an hour enough if I want 2500 a month?" (app/rate_sums.py). "My plan: price 450, 20 leads a month, 10 percent buy", "what if
+        # I charge 500?" (app/plan_in_words.py): both before the books, which know what was and not what may be.
+        from app import plan_in_words, price_sums, rate_sums
+        just_before = " ".join(str(state.last_user_input or "").split())
+        from app.own_books import at_my_rate
+        summed_before = state.last_rate_sum if state.last_rate_sum.get("asked") == just_before else None
+        if summed := price_sums.asked(raw, summed_before) or rate_sums.asked(at_my_rate(raw, self.books), summed_before):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, entities={"keeps": {"last_rate_sum": summed["sum"]}}, response=summed["say"], classification_source="plain_request")
+        if planned := plan_in_words.asked(raw, plan_in_words.fresh(state, raw), (lambda: self.books.business_model()["assumptions"]) if self.books is not None else None):
+            steps = self.plain_steps(raw, planned["steps"])
+            steps.entities["left_out"] = planned.get("left") or []
+            steps.entities["plan_notes"] = planned.get("noted") or []
+            return steps
+        # "Who owes me money?", "I spent 38.50 on printer ink", "it was 48.50": the owner's own books (app/own_books.py). A spreadsheet the
+        # talk is about, or one named in the sentence, comes first.
+        from app import own_books
+        from app.table_questions import request as table_request
+        asks, in_books = table_request(raw, state), own_books.routed(raw, state, self.books)
+        kept = {"keeps": {"books_talk": in_books["talk"] if in_books else {key: value for key, value in own_books.talk(state).items() if key != "asked"}}}
+        offer = {"offer_request": in_books["offer"]} if in_books and in_books.get("offer") else {}
+        if in_books and in_books.get("say"):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, entities={**kept, **offer}, response=in_books["say"], classification_source="plain_request")
+        if in_books and (asks is None or in_books.get("whole") or in_books["steps"][0][0] != "books_question"):
+            steps = self.plain_steps(raw, in_books["steps"])
+            steps.entities.update({**kept, **offer})
+            return steps
+        if asks and asks.get("path") == own_books.PATH:
+            steps = self.plain_steps(raw, [("business_report", {})] if asks.get("overview") else [("books_question", {key: asks[key] for key in ("question", "chart", "before") if key in asks})])
+            steps.entities.update({**kept, **offer})
+            return steps
+        own_books.thanked(raw, state)
+        if asks and not self._simple_chart(chart_request(text)):          # "sales by month in sales.xlsx": counted, never read off the text
+            if asks.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=asks["say"], classification_source="plain_request")
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("table_question", asks)]})
+        for tool, arguments in (("tell_when_downloaded", download_request(raw)), ("find_models_for", model_search_request(raw)), ("market_hours", hours_request(raw)), ("sky_times", calendar_facts.sky_request(raw)), ("site_status", status_request(raw)),
+                                rates_request(raw) or ("", None), alert_request(raw) or ("", None), ("draw_chart", chart_request(text))):
+            if arguments is not None:
+                return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [(tool, arguments)]})
+        from app.freelance import chosen as postings_chosen
+        from app.freelance import request as freelance_request
+        from app.revenue_routing import direct_revenue_plan
+        if len(raw) <= 140 and (kept := postings_chosen(raw, [str(row.get("content") or "") for row in reversed(self._recent_messages(state)) if row.get("role") == "assistant"][:4])):          # "save the first two to my leads"
+            if kept.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=kept["say"], classification_source="plain_request")
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("find_freelance_jobs", kept)]})
+        if freelance_request(raw) and (looked := direct_revenue_plan(raw, ("find_freelance_jobs", "job_search"))):          # app/freelance.py
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [(looked["tool"], looked["arguments"])]})
+        from app.intelligence.world_requests import weather_picture
+        from app.looked_up_chart import wanted as chart_wanted
+        from app.markets import market_request
+        if (looked_up := chart_wanted(raw)) and not market_request(raw) and not weather_picture(raw):          # a chart without figures: looked up, never invented
+            if looked_up.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=looked_up["say"], classification_source="plain_request")
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.SIMPLE, {'modality': 'plain_request', 'plain_steps': [("chart_from_web", looked_up)]})
+        # "Open YouTube", "open bbc.com in Chrome", "open Bluetooth settings", "open the Trade Center" (app/windows/open_by_name.py).
+        from app.windows.open_by_name import open_request
+        # "Open chrome.exe" is the program Chrome; it was read as a web address with the ending .exe.
+        if program := re.fullmatch(r"(?i)\W*(?:(?:please|can\s+you|could\s+you)\s+)*(?:open|start|launch|run)\s+(?:the\s+)?([\w-]{2,40})\.exe\W*", raw):
+            return self._route(f"open {program[1]}", session, allow_model=allow_model)
+        from app.location_privacy import privacy_request
+        if (named_thing := open_request(raw, state)) and not (privacy_request(raw) or privacy_request(value)):          # "open my location settings" has its own, fuller way
+            site = named_thing["tool"] == "open_website" or named_thing.pop("site", False)
+            return RequestIntent(IntentKind.BROWSER if site else IntentKind.COMPUTER_CONTROL, .98, raw, True, False, True, TaskComplexity.SIMPLE,
+                                 {'modality': 'open_named', 'open_named': named_thing})
+        if named := find_files.named_again(raw, state):
+            routed = self._route(named, session, allow_model=allow_model)
+            routed.entities.setdefault("referred_file", named)
+            return routed
+        from app.windows.open_by_name import nothing_shown
+        if missing := nothing_shown(raw):
+            return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=missing, classification_source="plain_request")
         from app.image_scenes import interpret as image_scenes
         scenes = image_scenes(raw, state) or (image_scenes(value, state) if raw != value else None)
         if scenes:
@@ -997,6 +1384,12 @@ class IntentRouter:
         if avatar:
             return RequestIntent(IntentKind.ACTION, .99, raw, True, False, True, TaskComplexity.SIMPLE,
                                  {"modality": "avatar", "avatar_command": avatar})
+        # "Keep learning 24/7", "Learn about tidal energy while I sleep": HAYAT's own learning, not a lesson for the owner
+        # and not a task to plan (app/learning/always.py).
+        from app.learning.always import CURIOUS, learning_order
+
+        if order := learning_order(raw):
+            return RequestIntent(IntentKind.CONTROL, .98, raw, control="LEARNING_SWITCH", entities=dict(order))
         # "chek my routr", "whos on my wifi", "any erthquakes near tokyo": read with the typos of tool words fixed,
         # but only when that turns a message no tool recognised into one a tool recognises (app/intent/typos.py).
         from app.intent.typos import fix as fix_typos
@@ -1114,11 +1507,19 @@ class IntentRouter:
         if about_last is not None:
             # Otherwise the model revises its last answer with the conversation in view.
             return RequestIntent(IntentKind.CONVERSATION, .95, raw, classification_source="contextual_followup")
+        # "What does the error on my screen say?": the screen is looked at with the question. A path is another picture's.
+        from app.intent.local_files import outside_paths
+        from app.perception.screen_question import asked_of_screen
+
+        if outside_paths(raw) == raw and (screen := next((found for found in (asked_of_screen(value), asked_of_screen(raw)) if found is not None), None)) is not None:
+            return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "vision", "question": screen},
+                                 [SuccessCriterion("vision_interpretation", "A fresh screen capture has a non-empty model interpretation.")])
+        from app.code_completion import names_code
         from app.intent.writing import piece_wanted
 
         if ((self.CREATIVE.match(value) or self.TEXT_PIECE.match(value) or self.STUDY_PLAN.match(value)
              or piece_wanted(raw))
-                and not self.CREATIVE_TO_FILE.search(value) and not self.PRICE_QUOTE.search(value)):
+                and not self.CREATIVE_TO_FILE.search(value) and not self.PRICE_QUOTE.search(value) and not names_code(raw)):
             return RequestIntent(IntentKind.QUESTION, .97, raw, classification_source="creative_writing")
         if self.REFERENT_ARITHMETIC.match(value) or self.TEXT_REVISION.match(value):
             return RequestIntent(IntentKind.CONVERSATION, .96, raw, classification_source="contextual_followup")
@@ -1274,6 +1675,15 @@ class IntentRouter:
         if intelligence_plan(raw, intelligence_names, state):
             return RequestIntent(IntentKind.ACTION, .99, raw, True, False, True,
                                  TaskComplexity.STANDARD, {'modality': 'public_intelligence'})
+        # "Get the prices from https://… into Excel", "what tables are on https://…?": the rows of a page (app/research/page_data.py).
+        from app.research.page_data import page_data_request
+        if page_data_request(raw) or page_data_request(value):
+            return RequestIntent(IntentKind.ACTION, .98, raw, True, False, True, TaskComplexity.STANDARD, {'modality': 'page_data'})
+        # HAYAT's own reading speed on this computer (app/models/server_tuning.py).
+        from app.models.server_tuning import TOOL as speed_tool, direct_plan as speed_plan
+        if speed_plan(raw, (speed_tool,)):
+            return RequestIntent(IntentKind.ACTION, .99, raw, True, False, True,
+                                 TaskComplexity.STANDARD, {'modality': 'own_speed'})
         # The owner's own holdings, valued in USD (app/portfolio.py): records, never trades; ahead of markets and Web3,
         # which would read "my bitcoin address 0x… in my portfolio" as an explorer lookup.
         from app.portfolio import portfolio_request
@@ -1527,7 +1937,8 @@ class IntentRouter:
             return RequestIntent(IntentKind.ACTION, .98, value, True, False, True, TaskComplexity.STANDARD,
                                  {'modality': 'wallet_money'})
         from app.business_deep import deep_request
-        if deep_request(raw) or deep_request(value):
+        from app.business_simulation import simulation_request
+        if deep_request(raw) or deep_request(value) or simulation_request(raw) or simulation_request(value):
             return RequestIntent(IntentKind.ACTION, .98, value, True, False, True, TaskComplexity.STANDARD,
                                  {'modality': 'business_deep'})
         from app.tools.launch import idea_request
@@ -1624,6 +2035,8 @@ class IntentRouter:
             return RequestIntent(IntentKind.CONTROL, 1.0, value, control=self.CONTROL_PHRASES[normalized])
         # "listen for jarvis": the name is the point here, but normalizing strips it as a form of address.
         spoken = " ".join(raw.lower().strip(" .!?").split())
+        if spoken not in self.CONTROL_PHRASES and (polite := _POLITE_CONTROL.match(spoken)):
+            spoken = polite["said"].strip(" ,.!")
         if spoken in self.CONTROL_PHRASES:
             return RequestIntent(IntentKind.CONTROL, 1.0, raw, control=self.CONTROL_PHRASES[spoken])
         # "Talk to me in Arabic" / "English please": early, so an open lesson
@@ -1724,7 +2137,7 @@ class IntentRouter:
             # computer ("make it" read as one). The brain reads it with the history, or asks what it refers to.
             return RequestIntent(IntentKind.CONVERSATION, .9, raw, classification_source="refers_back")
         if (self.CAPABILITY_QUESTION.match(raw) and needs_live_web(raw) is None
-                and not self.NAMES_A_TARGET.search(raw) and not asks_to_look_up(raw)
+                and not self.NAMES_A_TARGET.search(raw) and not asks_to_look_up(raw) and not self._asks_to_open_a_program(raw)
                 and not self.ASKS_FOR_THE_THING.match(raw)):
             return RequestIntent(IntentKind.CONTROL, .97, raw, control="CAPABILITY")
 
@@ -1735,6 +2148,8 @@ class IntentRouter:
         # process, and the process can be asked.
         if self.BACKGROUND_LEARNING_QUESTION.search(raw):
             return RequestIntent(IntentKind.CONTROL, .97, raw, control="BACKGROUND_LEARNING")
+        if CURIOUS.match(raw):
+            return RequestIntent(IntentKind.CONTROL, .97, raw, control="CURIOSITY")
 
         mode_match = re.fullmatch(r"(?i)(?:switch to|use|enable|stay in|enter)\s+(.+?)\s+mode", value)
         if mode_match:
@@ -1793,6 +2208,7 @@ class IntentRouter:
         # it?" turned on the live camera, and a "clipboard" or "second monitor" folder took a picture's description to
         # those (2026-12-17). The camera, clipboard and monitor rules read the message with each path written FILE.
         from app.intent.local_files import outside_paths
+        from app.perception.camera.asking import asked_of_camera
 
         asked = outside_paths(value)
         negated_camera = bool(re.search(r"(?i)\b(?:don['’]?t|do not|didn['’]?t|dint|did not|never|instead of|not)\b"
@@ -1814,16 +2230,22 @@ class IntentRouter:
             # Without one, success_criteria is empty, check_goal() passes trivially,
             # and a camera_status call that never opened the device still reports
             # "Done. I verified the requested result."
-            # "look again at me" asked for a fresh look and got a status check.
+            # "look again at me" asked for a fresh look and got a status check; so did "how many people are on the camera?".
+            question = asked_of_camera(asked)
             observation = bool(re.search(
                 r"(?i)\blook\s+(?:again\s+|back\s+|now\s+)?at\s+me\b|\bsee me\b|\bcan you see\b|what am i showing|look through|"
                 r"what (?:do you|can you) see|describe|analy[sz]e|what is this|read this|observe",
                 asked,
-            ) or self.WATCH.search(asked))
+            ) or self.WATCH.search(asked) or question is not None)
             criteria = [SuccessCriterion("camera_observation", "A fresh camera frame was captured and locally interpreted.")] if observation else []
-            return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "camera", "observation": observation}, criteria)
-        if re.search(r"(?i)\b(?:clipboard|what i copied|copied image)\b", asked):
-            return RequestIntent(IntentKind.COMPUTER_CONTROL, .98, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "clipboard"})
+            return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "camera", "observation": observation, **({"question": question} if observation and question else {})}, criteria)
+        from app.clipboard_request import clipboard_request
+
+        # Decided without its paths, then read as it was written: the text to copy keeps its capitals and its quotes.
+        if clipboard_request(asked, state.last_response or "") and (wanted := clipboard_request(original, state.last_response or "")):
+            if wanted.get("missing"):
+                return RequestIntent(IntentKind.CONVERSATION, .95, value, response=wanted["missing"], classification_source="clipboard")
+            return RequestIntent(IntentKind.COMPUTER_CONTROL, .98, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "clipboard", "clipboard": wanted})
         if re.search(r"(?i)\bmonitor (?:one|two|three|1|2|3)|second monitor|other monitor\b", asked):
             return RequestIntent(IntentKind.COMPUTER_CONTROL, .98, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "display"})
         # Video first: "make a video of X" must not be mistaken for anything
@@ -1916,7 +2338,8 @@ class IntentRouter:
         if self.FAREWELL.fullmatch(value):
             return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.farewell(),
                                  entities={"presence": "farewell"})
-        if self.GRATITUDE.fullmatch(value):
+        # Not after a question of HAYAT's own: "Shall I add it to your calendar?" "ok thanks" says yes to that.
+        if self.GRATITUDE.fullmatch(value) or self.THANKS_AND_MORE.fullmatch(raw) and not str(getattr(state, "last_response", "") or "").rstrip().endswith("?"):
             return RequestIntent(IntentKind.CONVERSATION, .99, value, response=presence.gratitude(),
                                  entities={"presence": "gratitude"})
         if self.ACKNOWLEDGEMENT.fullmatch(value):
@@ -1959,6 +2382,9 @@ class IntentRouter:
             subject = re.sub(r"(?i)^my\s+", "", (forget["subject"] or forget["subject2"]).strip())
             return RequestIntent(IntentKind.ACTION, .98, value, True, False, True, TaskComplexity.SIMPLE,
                                  {"forget_memory": subject}, classification_source="forget_memory")
+        if (told := FORGET_STATEMENT.match(raw)) and not _NOT_A_MEMORY.search(told["statement"]):
+            return RequestIntent(IntentKind.ACTION, .98, value, True, False, True, TaskComplexity.SIMPLE,
+                                 {"forget_memory": told["statement"].strip()[:120]}, classification_source="forget_memory")
         # Identity is answered from the one place that knows it. This used to
         # be a hardcoded sentence that said "I'm your local Windows AI
         # assistant" -- so naming the assistant HAYAT changed the system
@@ -2071,8 +2497,6 @@ class IntentRouter:
             return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, value, True, False, True, TaskComplexity.SIMPLE,
                                  {"modality": "vision", "image_path": image},
                                  [SuccessCriterion("vision_interpretation", "The image file has a non-empty model interpretation.")])
-        if re.search(r"(?i)^(?:what(?:'s| is) (?:on|visible on) (?:my |the )?screen|look at (?:my |the )?screen|describe (?:my |the )?screen)", value):
-            return RequestIntent(IntentKind.COMPUTER_CONTROL, .99, value, True, False, True, TaskComplexity.SIMPLE, {"modality": "vision"}, [SuccessCriterion("vision_interpretation", "A fresh screen capture has a non-empty model interpretation.")])
         project_use = re.match(r"(?i)^(?:use|switch to) (?:my |the )?(.+?) project\.?$", value)
         if project_use:
             return RequestIntent(IntentKind.CONTROL, .98, value, control="PROJECT_USE", entities={"project": project_use.group(1)})
@@ -2090,8 +2514,11 @@ class IntentRouter:
             return RequestIntent(IntentKind.DIAGNOSTIC, .90, "Repair the previous request using the user's correction", entities={"feedback": value})
 
         remember = re.match(r"(?i)^remember(?: that)?\s+(.+)$", value)
+        if remember and _asks_what_was_kept(raw):
+            return RequestIntent(IntentKind.MEMORY, .96, value, entities={"operation": "recall"})
         if remember:
-            return RequestIntent(IntentKind.MEMORY, .99, remember.group(1).rstrip("."), entities={"fact": remember.group(1).rstrip(".")})
+            fact = remember.group(1).rstrip("?.! ") or remember.group(1)      # "can you remember that I like tea?" kept its question mark
+            return RequestIntent(IntentKind.MEMORY, .99, fact, entities={"fact": fact})
         if re.match(r"(?i)^(?:what do you remember|do you remember|recall)\b", value):
             return RequestIntent(IntentKind.MEMORY, .96, value, entities={"operation": "recall"})
 
@@ -2323,6 +2750,10 @@ class IntentRouter:
                 # open." be said about an application that was never opened.
                 # Answering immediately, honestly, and without planning is
                 # both safer and faster.
+                # Any program of the Start menu can be opened by its name now; one that isn't there is said to be missing.
+                from app.windows.open_by_name import program_request
+                if program := program_request(value):
+                    return RequestIntent(IntentKind.COMPUTER_CONTROL, .97, value, True, False, True, TaskComplexity.SIMPLE, {'modality': 'open_named', 'open_named': program})
                 requested = open_match.group(1).strip(" .!?")
                 display_names = {"vscode": "VS Code", "file explorer": "File Explorer", "whatsapp": "WhatsApp",
                                  "powerpoint": "PowerPoint", "onenote": "OneNote"}
@@ -2330,7 +2761,8 @@ class IntentRouter:
                 return RequestIntent(
                     IntentKind.COMPUTER_CONTROL, .95, value, False, False, False, TaskComplexity.INSTANT,
                     {"application_requested": requested, "application_recognized": False},
-                    [], f"{requested.title()} isn't on my approved application list. I can open: {known}.",
+                    [], f"I don't know what “{requested}” would open. By name I can open the programs in your Start menu, sites, pages of Windows' settings and my own windows, "
+                    f"for example “open Paint”, “open YouTube”, “open Bluetooth settings” or “open the Trade Center”. I control these most closely: {known}.",
                     needs_clarification=True, classification_source="deterministic",
                 )
 
@@ -2466,12 +2898,18 @@ class IntentRouter:
 
         pending = getattr(state, "pending_reminder", None) or {}
         fresh = bool(pending) and _time.monotonic() - float(pending.get("at", 0)) < 600
-        asked = reminder_request(raw, pending_words=str(pending.get("words") or "") if fresh else "")
+        from app.reminder_changes import moved
+
+        asked = reminder_request(raw, pending=pending if fresh else None) or moved(raw)
         if asked is None:
             return None
         if state is not None and hasattr(state, "pending_reminder"):
-            state.pending_reminder = ({"words": asked.words, "at": _time.monotonic()}
-                                      if asked.action == "clarify" and asked.kind == "reminder" else None)
+            state.pending_reminder = ({"kind": asked.kind, "words": asked.words, "repeat": asked.repeat, "clock": asked.clock, "either": asked.either, "at": _time.monotonic()}
+                                      if asked.action == "clarify" else None)
+        return IntentRouter._reminder_intent(raw, asked)
+
+    @staticmethod
+    def _reminder_intent(raw: str, asked: Any) -> RequestIntent:
         if asked.action == "clarify":
             return RequestIntent(IntentKind.AUTOMATION, .99, raw, needs_clarification=True, response=asked.question,
                                  classification_source="reminders")
@@ -2499,6 +2937,12 @@ class IntentRouter:
             entities["save_reply"] = {"path": path, "content": content}
         return RequestIntent(IntentKind.ACTION, .99, goal, True, False, True, TaskComplexity.STANDARD, entities,
                              classification_source="save_reply")
+
+    @staticmethod
+    def _simple_chart(asked: dict[str, Any] | None) -> bool:
+        """"Chart sales.csv" and "chart revenue by city from sales.csv" need no calculation; "by month" and "average price by city" do."""
+        return bool(asked and asked.get("path") and not re.search(r"(?i)\b(?:day|week|weekday|month|quarter|year)s?\b", str(asked.get("by") or ""))
+                    and not re.search(r"(?i)\b(?:averages?|mean|median|number|count|share|percent\w*|top)\b", str(asked.get("column") or "")))
 
     _THAT_FILE = re.compile(r"(?i)\b(?:that|this|the\s+same)\s+file\b")
 
@@ -2778,7 +3222,13 @@ _MONEY_FACT = re.compile(
     r"|(?:what\s+(?:is|are)\s+(?:the\s+)?)?(?:average|typical|going|market)\s+(?:rate|price|pay|salary|income|cost)s?\s+"
     r"(?:for|of)\b"
     r"|is\s+there\s+(?:any\s+)?(?:demand|a\s+market)\s+for\b"
-    r"|is\s+.{3,60}?\s+(?:profitable|in\s+demand|worth\s+it|a\s+good\s+business)\b)")
+    # "It" is what the conversation is about, not a market: "is it still worth it when it is minus 10 outside?", about
+    # the heat pump just explained, was searched word for word (2026-12-21). And what is worth it is a market question
+    # only of work and business.
+    r"|is\s+(?!(?:it|this|that|he|she|they|there)\b).{3,60}?\s+(?:profitable|in\s+demand|a\s+good\s+business)\b"
+    r"|is\s+(?!(?:it|this|that|he|she|they|there)\b)(?=[^?]*\b(?:sell\w*|resell\w*|freelanc\w*|dropship\w*|flipp\w*|"
+    r"franchis\w*|business|hustle|gigs?|driving\s+for|delivering\s+for|renting\s+out|affiliate|etsy|ebay|fiverr|upwork|"
+    r"airbnb|uber|doordash|print\s+on\s+demand)\b).{3,60}?\s+worth\s+it\b)")
 
 
 _LAUNCH_REQUEST = re.compile(

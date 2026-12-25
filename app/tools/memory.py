@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.localtime import day as local_day
+
 
 def register_memory_tools(registry: Any, memory: Any) -> None:
     schema = {
@@ -49,7 +51,7 @@ def register_memory_tools(registry: Any, memory: Any) -> None:
     # Forgetting, under the owner's control: first show what matches, then delete exactly what the owner names.
     def memory_forget_find(query: str, limit: int = 10) -> dict[str, Any]:
         page = memory.retrieve_page(query, page=1, page_size=max(1, min(int(limit), 25)), strategy="hybrid")
-        rows = [{"id": item["id"], "type": item.get("memory_type"), "saved": str(item.get("timestamp") or "")[:10],
+        rows = [{"id": item["id"], "type": item.get("memory_type"), "saved": local_day(item.get("timestamp")),
                  "text": " ".join(str(item.get("content") or "").split())[:240]}
                 for item in page.get("items") or page.get("results") or [] if item.get("id") is not None]
         return {"query": query, "matches": rows,
@@ -93,15 +95,37 @@ def register_memory_tools(registry: Any, memory: Any) -> None:
     def memory_forget_matching(subject: str, confirm: bool = False) -> dict[str, Any]:
         import re
 
+        from app.memory.database import word_stem
+
         stop = {"my", "the", "a", "an", "about", "of", "your", "our", "that", "this", "what", "i", "me", "you", "it"}
-        words = [word for word in re.findall(r"[\w']+", str(subject or "").casefold()) if word not in stop]
+        subject = " ".join(str(subject or "").replace("’", "'").split())
+        words = [word for word in re.findall(r"[\w']+", subject.casefold()) if word not in stop]
+        # "I'm allergic to nuts" is kept as "The owner is allergic to nuts": of a whole statement the words that carry it count, in any form.
+        stated = re.match(r"(?i)(?:i|we)(?:'\w+)?\s|(?:my|our)\s.*\b(?:is|are|was|were|has|have|had|isn't|aren't|wasn't)\b", subject) is not None
+        if stated:
+            small = set("i'm i've i'd i'll we we're we've us am is are was were be been being have has had do does did will would can could and or to in on at for with "
+                        "from by as so just very really also now".split())
+            words = [word for word in words if word not in small] or words
+
+        def root(word: str) -> str:
+            """The part "live", "lives" and "living" share; the words of a statement come back in another form."""
+            stem = word_stem(word)
+            short = re.fullmatch(r"(\w*[aeiouy]\w*)(?:ing|ed|es)", stem)
+            stem = short[1] if short and len(short[1]) >= 3 else stem
+            return stem[:-1] if stem.endswith("e") and len(stem) >= 4 else stem
+
         if not words:
             raise ValueError("Say what to forget, for example: forget my locker code.")
         page = memory.retrieve_page(" ".join(words), page=1, page_size=25, strategy="hybrid")
         items = [item for item in page.get("items") or page.get("results") or [] if item.get("id") is not None]
-        naming = [item for item in items
-                  if all(re.search(rf"\b{re.escape(word)}", str(item.get("content") or "").casefold()) for word in words)]
-        named = " ".join(words)
+        patterns = [r"(?:n't|\bnot|\bnever|\bno)\b" if stated and re.fullmatch(r"\w+n't|not|never|no", word)
+                    else rf"\b{re.escape(root(word) if stated else word)}" for word in words]
+        naming = [item for item in items if all(re.search(pattern, str(item.get("content") or "").replace("’", "'").casefold()) for pattern in patterns)]
+        named = f"“{subject}”" if stated else " ".join(words)
+        if not naming and stated:
+            return {"forgotten": 0, "subject": named,
+                    "summary": f"I have no saved memory that says {named}, so there was nothing to delete. If you said it in a chat, it is still in the "
+                               "conversation history, but I no longer bring it up in other conversations."}
         if not naming:
             return {"forgotten": 0, "subject": named,
                     "summary": f"I have no saved memory about {named}, so there was nothing to forget."}
@@ -120,7 +144,7 @@ def register_memory_tools(registry: Any, memory: Any) -> None:
 
     registry.register(
         "memory_forget_matching",
-        "Forget what the owner explicitly asked to forget (\"forget my locker code\"): permanently deletes the saved "
+        "Forget what the owner explicitly asked to forget (\"forget my locker code\", \"forget that I like tea\"): permanently deletes the saved "
         "memories that contain every word of the subject (at most five), or lists them when more match. Needs "
         "confirm=true; never for anything the owner did not ask to forget.",
         {"type": "object", "properties": {"subject": {"type": "string", "minLength": 1, "maxLength": 120},

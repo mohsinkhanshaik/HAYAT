@@ -5,7 +5,7 @@ and cutting it at 240 characters stopped mid-word. This turns it into speech:
 * $83,560.00 → "83,560 dollars"; +1.12% → "up 1.12 percent"; $3 – $5 → "3 dollars to 5 dollars";
 * list bullets and separators (· ● ◆ ▲ → ✓) become pauses or words; each list line its own sentence;
 * units: sat/vB, EH/s, km, "24 h" are said in full;
-* web addresses, wallet addresses and transaction hashes become "a link", "an address", "a hash";
+* web addresses, wallet addresses and transaction hashes become "a link", "an address", "a hash"; a file's path becomes its name;
   a bracketed source domain is left out;
 * whole sentences only, up to the limit.
 A plain sentence passes through unchanged.
@@ -18,6 +18,8 @@ from app.intent.emoji import for_speech
 from app.maths_text import plain_math as plain_math, spoken_math    # plain_math: imported from here elsewhere
 
 _URL = re.compile(r"https?://\S+")
+#: Where a file lies is for the eye ("D colon backslash AI backslash data ..."); its name is said.
+_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)*(?P<name>[^\\/:*?\"<>|\r\n]*?\.[A-Za-z][A-Za-z0-9]{0,4}\b|[^\\/:*?\"<>|\s]*)")
 _HASH = re.compile(r"\b(?:0x)?[0-9a-fA-F]{64}\b")
 _ADDRESS = re.compile(r"\b0x[0-9a-fA-F]{20,63}\b|\bbc1[02-9ac-hj-np-z]{11,71}\b")
 #: A bracketed web domain ("(eth.blockscout.com)") is a source note for the eye, not something to say.
@@ -76,7 +78,7 @@ _FOR_THE_RECORD = re.compile(
     r"(?i)^\s*(?:calculated locally\b|worked out from\b|nothing was sent out\b|sources?:|reason:\s*\d+\s+validated|"
     r"important caveat:|how far to trust this|overall confidence:|confidence is low\b|\(\d+ other pages\b|"
     r"\[\d+\]\s|answer:\s*$|still unanswered:|how it works:\s*$|how the parts fit together:\s*$|"
-    r"[-•]\s*only one source says|\?\s*only one source says|i finished looking up\b)")
+    r"[-•]\s*only one source says|\?\s*only one source says|i finished looking up\b|(?:each one i counted|what i found), marked on a copy:)")
 
 
 def for_the_ear(text: str) -> str:
@@ -98,9 +100,14 @@ def for_the_ear(text: str) -> str:
     return "\n".join(kept)
 
 
+def file_names(text: str) -> str:
+    """Paths said by their file's name: "Saved to D:\\AI\\data\\report one.pdf." -> "Saved to report one.pdf."."""
+    return _PATH.sub(lambda match: match["name"] or match[0][:1] + " drive", text)
+
+
 def speakable(text: str, limit: int = 320) -> str:
     """The reply to say aloud: words for symbols, no codes, whole sentences up to about `limit` characters."""
-    lines = [for_speech(line) for line in for_the_ear(text).splitlines()]
+    lines = [for_speech(line) for line in file_names(for_the_ear(text)).splitlines()]
     lines = [line for line in lines if line.strip()]
     if not lines:
         return ""

@@ -523,6 +523,42 @@ def _camera_status(output: dict[str, Any]) -> str | None:
     return "\n".join(lines)
 
 
+def _clipboard(output: dict[str, Any]) -> str | None:
+    """The clipboard tools (app/perception/clipboard.py): what is there, the text itself, or what a copied picture shows."""
+    kind = output.get("type")
+    if "content_persisted" in output and "written" not in output:                # clipboard_status looks without reading
+        if kind == "image":
+            return f"There is a picture on your clipboard ({output.get('width')} × {output.get('height')}). Ask me what it shows."
+        if kind == "files":
+            count = output.get("count") or 0
+            return f"There {'is 1 file' if count == 1 else f'are {count} files'} on your clipboard."
+        if kind == "temporarily_unavailable":
+            return "Another program is using the clipboard right now. Ask me again in a moment."
+        if kind == "private":
+            return "There is something on your clipboard that is marked private, as password managers do. I left it alone."
+        if kind == "text":
+            count = output.get("characters") or 0
+            return (f"There is text on your clipboard: {count:,} character{'s' if count != 1 else ''}. Say “read my clipboard” to see it."
+                    + (" It looks like it may hold a password or a key, so take care where you paste it." if output.get("sensitive_possible") else ""))
+        return "Your clipboard is empty."
+    if output.get("memory_policy") != "not_persisted" and "raw_image_retained" not in output:
+        return None
+    if kind == "private":
+        return ("What you copied is marked private by the program it came from, as password managers do, so I left it alone: this chat is saved. "
+                "Say “read my clipboard anyway” if you want it here.")
+    if kind == "files":
+        names = [str(item) for item in output.get("files") or []]
+        return f"You copied {len(names)} file{'s' if len(names) != 1 else ''}:\n" + "\n".join(f"  - {name}" for name in names[:LIST_LIMIT]) + (f"\n  … and {len(names) - LIST_LIMIT} more" if len(names) > LIST_LIMIT else "")
+    if kind == "image":
+        analysis = output.get("analysis") or {}
+        seen = str(analysis.get("interpretation") or "").strip()
+        return seen or f"There is a picture on your clipboard ({output.get('width')} × {output.get('height')}), but I can't look at it: {analysis.get('reason') or 'my eyes did not answer'}."
+    if kind == "text" and "content" in output:
+        content = str(output["content"])
+        return f"On your clipboard:\n{_excerpt(_redacted(content))}" if content.strip() else "There is no text on your clipboard."
+    return None
+
+
 def _faces(output: dict[str, Any]) -> str | None:
     """The face tools (app/tools/faces.py) used to end in "it returned nothing to show you"."""
     if "files" in output and "installed" in output:  # face_models_setup
@@ -611,6 +647,32 @@ def _people(output: dict[str, Any]) -> str | None:
 
 def _privacy_masks(output: dict[str, Any]) -> str | None:
     """Masks (app/privacy_masks.py): the layers, leaks, what sites see, and starting or stopping Tor."""
+    if output.get("about") == "tor":
+        tor = output["tor"]
+        if tor.get("masked"):
+            return "Yes. What I read on the web goes through Tor: sites see a Tor exit, not your address. Your browser and other programs are not covered. Say \"turn Tor off\" to go back."
+        if tor.get("routing_required"):
+            return ("Tor is switched on for me but not connected yet, so I read nothing on the web until it is: nothing goes out directly in the meantime. "
+                    "Say \"turn Tor off\" to read without it.")
+        if not tor.get("installed"):
+            return 'No, and Tor is not set up yet. Say "set up Tor" (about 21 MB, into the HAYAT folder), then "turn Tor on".'
+        return ("No. What I read on the web goes out directly, with your own address" + (", except the pages you ask me to read through Tor" if tor.get("running") else "")
+                + '. Say "turn Tor on" to send all my reading through it, or ask for one page: "read https://example.com through Tor".')
+    if output.get("about") == "address":
+        computer, hayat = output.get("computer_seen_as") or {}, output.get("hayat_seen_as") or {}
+
+        def seen(row: dict[str, Any]) -> str:
+            around = ", ".join(part for part in (row.get("place") and f"near {row['place']}", row.get("network")) if part)
+            return f"{row.get('address') or 'an address the service did not name'}{f' ({around})' if around else ''}"
+        lines = [f"Websites see your computer as {seen(computer)}." if computer.get("checked") else
+                 f"I did not look up the address websites see: {computer.get('reason') or 'the service did not answer'}."]
+        if hayat.get("checked"):
+            lines.append(f"What I read goes through Tor and is seen as {seen(hayat)}.")
+        if output.get("local_address"):
+            lines.append(f"On your own network this computer is {output['local_address']}.")
+        if computer.get("checked"):
+            lines.append("The place is where your provider's address is registered, often a town away. Asked just now of ipwho.is, which sees the same address as any site you open.")
+        return "\n".join(lines)
     if output.get("kind") == "privacy_masks":
         lines = [f"Masks on: {output['masks_on']} of {len(output['layers'])}."]
         lines += [f"{'●' if layer['on'] else '○'} {layer['layer']}: {layer['detail']}" for layer in output["layers"]]
@@ -873,7 +935,7 @@ def _dialogue_reports(output: dict[str, Any]) -> str | None:
 
 #: Checked in order; the first renderer that recognises an output wins.
 RENDERERS: tuple[Callable[[dict[str, Any]], str | None], ...] = (
-    _local_image_tools, _listing, _matches, _contents, _process, _info, _exists, _system, _disks, _processes, _forgot,
+    _clipboard, _local_image_tools, _listing, _matches, _contents, _process, _info, _exists, _system, _disks, _processes, _forgot,
     _seen,
     _calculation, _download,
     _location, _devices, _prospects, _lead_list, _quran, _camera_status, _faces, _people, _invention, _email_check, _privacy_masks, _location_privacy, _usefulness, _dialogue_reports, _situation, _discovery,
@@ -961,8 +1023,28 @@ _MISSING_DETAIL = {
 }
 
 
+#: No name server and no route: this computer's own connection, not the tool and not its source.
+NO_INTERNET = re.compile(r"(?i)getaddrinfo failed|name or service not known|nodename nor servname|temporary failure in name resolution|network is unreachable|no route to host|\[dns_failure;|\bWinError\s+(?:10050|10051|10065|11001)\b")
+_HTTP_ERROR = re.compile(r"(?i)\b(?:client|server)\s+error\s+'(\d{3})\s*([^']*)'")
+
+
+def _connection_error(error: str) -> str | None:
+    """A failed connection in plain words: "country figures failed: [Errno 11001] getaddrinfo failed" told nobody that the internet was gone (2026-12-22)."""
+    if NO_INTERNET.search(error):
+        return "I can't reach the internet from this computer at the moment. Check the Wi-Fi or the router, then ask me again"
+    if re.match(r"(?:Tool failed: )?(?:Read|Connect|Write|Pool)Timeout\b", error):
+        return "the service it asks did not answer in time. Try again in a minute"
+    if found := _HTTP_ERROR.search(error):
+        code, words = int(found[1]), f"{found[1]} {found[2]}".strip()
+        return (f"the service it asks wants a pause after too many requests ({words}). Try again in a few minutes" if code == 429 else
+                f"the service it asks has trouble at the moment ({words}). Try again in a few minutes" if code >= 500 else f"the service it asks answered with an error ({words})")
+    return None
+
+
 def _plain_error(tool: str, arguments: dict[str, Any], error: str) -> str:
     """One failure, said the way a person would say it."""
+    if connection := _connection_error(error):
+        return connection
     kind, _, message = error.partition(":")
     target = arguments.get("path") or arguments.get("url") or arguments.get("application") or ""
     name = str(target)
@@ -1007,11 +1089,20 @@ def explain_failure(goal: str, history: list[dict[str, Any]]) -> str | None:
     """Why a task failed, from its last failed step, or None if nothing says.
 
     A failure only the owner can resolve (no email account, no such contact) is named first: it is the one he can
-    act on, where a later step's validation error is only a consequence of it.
+    act on, where a later step's validation error is only a consequence of it. A failure that was got over -- the
+    same step, planned again, passed -- is no reason: "calculate failed: Only numbers ..." was given for a task whose
+    four calculations after it had worked (field exam, 2026-12-21).
     """
     from app.agent.core import OWNER_INPUT_ERRORS
+    from app.save_reply import said_yes
 
-    events = list(history or [])
+    history = list(history or [])
+    done_later = {}
+    for position, event in enumerate(history):
+        if (event.get("verification") or {}).get("passed") and event.get("step") is not None:
+            done_later[event["step"]] = position
+    events = [event for position, event in enumerate(history) if done_later.get(event.get("step"), -1) < position
+              or (event.get("verification") or {}).get("passed")]
     owner_side = [event for event in events if not (event.get("result") or {}).get("success")
                   and OWNER_INPUT_ERRORS.search(str((event.get("result") or {}).get("error") or ""))]
     if owner_side:
@@ -1036,7 +1127,11 @@ def explain_failure(goal: str, history: list[dict[str, Any]]) -> str | None:
             request = " ".join(str(goal or "that").split()).rstrip(".!?")
             # "..., then tell me you sent it" is how he wanted to hear about it, not part of the task.
             request = re.sub(r"(?i),?\s*(?:and\s+)?then\s+(?:tell|let|show)\s+me\b.*$", "", request).rstrip(" ,")
-            request = said_back(request[:1].lower() + request[1:]) if request else "that"
+            if _A_QUESTION.match(request):
+                # "I couldn't what's the cheapest book on ...: ..." (live, 2026-12-22): a question is answered, not done.
+                return f"I couldn't find that out: {reason}."
+            # "I couldn't yes: ..." (live, 2026-12-24): a plain yes is no name for what was to be done.
+            request = said_back(request[:1].lower() + request[1:]) if request and not said_yes(request) else "do that"
             if _SETUP_GAP.search(error):
                 # Missing setup is a standing limit, not a one-off failure: "I can't read your latest email: no Gmail
                 # or Outlook account is connected", not "I couldn't read my latest email: ..." (2026-12-09).
@@ -1047,6 +1142,9 @@ def explain_failure(goal: str, history: list[dict[str, Any]]) -> str | None:
     return None
 
 
+#: A request that is a question; "can you open ..." and "could you find ..." ask for something to be done.
+_A_QUESTION = re.compile(r"(?i)^\W*(?:(?:ok(?:ay)?|so|and|hey|hayat|please|now)\W+)*(?:(?:what|who|when|where|how|why)(?:'s|’s|'re|’re|'d|’d)?|which|whose|whom|is|are|was|were|does|do|did|has|have|am|"
+                         r"will|would|should|(?:can|could)\s+(?!you\b))\b")
 #: Setup only the owner can do (an account to connect, a service to set up), as opposed to a detail he can just say.
 _SETUP_GAP = re.compile(r"(?i)\bnot set up\b|\bnot configured\b|\bisn't connected\b|\bis not connected\b|"
                         r"\bno\s+[\w\s'-]{1,40}?\s(?:is|are)\s+connected\b")

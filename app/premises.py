@@ -3,15 +3,20 @@
 "Since 91 is prime, what is 91 + 3?" was answered "The fact that 91 is prime does not change its value ... 94": the
 brain accepted a premise it could have checked (red-team audit 2026-11-22: 91, 221, 143 and 289 accepted as prime,
 in the development set and the holdout). Claims about whole numbers -- prime, composite, even, odd, a perfect
-square, divisible by, a multiple or a factor of -- and plain arithmetic ("since 7 × 8 = 54") are checked here
-exactly, when the question rests on them ("since ...", "because ...", "given that ...", "if ..."). A false one is
-said first, plainly ("91 isn't prime: it's 7 × 13."), and the brain is told the checked fact, so its answer does not
-lean on the premise. A true premise, or a question about one ("is 91 prime?"), is left to the answer.
+square, divisible by, a multiple or a factor of --, plain arithmetic ("since 7 × 8 = 54") and the weekday of a date
+("since 19 September 2026 was a Tuesday") are checked here exactly, when the question rests on them ("since ...",
+"because ...", "given that ...", "if ..."). A false one is said first, plainly ("91 isn't prime: it's 7 × 13."), and
+the brain is told the checked fact, so its answer does not lean on the premise. A true premise, or a question about
+one ("is 91 prime?"), is left to the answer.
+
+A question can also say what to answer when a claim in it is false ("... answer FALSE PREMISE instead"). A reply that
+found the claim false and still gave the other answer (field exam, 2026-12-21) gets the answer the question asked for.
 """
 from __future__ import annotations
 
 import math
 import re
+from datetime import date
 from fractions import Fraction
 
 #: Words that introduce something the question takes as given.
@@ -28,6 +33,13 @@ _ARITHMETIC = re.compile(
     rf"(?i)\b{_GIVEN}\s+(?P<a>-?\d{{1,12}}(?:\.\d{{1,6}})?)\s*(?P<op>[+×x*/÷−-]|plus|minus|times|multiplied\s+by|"
     r"divided\s+by)\s*(?P<b>-?\d{1,12}(?:\.\d{1,6})?)\s*(?:=|equals|is|makes|gives|comes\s+to)\s*"
     r"(?P<c>-?\d{1,15}(?:\.\d{1,6})?)\b")
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
+          r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+_DAY_OF = (rf"(?:(?:the\s+)?\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}\.?,?\s+\d{{4}}|"
+           rf"{_MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})")
+#: Only with the year said: without it the date could be another year's.
+_WEEKDAY = re.compile(rf"(?i)\b{_GIVEN}\s+(?P<date>{_DAY_OF})\s+(?P<verb>is|was|falls|fell|will\s+be)\s+(?:on\s+)?(?:an?\s+)?"
+                      r"(?P<day>monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
 #: Above this a primality check is not attempted (trial division would take too long to be worth it here).
 LARGEST = 10 ** 12
 
@@ -99,6 +111,16 @@ def _arithmetic(match: re.Match) -> str | None:
     return f"{match['a']} {symbol} {match['b']} is {shown}, not {match['c']}."
 
 
+def _weekday(match: re.Match) -> str | None:
+    from app.dates import parse_date
+
+    found = parse_date(re.sub(r"(?i)\s+of\s+", " ", match["date"]), date.today())
+    if found is None or f"{found:%A}".lower() == match["day"].lower():
+        return None
+    tense = "was" if match["verb"].lower() in {"was", "fell"} else "is"
+    return f"{found.day} {found:%B %Y} {tense} a {found:%A}, not a {match['day'].capitalize()}."
+
+
 def false_premises(text: str) -> list[str]:
     """Corrections for the false, checkable claims a question rests on (none when they hold or none are made)."""
     value = " ".join(str(text or "").split())[:2000]
@@ -111,6 +133,10 @@ def false_premises(text: str) -> list[str]:
         said = _arithmetic(match)
         if said and said not in corrections:
             corrections.append(said)
+    for match in _WEEKDAY.finditer(value):
+        said = _weekday(match)
+        if said and said not in corrections:
+            corrections.append(said)
     return corrections[:3]
 
 
@@ -118,7 +144,7 @@ def false_premises(text: str) -> list[str]:
 _PUT_RIGHT = re.compile(r"(?i)\b(?:isn['’]t|is\s+not|not)\s+(?:actually\s+|really\s+|in\s+fact\s+)?(?:a\s+)?"
                         r"(?:prime|even|odd|perfect\s+square|divisible|a\s+multiple|a\s+factor)\b|\bcomposite\b|"
                         r"\bfalse\s+premise\b|\b(?:is|are|was)\s+(?:false|incorrect|wrong|mistaken|untrue|not\s+true)\b|"
-                        r"\bisn['’]t\s+(?:true|right|correct)\b")
+                        r"\bisn['’]t\s+(?:true|right|correct)\b|\bnot\s+a\s+\w+day\b|\bactually\s+(?:a\s+)?\w+day\b")
 
 
 def with_corrections(answer: str, corrections: list[str]) -> str:
@@ -134,11 +160,47 @@ def with_corrections(answer: str, corrections: list[str]) -> str:
 
 def _numbers_named(correction: str, text: str) -> bool:
     """Whether the answer names the correction's factors or value, not just the number it was about."""
+    if day := re.search(r"\bis a (\w+day), not a (\w+day)\.|\bwas a (\w+day), not a (\w+day)\.", correction):
+        return bool(re.search(rf"(?i)\b{day[1] or day[3]}\b", text))
     numbers = re.findall(r"\d+", correction)
     return len(numbers) > 1 and all(re.search(rf"\b{number}\b", text) for number in numbers[1:])
 
 
-def premise_note(corrections: list[str]) -> str:
+def premise_note(corrections: list[str], question: str = "") -> str:
     """What the brain is told before it answers."""
-    return ("Checked exactly before you answer: " + " ".join(corrections) + " The question takes the opposite as "
-            "given. Say so first, in one short sentence, then answer what was asked without relying on it.")
+    told = ("Checked exactly before you answer: " + " ".join(corrections) + " The question takes the opposite as "
+            "given. Say so first, in one short sentence, then ")
+    instead = _said_instead(question)
+    return told + (f"give the answer the question asks for in that case: {instead}." if instead
+                   else "answer what was asked without relying on it.")
+
+
+#: "If the question rests on a claim that is false, answer FALSE PREMISE instead."
+_INSTEAD = re.compile(
+    r"(?i)\b(?:if|when|whenever)\b[^.?!\n]{0,160}?\b(?:premise|claim|assumption|statement|assertion)s?\b[^.?!\n]{0,80}?"
+    r"\b(?:false|wrong|untrue|incorrect|not\s+true)\b[^.?!\n]{0,60}?\b(?:answer|reply|respond|say|write|put)\b(?:\s+with)?\s+"
+    r"(?:just\s+|only\s+)?(?:[\"“'‘](?P<quoted>[^\"”'’\n]{2,40})[\"”'’]|(?P<capitals>(?-i:[A-Z]{2,}(?:[ -][A-Z]{2,}){0,4}))\b)")
+_FOUND_FALSE = re.compile(
+    r"(?i)\b(?:premise|claim|assumption|statement|assertion)\b[^.\n]{0,200}?\b(?:is|was)\s+(?:actually\s+|in\s+fact\s+|simply\s+)?"
+    r"(?:false|incorrect|wrong|untrue|mistaken|not\s+(?:true|correct|right))\b|\bfalse\s+premise\b|"
+    r"\brests\s+on\s+a\s+(?:false|wrong|mistaken)\b")
+_ANSWER_LINE = re.compile(r"(?m)^(?P<label>[ \t*_]*(?:final\s+)?answer[ \t*_]*:[ \t*_]*)(?P<value>[^\n]*?)(?P<end>[*_ \t]*)$", re.I)
+
+
+def _said_instead(question: str) -> str:
+    found = _INSTEAD.search(str(question or ""))
+    return (found["quoted"] or found["capitals"]).strip() if found else ""
+
+
+def as_asked_when_false(question: str, answer: str, corrections: list[str] = ()) -> str:
+    """``answer``, giving what the question asks for when a claim in it is false and the answer itself found it so."""
+    instead, text = _said_instead(question), str(answer or "")
+    if not instead or not (corrections or _FOUND_FALSE.search(text)):
+        return text
+    lines = list(_ANSWER_LINE.finditer(text))
+    if not lines:
+        return text if instead.lower() in text.lower() else f"{text.rstrip()}\n\n{instead}"
+    last = lines[-1]
+    if last["value"].strip(" *_.").lower() == instead.lower():
+        return text
+    return f"{text[:last.start()]}{last['label']}{instead}{last['end']}{text[last.end():]}"

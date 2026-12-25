@@ -13,7 +13,7 @@ from app.research.independence import SourceIndependenceAnalyzer
 from app.research.models import ResearchBudget, SearchResult
 from app.research.query_planner import PlannedQuery
 from app.research.safety import validate_public_url
-from app.research.search import BingRssSearch, DuckDuckGoHtmlSearch, SearchProviderChain, WebSearchProvider
+from app.research.search import BingRssSearch, DuckDuckGoHtmlSearch, MwmblSearch, SearchProviderChain, WebSearchProvider
 from app.research.text import token_set
 
 INDEX = 'https://ahmia.fi/search/'
@@ -39,6 +39,11 @@ _ONION_VERB = r'(?:search|research|look(?:\s+(?:up|for|into|through|around|at))?
 def parse_onion_request(text: str) -> str | None:
     value = ' '.join((text or '').split()).strip()
     patterns = [
+        # "what is on the dark web about data leaks?" was searched for the word "is" (2026-12-22)
+        rf'^(?:please\s+)?(?:what(?:\'s|\s+is|\s+are|\s+can\s+you\s+find|\s+does\s+it\s+say)?|is\s+there\s+anything|anything)\s+(?:there\s+)?(?:on|in)\s+(?:the\s+)?{_ONION_PLACE}\s+(?:about|on|regarding|concerning|for)\s+(.+)$',
+        # "search tor for whistleblower sites", "look for press freedom on tor": Tor named as the place, not as the way
+        rf'^(?:please\s+)?{_ONION_VERB}\s+(?:on\s+|in\s+)?tor\s+(?:for|about)\s+(.+)$',
+        rf'^(?:please\s+)?{_ONION_VERB}\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+tor$',
         # "<verb> ... <dark web> (for|about)? <query>"  — "search the dark web for leaked data"
         rf'^(?:please\s+)?{_ONION_VERB}\s+(?:deeply\s+)?(?:the\s+)?{_ONION_PLACE}\s+(?:for\s+|about\s+|on\s+)?(.+)$',
         # "<verb> <query> on (the) <dark web>"  — "find ransomware groups on the dark web",
@@ -50,13 +55,14 @@ def parse_onion_request(text: str) -> str | None:
     for pattern in patterns:
         found = re.match(pattern, value, re.I)
         if found:
-            query = found[1].strip(' .!?,')
+            query = re.sub(r'(?i)\s+(?:is|are)$', '', found[1].strip(' .!?,'))
             # A bare place-name with no real topic ("search the dark web") still runs, as a general scan.
             if not query or len(query) > 500:
                 return None
-            return query
+            return 'notable public onion services and recent activity' if re.fullmatch(
+                r"(?i)(?:is|are|is there|there|new|happening|going on|popular|trending|interesting|available|anything|the news|news)(?:\s+(?:now|today|right now|lately|recently))?", query) else query
     # "search the dark web" / "look on the dark web" with no topic at all.
-    if re.fullmatch(rf'(?:please\s+)?{_ONION_VERB}\s+(?:deeply\s+)?(?:on\s+|in\s+)?(?:the\s+)?{_ONION_PLACE}[.!?]*', value, re.I):
+    if re.fullmatch(rf"(?:please\s+)?(?:{_ONION_VERB}\s+(?:deeply\s+)?(?:on\s+|in\s+)?|what(?:'s|\s+is|\s+are)?\s+(?:there\s+)?(?:on|in)\s+)(?:the\s+)?{_ONION_PLACE}[.!?]*", value, re.I):
         return 'notable public onion services and recent activity'
     return None
 
@@ -72,6 +78,57 @@ class TorRequiredFetcher(PublicFetcher):
         result = super().fetch(url, *args, **kwargs)
         self._execution_guard()
         return result
+
+
+#: Sent with a page read once through Tor: HAYAT's plain client name, never the research contact the owner may have set.
+ONCE_AGENT = 'AI-Research/1.0 (+local personal assistant)'
+
+
+class OnceThroughTor(PublicFetcher):
+    """Single pages through Tor while everything else HAYAT reads keeps its own route (2026-12-22)."""
+
+    def __init__(self, proxy: str, allowed=None) -> None:
+        super().__init__(ONCE_AGENT, timeout=45, delay=.5, respect_robots=True)            # the first meeting with an onion service takes a while
+        self._through = (proxy, 0)
+        if allowed is not None:
+            self.request_allowed = allowed
+
+    def _route(self):
+        return self._through
+
+
+def is_onion(address: str) -> bool:
+    try:
+        return (urlsplit(address if '://' in address else f'http://{address}').hostname or '').endswith('.onion')
+    except ValueError:
+        return False
+
+
+def onion_problem(address: str) -> str:
+    """What is wrong with an onion address itself, in plain words; "" when it is a complete one."""
+    try:
+        validate_public_url(address, via_tor=True)
+    except (ValueError, PermissionError) as error:
+        return ('that onion address has a typing mistake in it: its own check letters do not fit the rest.' if 'checksum' in str(error) else
+                'that is not a complete onion address: a current one has 56 letters and digits before .onion.' if 'v3' in str(error) else str(error))
+    return ''
+
+
+def reader_for(research, address: str, through_tor: bool = False) -> PublicFetcher:
+    """The fetcher for one address: HAYAT's own, or one through Tor for an onion address and when Tor is asked for.
+
+    Raises PermissionError with the reason when Tor cannot be had; nothing is ever read directly instead."""
+    fetcher = research.fetcher
+    if not (through_tor or is_onion(address)) or getattr(fetcher, 'route_kind', '') == 'tor':
+        return fetcher
+    bring_up = getattr(research, 'tor_once', None)
+    if bring_up is None:
+        raise PermissionError('Tor is not part of this session.')
+    proxy = bring_up()
+    kept = getattr(research, 'once_through_tor', None)
+    if kept is None or kept._route()[0] != proxy:
+        kept = research.once_through_tor = OnceThroughTor(proxy, getattr(research, 'external_requests_allowed', None))
+    return kept
 
 
 def _execution_check(parent, explicit=None):
@@ -140,7 +197,7 @@ class OnionPublisherWebSearch(WebSearchProvider):
     def __init__(self, fetcher: PublicFetcher) -> None:
         self.fetcher = fetcher
         self.searcher = SearchProviderChain([DuckDuckGoHtmlSearch(timeout=12, require_tor=True),
-                                             BingRssSearch(timeout=12, require_tor=True)])
+                                             BingRssSearch(timeout=12, require_tor=True), MwmblSearch(timeout=12, require_tor=True)])
 
     def search(self, query, limit=10, recency=None, domains=None):
         # Two phrasings surface more real references: the strict "official website" wording misses pages
@@ -337,7 +394,7 @@ def research_tor_web(parent, query: str, level: str = 'deep', *, check=None):
     timeout = max(5, min(30, float(parent.settings.get('onion_request_timeout_seconds', 20))))
     fetcher = TorRequiredFetcher('HAYAT-TorWebResearch/1.0', timeout=timeout, delay=.5, respect_robots=True, check=check)
     search = SearchProviderChain([DuckDuckGoHtmlSearch(timeout=timeout, require_tor=True),
-                                  BingRssSearch(timeout=timeout, require_tor=True)])
+                                  BingRssSearch(timeout=timeout, require_tor=True), MwmblSearch(timeout=timeout, require_tor=True)])
     # Each level has its own time limit (2026-12-19): quick and normal no longer inherit the deep run's 150 seconds.
     budget = ResearchBudget(searches=2, pages={'quick': 3, 'normal': 6, 'deep': 8}[level],
                             max_seconds=TOR_WEB_SECONDS[level], max_bytes=8 * 1024 * 1024, min_sources=2, max_workers=2)

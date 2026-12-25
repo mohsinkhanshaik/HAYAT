@@ -20,11 +20,12 @@ LABELS = {
     "capacity_hours": "Monthly delivery hours available", "monthly_leads": "Qualified leads per month",
     "conversion_percent": "Lead conversion (%)", "fixed_cost": "Monthly fixed costs",
     "target_profit": "Monthly profit target", "currency": "Currency",
+    "monthly_sales": "Sales a month (a shop, no leads)", "start_cost": "Spent once at the start",
 }
 STRESS_LABELS = {'price': 'Price per sale', 'direct_cost': 'Direct cost / sale',
                  'acquisition_cost': 'Acquisition cost / sale', 'conversion_percent': 'Lead conversion',
                  'hours_per_sale': 'Delivery hours / sale', 'monthly_leads': 'Monthly leads',
-                 'fixed_cost': 'Monthly fixed costs'}
+                 'fixed_cost': 'Monthly fixed costs', 'monthly_sales': 'Sales a month'}
 
 
 class BusinessModelTab:
@@ -63,8 +64,8 @@ class BusinessModelTab:
         self.variables = {key: StringVar(studio, value) for key, value in DEFAULTS.items()}
         groups = (
             ("Customer & offer", ("customer", "problem", "offer", "channel", "advantage", "experiment")),
-            ("Monthly economics", ("currency", "price", "direct_cost", "acquisition_cost", "hours_per_sale", "hourly_value",
-                                    "capacity_hours", "monthly_leads", "conversion_percent", "fixed_cost", "target_profit")),
+            ("Monthly economics", ("currency", "price", "monthly_sales", "direct_cost", "acquisition_cost", "hours_per_sale", "hourly_value",
+                                    "capacity_hours", "monthly_leads", "conversion_percent", "fixed_cost", "target_profit", "start_cost")),
         )
         cards = []
         for col, (title, fields) in enumerate(groups):
@@ -99,9 +100,9 @@ class BusinessModelTab:
         comparison.pack(fill='x', pady=(0, 8), before=form)
         self.results = ttk.Treeview(comparison, columns=("sales", "revenue", "profit", "break_even", "target"),
                                    show="tree headings", height=3)
-        for key, title, width in (("#0", "Scenario", 85), ("sales", "Sales", 55), ("revenue", "Revenue", 125),
-                                  ("profit", "Profit after owner time", 150), ("break_even", "Break-even sales", 110),
-                                  ("target", "Sales for target", 100)):
+        for key, title, width in (("#0", "Scenario", 85), ("sales", "Sales", 60), ("revenue", "Revenue", 120),
+                                  ("profit", "Profit after your time", 165), ("break_even", "Sales to break even", 145),
+                                  ("target", "Sales for target", 125)):
             self.results.heading(key, text=title)
             self.results.column(key, width=width, minwidth=width, stretch=key == '#0', anchor="w" if key == "#0" else "e")
         horizontal = ttk.Scrollbar(comparison, orient='horizontal', command=self.results.xview)
@@ -109,6 +110,9 @@ class BusinessModelTab:
         horizontal.pack(side='bottom', fill='x')
         self.results.pack(fill='x')
         self.results.tag_configure("base", foreground=p.GOLD_SOFT)
+        from app.gui_business_odds import OddsPanel
+        self.odds = OddsPanel(self, body, self.values, self.ledger.business_pilot)
+        self.odds.frame.pack(fill='x', pady=(0, 8), before=form)
         self.detail = StringVar(studio, "")
         self.actions = StringVar(studio, "")
         for variable, colour in ((self.detail, p.WHITE), (self.actions, p.HOLO)):
@@ -170,6 +174,8 @@ class BusinessModelTab:
             self.notice.set(str(exc))
             return False
         self._show(result)
+        if self.odds.value is not None:
+            self.odds.play()
         self.notice.set("Calculated from your current assumptions · press Save plan to keep changes")
         return True
 
@@ -184,8 +190,9 @@ class BusinessModelTab:
         base = result["scenarios"][1]
         margin = "—" if base["margin_percent"] is None else f"{base['margin_percent']}%"
         self.detail.set(f"Base contribution per sale: {base['contribution']} ({margin}). "
-                        f"Demand: {base['demand']} sales; capacity: {base['capacity']}. "
-                        f"Cash surplus before owner time: {base['cash_surplus']}.\n\n{result['basis']}")
+                        f"Demand: {base['demand']} sales; capacity: {'not limited by your hours' if base['capacity'] is None else base['capacity']}. "
+                        f"Cash surplus before owner time: {base['cash_surplus']}."
+                        + (f" The money of the start is back after about {base['payback_months']} months." if base.get("payback_months") else "") + f"\n\n{result['basis']}")
         self.actions.set("Next steps\n" + "\n".join(f"{i}. {action}" for i, action in enumerate(result["next_actions"], 1)))
         self.sensitivity.delete(*self.sensitivity.get_children())
         for row in result['sensitivity']:
@@ -195,7 +202,7 @@ class BusinessModelTab:
         conversion = f"{required['conversion_percent_for_target']}%" if required['conversion_percent_for_target'] is not None else 'undefined'
         self.thresholds.set(f"At base sales volume: price for target {required['price_for_target_at_base_sales'] or 'undefined (no sales)'}. "
                             f"Maximum acquisition cost per sale: {required['max_acquisition_cost_for_target'] or 'undefined'}. "
-                            f"Conversion needed: {conversion}. Capacity can deliver the target at the current price: "
+                            + (f"Sales needed for the target: {base['target_sales'] if base['target_sales'] is not None else 'undefined'}. " if float(result['assumptions']['monthly_sales']) else f"Conversion needed: {conversion}. ") + f"Capacity can deliver the target at the current price: "
                             f"{'yes' if required['capacity_can_deliver_target'] else 'no'}.\n"
                             + required['basis'])
 
@@ -241,6 +248,7 @@ class BusinessModelTab:
             # Freeze the plan shown when the dialog opened, even if the editor changes.
             result = self.ledger.save_business_pilot(observations, compared_plan)
             self._show_pilot(result)
+            self.odds.play()                                    # the odds now count what the pilot saw
             self.notice.set('Pilot comparison saved locally with its plan snapshot. Accounting records are separate.')
             return 'Pilot checked and saved. Read the comparison in Business model.'
 

@@ -100,11 +100,14 @@ def test_unapproved_application_gets_honest_clarification_not_false_success():
     An unrecognized application must now short-circuit with an honest,
     immediate answer instead of entering planning at all."""
     intent = IntentRouter().route("Open Adobe Photoshop.")
-    assert intent.needs_clarification
-    assert not intent.requires_tools
-    assert "Adobe Photoshop" in intent.response
-    assert "approved application list" in intent.response
-    assert intent.entities["application_recognized"] is False
+    # Since 2026-12-22 any program of the Start menu can be opened: one step whose tool looks it up there and says so when it is
+    # missing (tests/test_open_by_name.py, through the whole chat). Still no plan by the model and no success without a window.
+    assert intent.entities["open_named"] == {"tool": "open_by_name", "arguments": {"name": "Adobe Photoshop"}}
+    nothing = IntentRouter().route("Open the window.")
+    assert nothing.needs_clarification and not nothing.requires_tools and nothing.entities["application_recognized"] is False
+    assert "I don't know what “window” would open" in nothing.response
+    door = IntentRouter().route("Open the door.")                             # a thing in a home (app/plain_requests.py)
+    assert not door.requires_tools and door.response.startswith("I can't do that: nothing in your home is connected to me")
 
 
 def test_approved_application_still_opens_normally():
@@ -142,7 +145,8 @@ def test_public_domain_scrape_phrasings_cannot_fall_through_to_chat():
         assert intent.intent == IntentKind.BROWSER
         assert intent.requires_tools and intent.requires_research
         assert intent.entities["url"].rstrip("/").lower() == "https://mohsinkhanshaik.com"
-        assert {item.type for item in intent.success_criteria} == {"browser_destination", "research_complete"}
+        # A question about the page is answered from its text (app/research/linked_pages.py), with nothing to browse.
+        assert intent.entities.get("modality") == "linked_page" or {item.type for item in intent.success_criteria} == {"browser_destination", "research_complete"}
 
 
 def test_whats_in_it_reuses_the_last_rendered_website():
@@ -261,7 +265,8 @@ def test_external_questions_never_fall_into_authoritative_self_state():
     for question in external:
         assert router.route(question).intent == IntentKind.QUESTION, question
 
-    assert router.route("What model are you using?").intent == IntentKind.SYSTEM_STATE
+    # Answered from HAYAT's own settings (app/self_knowledge.model_answer), alone or beside other questions about itself.
+    assert router.route("What model are you using?").control == "SELF_MODEL"
     assert router.route("Is your voice working?").intent == IntentKind.SYSTEM_STATE
 
 
@@ -443,7 +448,7 @@ def test_asking_it_to_explain_gets_the_explanation_not_a_yes():
 
 
 def test_opening_a_website_or_repository_is_not_an_unknown_application():
-    """"Open YouTube" was answered "YouTube isn't on my approved application list"."""
+    """"Open YouTube" was once answered as an application HAYAT doesn't know."""
     router = IntentRouter()
     for request, kind in (("Open YouTube", IntentKind.BROWSER), ("Open the website", IntentKind.BROWSER),
                           ("Open the repository and inspect code", IntentKind.CODING)):
@@ -451,7 +456,7 @@ def test_opening_a_website_or_repository_is_not_an_unknown_application():
         assert intent.intent == kind, request
         assert not intent.needs_clarification, request
     unknown = router.route("open frobnicator", SessionState())
-    assert unknown.needs_clarification and "approved application list" in (unknown.response or "")
+    assert unknown.entities["open_named"]["arguments"] == {"name": "frobnicator"}
 
 
 def test_look_it_up_means_research_unless_there_is_something_local_to_look_at():
@@ -485,7 +490,7 @@ def test_look_requests_from_real_use_reach_the_right_place():
 
     # Local things stay local.
     assert router.route("look in the app/voice folder", SessionState()).entities == {"file_operation": "list", "path": "app/voice"}
-    assert router.route("look for report.pdf", SessionState()).entities["file_operation"] == "find"
+    assert router.route("look for report.pdf", SessionState()).entities == {"modality": "own_files"}
     assert router.route("look for notepad", SessionState()).intent == IntentKind.COMPUTER_CONTROL
     assert router.route("look at the screen", SessionState()).intent == IntentKind.COMPUTER_CONTROL
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.intent.models import IntentKind
 from app.runtime import build_runtime
 
 
@@ -12,7 +11,7 @@ def test_self_state_questions_bypass_model_and_match_runtime():
         state = runtime.state.snapshot()
         assert state["provider"] is None
         assert state["active_task"] is None
-        assert runtime.intent_router.route("What model are you using?", runtime.session).intent == IntentKind.SYSTEM_STATE
+        assert runtime.intent_router.route("What model are you using?", runtime.session).control == "SELF_MODEL"
         assert "no active model" in runtime.assistant.handle("What model are you using?").display_response
         assert "not running an independent task" in runtime.assistant.handle("What are you working on?").display_response
         assert str(len(runtime.registry.names())) in runtime.assistant.handle("How many tools do you have?").display_response

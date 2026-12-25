@@ -81,6 +81,33 @@ def test_each_reply_in_the_chat_says_what_left_this_computer(shared_tk):
         _release(gui)
 
 
+def test_the_status_bar_says_whether_the_brain_or_a_tool_answered():
+    """2026-12-24: after fifteen answers from HAYAT's tools the status bar still said "Answer: none yet"."""
+    from tests.test_gui import _build_window, _release
+
+    gui = _build_window()
+    try:
+        gui.runtime.conversation.last_assessment, voice = None, {"enabled": False, "state": "off"}
+        gui._paint_statusbar(voice)
+        assert gui.pills["answer"].value.get() == "Answer: none yet"
+        said = SimpleNamespace(display_response="It is 5 o'clock.", response=SimpleNamespace(metadata={}), task_id=None)
+        gui.runtime.assistant = SimpleNamespace(handle=lambda text, source: said)
+        gui._work("what time is it?")
+        gui._paint_statusbar(voice)
+        assert gui.pills["answer"].value.get() == "Answer: by a tool"
+
+        def written(text, source):
+            gui.runtime.conversation.last_assessment = SimpleNamespace(complete=True, depth=SimpleNamespace(label="Quick"), word_count=12, missing=())
+            return said
+
+        gui.runtime.assistant = SimpleNamespace(handle=written)
+        gui._work("tell me about the sea")
+        gui._paint_statusbar(voice)
+        assert gui.pills["answer"].value.get() == "Answer: Quick · 12w"
+    finally:
+        _release(gui)
+
+
 def test_the_details_panel_says_how_misspelt_words_were_read():
     from app.answer_provenance import describe
 

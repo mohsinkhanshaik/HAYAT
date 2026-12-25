@@ -80,7 +80,26 @@ class WindowsMediaOcr:
         with concurrency.Pool(1, thread_name_prefix="ocr-await", context=concurrency.FRESH) as pool:
             return pool.submit(asyncio.run, coroutine).result()
 
+    def words(self, path: Path) -> list[list[tuple[str, tuple[float, float, float, float]]]]:
+        """The picture's lines, each word with its place (left, top, right, bottom) in the picture's pixels."""
+        return [] if self._engine is None else self._run(self._words_async(path))
+
+    async def _words_async(self, path: Path) -> list[list[tuple[str, tuple[float, float, float, float]]]]:
+        lines = []
+        for line in (await self._recognised(path)).lines:
+            row = []
+            for word in line.words:
+                place = word.bounding_rect
+                row.append((word.text, (place.x, place.y, place.x + place.width, place.y + place.height)))
+            lines.append(row)
+        return lines
+
     async def _read_async(self, path: Path) -> tuple[list[str], str]:
+        result = await self._recognised(path)
+        lines = [line.text for line in result.lines]
+        return lines, result.text
+
+    async def _recognised(self, path: Path) -> Any:
         from winsdk.windows.graphics.imaging import BitmapDecoder
         from winsdk.windows.storage import StorageFile
 
@@ -88,9 +107,7 @@ class WindowsMediaOcr:
         stream = await file.open_async(0)  # FileAccessMode.READ
         decoder = await BitmapDecoder.create_async(stream)
         bitmap = await decoder.get_software_bitmap_async()
-        result = await self._engine.recognize_async(bitmap)
-        lines = [line.text for line in result.lines]
-        return lines, result.text
+        return await self._engine.recognize_async(bitmap)
 
 
 class TesseractOcr:

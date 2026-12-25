@@ -375,7 +375,114 @@ def false_sums(reply: str, question: str = "") -> list[FalseSum]:
     return list(dict.fromkeys(found))[:5]
 
 
-def not_holding(reply: str, question: str = "") -> list[FalseSum]:
-    """Everything in a reply that its own arithmetic does not bear out."""
-    contradiction = disagrees_with_itself(reply)
-    return [*false_sums(reply, question), *false_roundings(reply, question), *([contradiction] if contradiction else [])]
+# ----------------------------------------------------------------------------------------- two amounts side by side
+
+@dataclass(frozen=True)
+class SaidOfTwo:
+    """What is wrong with what a reply says of two amounts, in words that can stand as they are."""
+
+    said: str
+
+    def __str__(self) -> str:
+        return self.said
+
+
+_PER = {"gigabyte": "gb", "gigabytes": "gb", "gig": "gb", "gigs": "gb", "mo": "month", "months": "month", "mth": "month", "hr": "hour", "hrs": "hour",
+        "hours": "hour", "h": "hour", "wk": "week", "weeks": "week", "yr": "year", "years": "year", "days": "day", "kilo": "kg", "kilogram": "kg", "kilograms": "kg",
+        "kilos": "kg", "litre": "l", "liter": "l", "litres": "l", "liters": "l", "people": "person", "head": "person", "items": "item", "pieces": "piece",
+        "nights": "night", "miles": "mile", "kilometre": "km", "kilometer": "km", "each": "one", "unit": "one", "piece": "one", "item": "one"}
+#: "$1.17/GB", "$2.13 per GB", "£40 a month", "€1,250".
+_SUM_OF_MONEY = re.compile(
+    r"(?<![\w.,+−-])(?P<sign>US\$|[$€£₹¥])\s?(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d%])(?!\s?(?:k|m|bn|million|billion|trillion|thousand)\b)"
+    r"(?:\s*(?:/\s?|\bper\s+|\ban?\s+(?=(?:gb|gig|month|week|day|year|hour|night|kg|kilo|mile|person|head|litre|liter|piece)\w*\b)|\b(?=each\b))(?P<per>[A-Za-z]+)\b)?", re.I)
+
+
+@dataclass(frozen=True)
+class _Money:
+    text: str
+    sign: str
+    value: Fraction
+    per: str
+    start: int
+    end: int
+
+
+def _money_in(text: str) -> list[_Money]:
+    found = []
+    for match in _SUM_OF_MONEY.finditer(text):
+        per = (match["per"] or "").lower()
+        found.append(_Money(match[0].strip(), match["sign"].upper(), Fraction(match["number"].replace(",", "")), _PER.get(per, per.rstrip("s") if len(per) > 3 else per),
+                            match.start(), match.end()))
+    return found
+
+
+_DEARER = r"(?:more\s+expensive|pricier|dearer|costlier|costs?\s+(?:you\s+)?more|costing\s+(?:you\s+)?more|a\s+higher\s+(?:price|cost|rate))"
+_CHEAPER = r"(?:cheaper|less\s+expensive|costs?\s+(?:you\s+)?less|costing\s+(?:you\s+)?less|a\s+lower\s+(?:price|cost|rate))"
+_NOT_PLAIN = re.compile(r"(?i)\b(?:not|never|no|nor|neither|if|unless|whether|would\s+have|used\s+to|rather|instead|only)\b|n['’]t\b")
+
+
+def turned_round(reply: str) -> list[SaidOfTwo]:
+    """Comparisons of two prices that are the wrong way round: "Nimbus costs more per gigabyte ($1.17/GB) than Lumo ($2.13/GB)".
+
+    Found in the field exam (2026-12-23). Only a sentence with one amount on each side of its "than", both in the same money
+    and for the same unit, is judged. "$5 more than the $20 of the other" names a difference and stays."""
+    text = re.sub(r"[*_`]", "", _FENCED.sub(" ", str(reply or "")))
+    found = []
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", text):
+        if len(re.findall(r"(?i)\bthan\b", sentence)) != 1:
+            continue
+        before, after = re.split(r"(?i)\bthan\b", sentence)
+        words = [(match, True) for match in re.finditer(rf"(?i)\b{_DEARER}\b", before)] + [(match, False) for match in re.finditer(rf"(?i)\b{_CHEAPER}\b", before)]
+        first, second = _money_in(before), _money_in(after)
+        if len(words) != 1 or len(first) != 1 or not second or second[0].start > 60 or _NOT_PLAIN.search(before):
+            continue
+        (said, dearer), one, two = words[0], first[0], second[0]
+        between = before[said.end():one.start] if one.start > said.end() else before[one.end:said.start()]
+        told = between.rstrip().endswith("(") if one.start > said.end() else re.search(r"\)|\b(?:is|are|was|were|comes?|works?)\b", between) is not None
+        if not told or one.sign != two.sign or one.per != two.per or one.value == two.value or re.match(r"\s*[-+−–×*/÷]|\s*(?:to|plus)\b", after[two.end:]):
+            continue
+        if (one.value > two.value) != dearer:
+            less = one.value < two.value
+            found.append(SaidOfTwo(f"{one.text} is {'less' if less else 'more'} than {two.text}, so it is the {'cheaper' if less else 'dearer'} one of the two"))
+    return list(dict.fromkeys(found))[:3]
+
+
+#: "What's the difference per GB?", "the price difference", "how much cheaper is it?", "by how much?": a difference of two amounts.
+_ASKS_DIFFERENCE = re.compile(
+    r"(?i)\bwhat(?:['’]s|\s+is|\s+would\s+be|\s+will\s+be)?\s+the\s+(?:difference\s+(?:per\s+(?P<per>[a-z]+)|in\s+(?:price|cost|rent|pay|salary))|(?:price|cost|rent|pay)\s+difference)\b|"
+    r"\bhow\s+much\s+(?:cheaper|dearer|pricier|more\s+expensive|less\s+expensive)\b")
+
+
+def difference_left_out(reply: str, question: str) -> SaidOfTwo | None:
+    """The difference that was asked for, when the reply gives both amounts and leaves it to be worked out.
+
+    "What's the difference per GB between them then?" was answered with $1.10 per GB, $2.13 per GB and "about 94 % more"
+    (field exam, 2026-12-23)."""
+    asked = _ASKS_DIFFERENCE.search(" ".join(str(question or "").split()))
+    if asked is None:
+        return None
+    text = re.sub(r"[*_`]", "", _FENCED.sub(" ", str(reply or "")))
+    per = (asked["per"] or "").lower()
+    per = _PER.get(per, per)
+    amounts = [one for one in _money_in(text) if not asked["per"] or one.per == per]
+    values = list(dict.fromkeys(one.value for one in amounts))
+    if len(values) != 2 or len({one.sign for one in amounts}) != 1 or len({one.per for one in amounts}) != 1:
+        return None
+    apart = abs(values[0] - values[1])
+    figures = [_number(found) for found in re.findall(_A_NUMBER, text)]
+    if any(abs(figure - apart) <= Fraction(1, 100) or abs(figure - apart * 100) < 1 for figure in figures):
+        return None
+    if any(abs(abs(one - two) - value) < Fraction(1, 200) for value in values for one in figures for two in figures if value not in (one, two)):
+        return None                                                        # "$2.13 − $1.10 = $1.03 per GB": one of the two is the difference
+    if not asked["per"] and re.search(r"\d\s?%", text):                       # "how much cheaper?": a share answers that too
+        return None
+    high, low = (next(one.text for one in amounts if one.value == value) for value in (max(values), min(values)))
+    unit = f" per {asked['per']}" if asked["per"] else ""
+    return SaidOfTwo(f"the difference between {high} and {low} is {amounts[0].sign}{float(apart):,.2f}{unit}")
+
+
+def not_holding(reply: str, question: str = "") -> list[FalseSum | SaidOfTwo]:
+    """Everything in a reply that its own arithmetic does not bear out, and a difference it was asked for and leaves out."""
+    contradiction, difference = disagrees_with_itself(reply), difference_left_out(reply, question)
+    return [*false_sums(reply, question), *false_roundings(reply, question), *turned_round(reply),
+            *(one for one in (contradiction, difference) if one)]

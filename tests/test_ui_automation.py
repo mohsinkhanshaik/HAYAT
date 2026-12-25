@@ -170,6 +170,20 @@ def test_plain_words_route_to_the_named_control_tools(words, tool, arguments):
         assert plan[1][1] == "ui_read"  # a press is followed by a look
 
 
+@pytest.mark.parametrize("words,arguments", [
+    ("click “Save” in Notepad", {"name": "Save", "window": "Notepad"}), ("click ‘Save’ in Notepad", {"name": "Save", "window": "Notepad"}), ("click Don't save in Notepad", {"name": "Don't save", "window": "Notepad"}),
+    ("click “Don’t save”", {"name": "Don’t save"}), ('click "Save as…" in Paint', {"name": "Save as…", "window": "Paint"}), ("tick “I agree”", {"name": "I agree", "to": "on"}), ("untick 'Send me news'", {"name": "Send me news", "to": "off"}),
+    ("type “It’s me” into the Name box", {"name": "Name", "text": "It’s me"}), ("type 'it's me' in the Name box", {"name": "Name", "text": "it's me"}), ("fill in the Name box with It's me", {"name": "Name", "text": "It's me"}),
+])
+def test_a_name_and_a_text_may_stand_in_any_quotation_marks_and_hold_an_apostrophe(words, arguments):
+    assert ui_plan(words)[0][2] == arguments
+
+
+@pytest.mark.parametrize("words", ["check “recieve”", "tick the shopping off my list", "check the box office numbers"])
+def test_a_word_to_look_at_is_no_checkbox(words):
+    assert ui_plan(words) is None
+
+
 @pytest.mark.parametrize("words", ["click here", "click it", "click 500, 300", "click at 40 60", "what is the weather today",
                                    "tell me about the button industry",
                                    "choose the cheapest option", "press the button", "select a plan for me",

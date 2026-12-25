@@ -65,7 +65,7 @@ _WEB_VERB = re.compile(
     r"|\blook\s+up\b"
     r"|\bbrowse\s+(?:for|the\s+(?:web|internet))\b"
     r"|\b(?:web\s+)?scrap(?:e|ing)\b|\bcrawl\b"
-    r"|\bon\s+the\s+(?:web|internet)\b|\bonline\b"
+    r"|\bon\s+the\s+(?:web|internet)\b|(?<!\bis )(?<!\bare )(?<!\bwas )(?<!\bwere )(?<!\bbe )(?<!\bbeing )(?<!\bgo )(?<!\bcome )(?<!\bpeople )(?<!\bplayers )(?<!\bfriends )\bonline\b"
     r")"
 )
 
@@ -136,7 +136,12 @@ _INCUMBENT = re.compile(
     r"governor|foreign minister|finance minister|secretary.general|ceo|chairperson) (?:of|in|at|for)\b")
 _CURRENT_METRIC = re.compile(
     r"(?i)\b(?:federal funds (?:target (?:range|rate)|rate)|fed (?:interest |policy )?rate|"
-    r"(?:us|u\.s\.|uk|india|pakistan|eurozone) (?:inflation|unemployment|policy interest) rate)\b")
+    r"(?:us|u\.s\.|uk|india|pakistan|eurozone) (?:inflation|unemployment|policy interest) rate)\b"
+    # "What are the current savings account rates?" named no metric of the list and was answered from memory. The
+    # owner's own ("my current rate") is not on the web, and "current yield" alone is a term.
+    r"|(?<!\bmy\s)(?<!\byour\s)(?<!\bour\s)(?:\bthe\s+(?:current|going)\s+(?:[\w'%-]+\s+){0,4}?|\bcurrent\s+(?:[\w'%-]+\s+){1,4}?)"
+    r"(?:rates?|yields?|apy|apr|minimum\s+wage|tax\s+brackets?|(?:world\s+)?rankings?|fares?|tariffs?|fees?|limits?|"
+    r"champions?|record(?:\s+holder)?|version\s+of)\b")
 
 #: Subjects whose true value changes faster than any training run. A model
 #: asked for one of these does not know it is out of date.
@@ -145,7 +150,7 @@ _VOLATILE_SUBJECT = re.compile(
     r"weather|forecast|temperature\s+(?:in|outside|today)|"
     r"price|prices|pricing|cost\s+of|"
     r"stock|share\s+price|exchange\s+rate|market\s+cap|"
-    r"score|scores|standings|fixtures?|who\s+won|who\s+is\s+winning|"
+    r"score|scores|standings|fixtures?|(?:who|which\s+(?:[\w'’-]+\s+){1,2}?|what\s+(?:team|country|club|side|film|movie|book|song))\s*\bwon|who\s+(?:is\s+winning|scored|beat)|"
     r"news|headlines?|"
     r"release\s+date|released\s+yet|out\s+yet|changelog|release\s+notes|"
     # "is github down?" asks about a service; "the rent is going up" (inside a story) does not (live, 2026-11-12).
@@ -157,17 +162,27 @@ _VOLATILE_SUBJECT = re.compile(
 #: What something costs: "how much is a return flight to Rome?", "how much does it cost to rent a car in Paris?".
 _HOW_MUCH = re.compile(r"(?i)\bhow\s+much\s+(?:is|does|are)\s+(?P<of>(?:(?:a|an|the)\s+)?\w+.*)")
 #: What is asked about, whatever the verb: "how much would the cheaper one cost me?", "what do they charge?".
-_ASKED_OF = re.compile(r"(?i)\b(?:how\s+much|what)\s+(?:money\s+)?(?:is|are|does|do|did|can|could|would|will|should)\s+(?P<of>\S.*)")
+_ASKED_OF = re.compile(r"(?i)\b(?:how\s+much|what)(?:['’]s|\s+(?:money\s+)?(?:is|are|does|do|did|can|could|would|will|should))\s+(?P<of>\S.*)")
 #: What is left of his own money or stock: his figures, on no web page.
-_WHAT_IS_LEFT = re.compile(r"(?i)^(?:(?:still|actually|then|now)\s+)?(?:left(?:\s*over)?|remaining|(?:the\s+)?(?:rest|remainder|"
-                           r"left\s*overs?|balance|difference|total|sum))\b")
+#: "The difference" of figures at hand, never "the difference between the price of gold and silver" or "the total population".
+_WHAT_IS_LEFT = re.compile(r"(?i)^(?:(?:still|actually|then|now)\s+)?(?:(?:left(?:\s*over)?|remaining)\b|(?:the\s+)?(?:rest|remainder|"
+                           r"left\s*overs?|balance|difference|total|sum)\b(?=\W*$|[?.!,;:]|\s+(?:per|a|an|each|every|then|now|if|after|before|when|once|"
+                           r"so\s+far|left|altogether|in\s+(?:total|all)|going\s+to|be|come|for\s+(?:each|both|all|it|them|us|me|everyone|the\s+(?:two|three|four))|"
+                           r"(?:of|between)\s+(?:it|them|these|those|both|all|each|the\s+(?:two|three|four|first|last|others?)))\b))")
 #: Something only the conversation names: "each one", "it", "those two", "the cheaper one". The figures are there, or
 #: the topic names it (", about the PlayStation 5", app/topics.anchor). "It costs to rent ..." names what it costs.
 _POINTS_BACK = re.compile(
     r"(?i)^(?:(?:each|every|both|either|neither|any|all)\b|(?:it|that|this|they|them|these|those|one|you)\b|"
     r"the\s+(?:\w+\s+){0,2}ones?\b|the\s+(?:other|others|first|second|third|last|former|latter|two|three)\b)")
+#: The same words when no thing's own name follows them: "each", "each one", "both per week", "the second one".
+_POINTS_ALONE = re.compile(
+    r"(?i)^(?:(?:each|every|both|either|neither|any|all|it|that|this|they|them|these|those|one)(?:\s+ones?)?|the\s+(?:\w+\s+){0,2}ones?|"
+    r"the\s+(?:other|others|first|second|third|last|former|latter|two|three))\b"
+    r"(?=\W*$|[?.!,;:]|\s+(?:per|a|an|each|for|if|in|and|or|at|with|when|then|now|after|before|over|by|altogether|together|"
+    r"of\s+(?:it|them|these|those|both|the\s+(?:two|three|four|others?)))\b)")
 _COSTS_TO_DO = re.compile(r"(?i)^it\s+(?:(?:usually|normally|typically|generally|really|actually)\s+)?(?:cost\s+)?"
                           r"(?:me\s+|us\s+|you\s+)?to\s+[a-z]+")
+_THE_PRICE_OF = re.compile(r"(?i)^(?:the\s+)?(?:\w+\s+){0,2}(?:prices?|costs?|pricing|rates?|fees?)\s+(?:of|for)\s+")
 #: The subject a follow-up was read with through its topic.
 _NAMED_BY_TOPIC = re.compile(r"(?i),\s+about\s+\S")
 
@@ -184,8 +199,10 @@ def asks_about_what_is_in_view(text: str) -> bool:
         return False
     if _WHAT_IS_LEFT.match(match["of"]):
         return True
-    return bool(_POINTS_BACK.match(match["of"])) and not (
-        _COSTS_TO_DO.match(match["of"]) or _NAMED_BY_TOPIC.search(match["of"]))
+    if priced := _THE_PRICE_OF.match(match["of"]):                         # "what's the price of each per week?", not "of one bitcoin"
+        return bool(_POINTS_ALONE.match(match["of"][priced.end():])) and not _NAMED_BY_TOPIC.search(match["of"])
+    of = match["of"]
+    return bool(_POINTS_BACK.match(of)) and not (_COSTS_TO_DO.match(of) or _NAMED_BY_TOPIC.search(of))
 
 
 def asks_what_it_costs(text: str) -> bool:
@@ -271,6 +288,10 @@ _CHANGING_RECORD = re.compile(
     r")\b"
 )
 
+#: What "how much is free now?" and "how hot is it now?" may ask of this computer or this room.
+_THIS_COMPUTER = re.compile(r"(?i)\b(?:storage|disk|drives?|ram|memory|battery|cpu|gpu|vram|processor|volume|brightness|screen|monitor|clipboard|downloads?|"
+                            r"processes|programs|apps?|windows|tabs|files?|folders?|tasks?|reminders?|alarms?|timers?|room|camera|cameras|wi-?fi|network|devices?)\b")
+
 #: The present tense, said explicitly. On its own this means nothing -- "I'm
 #: tired today" -- so it only counts alongside a question about the world.
 _PRESENT_MARKER = re.compile(
@@ -334,7 +355,9 @@ def counts_the_owner_in(text: str) -> bool:
     """A count that includes the owner or his own people ("counting me", "how many of us", "our team"): his own plans
     and circles are on no web page, so the conversation answers it. "Tell me how many moons..." asks for a count
     he is not part of."""
-    value = _ASKED_FOR_ME.sub(" ", " ".join(str(text or "").split()))
+    # "Who is the US president?" was held for a question about the owner's own people.
+    value = re.sub(r"\bUS\b|\bU\.S\.?", " ", " ".join(str(text or "").split())) if str(text or "") != str(text or "").upper() else str(text)
+    value = _ASKED_FOR_ME.sub(" ", value)
     # "Our solar system" and "our planet" are everybody's: "Which planet in our solar system has the most moons?" is a
     # count that changes, and is looked up.
     value = re.sub(r"(?i)\bour\s+(?:own\s+)?(?:solar\s+system|galaxy|milky\s+way|planets?|world|universe|earth|sun|moon|sky|"
@@ -391,12 +414,20 @@ _ITS_OWN_STATE = re.compile(
     r"(?:running|loaded|active|working|in\s+use|being\s+used)\b"
     r"|\b(?:running|happening|going(?:\s+on)?)\s+in\s+the\s+background\b"
 )
+#: Which release or which model HAYAT is: "what version are you, and which model is answering me right now?" was answered
+#: from articles about other companies' models (live audit, 2026-12-20). Only HAYAT's own settings know.
+_ITS_OWN_MAKE = re.compile(
+    r"(?i)\b(?:version|release|model|llm|brain|ai)\s+(?:are|r)\s+(?:you|u)\b"
+    r"|\b(?:model|llm|ai|brain)\s+(?:is\s+)?(?:answering|replying\s+to|responding\s+to|talking\s+(?:to|with)|helping|"
+    r"writing\s+to)\s+(?:me|us)\b"
+    r"|\b(?:model|llm|ai|who|what)\s+am\s+i\s+(?:talking|speaking|chatting)\s+(?:to|with)\b"
+    r"|\b(?:model|llm|ai|what|who)\s+(?:powers?|runs?|is\s+behind|made|built|trained)\s+(?:you|u|hayat)\b")
 
 
 def about_hayat_itself(text: str) -> bool:
     """Whether a question is about HAYAT itself (its state, feelings, models or background work), not the world."""
     value = " ".join(str(text or "").split())
-    return bool(value) and bool(_SELF_SUBJECT.search(value) or _ITS_OWN_STATE.search(value))
+    return bool(value) and bool(_SELF_SUBJECT.search(value) or _ITS_OWN_STATE.search(value) or _ITS_OWN_MAKE.search(value))
 
 #: Asking whether HAYAT is able to do something, which the registry answers.
 #: "Can you search the web?" is a question about HAYAT; "search the web for X"
@@ -497,10 +528,13 @@ _COMPUTE_CUE = re.compile(
 #: A time somewhere else ("what time is it in Tokyo") still goes to the web.
 _LOCAL_CLOCK = re.compile(
     r"(?i)^(?:so\s+|and\s+|ok(?:ay)?\s+|hey\s+)?(?:"
-    r"what(?:'s|\s+is)\s+the\s+(?:time|date|day)(?!\s*(?:-\s*)?(?:difference|zone|gap|offset|change))|"
+    r"what(?:'s|\s+is)\s+the\s+(?:time|date|day(?:\s+of\s+the\s+week)?)(?!\s*(?:-\s*)?(?:difference|zone|gap|offset|change))|"
     r"what\s+time\s+is\s+it|"
     r"what\s+(?:day|date)\s+is\s+(?:it|today)|what(?:'s|\s+is)\s+today'?s\s+date|"
     r"what\s+day\s+of\s+the\s+week\s+is\s+it)\b"
+    # Another day or place is not the clock here: "what is the date of the Battle of Hastings?" and "what time is it on the East Coast?"
+    # were answered with the time on this computer (2026-12-24).
+    r"(?!\s+(?:of|on|you|we|i|he|she|they|when|where|that|there|over|after|before|until|till|between|with|to|for(?!\s+(?:me|us)\b))\b)"
 )
 # "What's the time difference between London and Lisbon?" was answered with the time here (live stress test,
 # 2026-11-15): two places, or another place, are not this computer's clock.
@@ -627,6 +661,64 @@ def unnamed_event(text: str) -> str | None:
     return CLARIFY_EVENT
 
 
+#: Whether something about the world is still so: "is Tim Cook still the CEO of Apple?", "does Google still sell the Pixel
+#: tablet?", "is Blockbuster still in business?". The brain knows how it was when it was trained; the question is whether
+#: that changed (2026-12-21). The owner's own people, plans and things are asked of them, never searched.
+_STILL_SO = re.compile(
+    r"(?i)^\s*(?:(?:and|so|but|hey|hi|ok(?:ay)?|wait|hmm+|btw|by\s+the\s+way)[,\s]+)*(?:is|are|does|do|has|have|can|was|were)\s+"
+    r"(?!(?:it|this|that|these|those|he|she|they|there|you|we|i|my|your|our|his|her|their|its|hayat|"
+    r"(?:any|some|every|no)(?:one|body|thing)?)\b)(?P<who>.{2,70}?)\s+still\s+(?P<what>.+?)[\s?.!]*$")
+_STILL_PUBLIC = re.compile(
+    r"(?i)^(?:(?:the|a|an|not)\s+)?(?:(?:acting|current|main|head|first|vice|deputy)\s+)?(?:ceo|cto|cfo|chair(?:man|woman|person)?|president|"
+    r"prime\s+minister|pm|chancellor|king|queen|pope|mayor|governor|minister|secretary|senator|leader|owner|captain|coach|"
+    r"manager|host|champions?|record)\b|"
+    r"^(?:alive|dead|in\s+business|around|available|for\s+sale|sold|sell\w*|mak(?:e|es|ing)|made|produc\w+|manufactur\w+|"
+    r"support\w*|get(?:ting)?\s+(?:\w+\s+)?(?:updates|support)|updated|maintained|legal|illegal|banned|allowed|in\s+force|valid|"
+    r"operat\w+|on\s+(?:air|tv|netflix|strike)|streaming|at\s+war|in\s+(?:charge|office|power|prison|jail|orbit|production|"
+    r"the\s+(?:eu|nato|g7|g20|premier\s+league|lead))|own(?:s|ed)?\b|belong\w*|offer\w*|exist\w*|"
+    r"the\s+(?:world'?s\s+)?(?:biggest|largest|tallest|richest|fastest|most|best|highest|longest|oldest|number\s+one|only)|"
+    r"part\s+of|a\s+(?:member|thing))\b")
+#: What only makes sense of someone named in full: a first name alone is a friend of the owner's.
+_STILL_OF_A_PERSON = re.compile(r"(?i)^(?:married|dating|together|with|work\w*\s+(?:at|for)|play\w*\s+for|living\s+in|liv\w*\s+in)\b")
+_STILL_THERE = re.compile(
+    r"(?i)^\s*(?:(?:and|so|but|hey|ok(?:ay)?)[,\s]+)*(?:is|are)\s+there\s+still\s+(?:an?\s+|any\s+|the\s+)?(?:\w+\s+){0,3}?"
+    r"(?:war|conflict|fighting|strikes?|ban|restrictions?|curfew|lockdown|shortage|outbreak|wildfires?|protests?|sanctions?|"
+    r"tariffs?|tickets?)\b")
+
+
+def asks_if_still_so(text: str) -> bool:
+    """"Is X still Y?" about something public that may have changed since the brain was trained."""
+    value = " ".join(str(text or "").split())
+    if _STILL_THERE.match(value):
+        return True
+    found = _STILL_SO.match(value)
+    if found is None:
+        return False
+    who = found["who"].strip()
+    # "The gym", "the shop": which one is not said, and a search for "the gym still open" finds a stranger's.
+    from app.followup_question import is_place
+
+    unnamed = (re.fullmatch(r"[Tt]he\s+(?!(?:pope|king|queen|president|euro|eu|un|bbc|iphone|louvre)\b)[a-z]+", who)
+               and not is_place(who))
+    if _STILL_PUBLIC.match(found["what"]) and not unnamed:
+        return True
+    return bool(_STILL_OF_A_PERSON.match(found["what"])) and len(who.split()) >= 2 and not unnamed
+
+
+#: "Good news! I got the job", "bad news: my car broke down": something is told, no news is asked for. All of these went out as web searches
+#: (2026-12-24). "Any good news today?" and "tell me some good news" ask.
+_TELLS_NEWS = re.compile(
+    r"(?i)\bno\s+news\s+is\s+good\s+news\b|\b(?:(?:i|we)(?:'ve|’ve|\s+have)?(?:\s+got|\s+have)?\s+)?(?:(?:some|a\s+bit\s+of|the|very|really|such|no)\s+)*"
+    r"(?:good|bad|great|sad|happy|wonderful|amazing|awesome|terrible|awful|excellent|fantastic|exciting|lovely)\s+news\b"
+    r"(?=\s*(?:[!.,:;—–-]|$|for\s+(?:you|us|me|everyone)\b|about\s+(?:my|our)\b|that\s+(?:i|we)\b))(?:\s+for\s+(?:you|us|me|everyone))?")
+_ASKS_FOR_NEWS = re.compile(r"(?i)\b(?:tell|give|show|read|find|search|look|any|what|is\s+there|are\s+there)\b")
+#: "Any news from my boss?", "any update from the landlord?": nobody's own people are on a web page.
+_NEWS_FROM_HIS_PEOPLE = re.compile(
+    r"(?i)\b(?:news|word|updates?|message|reply|answer)\s+(?:from|about|on)\s+(?:my|our)\b|\b(?:news|word|updates?|message|reply|answer)\s+from\s+the\s+"
+    r"(?:boss|dentist|doctor|surgery|clinic|hospital|landlord|landlady|school|teacher|bank|lawyer|solicitor|accountant|plumber|electrician|builder|"
+    r"mechanic|garage|agency|agent|office|recruiter|client|customer|supplier|neighbou?rs?|insurance|council|embassy|courier|vet|team|kids|family)\b")
+
+
 def needs_live_web(text: str) -> LiveWebNeed | None:
     """Whether this request cannot be answered honestly without looking.
 
@@ -643,6 +735,10 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
     # "can you browse the web?" answered by browsing the web.
     if is_wellbeing_question(value):
         return None
+    if _NEWS_FROM_HIS_PEOPLE.search(value) and not _WEB_VERB.search(value):
+        return None
+    if (told := _TELLS_NEWS.sub("", value).strip(" ,:;.!—–-")) != value.strip(" ,:;.!—–-") and not _ASKS_FOR_NEWS.search(value):
+        return needs_live_web(told) if told else None
     # Someone in danger now is answered at once from what the brain knows (call for help, then first aid), never sent
     # to a background search: "My friend collapsed and isn't breathing. What do I do right now?" was (2026-11-15).
     from app.medical_emergency import medical_emergency
@@ -661,7 +757,14 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
         return None
     if _CAPABILITY_ASK.match(value) and not _FACT_CHECK.match(value) and not asks_to_look_up(value):
         return None
-    if _SELF_SUBJECT.search(value):
+    # "What version are you, and what's the weather in Oslo right now?": the part about HAYAT is answered from its own
+    # facts (app/self_knowledge.py), and only the rest can need a look.
+    from app.self_knowledge import without_own_questions
+
+    rest = without_own_questions(value)
+    if rest != value:
+        return needs_live_web(rest) if rest else None
+    if _SELF_SUBJECT.search(value) or _ITS_OWN_MAKE.search(value):
         return None
     # What the owner is thinking, carries or keeps private is on no web page; a search for
     # "what number am I thinking of right now" returned a guessing game as the answer.
@@ -687,6 +790,10 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
 
     if date_answer(value) is not None:  # date arithmetic is answered from the local calendar
         return None
+    from app.calendar_facts import calendar_answer
+
+    if calendar_answer(value) is not None:  # "when is Easter 2027?", "the next total solar eclipse": worked out here
+        return None
     from app.exact_answers import exact_answer
 
     if exact_answer(value) is not None:  # "if today is Saturday, what day in 10 days?" is arithmetic
@@ -694,6 +801,10 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
 
     if _WEB_VERB.search(value):
         return LiveWebNeed("explicit_web_verb", clean_query(value))
+    from app.research.studies import asks_for_studies
+
+    if asks_for_studies(value):                   # "what does the research say about X?": from the studies, not from memory
+        return LiveWebNeed("studies", clean_query(value))
     if _WEB_MATERIAL.search(value) or _INFORMATION_ASKED.match(value):
         return LiveWebNeed("web_material_request", clean_query(value))
     if _SOURCE_REQUEST.search(value) and not _LOCAL_OBJECT.search(value):
@@ -728,12 +839,19 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
             and not re.match(r'(?i)^(?:explain|define|what (?:is|does).+mean\b)', value)):
         return LiveWebNeed('current_office_or_metric', clean_query(value))
     # A changing subject is looked up when a value of it is asked; what it is, or how two differ, is not a value.
-    if (_VOLATILE_SUBJECT.search(value) or asks_what_it_costs(value)) and not asks_for_a_definition(value):
+    changing = _VOLATILE_SUBJECT.search(value)
+    if changing and re.fullmatch(r"(?i)prices?|pricing|cost\s+of", changing.group()) and asks_about_what_is_in_view(value):
+        changing = None
+    if changing and _INDOORS.search(value):       # "what's the weather like inside my fridge?" was looked up for 55 seconds (2026-12-24)
+        changing = None
+    if (changing or asks_what_it_costs(value)) and not asks_for_a_definition(value):
         return LiveWebNeed("volatile_subject", clean_query(value))
     if (_CHANGING_RECORD.search(value) and (_WORLD_QUESTION.match(value) or value.endswith("?"))
             and not re.search(r"(?i)\b(?:should|do|can|must|could)\s+i\b|\bmy\b", value)
             and not counts_the_owner_in(value)):
         return LiveWebNeed("changing_record", clean_query(value))
+    if asks_if_still_so(value) and not about_hayat_itself(value) and not counts_the_owner_in(value):
+        return LiveWebNeed("still_so", clean_query(value))
     # Advice on his own situation is not a question about the world. A long message about a landlord, a roommate and
     # rent, ending "what would you do first?", was searched because it said "right now" (live, 2026-11-12).
     if _PERSONAL_ADVICE.search(value) and len(re.findall(r"(?i)\b(?:i|i'?m|i'?ve|my|me|mine)\b", value)) >= 2:
@@ -744,10 +862,77 @@ def needs_live_web(text: str) -> LiveWebNeed | None:
         # are the brain's, with the conversation in view (2026-12-08). A named metric or subject above still looks.
         from app.topics import own_subject_words
 
-        if about_hayat_itself(value) or not own_subject_words(_PRESENT_MARKER.sub(" ", value)):
+        if (about_hayat_itself(value) or _OWN_PEOPLE.search(value) or only_seen_from_there(value) or asks_for_everyday_advice(value)
+                or not own_subject_words(_PRESENT_MARKER.sub(" ", value))):
             return None
         return LiveWebNeed("present_tense_world_question", clean_query(value))
+    # One value that is another one next year ("what is the ECB interest rate now?", "who is the mayor of London?").
+    from app.research.quick_fact import asks_what_changes
+
+    if asks_what_changes(value) and not (_LOCAL_OBJECT.search(value) or _THIS_COMPUTER.search(value) or about_hayat_itself(value)
+                                         or asks_for_a_definition(value) or counts_the_owner_in(value)):
+        return LiveWebNeed("changing_fact", clean_query(value))
     return None
+
+
+#: "How is my mum doing today?", "when is my brother's birthday this year?": no page knows the people around the owner (searched until 2026-12-22).
+_OWN_PEOPLE = re.compile(
+    r"(?i)\bmy\s+(?:(?:little|big|older|elder|younger|best|own|new|old|dear)\s+)?(?:mum|mom|mummy|mother|dad|daddy|father|parents?|wife|husband|partner|girlfriend|boyfriend|fianc[eé]e?|son|daughter|kids?|child(?:ren)?|baby|brothers?|"
+    r"sisters?|siblings?|cousins?|uncle|aunt(?:ie)?|nephew|niece|grand(?:ma|pa|mother|father|parents|son|daughter)|in-laws|family|friends?|boss|colleagues?|neighbou?rs?|teacher|roommate|flatmate|dogs?|cats?|puppy|kitten)\b")
+
+
+#: "What's my heart rate right now?", "is my front door locked?", "how full is the car park at the mall?": the time is the only word of the world in
+#: them, and no page knows the answer. They were searched for 25 to 55 seconds, with the private words in the query (live, 2026-12-24).
+_QUESTION_OF = (r"^(?:(?:so|and|ok(?:ay)?|hey|well)[,\s]+)?(?:(?:what|where|who|how)(?:['’]s|\s+(?:is|are|was|were))|is|are|was|were|has|have|does|do|did|will|which\s+of|"
+             r"(?:how|what|which)\s+[\w'’-]+(?:\s+[\w'’-]+)?\s+(?:is|are|was|were|does|do|will))\s+")
+_OWN_SUBJECT = re.compile(
+    _QUESTION_OF + r"(?:my|our)\s+(?!(?:rights?|options|chances|odds|obligations|tax(?:es)?|visa|country|city|town|state|region|area|horoscope)\b)"
+    r"|" + _QUESTION_OF + r".{0,60}\b(?:in|on|at|inside|under|behind|beside|near|outside|next\s+to|in\s+front\s+of)\s+(?:my|our)\s+(?!(?:country|city|town|state|region|area|time\s*zone|language)\b)"
+    r"|^(?:how\s+(?:many|much)\s+.{1,40}?\s+)?(?:do\s+i\s+have(?!\s+to\b)|have\s+i\s+got(?!\s+to\b)|am\s+i\b(?!\s+(?:allowed|eligible|entitled|covered|required|supposed|able|permitted)\b))"
+    r"|\bthe\s+[\w'’-]+(?:\s+[\w'’-]+)?\s+(?:that\s+|which\s+)?(?:i|we)\s+(?:(?:just|always|usually|normally)\s+)?(?:take|catch|use|ride|drive|own|bought|ordered|left|parked|made|cooked|planted|go\s+to|work\s+(?:in|at)|live\s+in)\b", re.I)
+#: One place nearby without its name: "the concert hall", "the pharmacy on the corner". Which one, only the person knows.
+_PLACE_NEARBY = (r"(?:concert\s+hall|hall|mall|gym|library|pharmacy|chemist|supermarket|shop|store|bakery|butcher|cinema|theatre|theater|(?:swimming\s+)?pool|beach|park|playground|"
+                 r"car\s+park|parking\s+(?:lot|garage)|office|station|platform|bus(?:\s+stop)?|tram|train|caf[eé]|coffee\s+shop|restaurant|pub|bar|club|church|mosque|temple|bank|post\s+office|"
+                 r"clinic|surgery|street|road|lift|elevator|queue|line|laundry|kitchen|bathroom|room|building|entrance|gate)")
+_UNNAMED_PLACE = re.compile(
+    _QUESTION_OF + rf"(?:it\s+(?:at|in|on|inside)\s+)?(?:the|this|that)\s+(?:\w+\s+)?{_PLACE_NEARBY}(?:\s+(?:at|in|on|near|by|next\s+to|down|around|behind|opposite|across)\s+(?:the|this|that)\s+\w+(?:\s+(?:hall|park|street|road|centre|center))?)?"
+    r"\s+(?:(?:still|already|really|very|too|so)\s+)*(?:open|closed|full|empty|busy|crowded|packed|loud|noisy|quiet|late|delayed|running|free|working|broken|clean|warm|cold|on\s+time|right\s+now|now|today|tonight|at\s+the\s+moment|currently|this\s+\w+)\b", re.I)
+#: A name, an abbreviation or a number after the first word ("my flight BA117", "the library in Leeds") is something a page can know.
+_HAS_A_NAME = re.compile(r"(?<=[\w,;:'’] )(?:[A-Z][a-z'’-]\w*|[A-Z]{2,}\w*|\w*\d\w*)")
+_INDOORS = re.compile(r"(?i)\b(?:inside|in)\s+(?:my|the|our|your|this)\s+(?:fridge|freezer|oven|room|bedroom|bathroom|kitchen|living\s+room|house|flat|apartment|car|garage|cellar|basement|attic|office|tent|shed|wardrobe|pocket|bag|head)\b")
+
+
+def only_seen_from_there(text: str) -> bool:
+    """A question about the person's own body, home or things, or about an unnamed place near them: no web page knows it."""
+    value = " ".join(str(text or "").split())
+    return bool((_OWN_SUBJECT.search(value) or _UNNAMED_PLACE.search(value)) and not _HAS_A_NAME.search(value))
+
+
+#: "What should I cook tonight with rice, eggs and spinach?", "any ideas for dinner?", "how can I sleep better tonight?": "tonight" says when it is for. The first
+#: one was searched for a minute: 43 pages of 19 sites, and "I can't confirm this is from tonight" at the end (live, 2026-12-24).
+_EVERYDAY_ADVICE = re.compile(
+    r"(?i)^(?:(?:so|and|but|ok(?:ay)?|hey|well|hmm|please|hayat)[,\s]+)*(?:"
+    r"(?:what|which)\b[^?]{0,40}?\b(?:should|could|can|shall|might|do)\s+(?:i|we)\s+(?!(?:know|expect|pay|buy|sell|invest|vote|file|travel|fly|go|visit|see)\b)\w+"
+    r"|how\s+(?:can|could|do|should|might)\s+(?:i|we)\s+(?:(?:best|better|quickly|easily|finally)\s+)?(?:sleep|fall\s+asleep|relax|unwind|rest|focus|concentrate|stay|stop|wake|calm|cook|make|bake|study|learn|tell|say|deal|cope|plan|"
+    r"feel|clean|tidy|organi[sz]e|remember|use\s+up|get\s+(?:better|some|more|rid|over|up|to\s+sleep|motivated|started|through|myself))\b"
+    r"|(?:should|shall)\s+(?:i|we)\s+(?!(?:buy|sell|invest|pay|vote|file|travel|fly|visit|refinance|expect)\b)\w+"
+    r"|(?:is|was|would)\s+(?:it|this|that)\s+(?:be\s+)?(?:(?:still|really|too|a|an|very)\s+)*(?:(?:good|bad|smart|nice)\s+idea|ok(?:ay)?|fine|wise|better|rude|weird|silly|wrong|late|early|healthy|unhealthy)\s+(?:to|if|for)\b"
+    r"|(?:(?:have\s+you\s+got|do\s+you\s+have|got|give\s+(?:me|us))\s+)?(?:any|some|a\s+few)\s+(?:[\w'’-]+\s+){0,2}(?:ideas?|suggestions?|tips?|advice|recipes?|inspiration)\b"
+    r"|what(?:['’]s|\s+is)\s+for\s+(?:dinner|lunch|breakfast|tea|supper)\b"
+    r"|what(?:['’]s|\s+is|\s+are|\s+would\s+be)\s+(?:a|an|some)\s+(?:[\w'’-]+\s+)?(?:good|easy|quick|nice|fun|simple|healthy|cheap|light|cosy|cozy|romantic|relaxing)\s+"
+    r"(?:[\w'’-]+\s+){0,2}?(?:dinner|lunch|breakfast|meal|snack|dish|recipe|dessert|soup|salad|drink|cocktail|way|thing|activity|game\s+to\s+play|workout|exercise|routine|present|gift|surprise|hobby|habit)\b)")
+#: What makes it a question about the world after all: money and markets, what is on, traffic and travel, the weather, laws, news, what is open.
+_WORLD_AFTER_ALL = re.compile(
+    r"(?i)\b(?:stocks?|shares?|crypto\w*|bitcoin|coins?|invest\w*|trad(?:e|es|ing)|markets?|prices?|costs?|rates?|deals?|sales?|bets?|lottery|match(?:es)?|fights?|league|scores?|games?\s+(?:is|are|on)|on\s+(?:tv|telly|television|the\s+radio|netflix|"
+    r"disney\+?|hulu|prime|youtube)|channels?|cinemas?|theat(?:re|er)s?|concerts?|festivals?|events?|showing|streaming|netflix|flights?|trains?|bus(?:es)?|traffic|roads?|airports?|strikes?|visas?|borders?|rain\w*|snow\w*|storms?|umbrella|weather|"
+    r"temperature|wear|sunscreen|pollen|news|elections?|vot(?:e|ing)|laws?|legal|allowed|tax(?:es)?|deadlines?|recalls?|outages?|open|closed|vaccin\w+|outbreak|virus|moon|eclipse|meteors?|aurora|stars?)\b")
+_PLACE_IN_IT = re.compile(r"\b(?:in|at|to|near|around|from|for|of|on)\s+(?:the\s+)?[A-Z][a-z]")
+
+
+def asks_for_everyday_advice(text: str) -> bool:
+    """What to cook, watch or do tonight, how to sleep better, whether it is a good idea to call: the brain's own advice, when nothing of today's world is in it."""
+    value = " ".join(str(text or "").split())
+    return _EVERYDAY_ADVICE.search(value) is not None and not (_WORLD_AFTER_ALL.search(value) or _PLACE_IN_IT.search(value))
 
 
 _PERSONAL_ADVICE = re.compile(
@@ -757,8 +942,8 @@ _PERSONAL_ADVICE = re.compile(
 
 _WORLD_TIME = re.compile(
     r"(?i)^(?:so\s+|and\s+|ok(?:ay)?\s+|hey\s+)?(?:what(?:'s|\s+is)\s+the\s+(?:current\s+)?(?:local\s+)?time|what\s+time\s+"
-    r"is\s+it|(?:the\s+)?current\s+time|local\s+time|time)\s+(?:right\s+now\s+|now\s+)?(?:in|at)\s+"
-    r"(?P<place>[a-z][a-z .'-]{1,40}?)(?:\s+(?:right\s+)?now)?\s*[?.!]*$")
+    r"is\s+it|(?:the\s+)?(?:(?:current|local|exact)\s+)*time)\s+(?:right\s+now\s+|now\s+)?(?:in|at)\s+"
+    r"(?P<place>[^\W\d_][\w .,'’-]{1,40}?)(?:\s+(?:right\s+)?now)?\s*[?.!]*$")
 #: Places with no time zone of their own name (countries, and big cities inside another city's zone).
 _PLACE_ZONES = {
     "india": "Asia/Kolkata", "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
@@ -776,20 +961,17 @@ _PLACE_ZONES = {
 }
 
 
+def clock_place(text: str) -> str:
+    """The place of "what time is it in <place>"; "" for anything else."""
+    match = _WORLD_TIME.match(" ".join(str(text or "").split()))
+    return match["place"].strip(" .,?'") if match else ""
+
+
 def world_time_zone(text: str) -> str | None:
     """The IANA time zone of the place a "what time is it in <place>" question names, or None."""
-    match = _WORLD_TIME.match(" ".join(str(text or "").split()))
-    if not match:
-        return None
-    place = match["place"].strip(" .?'").lower()
-    if place in _PLACE_ZONES:
-        return _PLACE_ZONES[place]
-    try:
-        from zoneinfo import available_timezones
-    except ImportError:
-        return None
-    wanted = place.replace(" ", "_")
-    return next((zone for zone in sorted(available_timezones()) if zone.rsplit("/", 1)[-1].lower() == wanted), None)
+    from app.calendar_facts import zone_at
+
+    return found[1] if (place := clock_place(text)) and (found := zone_at(place)) else None
 
 
 def world_clock_answer(text: str, now=None) -> str | None:
@@ -798,18 +980,9 @@ def world_clock_answer(text: str, now=None) -> str | None:
     "What time is it in Tokyo right now?" went to web research and came back as page titles with no time in them
     (red-team audit, 2026-11-22).
     """
-    zone = world_time_zone(text)
-    if zone is None:
-        return None
-    from datetime import UTC, datetime
-    from zoneinfo import ZoneInfo
+    from app.calendar_facts import clock_in
 
-    moment = (now or datetime.now(UTC)).astimezone(ZoneInfo(zone))
-    hour = moment.strftime("%I").lstrip("0") or "12"
-    offset = moment.strftime("%z")
-    return (f"In {zone.rsplit('/', 1)[-1].replace('_', ' ')} it's {hour}:{moment.strftime('%M %p')} on "
-            f"{moment.strftime('%A')}, {moment.day} {moment.strftime('%B %Y')} ({moment.tzname()}, UTC{offset[:3]}:"
-            f"{offset[3:]}), from this computer's clock and the time-zone database.")
+    return clock_in(place, now) if (place := clock_place(text)) else None
 
 
 def local_clock_answer(now=None) -> str:

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from app.localtime import day as local_day, minute as local_minute
 from app.research.models import SourceDocument
 
 
 def citation_list(sources: list[SourceDocument], cited: set[int] | None = None) -> list[str]:
-    return [f"[{index}] {source.title} — {source.final_url} (retrieved {source.retrieved_at})"
+    return [f"[{index}] {source.title} — {source.final_url} (retrieved {local_minute(source.retrieved_at)})"
             for index, source in enumerate(sources, 1) if cited is None or index in cited]
 
 
@@ -14,7 +15,7 @@ def markdown_sources(sources: list[SourceDocument], cited: set[int] | None = Non
     "What is the capital city of Australia" listed four Capital University
     (Ohio) pages that no claim used beside the two that answered it.
     """
-    lines = [f"[{index}] [{source.title}]({source.final_url}) — retrieved {source.retrieved_at[:10]}"
+    lines = [f"[{index}] [{source.title}]({source.final_url}) — retrieved {local_day(source.retrieved_at)}"
              for index, source in enumerate(sources, 1) if cited is None or index in cited]
     hidden = len(sources) - len(lines)
     if cited is not None and hidden:

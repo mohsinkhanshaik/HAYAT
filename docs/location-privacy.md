@@ -59,7 +59,8 @@ in [tests/test_gui.py](../tests/test_gui.py).
 ## Masks: Tor, a masked browser and the guard
 
 Code: [app/privacy_masks.py](../app/privacy_masks.py). Window: the **Masks** cards in Studios → Location
-privacy. Chat: "how untrackable am I?", "set up tor", "mask HAYAT", "open masked browser", "unmask HAYAT".
+privacy. Chat: "how untrackable am I?", "is Tor on?", "what is my IP address?", "set up Tor", "turn Tor on" (or "mask HAYAT"),
+"turn Tor off" (or just "unmask"), "open masked browser".
 
 The owner asked for several masks to be untrackable, with no Wi-Fi network renamed and no third-party VPN
 app. So the Wi-Fi name is not read or mentioned, no VPN is recommended or installed, and every mask runs
@@ -67,9 +68,23 @@ from HAYAT:
 
 | Mask | Covers | How |
 |---|---|---|
-| Tor | HAYAT's own web reading: research, world feeds, market data, pages | Tor's Expert Bundle 15.0.25 (21 MB) comes from dist.torproject.org. It is kept only if its SHA-256 matches the published one (the same on the archive mirror) and Windows Defender passes it, and only `tor.exe` and its two country tables go into `runtime	or`. It runs as a local SOCKS proxy on 127.0.0.1:9052. HAYAT's public fetcher connects through it once Tor has finished connecting; local traffic (the brain, the router page) never does. The choice is remembered (`data/privacy-masks.json`), Tor restarts with HAYAT and stops when HAYAT closes. |
+| Tor | HAYAT's own web reading: research, world feeds, market data, pages | Tor's Expert Bundle 15.0.25 (21 MB) comes from dist.torproject.org. It is kept only if its SHA-256 matches the published one (the same on the archive mirror) and Windows Defender passes it, and only `tor.exe` and its two country tables go into `runtime/tor`. It runs as a local SOCKS proxy on 127.0.0.1:9052. HAYAT's public fetcher connects through it once Tor has finished connecting; local traffic (the brain, the router page) never does. The choice is remembered (`data/privacy-masks.json`), Tor restarts with HAYAT and stops when HAYAT closes. |
 | Masked browser | Your own browsing | The Edge or Chrome already on the computer, started by HAYAT with a separate profile (`data/tor/browsers/`) and its proxy set to HAYAT's Tor. Names are resolved only through Tor (`--host-resolver-rules`), so there is no DNS leak, and WebRTC may not go around the proxy. It shares no cookies or history with your normal profile. Nothing is installed and no Windows setting changes. It needs Tor on first. It hides your address; it is not Tor Browser, so protection against fingerprinting is the browser's own. |
 | Location guard | What HAYAT sends | See above: coordinates held, photos stripped, positions rounded. |
+
+### Tor for one page
+
+The mask sends **everything** HAYAT reads through Tor, and it is remembered over restarts. For one page that is too much, so since 1.6.0
+a single page can go through Tor while the rest of HAYAT keeps its own route:
+
+- `Read https://www.bbc.com/news through Tor` · `Does https://example.com/terms mention refunds? Read it over Tor`: that page is read
+  through Tor. When that fails, HAYAT says why and does **not** try it without Tor.
+- `What does http://….onion/ say?` · `Open http://….onion/` · `Get the table from http://….onion/`: an onion address always goes
+  through Tor; [who runs it](onion-sites.md#checking-a-link) is said with the answer. A mistyped address is recognised by its own
+  check letters before Tor is started.
+- `Open bbc.com through Tor`: the masked browser opens on that page. (Before 1.6.0 it opened in the ordinary browser, with your own address.)
+
+Tor starts for the first such page (about 14 seconds measured, then 2 to 8 seconds a page) and stays ready until HAYAT closes.
 
 If a VPN is ever connected, HAYAT still detects it by its adapter and tests it for DNS and IPv6 leaks.
 It never suggests one.

@@ -80,7 +80,8 @@ STOCK_NAMES = {
 }
 STOCK_ALIASES = {name.lower(): ticker for ticker, name in STOCK_NAMES.items()} | {
     "google": "GOOGL", "facebook": "META", "s&p 500": "SPY", "s&p": "SPY", "nasdaq": "QQQ", "gold": "GLD", "silver": "SLV",
-    "berkshire": "BRK.B", "exxon": "XOM", "tsmc": "TSM", "broadcom": "AVGO"}
+    "berkshire": "BRK.B", "exxon": "XOM", "tsmc": "TSM", "broadcom": "AVGO", "s&p500": "SPY", "sp500": "SPY", "sp 500": "SPY", "nasdaq 100": "QQQ", "nasdaq-100": "QQQ", "coca cola": "KO", "mcdonalds": "MCD", "jpmorgan": "JPM", "jp morgan": "JPM",
+    "goldman": "GS", "lilly": "LLY", "johnson and johnson": "JNJ", "gamestop": "GME", "roblox": "RBLX"}
 
 
 class MarketData:
@@ -91,6 +92,8 @@ class MarketData:
 
     def __init__(self, fetcher: Any, path: Path | str | None = None) -> None:
         self.fetcher = fetcher
+        #: Metals, oil and currencies (app/money_rates.py), for price alerts on them.
+        self.rates: Any = None
         self._cache: dict[str, tuple[float, Any]] = {}
         self._lock = threading.RLock()
         self.path = Path(path) if path else None
@@ -379,6 +382,8 @@ class MarketData:
 
     def chain(self) -> dict[str, Any]:
         """Bitcoin and Ethereum network state: the read-only "Web3" view."""
+        from app.research.access import after_its_name
+
         result: dict[str, Any] = {"markets": True, "chain_view": True, "fetched_at": datetime.now(UTC).isoformat(), "gaps": []}
         try:
             fees = self._get("chain", "mempool:fees", MEMPOOL + "v1/fees/recommended", 64 * 1024)
@@ -390,7 +395,7 @@ class MarketData:
                                  "mempool_vbytes": pool.get("vsize"), "source": "mempool.space"}
         except Exception as exc:  # One network unreachable leaves the other's figures standing.
             log_swallowed(_log, "reading Bitcoin network state")
-            result["gaps"].append(f"Bitcoin (mempool.space): {type(exc).__name__}")
+            result["gaps"].append(f"Bitcoin: mempool.space {after_its_name(exc)}")
         try:
             stats = self._get("chain", "blockscout:stats", BLOCKSCOUT, 256 * 1024)
             gas = stats.get("gas_prices") or {}
@@ -404,9 +409,9 @@ class MarketData:
                                   "source": "Blockscout (eth.blockscout.com)"}
         except Exception as exc:  # One network unreachable leaves the other's figures standing.
             log_swallowed(_log, "reading Ethereum network state")
-            result["gaps"].append(f"Ethereum (Blockscout): {type(exc).__name__}")
+            result["gaps"].append(f"Ethereum: Blockscout {after_its_name(exc)}")
         if "bitcoin" not in result and "ethereum" not in result:
-            raise ValueError("Neither blockchain source answered: " + "; ".join(result["gaps"]))
+            raise ValueError("No blockchain figures now. " + ". ".join(result["gaps"]) + ".")
         return result
 
     # ------------------------------------------------------------------ local lists
@@ -435,11 +440,11 @@ class MarketData:
         triggered: list[dict[str, Any]] = []
         created = None
         if action == "add":
-            code = self.symbol(symbol)
             target = float(price) if price is not None else 0.0
             if target <= 0:
                 raise ValueError("Give the price to watch for, above zero.")
-            current = self.quote(code)["price"]
+            code = self._rates_key(symbol) or self.symbol(symbol)
+            current = self.rates.value_of(code) if self._rates_key(code) else self.quote(code)["price"]
             if direction not in ("above", "below"):
                 direction = "above" if target > current else "below"
             with self._db() as db:
@@ -455,6 +460,9 @@ class MarketData:
             prices = {}
             for code in symbols:
                 try:
+                    if self._rates_key(code):
+                        prices[code] = self.rates.value_of(code)
+                        continue
                     # Reading the price already marks a crossed alert, so collect it from the answer.
                     answer = self.quote(code)
                     triggered += answer.get("triggered_alerts") or []
@@ -466,6 +474,14 @@ class MarketData:
                 "alerts": self._alert_rows(),
                 "basis": "Alerts are local: HAYAT checks them every two minutes while it runs, and whenever it reads prices "
                          "(chat, the Trade Center window, or \"check my price alerts\"). Nothing is sent to anyone and nothing is traded."}
+
+    def _rates_key(self, symbol: str) -> str:
+        """"gold", "USD/INR": what an alert on a metal, oil or a currency is kept under; "" for a coin or a share."""
+        if self.rates is None:
+            return ""
+        from app.money_rates import alert_key
+
+        return alert_key(symbol)
 
     def _alert_rows(self) -> list[dict[str, Any]]:
         with self._db() as db:
@@ -491,7 +507,8 @@ class MarketData:
 # ---------------------------------------------------------------------- tools
 TOOL_NAMES = ("market_overview", "market_quote", "market_chart", "market_book", "market_trades", "market_chain",
               "market_watchlist", "market_alerts", "market_stocks", "market_outlook", "market_scenarios", "market_periods", "market_periods_compare", "market_live", "market_events", "market_trade_routes", "market_calendar", "market_news",
-              "market_event_impact", "market_signals", "market_influences")
+              "market_event_impact", "market_signals", "market_influences", "market_brief", "market_track_record", "market_positioning",
+              "market_event_study", "market_sentiment")
 
 
 def register_market_tools(registry: Any, markets: MarketData) -> None:
@@ -509,9 +526,33 @@ def register_market_tools(registry: Any, markets: MarketData) -> None:
                            "offset": {"type": "integer", "minimum": 0, "maximum": 5000}}),
                       "low", "public_api_get", markets.overview)
     asset = {"enum": ["auto", "crypto", "stock"]}
+
+    way = {"enum": ["", "up", "down", "move", "chart"]}
+
+    def charted(symbol: str, span: str = "1D", quote: str = "USD", asset: str = "auto", asked: str = "") -> dict[str, Any]:
+        """The candles and a drawn chart; ``asked`` is what the question was: "did it go up this week?"."""
+        value = {**markets.chart(symbol, span, quote, asset), **({"asked_move": asked} if asked else {})}
+        try:
+            value["picture"] = drawn_chart(value)
+        except Exception:                                             # the figures stand without the picture
+            log_swallowed(_log, "drawing a price chart")
+        return value
+
+    def quoted(symbol: str, quote: str = "USD", asset: str = "auto", level: float | None = None,
+               side: str = "above", asked: str = "") -> dict[str, Any]:
+        """The live price and, when a level is asked about, whether it is above or below it."""
+        row = markets.quote(symbol, quote, asset)
+        if asked:
+            row["asked_move"] = asked
+        if level is not None:
+            row["asked_level"] = {"level": float(level), "side": side,
+                                  "holds": row["price"] > level if side == "above" else row["price"] < level}
+        return row
+
     registry.register("market_quote", "Live price of one coin or stock (name or ticker): crypto on Kraken with a Coinbase "
                       "cross-check; a stock as Kraken's tokenized share, plus the exchange price when a Finnhub key is set. " + read,
-                      obj({"symbol": symbol, "quote": quote, "asset": asset}, ["symbol"]), "low", "public_api_get", markets.quote)
+                      obj({"symbol": symbol, "quote": quote, "asset": asset, "level": {"type": "number", "exclusiveMinimum": 0},
+                           "side": {"enum": ["above", "below"]}, "asked": way}, ["symbol"]), "low", "public_api_get", quoted)
     registry.register("market_stocks", "Every tokenized stock and fund on Kraken (Apple, Nvidia, S&P 500, sector funds…): price, "
                       "change since 00:00 UTC, and how actively each trades. " + read,
                       obj({"query": {"type": "string", "maxLength": 60}, "sort": {"enum": ["volume", "change", "losers", "name"]},
@@ -575,9 +616,9 @@ def register_market_tools(registry: Any, markets: MarketData) -> None:
                       "measured delay from each trade to its arrival here. " + read,
                       obj({"symbols": {"type": "array", "items": symbol, "minItems": 1, "maxItems": 20}, "asset": asset}, ["symbols"]),
                       "low", "public_api_get", live)
-    registry.register("market_chart", "Price candles for one coin over 1D, 1W, 1M, 3M or 1Y, with the change over the range. " + read,
-                      obj({"symbol": symbol, "span": {"enum": list(RANGES)}, "quote": quote}, ["symbol"]),
-                      "low", "public_api_get", markets.chart)
+    registry.register("market_chart", "Price candles for one coin or stock over 1D, 1W, 1M, 3M or 1Y, with the change over the range. " + read,
+                      obj({"symbol": symbol, "span": {"enum": list(RANGES)}, "quote": quote, "asset": asset, "asked": way}, ["symbol"]),
+                      "low", "public_api_get", charted)
     registry.register("market_book", "Order book (bids and asks) for one coin on Kraken, with the spread. " + read,
                       obj({"symbol": symbol, "depth": {"type": "integer", "minimum": 5, "maximum": 100}, "quote": quote}, ["symbol"]),
                       "low", "public_api_get", markets.book)
@@ -590,8 +631,8 @@ def register_market_tools(registry: Any, markets: MarketData) -> None:
     registry.register("market_watchlist", "List, add or remove coins on the owner's local crypto watchlist.",
                       obj({"action": {"enum": ["list", "add", "remove"]}, "symbol": {"type": "string", "maxLength": 40}}),
                       "low", "filesystem_write_project", markets.watchlist)
-    registry.register("market_alerts", "Local crypto price alerts: list, add (symbol, price, above/below), delete by id, or check "
-                      "now. Checked whenever HAYAT reads prices; nothing is sent and nothing is traded.",
+    registry.register("market_alerts", "Local price alerts on coins, stocks, metals, oil and currencies: list, add (symbol such as BTC, gold, "
+                      "brent or USD/INR; price; above/below), delete by id, or check now. Nothing is sent and nothing is traded.",
                       obj({"action": {"enum": ["list", "add", "delete", "check"]}, "symbol": {"type": "string", "maxLength": 40},
                            "direction": {"enum": ["above", "below", ""]}, "price": {"type": "number", "exclusiveMinimum": 0},
                            "alert_id": {"type": "integer", "minimum": 1}}),
@@ -782,6 +823,13 @@ def _symbol(match: re.Match[str]) -> str:
 
 _ASSET = (r"(?P<coin>" + _COINS + "|" + "|".join(sorted(map(re.escape, STOCK_ALIASES), key=len, reverse=True))
           + r"|[A-Z][A-Z.]{0,5})")
+#: Whether a price is past a level: "is bitcoin still above 100k?", "did Apple stock drop below 200 dollars?".
+_LEVEL = _compile(_LEAD + r"(?:is|are|did|has|have)\s+(?:the\s+)?(?:price\s+of\s+)?" + _ASSET + r"(?:\s+(?:coin|token|stock|shares?|price))*"
+                  r"(?:\s+(?:still|now|already|currently|back|finally|yet))?"
+                  r"(?:\s+(?:trading|go|gone|going|drop(?:ped)?|fall(?:en)?|fell|rise|risen|climb(?:ed)?|get|got|been))?"
+                  r"(?:\s+(?:still|now|back))?\s+(?P<direction>above|over|past|below|under|(?:more|less|higher|lower)\s+than)\s+"
+                  r"(?:us)?[$€£]?\s*(?P<price>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>k|thousand|million|m)?\s*"
+                  r"(?:usd|dollars?|bucks|\$)?(?:\s+(?:yet|again))?" + _WHEN + _END)
 _TRADE = _compile(_LEAD + r"(?:how\s+is\s+|what(?:'s|\s+is)\s+happening\s+(?:in|with|to)\s+|show(?:\s+me)?\s+|check\s+)?(?:the\s+)?"
                   r"(?:world\s+trade|global\s+trade|world\s+shipping|global\s+shipping|shipping\s+lanes|trade\s+routes|"
                   r"(?:shipping\s+|trade\s+)?chokepoints)(?:\s+(?:status|now|today|disruptions?))?" + _END)
@@ -953,6 +1001,25 @@ def _periods_request(value: str) -> dict[str, Any] | None:
     return None
 
 
+#: Kraken's coins that people type in small letters and that are no everyday word: "pepe price" is one, "house price", "petrol price"
+#: and "ticket price" were looked up as coins as well (2026-12-22). In capitals any ticker counts.
+_TICKERS = frozenset((
+    "aave ach acu ada adi adx aero aevo aioz aixbt akt alch alcx aleo algo allo ankr apenft apt apxusd arb arc arkm arpa arx astr atom audx augur ausd avaai avax avnt axs aztec bal bch bera bert bfi bgb bico "
+    "bluai blz bmt bnb bnkr bnt boden bonk bonzo brev btc btr btt carv celo celr cfg cfx cheems chz cmeth copm coti cpool cro crv cspr ctc ctsi cvc cvx dai dbr dcr dgai doge dolo dovu dydx dym edgex egld "
+    "elizaos ena enj ens enso esports eth ethfi eul eurc eurcv eurq evaa ewt fartcoin fet fida fil floki flr frnt fwog fxs gaib gala gfi ghst glmr gmt gmx gno gnot griffain grt gwei hbar hmstr hnt icnt icp idos "
+    "imx inj inx jailstool jasmy jitosol jst jto jup kaito kas kava kgen kmno knc kntq ksm kta lcx ldo linea lmwr lpt lqty lrc lseth ltc luna mana meth metis mezo mln moodeng morpho movr msol mubarak mxnb myx "
+    "neiro nexo nmr ogn okb omi ondo osmo ousd paxg pendle pengu pepe pepecoin pieverse pnut ponke popcat powr prcl pyth pyusd qcad qnt qtum quai rekt req rlc rls rlusd rnbw rpl rsr ruji rune rvv samo scrt sei "
+    "sfi sgb shib shx slx snek snx sofid solv somi soso spx srm ssv stbl stg storj strk stx sui suku sxt synd tao tbtc tgbp thq tlm tmx toshi trac trx unitas usdc usdd usde usdg usdgo usdq usds usdt ustables "
+    "vet vooi vsn vtho vvv waxl wbt wbtc wemix wif wlfi wmtx wojak wtic xaut xcn xdc xdp xlm xmn xmr xny xpl xrp xten xtz xyo yfi ygg zama zbcn zbt zchf zec zerebro zeta zex zora zrc zro zrx"
+).split())
+
+
+def _is_market(match: re.Match[str], sentence: str) -> bool:
+    word = match.groupdict().get("coin") or match.groupdict().get("coin2") or ""
+    low = word.casefold()
+    return low in COIN_ALIASES or low in STOCK_ALIASES or low in _TICKERS or (word.isupper() and not sentence.isupper())
+
+
 #: Everyday words a lower-case "<word> outlook" means, never a ticker.
 _NOT_TICKERS = frozenset({
     "open", "start", "run", "the", "my", "your", "our", "their", "his", "her", "its", "a", "an", "this", "that", "job",
@@ -978,6 +1045,10 @@ def market_request(text: str) -> dict[str, Any] | None:
             return found
     if len(value) > 160:
         return None
+    from app.market_questions import asked
+
+    if measured := asked(value):
+        return measured
     if match := _IMPACT.match(value):
         return {"tool": "market_event_impact", "arguments": {"event_id": match["event"]}}
     if _EVENTS.match(value) or _EVENTS2.match(value) or _EVENTS3.match(value):
@@ -1028,7 +1099,7 @@ def market_request(text: str) -> dict[str, Any] | None:
         return {"tool": "market_quote", "arguments": {"symbol": symbol, "asset": "stock"}}
     if _STOCKS.match(value):
         return {"tool": "market_stocks", "arguments": {"limit": 15, **({"sort": "change"} if re.search(r"(?i)gainers|movers", value) else {})}}
-    if match := _ALERT.match(value):
+    if (match := _ALERT.match(value)) and _is_market(match, value):
         price = float(match["price"].replace(",", "")) * (1000 if match["unit"] else 1)
         direction = {"above": "above", "over": "above", "below": "below", "under": "below"}.get((match["direction"] or "").lower(), "")
         if not direction and re.search(r"(?i)\b(?:falls|drops)\b", value):
@@ -1037,22 +1108,32 @@ def market_request(text: str) -> dict[str, Any] | None:
             direction = "above"
         return {"tool": "market_alerts", "arguments": {"action": "add", "symbol": _symbol(match), "price": price,
                                                        **({"direction": direction} if direction else {})}}
+    if match := _LEVEL.match(value):
+        symbol, asset = _asset_symbol(match)
+        # A bare word is a ticker only in capitals: "is it over 100 degrees" is not about a market called IT.
+        if asset != "auto" or match["coin"].isupper():
+            asset = "stock" if re.search(r"(?i)\b(?:stock|shares?)\b", value) else asset
+            unit = {"k": 1e3, "thousand": 1e3, "million": 1e6, "m": 1e6}.get((match["unit"] or "").lower(), 1)
+            side = "below" if re.match(r"(?i)below|under|less|lower", match["direction"]) else "above"
+            return {"tool": "market_quote", "arguments": {
+                "symbol": symbol, "level": float(match["price"].replace(",", "")) * unit, "side": side,
+                **({"asset": asset} if asset != "auto" else {})}}
     if _ALERT_LIST.match(value):
         return {"tool": "market_alerts", "arguments": {"action": "check" if re.search(r"(?i)\bcheck\b", value) else "list"}}
     if match := _ALERT_DELETE.match(value):
         return {"tool": "market_alerts", "arguments": {"action": "delete", "alert_id": int(match["id"])}}
-    if match := _WATCH.match(value):
+    if (match := _WATCH.match(value)) and _is_market(match, value):
         action = "add" if match["verb"].lower() in ("add", "put") else "remove"
         return {"tool": "market_watchlist", "arguments": {"action": action, "symbol": _symbol(match)}}
     if _WATCH_LIST.match(value):
         return {"tool": "market_watchlist", "arguments": {"action": "list"}}
     if _CHAIN.match(value) and re.search(r"(?i)\b(?:gas|fees?|mempool|block|web\s*3|blockchain|chain|bitcoin|btc|ethereum|eth)\b", value):
         return {"tool": "market_chain", "arguments": {}}
-    if match := _CHART.match(value):
+    if (match := _CHART.match(value)) and _is_market(match, value):
         return {"tool": "market_chart", "arguments": {"symbol": _symbol(match), "span": _SPANS.get((match["span"] or "").lower(), "1D")}}
-    if match := _BOOK.match(value):
+    if (match := _BOOK.match(value)) and _is_market(match, value):
         return {"tool": "market_book", "arguments": {"symbol": _symbol(match)}}
-    if match := _TRADES.match(value):
+    if (match := _TRADES.match(value)) and _is_market(match, value):
         return {"tool": "market_trades", "arguments": {"symbol": _symbol(match)}}
     if match := _MOVERS.match(value):
         return {"tool": "market_overview", "arguments": {"sort": "losers" if match["kind"].lower() == "losers" else "change", "limit": 15}}
@@ -1061,7 +1142,7 @@ def market_request(text: str) -> dict[str, Any] | None:
         sort = "change" if what in ("gainers", "movers") else "losers" if what == "losers" else "volume"
         return {"tool": "market_overview", "arguments": {"sort": sort, "limit": 15}}
     for pattern in _QUOTE:
-        if match := pattern.match(value):
+        if (match := pattern.match(value)) and _is_market(match, value):
             unit = (match.groupdict().get("quote") or match.groupdict().get("quote2") or "").lower()
             return {"tool": "market_quote", "arguments": {"symbol": _symbol(match),
                                                           **({"quote": _QUOTE_WORDS[unit]} if unit in _QUOTE_WORDS else {})}}
@@ -1090,6 +1171,62 @@ def signed_pct(value: float | None) -> str:
     return "—" if value is None else f"{value:+.2f}%"
 
 
+_OVER = {"1D": "over the last 24 hours", "1W": "over the last 7 days", "1M": "over the last 30 days", "3M": "over the last 3 months", "1Y": "over the last 12 months"}
+
+
+def market_name(value: dict[str, Any]) -> str:
+    """"Bitcoin", "NVIDIA", or the ticker when nothing else is known."""
+    symbol, coins = value["symbol"], {ticker: name for name, ticker in COIN_ALIASES.items() if len(name) > 4 and " " not in name}
+    return value.get("name") or STOCK_NAMES.get(symbol) or (coins[symbol].capitalize() if symbol in coins else symbol)
+
+
+def drawn_chart(value: dict[str, Any]) -> str:
+    """The closing prices as a picture for the chat."""
+    from app.charts import line_chart
+    from app.money_rates import spelled
+
+    name, minutes, quoted = market_name(value), value["interval_minutes"], spelled(value["quote"], 2)
+    every = "every 5 minutes" if minutes == 5 else f"every {minutes} minutes" if minutes < 60 else "every hour" if minutes == 60 else f"every {minutes // 60} hours" if minutes < 1440 else "every day" if minutes == 1440 else f"every {minutes // 1440} days"
+    return str(line_chart(f"{name}, {_OVER[value['range']].removeprefix('over ')}", [(name, [(row["time"], row["close"]) for row in value["candles"]])], subtitle=f"{quoted[:1].upper()}{quoted[1:]}, closing price of {every}",
+                          unit=value["quote"], source=value["source"]))
+
+
+def move_line(value: dict[str, Any]) -> str:
+    """"Is bitcoin up today?", "how did Apple do this week?": yes or no and how far, before the figures."""
+    from app.money_rates import direct
+
+    symbol, name = value["symbol"], market_name(value)
+    name = "the S&P 500, the 500 biggest US companies," if symbol == "SPY" else name
+    if value.get("chart_view"):
+        change, price, when = value.get("change_pct"), value["candles"][-1]["close"], _OVER[value["range"]]
+    else:
+        exchange = value.get("exchange") or {}
+        change, price, when = (exchange["change_pct"], exchange["price"], "today on the exchange") if exchange.get("change_pct") is not None else (value.get("change_today_pct"), value["price"], "today, since 00:00 UTC")
+    return "" if change is None else f"{direct(value['asked_move'], change, name, when)}, at {money(price, value['quote'])}" + (" for a share of the fund that follows it." if symbol == "SPY" else ".")
+
+
+def alert_line(alert: dict[str, Any], key: str = "price") -> str:
+    """"gold above $3,700.00 an ounce", "BTC below $80,000.00"; with a ``key`` only that figure ("level" is the price waited for)."""
+    from app.money_rates import alert_key, alert_words
+
+    name, written = alert_words(alert["symbol"]) if alert_key(alert["symbol"]) else (alert["symbol"], money)
+    return written(alert["price" if key == "level" else key]) if key != "price" else f"{name} {alert['direction']} {written(alert['price'])}"
+
+
+def level_line(value: dict[str, Any], name: str) -> str:
+    """"Is bitcoin still above 100k?" answered first, in one line, before the price's details."""
+    asked = value.get("asked_level")
+    if not asked:
+        return ""
+    price, level, quote = value["price"], asked["level"], value.get("quote") or "USD"
+    if price == level:
+        return f"{name} is exactly at {money(level, quote)}."
+    side = "above" if price > level else "below"
+    gap = abs(price - level) / level * 100
+    return (f"{'Yes' if asked['holds'] else 'No'}: {name} is {side} {money(level, quote)}, at {money(price, quote)} "
+            f"({gap:.1f}% {'over' if side == 'above' else 'under'} it).")
+
+
 def report(history: list[dict[str, Any]]) -> str | None:
     """Plain text for verified market results, written from the data (no model)."""
     sections = []
@@ -1100,7 +1237,16 @@ def report(history: list[dict[str, Any]]) -> str | None:
         if not result.get("success") or not (event.get("verification") or {}).get("passed"):
             continue
         value = result.get("output") or {}
-        lines: list[str] = []
+        from app.market_questions import told
+
+        lines: list[str] = told(value)
+        if value.get("brief_view"):                  # its text ends with that sentence already
+            sections.append("\n".join(lines))
+            continue
+        if value.get("asked_move") and (moved := move_line(value)):
+            lines.append(moved)
+        if value.get("quote_view") and value.get("asked_level"):
+            lines.append(level_line(value, value.get("name") or value["symbol"]))
         if value.get("quote_view") and value.get("asset") == "stock":
             name = f"{value['name']} ({value['symbol']})" if value.get("name") else value["symbol"]
             exchange = value.get("exchange")
@@ -1121,7 +1267,7 @@ def report(history: list[dict[str, Any]]) -> str | None:
                 lines.append(f"Coinbase: {money(check['price'], 'USD')} ({check['difference_pct']:+.3f}% vs Kraken) · "
                              f"{signed_pct(check['change_24h_pct'])} over 24 h")
             for alert in value.get("triggered_alerts") or []:
-                lines.append(f"Price alert #{alert['id']} reached: {alert['symbol']} is {alert['direction']} {money(alert['price'])}.")
+                lines.append(f"Price alert #{alert['id']} reached: {alert_line(alert)}.")
         elif value.get("calendar_view"):
             from app.market_calendar import report_lines as calendar_lines
             lines += calendar_lines(value)
@@ -1234,9 +1380,12 @@ def report(history: list[dict[str, Any]]) -> str | None:
                              + (f" · last trade {item['last_trade_at'][11:23]} UTC" if item.get("last_trade_at") else ""))
             lines.append(value["basis"])
         elif value.get("chart_view"):
-            lines.append(f"{value['symbol']} over {value['range']}: {signed_pct(value['change_pct'])} · "
-                         f"high {money(value['high'], value['quote'])} · low {money(value['low'], value['quote'])} · "
-                         f"{len(value['candles'])} candles of {value['interval_minutes']} min. Open the Trade Center for the chart.")
+            if not value.get("asked_move") and (moved := move_line({**value, "asked_move": "move"})):
+                lines.append(moved)
+            lines.append(f"The highest trade in that time was {money(value['high'], value['quote'])}, the lowest {money(value['low'], value['quote'])}." + ("" if value.get("picture") else " The Trade Center shows the chart."))
+            if value.get("picture"):
+                lines.append(value["picture"])
+            lines.append(f"Source: {value['source']}. The Trade Center has it live, with candles and the expected range.")
         elif value.get("book_view"):
             lines.append(f"{value['symbol']} order book on Kraken · spread {money(value['spread'], value['quote'])} "
                          f"({value['spread_pct']}%)")
@@ -1267,15 +1416,13 @@ def report(history: list[dict[str, Any]]) -> str | None:
         elif value.get("alerts_view"):
             if value.get("created"):
                 alert = value["created"]
-                lines.append(f"Price alert #{alert['id']} set: {alert['symbol']} {alert['direction']} {money(alert['price'])} "
-                             f"(now {money(alert['current'])}).")
+                lines.append(f"Price alert #{alert['id']} set: {alert_line(alert)} (now {alert_line(alert, 'current')}).")
             for alert in value.get("triggered") or []:
-                lines.append(f"Reached: #{alert['id']} {alert['symbol']} {alert['direction']} {money(alert['price'])} "
-                             f"(at {money(alert['triggered_price'])}).")
+                lines.append(f"Reached: #{alert['id']} {alert_line(alert)} (at {alert_line(alert, 'triggered_price')}).")
             waiting = [alert for alert in value["alerts"] if not alert["triggered_at"]]
             if value["action"] in ("list", "check"):
                 lines.append(f"{len(waiting)} price alert(s) waiting" + (":" if waiting else "."))
-                lines.extend(f"  #{alert['id']} {alert['symbol']} {alert['direction']} {money(alert['price'])}" for alert in waiting)
+                lines.extend(f"  #{alert['id']} {alert_line(alert)}" for alert in waiting)
             if value["action"] == "delete":
                 lines.append("Price alert deleted.")
             lines.append(value["basis"])

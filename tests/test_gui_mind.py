@@ -134,3 +134,58 @@ def test_the_stage_being_worked_on_opens_with_a_way_to_help_it(mind):
     window.help_button.invoke()
     assert mind.shown == ["chat"]
     assert set(window.STAGE_HELP) == set(range(1, 13))
+
+
+def test_round_the_clock_learning_is_switched_and_shown_here(shared_tk, tmp_path):
+    from app.gui_mind import MindWindow
+    from app.gui_theme import Palette
+    from app.learning.always import LearningSwitch
+    from app.learning.continuous import ContinuousLearner
+    from tests.conftest import close_window, open_window
+
+    owner = open_window(shared_tk, "1100x780-4000-4000")
+    posted = queue.Queue()
+
+    class GUI(Palette):
+        pass
+
+    gui = GUI()
+    gui.root = owner
+    learner = ContinuousLearner(root=tmp_path / "learning", cycle=lambda topic: None)
+    gui.runtime = SimpleNamespace(topics=Topics(), development=Development(), learner=learner, authority=None)
+    gui.runtime.learning_switch = switch = LearningSwitch(gui.runtime, interval=60)
+    gui._post = lambda function, *arguments: posted.put((function, arguments))
+    gui.show_view = lambda key: None
+    window = MindWindow(gui)
+
+    def until(done, seconds=15.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not done():
+            while not posted.empty():
+                function, arguments = posted.get()
+                function(*arguments)
+            window.update()
+            time.sleep(.01)
+        assert done()
+
+    try:
+        _tab(window, "Memory & learning")
+        assert window.always_button.cget("text") == "Learn 24/7: off" and window.learning_button.cget("text") == "Start learning now"
+        assert "off." in window.learner_text.get("1.0", "2.0")
+        learner.enqueue("how do tides form in the Bay of Fundy", source="open_question", priority=55)
+        window.show_curiosity()
+        until(lambda: "Bay of Fundy (research left it open)" in window.memory_detail.get("1.0", "end"))
+        window.toggle_always()
+        until(lambda: window.always_button.cget("text") == "Learn 24/7: on")
+        assert switch.always and learner.running and window.learning_button.cget("text") == "Stop learning"
+        assert "starts with HAYAT every time" in window.learner_text.get("1.0", "2.0") and "Round-the-clock" in window.status.cget("text")
+        window.toggle_learning()                                   # stops now; the owner's word for the next start stays
+        until(lambda: window.learning_button.cget("text") == "Start learning now")
+        assert switch.always and "off for now; it starts with HAYAT" in window.learner_text.get("1.0", "2.0")
+        window.toggle_always()
+        until(lambda: window.always_button.cget("text") == "Learn 24/7: off")
+        assert not switch.always and not learner.running
+    finally:
+        learner.stop(timeout=10)
+        window.close()
+        close_window(owner)

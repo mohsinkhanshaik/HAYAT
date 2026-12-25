@@ -200,6 +200,28 @@ def test_outlook_cone_uses_its_currency_and_completed_close_anchor(center, quote
         assert center.chart.coords(cones[0])[1] == pytest.approx(center._chart_geometry[2](100))
 
 
+def test_one_failing_part_does_not_stop_the_prices(center, monkeypatch):
+    """The next look was planned at the end of this one: a single error in a drawing stopped the window for good (2026-12-23)."""
+    center.after_cancel(center._tick_id)
+    shown = []
+
+    def fails(value):
+        raise RuntimeError("a drawing that fails")
+    monkeypatch.setattr(center, "show_list", fails)
+    monkeypatch.setattr(center, "show_events", shown.append)
+    monkeypatch.setattr(center, "show_live", lambda: shown.append("live"))
+    for kind in ("list", "events"):
+        center._pending_context[kind] = (0, center._job_context(kind))
+        center._results.put((kind, 0, center._job_context(kind), {"kind": kind}, ""))
+    before = center._tick_id
+    center._tick()
+    assert shown == [{"kind": "events"}, "live"] and center._tick_id != before
+    monkeypatch.setattr(center, "show_live", lambda: fails(None))
+    before = center._tick_id
+    center._tick()
+    assert center._tick_id != before
+
+
 def test_a_wide_next_day_range_leaves_the_candles_readable(center):
     """The price scale took the whole 95 % next-day range, so a day of 15-minute candles moving a twentieth of it
     flattened into one line (screenshot at 1536 x 900, 2026-12-20). The scale takes the likely range; the wide band is

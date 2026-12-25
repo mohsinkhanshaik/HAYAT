@@ -16,9 +16,9 @@ _TITLES = frozenset("dr mr mrs ms mx prof rev fr gen col lt cmdr capt sgt cpl pv
 _PLACES = frozenset("st ste mt mts ft dept univ".split())
 #: After these either a name or a figure follows ("Roe v. Wade", "e.g. Canada").
 _JOINING = frozenset("vs v viz cf e.g i.e".split())
-#: Only before a figure do these continue ("Dec. 25", "No. 4", "c. 1200"); "... in Dec. Scientists ..." ends.
+#: Only before a figure do these continue ("Dec. 25", "No. 4", "c. 1200", "Vaswani et al. (2017)"); "... in Dec. Scientists ..." ends.
 _BEFORE_FIGURES = frozenset("no nos vol vols fig figs eq ch sec art pp p pg ca c approx est hwy jan feb mar apr jun "
-                            "jul aug sep sept oct nov dec mon tue tues wed thu thur thurs fri sat sun".split())
+                            "jul aug sep sept oct nov dec mon tue tues wed thu thur thurs fri sat sun al".split())
 #: Written with stops inside. A capital letter after them usually continues the sentence ("U.S. Navy", "7:20 a.m. EST").
 _DOTTED = re.compile(r"(?i)^(?:[a-z]\.)+[a-z]$|^ph\.d$")
 _INITIAL = re.compile(r"^[A-Z]$")

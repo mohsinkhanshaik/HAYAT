@@ -13,6 +13,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.localtime import day as local_day, minute as local_minute
+
 PAST_READING = re.compile(
     r"(?i)\b(?:the|that|which)\s+(?:article|website|site|page|link|source|study|paper|post|report)s?\s+"
     r"(?:that\s+)?(?:you|u)\s+(?:read|used|cited|quoted|found|showed|opened|visited)\b"
@@ -103,7 +105,7 @@ def past_action_answer(memory: Any, confirmations: Any, text: str, *, days: int 
             for row in rows:
                 tool = str(row["tool"]).lower()
                 if any(word in tool for word in words) and '"success": true' in str(row["result_json"]).lower():
-                    found.append(f"{row['tool']} at {str(row['timestamp'])[:16]}")
+                    found.append(f"{row['tool']} at {local_minute(row['timestamp'])}")
     except Exception:
         found = found or []
     if not found:
@@ -159,7 +161,7 @@ def past_reading_answer(knowledge: Any, text: str, *, days: int = 7, now: dateti
         sources = list(run.get("sources") or [])
     except Exception:
         sources = []
-    when = str(row.get("updated_at") or "")[:10]
+    when = local_day(row.get("updated_at"))
     lines = [f"On {when} I researched “{row.get('query', topic)}”. These are the pages I actually read:"]
     for source in sources[:3]:
         lines.append(f"- {source.get('title') or source.get('domain') or 'page'}: {source.get('final_url') or source.get('url')}")

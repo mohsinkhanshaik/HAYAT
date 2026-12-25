@@ -85,6 +85,13 @@ _ABILITY_SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 
+#: Beside a question for something no tool does. It says what is so before what to do: in its first wording, sent under "These are the real tools ... Answer
+#: only from this", the brain read it out as the answer (live, 2026-12-24).
+NO_TOOL_NOTE = ("None of HAYAT's tools does what this message asks for, also when words of it stand in the name of one. So the honest answer is that you can't do it, said in your own "
+                "words about this very request (it may be meant as a joke, or be about something fictional), together with what you can do for it, if anything really helps. "
+                "The list of accounts is no help here, and nothing has been done.")
+
+
 def tool_reference(registry: Any, understanding: Any, text: str) -> str:
     """Ground truth for a question about HAYAT's own tools, or "".
 
@@ -133,9 +140,7 @@ def tool_reference(registry: Any, understanding: Any, text: str) -> str:
             return ("These are the real tools on this machine for what he is asking about. "
                     "They are registered capabilities. Use the recorded outcomes below to assess reliability; "
                     "registration alone does not prove that the current device, service or permission is ready:\n\n" + listed)
-        return ("No tool matches the complete capability request. Interpret its actual subject, including fictional "
-                "or impossible premises, and answer naturally. Similar words in tool names are not evidence that "
-                "you can perform it. Do not substitute an account/connector menu or claim any action ran.")
+        return NO_TOOL_NOTE
 
     if _ASKING_ABOUT_TOOLS.search(value) or _ASKING_ABOUT_ABILITY.search(value):
         try:
@@ -204,6 +209,8 @@ _DENIAL = re.compile(
     r"(?i)"
     r"\bI\s+(?:cannot|can'?t|am\s+not\s+able\s+to|do\s+not\s+have\s+(?:the\s+)?"
     r"(?:ability|access|a\s+(?:built-?in\s+)?tool|any\s+way))\b"
+    r"|\bI\s+(?:do\s+not|don'?t)\s+have\s+(?:the\s+|any\s+|an?\s+)?(?:ability|access|way|(?:live\s+|real-?time\s+|direct\s+)?(?:internet|web)\s+(?:access|connection))\b"
+    r"|\bI\s+have\s+no\s+(?:way|access|internet|web|live|tools?|ability|camera|webcam)\b"
     r"|\bI\s+(?:do\s+not|don'?t)\s+have\s+(?:a\s+)?(?:built-?in\s+)?tools?\b"
     r"|\bnot\s+something\s+I\s+can\s+(?:enable|do|change)\b"
     r"|\bmy\s+(?:learning|knowledge)\s+(?:process\s+)?relies\s+entirely\s+on\b"
@@ -230,40 +237,62 @@ _DENIAL = re.compile(
 #: nothing and the denial would stand. What makes the claim false is that the
 #: web tools exist and something automated can call them, so the probe asks
 #: for those instead of for the phrase.
+#: Each pattern names the ability as a whole. A word of it is not enough: "I can't see your balance in real time" was read as "I can't learn in the
+#: background", and all 13 alarms in 1,629 real replies were such true limits; one ended in a list of tools instead of an answer (held-out set, 2026-12-24).
+_LEARNS = r"(?:learn\w*|research\w*|stud(?:y|ies|ying)|updat\w+\s+(?:my|its)|improv\w+\s+(?:my|its|myself))"
+_ALONE = (r"(?:autonomous(?:ly)?|real[-\s]?time|continuously|on\s+my\s+own|by\s+myself|when\s+you\s+(?:aren['’]?t|are\s+not)|"
+          r"outside\s+(?:of\s+)?our\s+(?:direct\s+)?chat)")
 _DENIED_ABILITIES: tuple[tuple[str, "re.Pattern[str]", str], ...] = (
     ("browse or scrape the web", re.compile(
-        r"(?i)\b(?:scrap(?:e|ing)|browse|browsing|crawl|surf|internet|online|"
-        r"live\s+websites?|the\s+web|web\s+search)\b"),
+        r"(?i)\bscrap(?:e|ing)\b|\bcrawl(?:ing)?\b|\bsurf(?:ing)?\b|\blive\s+websites?\b|\bweb\s+search\b|\bbrows(?:e|ing)\b(?!\s+(?:history|logs?|sessions?|records?|data)\b)"
+        r"|\b(?:internet|web)\s+(?:access|connection|browsing)\b|\baccess\s+(?:to\s+)?(?:the\s+)?(?:live\s+)?(?:internet|web)\b|\bfrom\s+the\s+(?:internet|web)\b"
+        r"|\bonline\s+(?:sources?|information|data|content|articles?|resources?|search(?:es)?)\b"
+        r"|\b(?:look\w*|search\w*|check\w*|go|going|connect\w*|reach|use|using)\s+(?:(?:for|to)\s+)?(?:(?:it|that|this|things|anything|them)\s+)?(?:up\s+)?(?:on\s+)?(?:the\s+(?:internet|web)|online)\b"),
      "fetch a public web page"),
     ("run background learning", re.compile(
-        r"(?i)\b(?:background|autonomous(?:ly)?|real-?time|continuously|"
-        r"on\s+my\s+own|by\s+myself|when\s+you\s+(?:aren'?t|are\s+not)\b|"
-        r"outside\s+of\s+our\s+(?:direct\s+)?chat|waiting\s+for\s+your)\b"),
+        r"(?i)\bbackground\s+(?:process\w*|tasks?|jobs?|learning|research|work\w*|loops?|activity)\b|\bwaiting\s+for\s+you(?:r)?\b"
+        r"|\b(?:happens?|run(?:s|ning)?|work(?:s|ing)?|learn(?:s|ing)?|operat\w+)\b[^.!?\n]{0,40}\bin\s+the\s+background\b"
+        rf"|\b{_LEARNS}\b[^.!?\n]{{0,90}}\b{_ALONE}\b|\b{_ALONE}\b[^.!?\n]{{0,90}}\b{_LEARNS}\b"),
      "fetch a public web page"),
     # Asking to be handed content is itself the denial. "You will need to copy
     # and paste that content into our chat for me to process it" names no web
     # word at all, yet it is the same false claim: that it cannot go and get
     # the article, document or page for itself.
     ("fetch that for yourself", re.compile(
-        r"(?i)\b(?:copy\s+and\s+paste|paste\s+(?:it|that|the\s+\w+))\b"
-        r"|\bprovide\s+me\s+with\s+(?:the\s+)?(?:specific\s+)?(?:text|content|data|article)\b"
-        r"|\bhave\s+to\s+provide\s+me\b"),
+        r"(?i)\bpaste\s+(?:(?:it|that|this|the|its)\s+)?(?:\w+\s+)?(?:articles?|pages?|websites?|sites?|contents?|links?|urls?)\b"
+        r"|\bprovide\s+me\s+with\s+(?:the\s+|that\s+)?(?:articles?|pages?|websites?|links?)\b"),
      "fetch a public web page"),
-    ("see through the camera", re.compile(r"(?i)\b(?:camera|webcam|see\s+you|look\s+at)\b"),
+    ("see through the camera", re.compile(r"(?i)\b(?:camera|webcam|see\s+you|look\s+at\s+(?:you|your\s+(?:face|room|desk|screen|surroundings)))\b"),
      "capture a camera frame"),
     ("read files on this machine", re.compile(
-        r"(?i)\b(?:read\s+(?:a\s+)?(?:file|document|pdf)|open\s+(?:a\s+)?file|"
-        r"access\s+(?:your\s+)?files?)\b"),
+        r"(?i)\b(?:read\s+(?:a\s+)?(?:files?|documents?|pdfs?)|open\s+(?:a\s+)?files?|"
+        r"access\s+(?:your\s+)?files?)\b(?!\s+(?:on\s+(?:another|other|your\s+(?:phone|old|other|work))|that|which|without|you\s+haven['’]?t)\b)"),
      "read a file"),
     # "I don't have a built-in image generation tool, use DALL-E or Stable
     # Diffusion and share the result with me" -- said with generate_image and
     # generate_video registered and a local diffusion engine installed.
     ("generate images and video", re.compile(
-        r"(?i)\b(?:image\s+generation|generat(?:e|ing)\s+(?:an?\s+)?(?:image|picture|video|clip)|"
-        r"creat(?:e|ing)\s+(?:an?\s+)?(?:image|picture|video|clip)|make\s+(?:an?\s+)?(?:image|picture)|"
-        r"dall-?e|midjourney|stable\s+diffusion)\b"),
+        r"(?i)\bimage\s+generation\b|\b(?:generat(?:e|ing)|creat(?:e|ing)|mak(?:e|ing))\s+(?:an?\s+)?(?:images?|pictures?|videos?|clips?)\b"
+        r"(?!\s+(?:of|that|which|with|without|like|showing|from)\b)|\b(?:dall-?e|midjourney|stable\s+diffusion)\b"),
      "generate an image"),
 )
+
+#: The area of the guide that says how each of these works, for the reply when the brain denies it twice.
+AREA_OF_ABILITY = {"browse or scrape the web": "research", "run background learning": "learning", "fetch that for yourself": "research",
+                   "see through the camera": "senses", "read files on this machine": "files", "generate images and video": "media"}
+
+
+#: "I can't see your street from here" is true while this computer's camera is off or shows a room: told that this is false, the brain answered
+#: "You're right, I do have a camera" and made up a list of cameras (held-out set, 2026-12-24).
+_THIS_SIGHT = re.compile(r"(?i)\b(?:outside|outdoors|street|driveway|parked|parking|window|garden|yard|neighbou?r\w*|behind\s+you|next\s+to\s+you|your\s+(?:house|home|car|flat|door|room|surroundings|location|location's)|"
+                         r"from\s+here|unless|until|if\s+you|(?:switch|turn)(?:ed)?\s+(?:it\s+|the\s+camera\s+)?on|is\s+off|isn['’]t\s+on|is\s+not\s+on|pointed|pointing|right\s+now|at\s+the\s+moment|at\s+this\s+moment)\b")
+_NO_CAMERA_AT_ALL = re.compile(r"(?i)\b(?:have|got|has|with)\s+(?:no|(?:not\s+)?(?:a|any|access\s+to\s+(?:a|any|your|the)))\s+(?:camera|webcam|eyes)s?\b(?!\s+(?:feed|outside|there|pointed|pointing|on|that|which|view|looking|at)\b)")
+
+
+def _only_out_of_sight(text: str) -> bool:
+    """Every sentence that denies something is about one place or moment, and none says there is no camera."""
+    denials = [sentence for sentence in re.split(r"(?<=[.!?])\s+|\n+", text) if _DENIAL.search(sentence)]
+    return bool(denials) and all(_THIS_SIGHT.search(sentence) for sentence in denials) and not any(_NO_CAMERA_AT_ALL.search(sentence) for sentence in denials)
 
 
 def denies_a_real_capability(registry: Any, text: str) -> str:
@@ -284,7 +313,7 @@ def denies_a_real_capability(registry: Any, text: str) -> str:
     spend money, or saying it cannot do something it genuinely cannot, is a
     true sentence and must survive untouched.
     """
-    value = str(text or "")
+    value = str(text or "").replace("’", "'")
     if not value.strip() or registry is None or not _DENIAL.search(value):
         return ""
     try:
@@ -304,8 +333,10 @@ def denies_a_real_capability(registry: Any, text: str) -> str:
                          and not re.search(r"(?i)\bpaste\b|\bopen\s+(?:it|your|the)\b", sentence))
         if not _DENIAL.search(value):
             return ""
+    # The denial and the ability stand in one sentence: "I don't know who sells it. Browse the shop's page" denies nothing.
+    denials = [sentence for sentence in re.split(r"(?<=[.!?])\s+|\n+", value) if _DENIAL.search(sentence)]
     for ability, pattern, probe in _DENIED_ABILITIES:
-        if not pattern.search(value):
+        if not any(pattern.search(sentence) for sentence in denials) or ability == "see through the camera" and _only_out_of_sight(value):
             continue
         if _tools_for_ability(registry, names, probe):
             return ability

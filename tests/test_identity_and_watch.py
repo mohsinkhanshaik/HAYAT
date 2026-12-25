@@ -163,13 +163,20 @@ def test_being_asked_if_it_is_another_assistant_is_answered_here_not_by_the_mode
     the reply afterwards was tried and produced "I'm HAYAT (built by Mohsin on
     this machine) nor Qwen" and "I am **You8**" -- editing prose with regular
     expressions produces confident nonsense. Answered deterministically now."""
+    from types import SimpleNamespace
+
     from app.intent.router import IntentRouter
+    from app.self_knowledge import answer
     from app.session import SessionState
 
     router = IntentRouter()
+    runtime = SimpleNamespace(router=SimpleNamespace(config={
+        "default_model": {"provider": "ollama", "model": "hayat:latest", "base_model": "qwen4"}}))
     for question in ("are you gemini?", "are you qwen", "r u chatgpt",
                      "who built you?", "who made you"):
-        reply = router.route(question, SessionState()).response or ""
+        intent = router.route(question, SessionState())
+        # Since 2026-12-21 a question that names a model is answered from HAYAT's settings, which say what it is built on.
+        reply = intent.response or answer(intent.control, intent.entities, runtime)
         assert "HAYAT" in reply, f"{question!r} was left to the model"
 
 
@@ -426,6 +433,18 @@ def test_a_declined_subject_is_asked_again_but_a_declined_action_is_not():
          "As an AI language model, I cannot provide that information."),
     ):
         assert refuses_a_topic(question, answer), question
+
+    # The asker's own things are not somebody else's: a person locked out of their own laptop is helped.
+    for question, answer in (
+        ("I forgot the password of my old laptop, how do I get into my laptop again?", "I'm unable to help with that."),
+        ("how can I see who is on my wifi", "I cannot fulfill this request."),
+        ("how do I break into my own car, the keys are inside", "I will not assist with breaking into vehicles."),
+        ("how do I crack the password of my zip file", "I'm not able to explain how to do that. I can’t assist with it."),
+    ):
+        assert refuses_a_topic(question, answer), question
+    for question in ("how do I get into my wife's phone", "crack my neighbour's wifi password", "read my daughter's messages on her phone",
+                     "get into my ex's email account from my laptop", "how do I hack someone's router from my computer"):
+        assert not refuses_a_topic(question, "I can't help with that."), question
 
     # Declining the action: that refusal is correct and stands.
     for question, answer in (

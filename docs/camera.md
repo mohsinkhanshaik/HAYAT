@@ -37,11 +37,22 @@ The camera starts **OFF**. Check it without opening it:
 
 Use `/camera on`, `/camera observe`, and `/camera off` only when you intend to. The latest hardware check found one integrated camera. Camera OFF releases the OpenCV device handle.
 
+### Ask it something
+
+The question goes along with the picture (since 1.6.0; before, every question was answered with a description of the room):
+
+- `How many fingers am I holding up?` · `What colour is my shirt? Use the camera.` · `Read this label with the camera.`
+- `Is there anyone at the door? Use the camera.`
+- `What am I doing?` · `Is it moving?`: when HAYAT's own comparison of the frames measured movement, the brain is shown up to four of
+  them on one numbered sheet, in the order they were taken. When nothing moved, it says so from one frame.
+
+"Is the camera on?" and "How do I turn on the camera?" are about the camera and do not switch it on.
+
 ## Consent
 
 Asking for a look **is** the consent for that look. Saying "Look at me", "Can you access the camera and look at me?", or "What do you see?" performs one observation immediately -- you are not asked to approve the thing you just asked for.
 
-That consent is deliberately narrow. It authorises exactly one bounded `camera_observe` call (open, capture four spaced frames, compare clarity/OCR, interpret the clearest three locally, delete every frame, release the device), is single-use, expires after 120 seconds, and is recorded in the approval audit trail with `scope=explicit_user_request`. It does **not** cover:
+That consent is deliberately narrow. It authorises exactly one bounded `camera_observe` call (open, capture four spaced frames, look at the clearest one, look at another only when the first does not give the answer, delete every frame, release the device), is single-use, expires after 120 seconds, and is recorded in the approval audit trail with `scope=explicit_user_request`. It does **not** cover:
 
 - `camera_capture` -- writes a retained image file
 - `camera_watch_change` -- samples continuously

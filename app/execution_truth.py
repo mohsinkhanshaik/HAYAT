@@ -643,6 +643,43 @@ _TEST_REPORT = re.compile(
     r"|\ball\s+(?:\d+\s+)?(?:unit\s+)?tests?\s+(?:passed|pass)\b")
 
 
+#: Money, hours or bills said to stand in the owner's books: "Logged — 3h 30m on The Old Forge", "that's 7 h logged this week", "Done — I'll track that
+#: as an expense". The brain wrote all three with nothing noted anywhere (live, 2026-12-23), and books that are only said to be kept are found empty at
+#: the end of the month. An amount or a time has to stand beside the verb, or the books have to be named; a plain "Noted!" stays what it is.
+_AN_AMOUNT = (r"(?:[$€£₹]\s?\d[\d,.]*|\b\d[\d,.]*\s?(?:h\b|hrs?\b|hours?\b|mins?\b|minutes?\b|[$€£₹]|(?:us\s+)?dollars?\b|euros?\b|pounds?\b|rupees?\b|usd\b|eur\b|gbp\b|inr\b))")
+_THE_BOOKS = r"(?:books|expenses?|ledger|accounts|time\s*(?:sheet|log)|timesheet|time\s+entr(?:y|ies)|income|earnings|billable\s+(?:hours|time)|unbilled\s+(?:hours|time)|client\s+list|invoices?)"
+_NOTED_IN_BOOKS = re.compile(
+    rf"(?i)^\W*(?:(?:done|ok(?:ay)?|got\s+it|all\s+right|sure|great)\W+)?(?:logged|noted|recorded|added|tracked|entered)\b(?!\s+(?:in|at)\s+\d)[^.!?\n]{{0,60}}?{_AN_AMOUNT}(?!\s+(?:is|are|was|were|seems|sounds)\b)"
+    rf"|\b(?:so\s+far|in\s+total|total|today|this\s+(?:week|month|year))\b[^.!?\n]{{0,30}}?\b(?:logged|recorded|tracked)\b[^.!?\n]{{0,40}}?{_AN_AMOUNT}"
+    rf"|\b(?:logged|recorded|tracked)\b[^.!?\n]{{0,30}}?\b(?:so\s+far|in\s+total|today|this\s+(?:week|month|year))\b[^.!?\n]{{0,40}}?{_AN_AMOUNT}"
+    rf"|{_AN_AMOUNT}[^.!?\n]{{0,60}}?\b(?:is|are|has\s+been|have\s+been|now|so\s+far|you(?:'ve|\s+have)|was|were)?\s*(?:now\s+|already\s+)?(?:logged|recorded|noted|on\s+the\s+books|in\s+your\s+books)\b"
+    rf"|\b(?:i|we)(?:'ve|\s+have)?\s+(?:just\s+|now\s+|also\s+)*(?:logged|noted|recorded|added|tracked|entered|put|filed)\b[^.!?\n]{{0,60}}?(?:{_AN_AMOUNT}|\b(?:in|to|as|under|on)\s+(?:an?\s+|the\s+|your\s+|my\s+)?(?:\w+\s+)?{_THE_BOOKS}\b)"
+    rf"|^\W*(?:done|ok(?:ay)?|got\s+it|sure)\b[^.!?\n]{{0,30}}?\bi(?:'ll|\s+will)\s+(?:track|log|record|note|add|keep|book)\b[^.!?\n]{{0,60}}?(?:{_AN_AMOUNT}|\b{_THE_BOOKS}\b)"
+    rf"|(?:^|[—–-]\s*|[,;]\s*(?:and\s+|so\s+)?)i(?:'ll|\s+will)\s+(?:add|log|note|record|put|book)\s+(?:that|this|it|them|both|these)\b[^.!?\n]{{0,60}}?\b(?:accounts?|balance|{_THE_BOOKS})\b")
+#: What the owner has to be talking about for such a sentence to be about the books: money or time of theirs, told or asked for, not "how do I note
+#: expenses?" (an explanation shows examples) and not "I ran 5 miles in 45 minutes".
+_BOOKS_TALK = re.compile(
+    r"(?i)\b(?:spent|paid|pays?|bought|earned|charged?|costs?|worked|billed?|unbilled|invoices?|expenses?|income|hours|clients?|customers?|owes?|owing|books|profit|received|sold|cash|bills?|money|transferred|rate|(?:gave|sent|handed)\s+(?:me|us)\s+\d[\d.,]*)\b"
+    r"|[$€£₹]\s?\d|\d\s?(?:[$€£₹]|dollars?|euros?|pounds?|rupees?)\b")
+#: A bill said to be paid, or the books to be clear, with no payment noted: "Rosa's Bakery paid INV-2026-0001 ($270). That clears your books — nobody
+#: owes you anything now" was the brain's answer to a plain "yes" (live, 2026-12-24). These sentences name the books themselves, so the request needn't.
+_BILL_NUMBER = r"\b(?:INV|INVOICE)[-\s#]?\d{4}-\d{3,}\b"
+_PAID_IN_BOOKS = re.compile(
+    rf"(?i){_BILL_NUMBER}[^.!?\n]{{0,40}}?\b(?:paid|settled|cleared|closed)\b"
+    rf"|\b(?:paid|settled|cleared|closed)\s+(?:off\s+)?(?:(?:the|your|their)\s+)?(?:invoice\s+|bill\s+)?{_BILL_NUMBER}"
+    r"|\b(?:i|we)(?:'ve|\s+have)?\s+(?:just\s+|now\s+|also\s+)*(?:marked|recorded|noted|logged)\b[^.!?\n]{0,60}?\bas\s+(?:paid|settled|closed)\b"
+    r"|\b(?:your|the|that|this|their)\s+(?:invoice|bill)\b[^.!?\n]{0,30}?\b(?:is|has\s+been)\s+(?:now\s+|already\s+)?marked\s+(?:as\s+)?(?:paid|settled|closed)\b"
+    r"|\b(?:that|this|which)\s+(?:clears|settles|closes)\s+(?:up\s+)?(?:your\s+books|the\s+(?:invoice|bill|balance))\b"
+    r"|\byour\s+books\s+are\s+(?:all\s+|now\s+)*(?:clear|settled|square|up\s+to\s+date|updated|balanced)\b"
+    r"|\b(?:nobody|no\s+one)\s+owes\s+you\s+(?:anything|any\s+money|a\s+\w+)\s+(?:now|any\s?more|right\s+now|at\s+the\s+moment)\b")
+#: A figure of the books beside such a sentence was made up with it: "Your profit this month is $240".
+_FIGURE_OF_THE_BOOKS = re.compile(rf"(?i)\byour\s+(?:\w+\s+){{0,2}}?(?:profit|income|earnings|revenue|turnover|books|balance|expenses?|takings)\b[^.!?\n]{{0,60}}?{_AN_AMOUNT}|\bowes?\s+you\b")
+#: "I've added Rosa's Bakery as a client."
+_CLIENT_ADDED = re.compile(r"(?i)\b(?:i|we)(?:'ve|\s+have)?\s+(?:just\s+|now\s+|also\s+)*added\s+[^.!?\n]{1,60}?\b(?:as\s+(?:a|your)\s+(?:new\s+)?(?:client|customer)|to\s+your\s+(?:list\s+of\s+)?(?:clients?|customers?)(?:\s+list)?)\b")
+_EXPLAINS = re.compile(r"(?i)^\W*(?:(?:hey|hi|ok(?:ay)?|so|and|please|hayat)\W+)*(?:how\s+(?:do|does|can|could|should|would|to)\b|what(?:'s|\s+is|\s+are|\s+does|\s+do)\s+(?:an?|the\s+difference|\w+s\b)|explain|define|describe|why|should|can\s+(?:i|you)\s+explain|"
+                       r"give\s+me\s+(?:an?\s+)?(?:example|template)|write|draft|show\s+me\s+how)\b")
+
+
 def claims(text: str, request: str = "") -> list[Claim]:
     """The sentences of a reply that say work was done."""
     request = _INVISIBLE.sub("", str(request or ""))
@@ -660,6 +697,14 @@ def claims(text: str, request: str = "") -> list[Claim]:
             if about_action and not drafting:
                 found.append(Claim("generic", sentence))
             continue
+        paid = any(claim.kind == "paid" for claim in found)
+        if not drafting and not _EXPLAINS.search(request) and not _HYPOTHETICAL.search(plain):
+            if (_PAID_IN_BOOKS.search(plain) and not _NEGATED.search(plain)) or (paid and _FIGURE_OF_THE_BOOKS.search(plain)):
+                found.append(Claim("paid", sentence))
+                continue
+            if _CLIENT_ADDED.search(plain) and not _NEGATED.search(plain):
+                found.append(Claim("books", sentence))
+                continue
         speaks_for_itself = bool(_FIRST_PERSON.search(plain))
         kind, noun = _first_person(plain), ""
         # The claim guard also reads passives ("the emails were sent"); like other impersonal claims they count only
@@ -684,6 +729,10 @@ def claims(text: str, request: str = "") -> list[Claim]:
             # "Test results: All 6 passed ✅" under code that never ran: the request said "then run the tests and tell
             # me the result", nothing ran, and the headline form passed every sentence rule (live, 2026-12-15).
             kind, noun = "run", "tests"
+        if kind in ("", "generic", "save", "schedule") and _NOTED_IN_BOOKS.search(plain) and not _NEGATED.search(plain) and _BOOKS_TALK.search(request) and not _EXPLAINS.search(request) \
+                and not re.search(r"(?i)\b(?:logged|recorded|tracked|noted)\b", request):
+            found.append(Claim("books", sentence))
+            continue
         if not kind or (drafting and kind != "send"):
             continue
         if not speaks_for_itself:
@@ -722,7 +771,14 @@ _BACKERS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     "leads": (frozenset(), ("prospect", "lead", "contact", "networking")),
     "location": (frozenset(), ("location", "geo", "where", "locate")),
     "read": (frozenset({"filesystem_read"}), ("read", "open", "file", "document", "pdf")),
+    # A note or a memory of it counts: it was kept, and the answer says where.
+    "paid": (frozenset(), ("record_payment", "income", "books_", "invoice_list", "invoice_get", "client_list", "business_report", "revenue", "wallet")),
+    "books": (frozenset(), ("expense", "time_", "invoice", "payment", "income", "client", "books", "business", "wallet", "quote", "lead", "revenue", "note", "memor", "remember")),
 }
+
+
+#: What an earlier turn must have run to back a claim, where any work of the kind isn't enough: the books read a minute ago said that the bill is open.
+_EARLIER: dict[str, tuple[str, ...]] = {"paid": ("record_payment", "record_income")}
 
 
 def _matches(kind: str, execution: Execution) -> bool:
@@ -766,7 +822,8 @@ def _verdict(claim: Claim, turn: list[Execution], history: list[Execution], back
         pool = [item for item in turn if _matches(claim.kind, item)]
         # A named operation can be about earlier work ("did the backup finish?"), but only work that succeeded.
         if not any(item.ok for item in pool):
-            pool += [item for item in history if item.ok and _matches(claim.kind, item) and item not in turn]
+            pool += [item for item in history if item.ok and _matches(claim.kind, item) and item not in turn
+                     and (claim.kind not in _EARLIER or any(word in item.tool.lower() for word in _EARLIER[claim.kind]))]
         # Seen, not done: a read this turn whose output names the operation ("Windows says the update finished").
         if not any(item.ok for item in pool) and claim.noun:
             stem = claim.noun.rstrip("s")[:6]
@@ -779,10 +836,35 @@ def _verdict(claim: Claim, turn: list[Execution], history: list[Execution], back
     return Verdict(claim, "unbacked")
 
 
+#: Tools whose output an answer is written from: a page or a file read for the question.
+_READ_FOR_IT = frozenset({"page_read", "capture_web_page", "read_file", "read_editable_file"})
+#: The same work asked for as an order ("..., then send it to Sam"), by kind; "when was it published?" is none.
+_ORDERS = {
+    "backup": r"back\s*up", "send": r"send|post|publish|e-?mail|text|message|forward|tweet|reply", "delete": r"delete|remove|erase|wipe|purge|uninstall|clear|empty",
+    "install": r"install|upgrade|update|patch", "pay": r"pay|transfer|order|purchase|buy|book|reserve", "stop": r"stop|cancel|disable|pause|mute|kill|turn|switch|shut",
+    "schedule": r"schedule|remind|set", "run": r"run|execute|scan|sync|export|restart|reboot|start", "save": r"save|write|export|create|make", "download": r"download",
+    "upload": r"upload", "launch": r"open|launch|start"}
+
+
+def _said_by_what_was_read(claim: Claim, turn: list[Execution], request: str) -> Execution | None:
+    """The page or file an answer was written from, when a claim is what stands in it and not work of HAYAT's.
+
+    Asked when an article was published, "It was published on 15 July 2021" was replaced by "I have no record of a
+    message, email or post being sent" (live, 2026-12-22). Only where the turn did nothing but read, the sentence does
+    not speak of HAYAT, and the request gives no such order."""
+    if not turn or claim.under_way or _FIRST_PERSON.search(claim.sentence) or any(item.tool not in _READ_FOR_IT for item in turn):
+        return None
+    verbs = _ORDERS.get(claim.kind, "|".join(_ORDERS.values()))
+    if re.search(rf"(?i)(?:^\W*|[,;.!?]\s*|\b(?:and|then|please|also|to|now|you|hayat)\s+)(?:{verbs})\b", _INVISIBLE.sub("", request)):
+        return None
+    return next((item for item in reversed(turn) if item.ok), None)
+
+
 def check(text: str, *, request: str = "", turn: Iterable[Execution] = (), history: Iterable[Execution] = (),
           background: bool = False) -> list[Verdict]:
     turn, history = list(turn), list(history)
-    return [_verdict(claim, turn, history, background) for claim in claims(text, request)]
+    return [Verdict(claim, "backed", read) if (read := _said_by_what_was_read(claim, turn, request)) else _verdict(claim, turn, history, background)
+            for claim in claims(text, request)]
 
 
 #: What this turn did not do, said in place of a claim that it did.
@@ -807,6 +889,8 @@ _NOTHING: dict[str, str] = {
     "location": "I didn't look up any location",
     "progress": "nothing is running in the background for this",
     "missing_file": "that file does not exist",
+    "paid": "I noted no payment in your books just now; say for example “Acme has paid the invoice”, and I do",
+    "books": "nothing was noted in your books; say for example “I spent 12.50 on paper” or “I worked 2 hours for” and the client's name, and I note it",
     "generic": "nothing ran for this request",
 }
 #: Asked about the past, the record can only say what it holds: it lives in memory, so a restart empties it.
@@ -818,7 +902,8 @@ _NO_RECORD: dict[str, str] = {
     "schedule": "a reminder, alarm, timer or event being set", "pay": "a payment, order or booking",
     "launch": "a program being opened", "media": "anything being played", "image": "an image being made or changed",
     "avatar": "my face changing", "camera": "a camera being used",
-    "leads": "leads or contacts being found or checked", "location": "a location being looked up",
+    "leads": "leads or contacts being found or checked", "location": "a location being looked up", "books": "that being noted in your books",
+    "paid": "a payment being noted in your books",
     "generic": "that work",
 }
 #: "Did my backup finish?", "how did the upload go?": the claim in the answer is about earlier work.

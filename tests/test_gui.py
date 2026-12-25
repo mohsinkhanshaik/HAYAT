@@ -413,6 +413,27 @@ def test_latest_button_returns_to_newest_chat_reply(gui, monkeypatch):
     assert seen == ["end"]
 
 
+@pytest.mark.parametrize("size, tabs", [("1540x920", True), ("1540x920", False), ("1200x720", False), ("980x560", False)])
+def test_the_search_bar_of_the_chat_is_seen_with_and_without_the_tabs(gui, size, tabs):
+    """Ctrl+F showed nothing where the row of tabs is folded away: the bar was added below everything, where no room was left."""
+    gui.root.geometry(f"{size}-4000-4000")
+    gui.root.deiconify()
+    gui._append("assistant", "HAYAT\nLeeds tomorrow: light rain.")
+    gui.root.update()
+    if not tabs:
+        gui._chat_tabs.pack_forget()
+    try:
+        gui._open_chat_find()
+        gui.root.update()
+        bar = gui._chat_find_bar
+        assert bar.winfo_viewable() and bar.winfo_height() >= 20
+        assert bar.winfo_rooty() + bar.winfo_height() <= gui.chat.winfo_rooty() + 2                     # above the talk
+    finally:
+        gui._close_chat_find()
+        gui.show_view("chat")
+        gui.root.update()
+
+
 def test_copy_selection_is_exact_and_survives_focus_change(gui, monkeypatch):
     copied = []
     monkeypatch.setattr(gui.root, "clipboard_clear", lambda: None)
@@ -1159,7 +1180,9 @@ def test_brain_inspection_gives_graph_space_and_restores_draft(gui):
     gui.show_view("operator")
     assert gui._inspection_active
     assert not gui._compose_surface.winfo_manager()
-    assert gui.brain_range_buttons[900].master is not gui.brain_replay_button.master
+    # One row that wraps when it must: nothing is cut off, and the brain keeps the height of a second row (2026-12-24).
+    row = gui.brain_replay_button.master
+    assert type(row).__name__ == "FlowRow" and gui.brain_range_buttons[900].master is row and gui.brain_motion_button.master is row
     gui.show_view("chat")
     assert gui._compose_surface.winfo_manager() == "pack"
     assert gui.input.get("1.0", "end-1c") == "Draft survives brain inspection"
@@ -2440,14 +2463,14 @@ def test_the_vision_chooser_can_always_be_closed(gui):
         gui.root.withdraw()
 
 
-def test_brain_inspection_preserves_draft_and_separates_controls(gui):
+def test_brain_inspection_preserves_draft_and_keeps_its_controls(gui):
     gui.input.insert("1.0", "Keep my draft")
     gui._operator_suppress_auto_refresh = True
     try:
         gui.show_view("operator")
         gui.root.update_idletasks()
         assert not gui._compose_surface.winfo_manager()
-        assert gui.brain_replay_button.master != next(iter(gui.brain_range_buttons.values())).master
+        assert all(button.winfo_manager() for button in (gui.brain_replay_button, gui.brain_heat_button, *gui.brain_range_buttons.values()))
         gui.show_view("chat")
         assert gui._compose_surface.winfo_manager() == "pack"
         assert gui.input.get("1.0", "end").strip() == "Keep my draft"
@@ -2502,9 +2525,12 @@ def test_the_models_list_says_what_each_model_is_used_for(gui, monkeypatch):
     from app.models.desktop import DesktopModels
 
     monkeypatch.setattr(DesktopModels, "inventory", lambda self: [])
+    gui.root.deiconify()
     gui._open_control_studio("models")
     studio = gui._control_studio
     _wait_for_window(gui, studio)
+    # The list the page asked for on opening is painted first: under load it came after the rows below and cleared them.
+    _wait_until(gui, lambda: not studio.busy and studio.results.empty(), lambda: "the models page to finish its first read")
     try:
         studio.models.selection_remove(*studio.models.selection())
         rows = [{"name": name, "size": 2 * 1024 ** 3, "loaded": False, "vram": 0, "quantization": "Q4"}
@@ -2944,14 +2970,17 @@ def test_the_security_window_lists_bans_and_lifts_them(gui, monkeypatch):
 def test_the_studios_menu_holds_every_launcher_and_the_row_stays_compact(gui):
     menu = gui._studios_menu
     labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
-    assert labels == ["What can HAYAT do?", "Switch window… (Ctrl+`)", "Command Center (everything live)", "Voice", "HAYAT's face (live, lip-synced)", "HAYAT's face: expression library", "Models", "Learn a language", "Learning atlas", "Mind: topics, growth, scorecard", "Tools & connections", "Research lab: robustness, security, models", "Scientific Workbench: data, statistics, relationships", "Connected AI: OpenAI, Anthropic, Gemini", "Languages & persona",
-                      "Searches", 'Reverse engineering (REA)', 'Screen & computer', 'Operation view', 'Private networking', 'Onion page navigator', 'Person detection', 'Enrolled people (local)', 'Local image tools', 'Replica app studio', 'Global intelligence', 'Explore & deep look', 'World atlas & video wall', 'My cameras',
-                      'Wi-Fi sensing (CSI, movement, camera check)', 'Router & home network', 'Around me (hazard radar)', 'Location privacy (who can see where you are)', 'Keys (unlock cameras and stock prices)',
-                      'Research access (contact, robots.txt, site rules)',
-                      'Trade Center (crypto, stocks, world events)', 'Web3 explorer & agentic web (Web 4.0)',
-                      'Accounts & sign-in (Google, Microsoft, GitHub…)', 'Jobs (search, match, apply)', 'HAYAT Wallet (decisions, pots, bills)', 'Portfolio & net worth (USD)', 'Plate recognition (ANPR)',
-                      "Knowledge Library", "Security",
-                      "Business", "OSINT research"]
+    assert labels == ["What can HAYAT do?", "Switch window… (Ctrl+`)", "Everyday", "The world", "Money & work", "HAYAT itself", "Science & pictures", "Safety & keys"]
+    launchers = {sub.entrycget(i, "label") for sub in gui._studio_sections.values() for i in range(sub.index("end") + 1)}
+    # Every window that ever stood in this menu is still in it (47 lines in one list until 2026-12-22; tests/test_gui_places.py).
+    assert launchers == {"Command Center (everything live)", "Voice", "HAYAT's face (live, lip-synced)", "HAYAT's face: expression library", "Models", "Learn a language", "Learning atlas", "Mind: topics, growth, scorecard",
+                         "Tools & connections", "Research lab: robustness, security, models", "Scientific Workbench: data, statistics, relationships", "Connected AI: OpenAI, Anthropic, Gemini", "Languages & persona", "Searches",
+                         "Reverse engineering (REA)", "Screen & computer", "Operation view", "Private networking", "Onion page navigator", "Person detection", "Enrolled people (local)", "Local image tools", "Replica app studio",
+                         "Global intelligence", "Explore & deep look", "World atlas & video wall", "My cameras", "Wi-Fi sensing (CSI, movement, camera check)", "Router & home network", "Around me (hazard radar)",
+                         "Location privacy (who can see where you are)", "Keys (unlock cameras and stock prices)", "Research access (contact, robots.txt, site rules)", "Trade Center (crypto, stocks, world events)",
+                         "Web3 explorer & agentic web (Web 4.0)", "Accounts & sign-in (Google, Microsoft, GitHub…)", "Jobs (search, match, apply)", "HAYAT Wallet (decisions, pots, bills)", "Portfolio & net worth (USD)",
+                         "Plate recognition (ANPR)", "Knowledge Library", "Security (scams, passwords, this computer)", "Business", "OSINT research",
+                         "World prices (gold, oil, currencies, farm goods)"}
     # Every entry invokes a real method without raising.
     for method in ("_open_control_studio", "_open_learn", "_open_languages", "_open_searches", "_open_knowledge", "_open_security",
                    "_open_business", '_open_intelligence', '_open_explore', '_open_atlas', '_open_my_cameras', '_open_keys', '_open_markets', '_open_web3', '_open_accounts', '_open_command_center', '_open_anpr', '_open_portfolio', '_open_money_desk', '_open_sensing', '_open_router', '_open_radar', '_open_location_privacy', '_open_enrolled_faces', '_open_local_image_tools'):
@@ -3107,6 +3136,24 @@ def test_the_guide_opens_the_window_for_an_area(gui, monkeypatch):
         assert opened == ["business"]
     finally:
         guide.destroy()
+
+
+def test_a_button_explains_what_it_does_where_it_stands(gui):
+    """"Save" in the plan editor said "Save the conversation to a file", and "Clear" beside the task search "Clear the screen"."""
+    gui.show_view("task_graph")
+    try:
+        gui.root.update()
+        gui._attach_tooltips()
+        says, waiting = {}, [gui._explorer_panels["task_graph"]]
+        while waiting:
+            widget = waiting.pop()
+            waiting.extend(widget.winfo_children())
+            if widget.winfo_class() == "TButton":
+                says[widget.cget("text")] = getattr(getattr(widget, "_hayat_tooltip", None), "text", "")
+        assert "plan" in says["Save"] and "conversation" not in says["Save"] and "plan" in says["Delete draft"]
+        assert "task" in gui.task_home.clear_button._hayat_tooltip.text and "screen" not in gui.task_home.clear_button._hayat_tooltip.text
+    finally:
+        gui.show_view("chat")
 
 
 def test_help_is_one_key_away_and_the_main_buttons_explain_themselves(gui):

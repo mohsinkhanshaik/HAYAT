@@ -1210,55 +1210,14 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                                ("Eye", self.open_camera_view)):
             ttk.Button(scene_controls, text=title, width=0, style="Hayat.TButton", command=command).pack(side="left", padx=2)
         studios = ttk.Menubutton(scene_controls, text="Studios ▾", style="Hayat.TButton")
-        menu = tk.Menu(studios, tearoff=0, bg=self.PANEL_2, fg=self.WHITE, activebackground=self.GOLD,
-                       activeforeground=self.BLACK, bd=0, font=("Segoe UI", 10))
-        for label, command in (("What can HAYAT do?", self._open_help),
-                               ("Switch window… (Ctrl+`)", self._open_window_switch),
-                               ("Command Center (everything live)", self._open_command_center),
-                               ("Voice", lambda: self._open_control_studio("voice")),
-                               ("HAYAT's face (live, lip-synced)", self._open_face_window),
-                               ("HAYAT's face: expression library", self._open_face_library),
-                               ("Models", lambda: self._open_control_studio("models")),
-                               ("Learn a language", self._open_learn),
-                               ("Learning atlas", self._open_learning_atlas),
-                               ("Mind: topics, growth, scorecard", self._open_mind),
-                               ("Tools & connections", self._open_connections),
-                               ("Research lab: robustness, security, models", self._open_research_lab),
-                               ("Scientific Workbench: data, statistics, relationships", self._open_scientific_workbench),
-                               ("Connected AI: OpenAI, Anthropic, Gemini", self._open_connected_ai),
-                               ("Languages & persona", self._open_languages),
-                               ("Searches", self._open_searches),
-                               ("Reverse engineering (REA)", self._open_reverse_engineer),
-                               ("Screen & computer", self._open_workspace_tools),
-                               ('Operation view', self._open_operation_preview),
-                               ('Private networking', self._open_networking),
-                               ('Onion page navigator', self._open_onion_navigation),
-                               ("Person detection", lambda: self._open_workspace_tools("people")),
-                               ('Enrolled people (local)', self._open_enrolled_faces),
-                               ('Local image tools', self._open_local_image_tools),
-                               ("Replica app studio", lambda: self._open_workspace_tools("replica")),
-                               ('Global intelligence', self._open_intelligence),
-                               ('Explore & deep look', self._open_explore),
-                               ('World atlas & video wall', self._open_atlas),
-                               ('My cameras', self._open_my_cameras),
-                               ('Wi-Fi sensing (CSI, movement, camera check)', self._open_sensing),
-                               ('Router & home network', self._open_router),
-                               ('Around me (hazard radar)', self._open_radar),
-                               ('Location privacy (who can see where you are)', self._open_location_privacy),
-                               ('Keys (unlock cameras and stock prices)', self._open_keys),
-                               ('Research access (contact, robots.txt, site rules)', self._open_research_access),
-                               ('Trade Center (crypto, stocks, world events)', self._open_markets),
-                               ('Web3 explorer & agentic web (Web 4.0)', self._open_web3),
-                               ('Accounts & sign-in (Google, Microsoft, GitHub…)', self._open_accounts),
-                               ('Jobs (search, match, apply)', self._open_jobs),
-                               ('HAYAT Wallet (decisions, pots, bills)', self._open_money_desk),
-                               ('Portfolio & net worth (USD)', self._open_portfolio),
-                               ('Plate recognition (ANPR)', self._open_anpr),
-                               ("Knowledge Library", self._open_knowledge),
-                               ("Security", self._open_security),
-                               ("Business", self._open_business),
-                               ("OSINT research", lambda: self._open_control_studio("osint"))):
+        # In sections: as one list the menu had 47 lines and was taller than a laptop's screen (app/gui_places.py).
+        from app.gui_places import fill_menu
+
+        look = {"bg": self.PANEL_2, "fg": self.WHITE, "activebackground": self.GOLD, "activeforeground": self.BLACK, "bd": 0, "font": ("Segoe UI", 10)}
+        menu = tk.Menu(studios, tearoff=0, **look)
+        for label, command in (("What can HAYAT do?", self._open_help), ("Switch window… (Ctrl+`)", self._open_window_switch)):
             menu.add_command(label=label, command=command)
+        self._studio_sections = fill_menu(self, menu, look)
         studios["menu"] = menu
         studios.pack(side="left", padx=2)
         self._studios_menu = menu
@@ -1954,7 +1913,10 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         commands.extend(WorkspaceCommand("Open " + key, lambda name=key: self.show_view(name), "workspace search")
                         for key in ("memory", "history", "tasks", "task_graph", "gallery", "models", "background"))
         from app.gui_features import inventory_commands
-        commands.extend(inventory_commands(self))
+        from app.gui_places import short_name
+
+        here = {command.label.casefold() for command in commands}               # these carry more words to be found by
+        commands.extend(command for command in inventory_commands(self) if short_name(command.label) not in here)
         commands = list({command.label.casefold(): command for command in commands}.values())
         self._command_palette = CommandPalette(self.root, commands, type(self))
 
@@ -2569,6 +2531,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         learning_controls = ButtonRow(intelligence.body, type(self))
         learning_controls.pack(fill="x", pady=(7, 0))
         self.learning_toggle_button = learning_controls.add("Start Learning", self._toggle_background_learning)
+        self.learning_always_button = learning_controls.add("Learn 24/7", self._toggle_always_learning)
         learning_controls.add("Learn Next", self._learn_next_now)
         learning_controls.add("Skills", self._show_skill_learning)
         learning_controls.add("Evidence & self-check", self._open_knowledge)
@@ -2920,7 +2883,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         descriptions = {name: subtitle for name, _icon, _title, subtitle in self.VIEWS}
         self.view_help.set("Ask a question, attach a file, or choose an action below." if key == "chat"
                            else descriptions.get(key, "Choose an item to inspect it."))
-        self.view_badge.configure(text="Active" if key == "chat" else "Report")
+        self._topic_chip.write("Active" if key == "chat" else "Report")
         self._topic_chip.show(key == "chat")
         for pane in self._explorer_panels.values():
             pane.pack_forget()
@@ -2960,7 +2923,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             pane.configure(relief="raised", bd=2)
             self.chat.pack_forget()
             pane.pack(fill="both", expand=True, pady=(2, 8))
-            self.view_badge.configure(text="Workspace")
+            self._topic_chip.write("Workspace")
             pane.refresh()
             return
 
@@ -2974,7 +2937,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             pane.configure(relief="raised", bd=2)
             self.chat.pack_forget()
             pane.pack(fill="both", expand=True, pady=(2, 8))
-            self.view_badge.configure(text="Workspace")
+            self._topic_chip.write("Workspace")
             pane.refresh()
             return
 
@@ -3043,16 +3006,25 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         from app.models.streaming import answer_stream, GenerationCancelled, check_cancelled
         cancel = cancel if cancel is not None else self._generation_cancel or threading.Event()
         try:
+            checked = getattr(self.runtime.conversation, "last_assessment", None)
             with answer_stream(self._stream_preview.publish, cancel):
                 reply = self.runtime.assistant.handle(text, source="gui")
                 check_cancelled()
+            # Written by the brain (and checked for completeness), or by one of HAYAT's tools: what the status bar's "Answer" says.
+            now = getattr(self.runtime.conversation, "last_assessment", None)
+            self._answered_by = "brain" if now is not None and now is not checked else "tool"
             if reply.display_response:
                 from app.execution import execution_scope
 
                 metadata = getattr(getattr(reply, "response", None), "metadata", None) or {}
-                with execution_scope(turn_id=metadata.get("turn_id"), task_id=getattr(reply, "task_id", None)):
-                    self._post(self._append, "assistant", f"HAYAT\n{reply.display_response}")
                 outbound = metadata.get("outbound")
+                shown = reply.display_response
+                if outbound:
+                    from app.outbound import without_sent_line
+
+                    shown = without_sent_line(shown, outbound)
+                with execution_scope(turn_id=metadata.get("turn_id"), task_id=getattr(reply, "task_id", None)):
+                    self._post(self._append, "assistant", f"HAYAT\n{shown}")
                 if outbound:
                     self._post(self._append_privacy_line, outbound)
                 from app.gui_reading import changes_of, topic_of
@@ -3475,19 +3447,35 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
     def _insert_formatted(self, body: str, tag: str) -> None:
         """A reply with its Markdown and maths shown as formatting, not symbols."""
         from app.gui_emoji import insert as emoji_insert
+        from app.gui_places import with_places
         from app.gui_rich import markdown_segments
 
         body = re.sub(r"\n{3,}", "\n\n", body)
-        for segment in markdown_segments(body):
+        for segment in with_places(markdown_segments(body)):
             tags = (tag, "md_body", *segment.tags)
             if segment.href:
                 self._media_serial += 1
                 link_tag = f"source_{self._media_serial}"
                 self.chat.tag_config(link_tag, foreground=self.ROYAL_SOFT, underline=True)
-                self.chat.tag_bind(link_tag, "<Button-1>", lambda _e, url=segment.href: self._open_source(url))
+                self.chat.tag_bind(link_tag, "<Button-1>", lambda _e, url=segment.href: self._follow_link(url))
+                self.chat.tag_bind(link_tag, "<Enter>", lambda _e: self.chat.configure(cursor="hand2"))
+                self.chat.tag_bind(link_tag, "<Leave>", lambda _e: self.chat.configure(cursor=""))
                 tags += (link_tag,)
             emoji_insert(self.chat, "end", segment.text, tags)
         self.chat.insert("end", "\n", tag)
+
+    def _follow_link(self, url: str) -> str:
+        """A link in a reply: a web page, or one of HAYAT's own windows ("Studios → Keys")."""
+        from app.gui_places import SCHEME, open_place
+
+        if not url.startswith(SCHEME):
+            return self._open_source(url)
+        try:
+            open_place(self, url)
+        except Exception as error:
+            self._record_failure("Opening a window from the chat", error)
+            self._append("error", f"{url.removeprefix(SCHEME)} could not be opened. See Diagnostics.")
+        return "break"
 
     @staticmethod
     def _open_source(url: str) -> str:
@@ -3790,10 +3778,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
     def _embed_document_card(self, path: Any, preview: dict[str, Any]) -> None:
         is_pdf = path.suffix.lower() == ".pdf"
-        pages = preview.get("pages")
-        counted = (f" · {pages} page{'s' if pages != 1 else ''}" if is_pdf and pages else
-                   f" · {pages} sheet{'s' if pages != 1 else ''}" if path.suffix.lower() == ".xlsx" and pages else
-                   f" · {pages} slide{'s' if pages != 1 else ''}" if path.suffix.lower() == ".pptx" and pages else "")
+        from app.gui_rich import parts_of
+
+        counted = f" · {parts_of(preview)}" if parts_of(preview) else ""
         self.chat.insert("end", "\n")
         self.chat.insert("end", f"\U0001f4c4  {preview['name']}   {preview['kind']} · {preview['size']}{counted}\n",
                          "doc_title")
@@ -3832,6 +3819,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             self.chat.tag_bind(tag_name, "<Button-1>", callback)
 
     def _finish_document_preview(self, key: str, preview: dict[str, Any]) -> None:
+        from app.gui_rich import parts_of
+
         ranges = self.chat.tag_ranges(key)
         if not ranges:
             return  # cleared/trimmed messages must not resurrect themselves
@@ -3853,7 +3842,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 self._inline_images.append(photo)
                 self.chat.image_create(key, image=photo, padx=12, pady=4)
                 self.chat.insert(key, "\n")
-            info = " · ".join(str(v) for v in (preview.get("size"), f"{preview['pages']} pages / sheets / slides" if preview.get("pages") else None) if v)
+            info = " · ".join(str(v) for v in (preview.get("size"), parts_of(preview)) if v)
             if info:
                 self.chat.insert(key, info + "\n", "doc_line")
             for line in preview.get("lines", []):
@@ -4543,6 +4532,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             else:
                 label = "Start Learning"
             self.learning_toggle_button.configure(text=label)
+            switch = getattr(self.runtime, "learning_switch", None)
+            if switch is not None:
+                self.learning_always_button.configure(text="24/7 is on" if switch.always else "Learn 24/7")
 
     def _paint_mindstream(self, activity: dict[str, Any]) -> None:
         """Paint cached operational state; never probe storage on the UI loop."""
@@ -4719,8 +4711,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         # Whether the last answer passed the completeness check, and how long
         # it was. A silent quality gate is one nobody can tell is working.
         check = getattr(self.runtime.conversation, "last_assessment", None)
-        if check is None:
-            self.pills["answer"].set("none yet", False)
+        by = getattr(self, "_answered_by", "")
+        if by == "tool" or check is None:
+            self.pills["answer"].set("by a tool" if by == "tool" else "none yet", True if by == "tool" else False)
         elif check.complete:
             self.pills["answer"].set(f"{check.depth.label} · {check.word_count}w", True)
         else:
@@ -4972,6 +4965,16 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         self._mindstream_add(
             "learning", "Background learning resumed" if learner.running and not learner.paused
             else "Background learning paused", "notable")
+        self._next_slow_poll = 0.0
+
+    def _toggle_always_learning(self) -> None:
+        """Whether the learner starts with HAYAT every time: the owner's word, kept (app/learning/always.py)."""
+        switch = getattr(self.runtime, "learning_switch", None)
+        if switch is None:
+            self._append("error", "Learning on my own isn't available in this session.")
+            return
+        order = {"do": "stop" if switch.always else "always"}
+        self._owner_control("Round-the-clock learning", lambda: switch.obey(order), lambda said: self._append("system", str(said)))
         self._next_slow_poll = 0.0
 
     def _learn_next_now(self) -> None:
@@ -5683,15 +5686,18 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if window is not None and window.winfo_exists():
             window.world_atlas('')
 
-    def _open_keys(self) -> None:
-        """Free developer keys: more camera networks and exact stock prices, stored in the local .env."""
+    def _open_keys(self, name: str = "") -> None:
+        """Free developer keys: more camera networks, exact stock prices and job sites, stored in the local .env.
+        With a name, the window opens at that key's row."""
         from app.gui_keys import KeysWindow
         window = getattr(self, '_keys_window', None)
         if window is not None and window.winfo_exists():
             window.deiconify()
             window.lift()
-            return
-        self._keys_window = KeysWindow(self)
+        else:
+            window = self._keys_window = KeysWindow(self)
+        if name:
+            window.reveal(name)
 
     def _open_research_access(self) -> None:
         """The owner's research choices: contact, robots.txt, the GitHub sign-in, site rules, recent refusals."""
@@ -5726,8 +5732,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             return
         self._anpr_window = AnprDashboard(self)
 
-    def _open_markets(self) -> None:
-        """The read-only Trade Center: crypto markets, charts, order books and blockchain state."""
+    def _open_markets(self, page: str = "") -> None:
+        """The read-only Trade Center: crypto and shares with charts and order books, world prices, blockchain state."""
         from app.gui_markets import TradeCenter
         if getattr(self.runtime, 'markets', None) is None:
             self._append('error', 'The Trade Center is unavailable in this runtime.')
@@ -5736,8 +5742,11 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         if window is not None and window.winfo_exists():
             window.deiconify()
             window.lift()
-            return
-        self._markets_window = TradeCenter(self)
+        else:
+            window = self._markets_window = TradeCenter(self)
+        if page:
+            from app.gui_places import show_page
+            show_page(window, page)
 
     def _open_downloads(self) -> None:
         """Downloads & web activity: active downloads, the history of files, models and videos, and every web request."""
@@ -6264,8 +6273,10 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
     def _pack_chat_find_bar(self) -> None:
         # Sit above the chat tabs when they are shown; a compact/folded layout may hide them, and pack(before=...)
         # a widget that is not itself packed raises "isn't packed", so only use before= when the tabs are managed.
-        options = {"before": self._chat_tabs} if self._chat_tabs.winfo_manager() else {}
-        self._chat_find_bar.pack(fill="x", pady=(4, 2), **options)
+        # Without the tabs it goes above the talk itself: added at the end it had no room left, and Ctrl+F showed nothing (2026-12-24).
+        below = self._chat_tabs if self._chat_tabs.winfo_manager() else next(
+            (part for part in self._chat_find_bar.master.pack_slaves() if str(part.pack_info().get("expand")) == "1" and part is not self._chat_find_bar), None)
+        self._chat_find_bar.pack(fill="x", pady=(4, 2), **({"before": below} if below is not None else {}))
 
     def _open_chat_find(self) -> None:
         if self.current_view != "chat":
@@ -6481,6 +6492,9 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 lines.append(attachment.describe())
                 lines.append("  " + ("remembered — ask me about it any time"
                                      if attachment.memory_id else "not stored"))
+                from app.table_questions import remember as table_attached
+                if asks := table_attached(self.runtime.session, path):
+                    lines.append("  " + asks)
                 lines.append("")
             if remembered == len(paths):
                 status = f"Remembered {remembered} file{'s' if remembered != 1 else ''} · ready for questions"

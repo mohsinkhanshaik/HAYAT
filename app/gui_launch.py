@@ -57,6 +57,7 @@ class LaunchTab:
                                ("Make website", self.make_website),
                                ("Undo step", self.undo_step), ("Mark step done", self.mark_done)):
             ttk.Button(progress, text=label, style="Hayat.TButton", command=command).pack(side="right", padx=(6, 0))
+        ttk.Button(progress, text="Do this step", style="HayatAccent.TButton", command=self.do_step).pack(side="right", padx=(6, 0))
         self.next_var = DisplayVar(studio, "")
         tk.Label(self.body, textvariable=self.next_var, bg=p.PANEL, fg=p.GOLD_SOFT, font=("Segoe UI", 10), anchor="w",
                  justify="left", wraplength=880).pack(fill="x", pady=(4, 6))
@@ -68,6 +69,7 @@ class LaunchTab:
                                               ("by", "Ticked by", 110)), set(), height=8)
         self.steps.tag_configure("done", foreground=p.OLIVE_SOFT)
         self.steps.tag_configure("next", foreground=p.GOLD_SOFT)
+        self.steps.bind("<Double-1>", lambda _event: self.do_step())
         tables.add(checklist, stretch="always", minsize=120)
         lower = tk.Frame(tables, bg=p.PANEL)
         row = tk.Frame(lower, bg=p.PANEL)
@@ -220,6 +222,26 @@ class LaunchTab:
             self.studio.status_var.set("Select a step first.")
             return None
         return selected[0]
+
+    def do_step(self) -> str:
+        """Open what the chosen step needs (the next open one when none is chosen): a form, a page, or a question for HAYAT."""
+        if not self._need_venture():
+            return ""
+        rows = self.steps.get_children()
+        step = (self.steps.selection() or [row for row in rows if "next" in self.steps.item(row, "tags")] or rows)[0]
+        status = self.launch.status(self.current)
+        asks = {"research": f"What do others charge for this, and is there demand? {status['offer']}",
+                "legal": f"What must I register and which taxes apply where I live, for this business: {status['offer']}",
+                "store": f"Which store suits this product, and what does each charge? {status['offer']}"}
+        opens = {"offer": self.start_form, "price": self.service_form, "profile": self.studio.details_form, "payment": self.studio.details_form, "website": self.make_website,
+                 "marketing": self.make_marketing, "leads": lambda: self.studio.show_tab("Leads"), "outreach": lambda: self.studio.show_tab("Leads"), "first_invoice": self.studio.create_invoice,
+                 "withdrawal": self.studio.payout_form, "product": lambda: self.studio.show_tab("Products"), "package": lambda: self.studio.show_tab("Products"),
+                 "first_sale": lambda: self.studio.show_tab("Products")}
+        if step in asks:
+            self.studio.ask_hayat(asks[step], "The question is in the chat box: change it if you like, then press Send.")
+        elif step in opens:
+            opens[step]()
+        return step
 
     def mark_done(self) -> None:
         step = self._selected_step()

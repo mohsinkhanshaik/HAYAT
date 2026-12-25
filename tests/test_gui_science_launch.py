@@ -64,7 +64,7 @@ def test_scientific_workbench_home_and_menu_routes_preserve_draft(gui, monkeypat
     gui.task_home.science_launch.open_button.invoke()
     assert called == ['science']
     assert gui.input.get('1.0', 'end-1c') == 'Keep my unfinished experiment question.'
-    for menu in (gui.workspace_overflow_menu, gui._studios_menu):
+    for menu in (gui.workspace_overflow_menu, gui._studio_sections["Science & pictures"]):
         labels = [menu.entrycget(index, 'label') for index in range(menu.index('end') + 1)
                   if menu.type(index) == 'command']
         assert any('Scientific Workbench' in label for label in labels)

@@ -35,8 +35,8 @@ def register_package_tools(registry: ToolRegistry, installer: PackageInstaller |
     def uninstall_package(name: str) -> dict[str, Any]:
         return packages.uninstall(name).to_dict()
 
-    def package_status() -> dict[str, Any]:
-        return packages.status()
+    def package_status(name: str = "") -> dict[str, Any]:
+        return packages.status(name)
 
     registry.register(
         "install_package",
@@ -66,8 +66,8 @@ def register_package_tools(registry: ToolRegistry, installer: PackageInstaller |
     )
     registry.register(
         "package_status",
-        "Report what has been installed, what was refused, and which environment is used.",
-        {"type": "object", "properties": {}},
+        "Report what has been installed, what was refused, and which environment is used. With a name: whether that program or Python package is installed on this computer, and its version.",
+        {"type": "object", "properties": {"name": {"type": "string", "maxLength": 80}}},
         "low", "dependency_inspect", package_status,
     )
     return packages

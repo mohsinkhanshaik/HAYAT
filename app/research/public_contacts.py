@@ -358,13 +358,13 @@ def _query_plan(person, official_url, depth):
 def _tor_resources(manager, check):
     """Dedicated required-Tor adapters cannot silently inherit a direct fallback."""
     from app.research.onion import TorRequiredFetcher
-    from app.research.search import BingRssSearch, DuckDuckGoHtmlSearch, SearchProviderChain
+    from app.research.search import BingRssSearch, DuckDuckGoHtmlSearch, MwmblSearch, SearchProviderChain
     settings = getattr(manager, 'settings', {})
     timeout = max(5, min(20, float(settings.get('request_timeout_seconds', 20))))
     fetcher = TorRequiredFetcher('HAYAT-PublicContacts/1.0', timeout=timeout, delay=.35,
                                  respect_robots=True, check=check)
     search = SearchProviderChain([DuckDuckGoHtmlSearch(timeout=timeout, require_tor=True),
-                                  BingRssSearch(timeout=timeout, require_tor=True)])
+                                  BingRssSearch(timeout=timeout, require_tor=True), MwmblSearch(timeout=timeout, require_tor=True)])
     return fetcher, search
 
 

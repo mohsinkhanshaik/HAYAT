@@ -88,7 +88,24 @@ VALUE_PATTERNS: list[tuple[str, re.Pattern[str], int]] = [
         ),
         1,
     ),
+    # Numbers that open a bank account or a door, only beside the word that says so: 4711 alone is a number like any other.
+    ("pin", re.compile(r"(?i)\bpin(?:\s+(?:code|number))?(?:\s+(?:for|of|to)\s+[\w' ]{1,30}?)?\s*(?:is|was|=|:)\s*(\d{3,8})\b"), 1),
+    ("card_security_code", re.compile(r"(?i)\b(?:cvv2?|cvc2?|(?:card(?:'s)?\s+)?security\s+code)\s*(?:is|was|=|:)?\s*(\d{3,4})\b"), 1),
+    ("payment_card", re.compile(r"(?i)\b(?:cards?|visa|master\s?card|amex|american\s+express|maestro)\b[^\n\d]{0,40}((?:\d[ -]?){12,18}\d)\b"), 1),
 ]
+#: These are short by nature; everything else under eight characters is too likely an ordinary word.
+_SHORT = {"pin", "card_security_code"}
+#: Card numbers that payment companies publish for testing (https://docs.stripe.com/testing): no secret, and useful to talk about.
+_TEST_CARDS = {"4242424242424242", "4000056655665556", "5555555555554444", "5200828282828210", "2223003122003222", "5105105105105100", "378282246310005", "371449635398431", "6011111111111117", "4111111111111111",
+               "4012888888881881", "30569309025904", "3566002020360505"}
+
+
+def _is_card(text: str) -> bool:
+    """Whether a number is a real card's: the last digit is a check on the others (ISO/IEC 7812)."""
+    digits = [int(sign) for sign in text if sign.isdigit()]
+    if "".join(map(str, digits)) in _TEST_CARDS or not 13 <= len(digits) <= 19:
+        return False
+    return sum(digit if at % 2 == 0 else digit * 2 - 9 * (digit > 4) for at, digit in enumerate(reversed(digits))) % 10 == 0
 
 #: Words that follow "password"/"token" in ordinary prose about a credential
 #: rather than being the credential. Without these, "the password is incorrect"
@@ -177,9 +194,9 @@ def scan(text: str, *, extra_values: Iterable[str] | None = None) -> list[Findin
     for kind, pattern, group in VALUE_PATTERNS:
         for match in pattern.finditer(text):
             captured = match.group(group)
-            if not captured or len(captured) < _MINIMUM_LENGTH:
+            if not captured or len(captured) < _MINIMUM_LENGTH and kind not in _SHORT:
                 continue
-            if _PLACEHOLDER.match(captured.strip()):
+            if _PLACEHOLDER.match(captured.strip()) or kind == "payment_card" and not _is_card(captured):
                 continue
             if kind == "spoken_secret" and captured.strip().strip(".,!?").lower() in _CREDENTIAL_PROSE:
                 continue
@@ -290,3 +307,30 @@ def assert_transmittable(value: Any, label: Sensitivity, *, authorized: bool = F
         raise PermissionError(f"{label.value} data requires explicit authorization before network transmission.")
     if contains_secret(value) and not authorized:
         raise PermissionError("Detected credential material; explicit authorization is required before transmission.")
+
+
+#: "My password is …": the words that may follow without being the password ("is in the blue notebook", "is too weak").
+_ABOUT_IT = {"in", "on", "at", "under", "behind", "inside", "with", "written", "stored", "saved", "kept", "the", "a", "an", "not", "no", "now", "very", "too", "really", "pretty", "quite", "strong", "weak", "good", "bad",
+             "safe", "secure", "old", "new", "long", "short", "different", "same", "always", "never", "my", "his", "her", "their", "our", "your", "something", "easy", "hard", "about", "still", "also", "leaked", "gone",
+             "known", "required", "needed", "wrong", "lost", "forgotten", "changed", "expired", "somewhere", "only", "for", "to", "used"}
+_TOLD = re.compile(r"(?i)\b(?:pass\s?(?:word|phrase|code)|pwd)s?\b(?:\s+(?:for|of|to|on)\s+[\w' .@-]{1,40}?)?\s*(?:\b(?:is|are|was)\b|=|:)\s*[\"'“‘]?(?P<what>[^\s\"'”’]{3,})")
+_WORDS = re.compile(r"(?i)\b(?:seed|recovery|mnemonic|secret)\s+(?:phrase|words?)\b\s*(?:is|are|:)\s*(?:[a-z]+[\s,]+){5,}[a-z]+")
+_NAMES = {"pin": "A PIN", "card_security_code": "A security code", "payment_card": "A card number"}
+
+
+def too_secret_to_keep(text: str) -> str:
+    """What HAYAT must not take into its memory, as words that start a sentence ("A password"); "" when a fact may be kept.
+
+    "Remember my password is …" was answered "I'll remember that" while the memory only got a redacted line, and a PIN or a card
+    number was kept in plain words (2026-12-22). Where a password is kept ("in the blue notebook") is no secret of this kind."""
+    value = str(text or "")
+    if _WORDS.search(value):
+        return "A recovery phrase"
+    if any(match["what"].strip(".,;!?").lower() not in _ABOUT_IT for match in _TOLD.finditer(value)):
+        return "A password"
+    found = scan(value)
+    return _NAMES.get(found[0].kind, "A key or password") if found else ""
+
+
+NOT_KEPT = ("I didn't save that. {what} doesn't belong in my memory: whoever gets at this computer's files could read it. A password manager is the right place.\n\n"
+            "I can remember where you keep it, for example “remember that my Wi-Fi password is in the blue notebook”.")

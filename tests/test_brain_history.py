@@ -429,7 +429,7 @@ def test_a_look_event_never_carries_what_was_seen(tmp_path):
 
     published = []
     manager = CameraManager({"retain_frames": False}, vision=SimpleNamespace(
-        analyze=lambda path, prompt: {"interpretation": "A person in a red shirt at a desk."}))
+        analyze=lambda path, prompt, **_more: {"interpretation": "A person in a red shirt at a desk."}))
     manager.temp_root = tmp_path
     manager.ocr = SimpleNamespace(status=lambda: {}, read=lambda path: {"available": True, "text": "Private note"})
     manager.capture_backend = Camera()

@@ -12,7 +12,8 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
 **Contents:** [What makes it special](#what-makes-hayat-special) · [Working status and tests](#working-status-and-tests) ·
 [The brain](#the-brain-how-a-request-becomes-an-answer) · [Many models](#many-models-one-voice) ·
 [Chat](#chat-and-understanding) · [Memory and DNA](#memory-recall-and-dna) · [24/7 learning](#learning-around-the-clock) ·
-[Predictions](#predictions-and-how-they-are-checked) · [Research and Tor](#research-the-dark-web-and-source-checking) ·
+[Predictions](#predictions-and-how-they-are-checked) · [Facts and figures](#facts-figures-and-dates-from-their-source) ·
+[Research and Tor](#research-the-dark-web-and-source-checking) ·
 [People and clients](#people-search-client-search-and-faces) · [Jobs](#the-job-search-engine) ·
 [Business](#business-money-and-decisions) · [Markets](#stock-and-crypto-trade-center) ·
 [Global intelligence](#global-intelligence-cameras-and-the-world-map) · [Vision](#vision-cameras-ocr-and-person-detection) ·
@@ -40,17 +41,17 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
   them; predictions are checked against what actually happened.
 - **Zero cost, enforced.** Paid APIs and cloud fallbacks are blocked in code, not just turned off.
 - **Plain answers.** Results are explained in words — never raw JSON or dictionaries.
-- **Huge but tested.** About 264,000 lines of Python across 848 modules, with 13,344 automated tests.
+- **Huge but tested.** About 307,000 lines of Python across 944 modules, with 19,042 automated tests.
 
 ## Working status and tests
 
-For release v1.5.2 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
+For release v1.6.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 
 | Check | Result |
 | --- | --- |
-| Automated tests in this repository | **13,344** (13,153 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
-| Full offline suite on a fresh public build, with no private data or runtime folder | **13,153 passed, 0 failed**, 191 skipped, in about 28 minutes |
-| Tool certification: all 696 tools against admission and approvals, and the prohibited tier asked directly; the 150 network-bound tools also with the network cut (750 calls), and 144 of them once on the real network through Tor | **691 certified** for what was checked, 5 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Automated tests in this repository | **19,042** (18,827 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
+| Full offline suite on a fresh public build, with no private data or runtime folder | **18,827 passed, 0 failed**, 215 skipped, in about 12 minutes in six processes side by side |
+| Tool certification: all 730 tools against admission and approvals, and the prohibited tier asked directly; the 167 network-bound tools also with the network cut (835 calls), and 161 of them once on the real network through Tor | **721 certified** for what was checked, 9 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
 | Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
 | Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
 | GitHub automatic checks on every change | Passing: lint and the core tests on a clean Windows machine |
@@ -90,14 +91,14 @@ independently. A step that fails is re-planned with bounded retries, using what 
 
 ## Many models, one voice
 
-- **Default brain:** HAYAT 35B-A3B Uncensored — Qwen3.6-35B-A3B (HauhauCS uncensored build), a mixture-of-experts
-  model with about 3 billion active parameters per token. On an 8 GB laptop GPU plus system RAM it ran at about 31
-  tokens per second. It also handles vision.
+- **Default brain:** Qwen4-35B-A3B (abliterated), a mixture-of-experts model with about 3.8 billion active parameters
+  per token, published as one file for Ollama and installed by setup. On an 8 GB laptop GPU plus system RAM it writes
+  about 36 tokens per second. It also reads pictures. It keeps what it has already read, so in a long chat the first word
+  comes after about 2 seconds.
 - **How a brain is chosen:** candidates are compared in an intelligence championship of generated, never-seen tasks
   checked by code, with paired statistics and a sealed holdout used once. The December 2026 round chose
-  Qwen4-35B-A3B (abliterated) for the development machine; on its own it scored the same as Qwen3.6, which the
-  published HAYAT package still uses. The measured gain came from the system around the model
-  ([championship report](championship-2026-12-05.md)).
+  Qwen4-35B-A3B; on its own it scored the same as Qwen3.6, the brain before it, whose package is still available. The
+  measured gain came from the system around the model.
 - **Advisors:** other installed models can be consulted — a larger model in DEEP mode, or a specialist that the
   router has *measured* to be better at a kind of task. Their answers come back as a labelled second opinion; HAYAT
   keeps what is right, corrects what is wrong and writes the reply itself (`app/models/council.py`). Advice can
@@ -117,6 +118,10 @@ camera. Corrections replace only what they contradict. A one-line situation summ
 what is waiting) rides along with every reply, so you rarely repeat yourself. Replies are plain language; when a
 task fails, HAYAT says what failed and why.
 
+Short messages and follow-ups are enough: "weather", "and in pounds?", "draw that", "translate that", "make it 8", "what if
+the rent is 900?" go on from the last answer. Two questions in one message get two answers. Figures can be drawn as a chart
+in the chat, from your message, a file, the last answer or a page's table ([prices and charts](prices-and-charts.md)).
+
 ## Memory, recall and DNA
 
 Memory lives in a local SQLite database, in layers that never mix by accident:
@@ -128,7 +133,9 @@ Memory lives in a local SQLite database, in layers that never mix by accident:
 - **Reflection** — what worked, what failed, and what to try next time.
 
 **Recall** blends keyword search (FTS5), local neural embeddings, entity matching, recency, confidence and
-importance. Then **DNA — Dynamic Neural Associations** — follows a graph of links between memories (`supports`,
+importance. It works by meaning: of 30 questions put in other words than the record, 27 find it first, and what you said in
+earlier chats is found the same way. Passwords, PINs, card numbers and recovery phrases are never kept, even when you ask.
+Then **DNA — Dynamic Neural Associations** — follows a graph of links between memories (`supports`,
 `contradicts`, `depends_on`, `caused_by`, `same_entity`, `supersedes` and more), so remembering one fact brings
 back the facts tied to it. Each link has a direction, weight, evidence and a reinforcement count. "DNA" is a name
 for this association graph; it is not biology and it does not change model weights. Unverified web text cannot
@@ -139,7 +146,8 @@ create links. Every memory carries a SHA-256 checksum; tampered rows are quarant
 - **Experience lessons** — before planning, similar past tasks become short lessons ("worked 3 times:
   research_topic"; "read_file failed twice here; what fixed it: search_files → read_file").
 - **Background learning** — when you turn it on, HAYAT uses idle time to research open questions and likely follow-ups from public
-  sources, within a budget, and discovers new official data sources it may use. It pauses while you are working.
+  sources, within a budget, and discovers new official data sources it may use. It pauses while you are working. "Keep
+  learning 24/7", "stop learning" and "learn about tidal energy while I sleep" are the switch ([learning](learning.md)).
 - **Gap analysis** — the situation model lists what it cannot do right now (missing setup, recent failures, tools
   that fail more than they work); the learning atlas finds missing prerequisites in your own studies.
 - **Teaching** — a learning atlas of 12 fields with quizzes, labs and spaced review based on your real answers.
@@ -164,11 +172,38 @@ HAYAT predicts in several places, and every prediction carries its own measured 
 
 It never claims accuracy it has not measured, and it never promises income or price moves.
 
+## Facts, figures and dates from their source
+
+A language model remembers facts roughly. So HAYAT takes what can be looked up or worked out from its source, and says which:
+
+- **One fact, one checked sentence.** "Who is the mayor of Lisbon?" is answered from a few pages in about 7 to 10 seconds. The full
+  research runs only when that doesn't settle it ([quick facts](quick-facts.md)).
+- **Prices and rates:** "100 dollars in rupees", "gold price in Dubai", oil, farm goods, share indexes and the opening hours of eight
+  exchanges ([prices and charts](prices-and-charts.md)).
+- **Countries, towns and the world:** 63 World Bank series for 217 countries as an answer, a ranking, a map or on the 3D globe; the
+  people of a town from Wikidata; "what do people die of in Japan?" from Our World in Data
+  ([country figures](country-figures.md)).
+- **The calendar and the sky:** about 110 holidays and feasts, clock changes, sunrise, prayer times, Moon phases and eclipses are
+  worked out on your computer ([exact questions](exact-questions.md)).
+- **Your spreadsheets:** the brain writes one read-only query, SQLite runs it on every row, and code puts the figures into the
+  sentence, so no number is made up ([table questions](table-questions.md)).
+- **Studies:** "which studies show that ...?" is answered from the studies themselves, also from those that found the opposite
+  ([studies](studies.md)).
+- **The news and the weather:** "what's in the news?" gives the headlines of BBC News and Al Jazeera with links, "more about 2" reads
+  that story; "Lisbon weather" or "7-day forecast for Lisbon as a picture".
+
+What HAYAT tells from its own memory is gone over statement by statement; doubtful details are left out or looked up
+([facts from memory](facts-from-memory.md)).
+
 ## Research, the dark web and source checking
 
 - **Web research** runs in the background and reports back with the pages it actually read. Claims are checked
-  against those pages; freshness and conflicts are shown. Free providers only (DuckDuckGo, Bing, Wikipedia and
-  official data APIs), always respecting robots.txt.
+  against those pages; freshness and conflicts are shown. Free providers only (DuckDuckGo, Bing, Mwmbl, Wikipedia
+  and official data APIs), always respecting robots.txt. A list that is about something else than the question is
+  thrown away and the next provider is asked.
+- **A page and its rows:** name a page and ask ("which book on that page is the cheapest?", "get the stories with
+  their points and comments", "save that as Excel"). HAYAT reads the tables and listings itself and counts, sorts and
+  filters them by program, so the numbers are the page's own.
 - **Tor:** turn on "Tor for HAYAT" and its web reading goes through Tor; it starts on demand and never falls back to
   a direct connection silently.
 - **Dark web (onion):** search public onion indexes and read known public `.onion` pages through Tor, with every page
@@ -190,8 +225,9 @@ It never claims accuracy it has not measured, and it never promises income or pr
 ## The job search engine
 
 HAYAT searches public job boards and employer career pages (Greenhouse, Lever, Ashby, Workday, and free APIs such as
-Arbeitnow, The Muse, Jobicy and Himalayas), reads each posting and your CV, and scores the fit with every part of the
-score shown. Normal, deep and maximum search depths; worldwide or any city. It prepares application packets, tracks
+Arbeitnow, The Muse, Jobicy and Himalayas; dozens of public sources in all, read side by side), reads each posting and your
+CV, and scores the fit with every part of the score shown. Job APIs that want a key work with your own free key. Freelance
+postings can be kept as leads. Normal, deep and maximum search depths; worldwide or any city. It prepares application packets, tracks
 applications, and suggests what to learn to qualify for more roles. When a site asks for human verification, HAYAT
 pauses so you can complete it yourself. **Sending an application always waits for your confirmation.**
 
@@ -200,8 +236,14 @@ pauses so you can complete it yourself. **Sending an application always waits fo
 - **Business toolkit:** clients, hours, quotes and invoices as PDFs, payments, expenses, monthly income goal, Excel
   export, and business ideas with a launch plan, website and marketing kit. It never collects money or logs into a
   bank.
+- **Your books in everyday words:** "who owes me money?", "I spent 38.50 on ink yesterday", "create an invoice for Harbour Cafe
+  for 6 hours at 45 pounds". Answers are counted from your books, not written by the brain, and nothing is entered without your yes
+  ([own books](own-books.md)).
+- **How likely is the plan?** The first year is played 4,000 times, for services with leads and for shops with customers over the
+  counter. HAYAT says how often it covers its costs, what decides it, and when the money spent at the start is back.
 - **HAYAT Wallet desk:** budgets, pots and bills, with approvals only you can give.
-- **Portfolio:** net worth in USD across what you record.
+- **Portfolio:** net worth in USD across what you record, and what a bad day or one falling holding would do to it, counted from
+  daily prices.
 - **Executive reasoning and the invention workbench:** goals, a skeptical critic, saved experiment rounds,
   numeric model fitting and simulation, so ideas are tested rather than just described.
 
@@ -209,7 +251,8 @@ pauses so you can complete it yourself. **Sending an application always waits fo
 
 Live crypto prices streamed from Kraken (about 100 ms), stocks and funds, candles, order book and recent trades,
 heatmaps, a 3D view, signals and alerts, world events by industry, and the Command Center overview. Forecast ranges,
-scenario odds and period possibilities come with their measured records (see Predictions). **Read-only:** there is
+scenario odds and period possibilities come with their measured records (see Predictions). **World prices**, its second page,
+shows 45 metals, fuels, farm goods, currencies and share indexes, each with a chart. **Read-only:** there is
 no order button, no wallet and no exchange account; requests to trade are refused before any tool runs.
 
 ## Global intelligence, cameras and the world map
@@ -218,7 +261,8 @@ Public feeds — earthquakes, weather and alerts, wildfires, rocket launches, sa
 live world map, with about 43,400 public camera feeds (traffic, city, river and landmark cameras from official
 publishers), watches and alerts, a hazard radar for your area, "explore" and "deep look" around any place, a video
 wall, and AI-written briefs that separate confirmed reports from single-source claims. Unknown locations are never
-plotted as if known.
+plotted as if known. The globe's countries can be coloured by 45 World Bank figures, and "show me Nairobi on the map" turns it
+there.
 
 ## Vision, cameras, OCR and person detection
 
@@ -238,7 +282,9 @@ compare images for exact duplicates.
 ## Using your computer, on any OS
 
 HAYAT opens and drives Windows apps by control name (UI Automation), finds files, reads and writes documents, runs
-code, and browses with Playwright. Desktop actions are observed and verified, not assumed. Windows is the main
+code, and browses with Playwright. Files, programs, sites, settings pages and HAYAT's own windows open by the names people use:
+"find my invoice from last week", "open the second one", "open Bluetooth settings", "open the brain in 3D"
+([find and open](find-and-open.md)). Desktop actions are observed and verified, not assumed. Windows is the main
 platform; the core is portable Python with `setup.sh`/`start.sh` for Linux and macOS, and Linux support for the
 desktop app is on the [roadmap](https://github.com/mohsinkhanshaik/HAYAT/blob/main/ROADMAP.md).
 
@@ -275,6 +321,15 @@ Windows Wi-Fi card gives only signal strength, which HAYAT labels honestly as "n
   where you are.
 - **Network guard and Security:** new-device notices on your home network, and automatic blocking of suspicious
   remote sources for the web client.
+- **Downloads:** "tell me when the download is finished" gives a word when it is there.
+- **Scam check:** paste a message, attach a screenshot or a QR code, or name a link and ask "is this a scam?" or "is
+  this link safe?". HAYAT reads the address, asks public registries and three protective name services about the
+  site's name only, weighs the message with rules and its brain, and says what gave it away and where to report it. The
+  link stays closed ([how well it works](link-and-message-check.md)).
+- **Your computer, passwords and after a scam:** "is my computer safe?" asks Windows about its antivirus, firewall, updates,
+  encryption and ways in, and names the page where you change what is off. A password can be looked up among leaked ones
+  without leaving this computer, and a fallen-for scam gets steps in the order that counts
+  ([own safety](own-safety.md)).
 - **Secrets:** API keys and passwords are redacted from memory and logs; `.env`, SSH keys and browser password
   stores are protected.
 
@@ -325,7 +380,7 @@ See [limitations](limitations.md) for more.
 
 **Keywords:** local AI assistant, private AI, offline AI, self-hosted AI, local LLM, Ollama, uncensored LLM,
 Qwen3.6, mixture of experts, AI agent, autonomous agent, computer use, desktop automation, Windows AI assistant,
-voice assistant, Whisper, Piper, RAG, long-term memory, knowledge graph, web research agent, Tor, onion, OSINT,
+Qwen4, voice assistant, Whisper, Piper, RAG, long-term memory, knowledge graph, web research agent, Tor, onion, OSINT,
 job search AI, CV matching, crypto tracker, stock market AI, market forecasting, global intelligence, public
 cameras, OCR, Stable Diffusion, SDXL, AnimateDiff, video clipping, Wi-Fi sensing, CSI, reverse engineering, Web3,
 open source, AGPL.

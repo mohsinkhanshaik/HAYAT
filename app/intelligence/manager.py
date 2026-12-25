@@ -1018,7 +1018,7 @@ class IntelligenceManager(ExplorationServices):
             'source_changes': [{'feed': source['key'], 'last_success_at': source.get('last_success_at'),
                                 'change': source.get('change'), 'stale': source['stale']} for source in relevant],
             'coverage_gaps': ['World coverage is partial: news reports come from selected outlets; markets are linked to events only by written '
-                              'industry rules (Trade Center → World events), never as proof of cause. '
+                              'industry rules (Trade Center → Events), never as proof of cause. '
                               'Public ADS-B aircraft and Baltic AIS vessels are on-demand layers, not complete surveillance.',
                 'Unknown coordinates are omitted from geographic searches, including most cyber and space-weather items.',
                 'CISA catalog dates and NOAA bulletins may be historical; a current fetch does not make every item currently active.',

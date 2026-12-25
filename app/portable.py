@@ -145,9 +145,48 @@ def active(root: Path = ROOT) -> bool:
     return choice == "1" or complete(root)
 
 
+#: From how many tokens the model server copies the parts of the brain that live in ordinary memory to the graphics
+#: card before it reads (32 by itself). Measured per computer: app/models/server_tuning.py.
+COPY_FROM = "GGML_OP_OFFLOAD_MIN_BATCH"
+SERVER_SETTINGS = Path("data/memory/model_server.json")
+
+
+def this_computer() -> str:
+    """What a measurement belongs to: the folder may be moved to another computer, where it says nothing."""
+    import platform
+
+    return f"{os.environ.get('PROCESSOR_IDENTIFIER') or platform.machine()}, {os.cpu_count()} threads"
+
+
+def server_settings(root: Path = ROOT) -> dict[str, str]:
+    """The model server's settings measured on this computer; empty until they are (or when they are another's)."""
+    try:
+        kept = json.loads((root / SERVER_SETTINGS).read_text(encoding="utf-8"))
+        tokens = int(kept["copy_from_tokens"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+    if kept.get("computer") != this_computer() or not 1 <= tokens <= 65536:
+        return {}
+    return {COPY_FROM: str(tokens)}
+
+
+def save_server_settings(measured: dict[str, object], root: Path = ROOT) -> Path:
+    path = root / SERVER_SETTINGS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(measured, indent=1), encoding="utf-8")
+    temporary.replace(path)
+    return path
+
+
 def environment(root: Path = ROOT) -> dict[str, str]:
     """What HAYAT and its Ollama need to find each other inside the folder."""
     return {
+        **{name: os.environ.get(name, value) for name, value in server_settings(root).items()},
+        # Prompts the server keeps in ordinary memory after they are replaced. Its own limit is 8 GiB, which a long day
+        # of talk fills: on 2026-12-20 this 40 GB computer had 1.4 GB left and every window was slow. 2 GiB reads and
+        # writes as fast (470 and 467 tokens a second read, 38 written; measured 2026-12-21).
+        "LLAMA_ARG_CACHE_RAM": os.environ.get("LLAMA_ARG_CACHE_RAM", "2048"),
         SWITCH: "1",
         "OLLAMA_HOST": f"127.0.0.1:{PORT}",
         "OLLAMA_MODELS": str(models_dir(root)),

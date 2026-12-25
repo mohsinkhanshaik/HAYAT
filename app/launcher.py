@@ -124,10 +124,10 @@ class Job:
         return bool(self._kernel32.AssignProcessToJobObject(self.handle, int(process._handle)))
 
     def close(self) -> None:
-        """Ends every process in the job."""
-        if self.handle is not None:
-            self._kernel32.CloseHandle(self.handle)
-            self.handle = None
+        """Ends every process in the job. The handle is taken first, so that two callers can't close it twice."""
+        handle, self.handle = self.handle, None
+        if handle is not None:
+            self._kernel32.CloseHandle(handle)
 
 
 class OwnOllama:

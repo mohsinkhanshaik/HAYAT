@@ -45,11 +45,11 @@ search starts Tor itself (about a minute) instead of failing.
 
 In **Matches**, leave Location blank or choose **Worldwide** to view all advertised locations. The editable field accepts any city/country name, including countries outside its suggestions. Separate alternative locations with `;`, for example `Tokyo; Singapore`. Worldwide removes the search-location restriction; it does not mean every remote role accepts applicants from every country. Your own preferences and posting restrictions still affect eligibility.
 
-Choose **normal**, **deep** (the GUI default), or **maximum**, then **Search now**. Deep reads up to 5 pages per supported query; maximum reads up to 20. Shared limits are respectively 100 requests/180 seconds and 240 requests/300 seconds, with a fair request allowance for each configured source. Up to 6 or 12 alternative role terms are searched. Page counts, publisher errors and coverage limits remain visible. An in-flight request may finish after the time limit or Stop click; no later request starts. **Stop search** retains retrieved pages. Maximum is bounded, not an exhaustive search of the internet.
+Choose **normal**, **deep** (the GUI default), or **maximum**, then **Search now**. Deep reads up to 5 pages per supported query; maximum reads up to 20. Shared limits are respectively 160 requests/180 seconds and 360 requests/300 seconds, with a fair request allowance for each configured source: what one source leaves unused goes to the ones that need more. Different providers are read side by side, six at a time, and one provider's boards one after another, so a search of some twenty sources takes a few seconds (2.5–4 s in four live searches on 22 December 2026). A source that does not answer in time (25 seconds in a normal search) is left out and named; it never holds up the rest. Up to 6 or 12 alternative role terms are searched. Page counts, publisher errors and coverage limits remain visible. An in-flight request may finish after the time limit or Stop click; no later request starts. **Stop search** retains retrieved pages. Maximum is bounded, not an exhaustive search of the internet.
 
-Himalayas uses documented search pages or opaque browse cursors; Jobicy uses its current free `/api/jobs` endpoint without a commercial key. Arbeitnow and The Muse use numbered pages. Other feeds and followed employer boards expose snapshots; deeper mode cannot invent extra pages. Repeated pages/cursors stop pagination, and later-page failures retain earlier results. The existing fetcher respects publisher rate limits and robots restrictions.
+Himalayas gives twenty jobs per question and, since December 2026, its robots.txt closes numbered pages; a deeper search therefore asks the same words in its other documented orders and levels (newest, senior, mid-level, best paid, ...), and in the country of the place you search. Jobicy uses its current free `/api/jobs` endpoint without a commercial key. Arbeitnow and The Muse use numbered pages. Other feeds and followed employer boards expose snapshots; deeper mode cannot invent extra pages. Repeated pages/cursors stop pagination, and later-page failures retain earlier results. The existing fetcher respects publisher rate limits and robots restrictions.
 
-Chat no longer cuts every report to 10 jobs. `job_search` returns up to 100 by default (configurable to 500), and `job_matches` accepts `offset` and `limit` to retrieve every saved match. The GUI shows 200 per page with **Previous / Next 200**. Changing a filter resets to the first page. Examples: “deep search for remote python jobs worldwide” and “maximum search for analyst jobs in Japan”.
+Chat no longer cuts every report to 10 jobs. `job_search` returns up to 100 by default (configurable to 500), and `job_matches` accepts `offset` and `limit` to retrieve every saved match. In chat, “show more jobs” continues the last list in the same order. The GUI shows 200 per page with **Previous / Next 200**. Changing a filter resets to the first page. Examples: “deep search for remote python jobs worldwide” and “maximum search for analyst jobs in Japan”.
 
 All six Jobs tabs have page-level vertical and horizontal scrolling. Tables, job reports and the profile form retain independent scrolling. Drag the outer scrollbar to reach controls at small sizes; use Shift+wheel horizontally over the page canvas, or focus it for Page Up/Down and Home/End.
 
@@ -102,15 +102,51 @@ and you always apply through the posting's own page or address, as each source a
 | Source | Covers | How HAYAT asks |
 |---|---|---|
 | Remote OK | remote jobs worldwide, tech-heavy | the whole current list, filtered by HAYAT (its tag search returns no jobs since 2026-11) |
+| We Work Remotely | remote jobs in every field, with the countries each accepts | its RSS feed: the newest hundred |
+| Remote First Jobs | remote jobs in every field, read from employers' own career pages | its API, per search term |
+| 4 Day Week | jobs with a four-day week or a nine-day fortnight, many with pay | its API, per term and country |
+| Authentic Jobs, Jobspresso | design, web, marketing, support and engineering | their job feeds |
 | Jobicy | remote jobs | by tag, per search term |
-| Himalayas | remote jobs with location limits | its search endpoint, per term |
+| Himalayas | remote jobs with location limits | its search endpoint, per term and country |
 | Working Nomads | remote jobs worldwide | the latest list |
 | Hacker News: Who is hiring? | this month's posts by hiring companies themselves, worldwide, on-site and remote | the public HN Algolia search, per term, within that month's thread |
-| Company career boards | employers' own Greenhouse, Lever, Ashby and Workable boards | found for your terms (below), then each board's public JSON |
+| Company career boards | employers' own boards on eleven systems (below) | found for your terms, then each board's public JSON, XML or feed |
 | Arbeitnow | Europe, mostly Germany, many in German | numbered pages in deep/maximum mode |
 | Arbetsförmedlingen JobTech (off by default) | Sweden's public employment service, open data | its search API, per term |
 | The Muse (off by default) | US-led, many fields | refused HAYAT (403) since 2026-11 |
-| Greenhouse, Lever, Ashby, Workable | one company's own careers board | when you follow it: "follow stripe on greenhouse" |
+| Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Breezy HR, Pinpoint, Teamtailor, Rippling, BambooHR | one company's own careers board | when you follow it: "follow stripe on greenhouse", "follow acme on personio" |
+
+**Read when your search fits** (since 22 December 2026). A national or single-trade source joins the searches it is
+for and stays out of the others, so a search for a nurse in Leeds asks NHS Jobs and a search in Hyderabad does not:
+
+| Source | Joins | What it holds |
+|---|---|---|
+| NHS Jobs | searches in the UK | every NHS vacancy in England and Wales; for a town, within 20 miles |
+| Teaching Vacancies | school jobs in England | the Department for Education's service for state schools (Open Government Licence) |
+| Job Bank Canada | searches in Canada | the Government of Canada's job board; it takes a province ("Toronto, ON") |
+| Arbetsförmedlingen JobTech | searches in Sweden | Sweden's public employment service |
+| DevITjobs | IT searches in North America, the UK, Germany, the Netherlands, France, Switzerland or Romania | IT jobs with pay and technologies named |
+| Python.org jobs | Python searches | the Python Software Foundation's own board |
+| CryptoJobsList | Web3 and crypto searches | blockchain and crypto companies |
+
+**Pausing a source:** "pause NHS Jobs", "stop using Remote OK for jobs", "use 4 Day Week again", or the button in
+**Jobs → Sources**, where the sources are grouped by when they are read. A source you use again goes back to the
+searches it is for.
+
+**Part-time, contract, temporary work and internships** (since 23 December 2026). "Find part-time nurse jobs in Leeds",
+"find contract python jobs" and "find marketing internships in Berlin" keep the postings that say so, in their own field,
+their title or their text; the same words work in the window's search box. Postings that don't say are counted, not mixed
+in. Before, "part-time" was looked for in the job's title, where employers rarely write it. Himalayas is asked for that kind
+of work directly, and for an internship the feeds are asked for interns.
+
+A search for the work also finds the title it is advertised under: "web design jobs" finds a "Senior Web Designer",
+"translation jobs" a "Japanese Translator". One posting put up for many countries is one line with the numbers of the
+others.
+
+**Jobs at the place come first.** A search in Leeds lists the jobs in Leeds, then the remote ones that can be done from
+there (a remote job open to the UK counts; one open to Germany only does not). Jobs elsewhere in the same country are
+counted, not mixed in: "8 more are elsewhere in the UK". Of two copies of a posting the employer's own is kept, and the
+other board is noted on it.
 
 ### Where jobs come from (2026-11-08)
 
@@ -119,8 +155,8 @@ stopped returning jobs, The Muse refused requests, and the other feeds return th
 whatever the search. Job search now reaches beyond any one board:
 
 - **Employers' own boards, found two ways.** HAYAT's search chain (the same one research uses; your
-  own SearXNG first if you set `searxng_url`) looks for postings on the Greenhouse, Lever, Ashby and
-  Workable board hosts that mention your terms. And when a feed shows a company hiring for your terms
+  own SearXNG first if you set `searxng_url`) looks for postings on these systems' own
+  addresses that mention your terms. And when a feed shows a company hiring for your terms
   (say ICEYE on Hacker News), HAYAT checks once a month whether that company has its own public board.
   Every board found is read through its public JSON, so each job comes from the employer's current
   listing, and is remembered in `data/jobs/boards.json` with the terms that found it: later searches
@@ -141,6 +177,11 @@ whatever the search. Job search now reaches beyond any one board:
 | Jooble India (helper, driver, factory and office jobs) | a key from in.jooble.org | your searches and the automatic rounds |
 | Adzuna (19 countries) | app ID and app key; optionally your default country (in, us, gb, ...) | only searches you make |
 | USAJOBS (official US federal jobs) | API key and the email you registered with | only searches you make |
+| Findwork (tech jobs worldwide) | a token from findwork.dev | your searches and the automatic rounds |
+| Reed (UK) | an API key from reed.co.uk/developers | only searches you make, and only in the UK |
+| CareerOneStop (US Department of Labor, National Labor Exchange) | user ID and token | your searches and the automatic rounds in the US |
+| JSearch on RapidAPI (Google for Jobs: LinkedIn, Indeed, employers) | a RapidAPI key, free plan of 200 requests a month | only searches you make, six requests a day |
+| Google Jobs through SerpApi | an API key, free plan of 250 searches a month | only searches you make, eight searches a day |
 
 - **Keys stay out of every log.** Jooble takes its key in the web address and Adzuna in the query, which is why
   they were not used before: the transfer log records every address. Keyed requests now record the address with
@@ -159,8 +200,20 @@ whatever the search. Job search now reaches beyond any one board:
   the employer published is shown as pay.
 - Remove a key to stop using its source. "Save & test" runs one small search with it.
 
+- The five added on 22 December 2026 follow each provider's documentation; HAYAT could not try them without a key, so
+  their first real answer is your "Save & test".
+
+**Conditions of use HAYAT keeps:** Remote First Jobs asks for credit and a link to its page and that its jobs are not
+passed on; 4 Day Week asks for a link back and at most 60 requests a minute; Himalayas and We Work Remotely ask to be named
+with a link. Every job names its source and opens the source's own page, and HAYAT publishes none of them.
+
 **Not used:**
 - **Remotive:** its robots.txt disallows `/api/`.
+- **EURES (euraxess), Golangprojects, NoDesk:** a handful of items, or none, in their feeds.
+- **Web3.career, Climatebase, jobdataapi.com, Larajobs, Torre:** refused or failed when tried on 21 December 2026.
+- **Careerjet:** its terms ask for fixed addresses and forbid automatic evaluation of its jobs.
+- **MyCareersFuture (Singapore), Landing.jobs, ReliefWeb, Arbeitsagentur, NAV, France Travail:** their terms, sign-in or
+  robots.txt do not fit reading without an account.
 - **SmartRecruiters:** its API's robots.txt allows only LinkedIn's crawler.
 
 Background rounds reuse each source for an hour; explicit queries, GUI searches and deeper searches refresh it. Cross-board duplicates require strong shared evidence; distinct requisitions remain separate.

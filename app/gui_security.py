@@ -34,6 +34,8 @@ class SecurityStudio(tk.Toplevel):
         self._next_refresh = 0.0
         self._ban_rows = None
         self.busy = False
+        #: kind -> (words for the footer, what to do with the answer, what to do with an error), for the pages of gui_security_pages.py
+        self._answers: dict[str, tuple[str, Callable[[Any], None], Callable[[Exception], None]]] = {}
         self.title("HAYAT · Security")
         self.transient(gui.root)
         self.configure(bg=gui.BLACK)
@@ -42,11 +44,12 @@ class SecurityStudio(tk.Toplevel):
         self.bind("<Escape>", lambda _event: (self.destroy(), "break")[1])
         self._build()
         apply_icons(self, self.palette)
-        place_over(self, gui.root, (900, 720))
+        place_over(self, gui.root, (980, 740))
         self.deiconify()
         self.lift()
         self.refresh_bans()
         self.scan()
+        self.pages.check_computer()
         self._poll()
 
     def _shield(self):
@@ -65,16 +68,17 @@ class SecurityStudio(tk.Toplevel):
         tk.Label(header, text="Security", bg=p.BLACK, fg=p.WHITE,
                  font=(DISPLAY, 16)).pack(side="left")
         ttk.Button(header, text="Close", style="Hayat.TButton", command=self.destroy).pack(side="right")
-        self.overview = DisplayVar(self, "Reading local defenses…")
-        summary = tk.Label(self, textvariable=self.overview, bg=p.BLACK, fg=p.GOLD_SOFT,
-                           font=("Segoe UI", 10), anchor="w", justify="left", padx=16)
-        summary.pack(fill="x", pady=(0, 10))
-        self.bind("<Configure>", lambda event: summary.configure(wraplength=max(200, event.width - 40))
-                  if event.widget is self else None, add="+")
-
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        # What anyone asks first comes first: this computer, a message, a password, and what to do when it has happened.
+        from app.gui_security_pages import SafetyPages
+
+        self.pages = SafetyPages(self)
         blocked = self._tab("Remote defense")
+        self.overview = DisplayVar(self, "Reading local defenses…")
+        summary = tk.Label(blocked, textvariable=self.overview, bg=p.PANEL, fg=p.GOLD_SOFT,
+                           font=("Segoe UI", 10), anchor="w", justify="left")
+        summary.pack(fill="x", pady=(0, 10))
         self._label(blocked, "Blocked sources", heading=True)
         self._label(blocked, "Suspicious remote sources can be blocked or receive inert synthetic read responses. "
                     "Writes remain denied. Select a row to inspect its full reason or lift the ban.")
@@ -109,15 +113,15 @@ class SecurityStudio(tk.Toplevel):
                         anchor="w", justify="left", wraplength=560)
         note.pack(fill="x", pady=6)
         blocked.bind("<Configure>", lambda e: [w.configure(wraplength=max(200, e.width - 32))
-                                                for w in (detail, note)], add="+")
+                                                for w in (summary, detail, note)], add="+")
 
-        watch = self._tab("Machine scan")
+        watch = self.scan_page = self._tab("Machine scan")
         self._label(watch, "What is watching this machine", heading=True)
         self.scan_button = ttk.Button(watch, text="Re-scan this machine", style="Hayat.TButton", command=self.scan)
         self.scan_button.pack(anchor="w", pady=6)
         self.scan_text = self._report(watch)
 
-        checks = self._tab("Poisoning & decoys")
+        checks = self.checks_page = self._tab("Poisoning & decoys")
         self._label(checks, "Test the defenses locally", heading=True)
         self._label(checks, "Checks use a separate in-memory shield and synthetic source text. "
                     "They do not contact a hacker, change your bans, train a model or read real keys. "
@@ -162,10 +166,12 @@ class SecurityStudio(tk.Toplevel):
         widget.insert("end", value)
         widget.configure(state="disabled")
 
-    def _work(self, kind: str, operation: Callable[[], Any]) -> None:
+    def _work(self, kind: str, operation: Callable[[], Any], words: str = "", done: Callable[[Any], None] | None = None, failed: Callable[[Exception], None] | None = None) -> None:
         if self._closed or kind in self._pending:
             return
         self._pending.add(kind)
+        if done is not None and failed is not None:
+            self._answers[kind] = (words, done, failed)
         self._activity()
         results = self.results
 
@@ -183,7 +189,7 @@ class SecurityStudio(tk.Toplevel):
         self.check_button.configure(state="disabled" if "checks" in self._pending else "normal")
         self.unban_button.configure(state="disabled" if "unban" in self._pending else "normal")
         labels = {"scan": "Scanning this machine", "checks": "Checking local defenses",
-                  "bans": "Refreshing bans", "unban": "Lifting selected ban"}
+                  "bans": "Refreshing bans", "unban": "Lifting selected ban"} | {kind: words for kind, (words, _done, _failed) in self._answers.items()}
         self.status_var.set(" · ".join(labels[k] for k in sorted(self._pending)))
         if self.busy:
             self.progress.pack(side="right")
@@ -249,7 +255,7 @@ class SecurityStudio(tk.Toplevel):
     def check_defenses(self) -> None:
         from app.security.diagnostics import run_defense_checks
 
-        self.tabs.select(2)
+        self.tabs.select(self.checks_page)
         self._work("checks", run_defense_checks)
 
     def _poll(self) -> None:
@@ -262,7 +268,14 @@ class SecurityStudio(tk.Toplevel):
             except queue.Empty:
                 break
             self._pending.discard(kind)
-            if error is not None:
+            if (waiting := self._answers.pop(kind, None)) is not None:
+                _words, done, failed = waiting
+                if error is None:
+                    done(value)
+                else:
+                    self.gui._record_failure(f"Security {kind}", error)
+                    failed(error)
+            elif error is not None:
                 self.gui._record_failure(f"Security {kind}", error)
                 message = f"Could not complete {kind}: {type(error).__name__}. See diagnostics."
                 if kind in {"bans", "unban"}:

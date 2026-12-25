@@ -207,6 +207,7 @@ def test_vector_residuals_match_the_per_case_path(formula):
 def test_the_embedding_client_is_kept():
     from app.memory.embeddings import OllamaEmbeddingProvider
     provider = OllamaEmbeddingProvider.__new__(OllamaEmbeddingProvider)
+    provider.base_url = "http://127.0.0.1:11435"
     first = provider._client()
     assert provider._client() is first
     first.close()

@@ -514,12 +514,25 @@ def test_geocode_retries_with_the_region_as_a_filter_and_falls_back_to_landmarks
     live = LiveData(open_meteo)
     live.landmarks = lambda name: asked.append(("landmark", name)) or {"name": "Eiffel Tower", "latitude": 48.858, "longitude": 2.294}
     assert live.geocode("Washington DC")["region"] == "District of Columbia"
-    assert asked[:2] == [("Washington DC", 1), ("Washington", 10)]
+    assert asked[:2] == [("Washington DC", 10), ("Washington", 10)]
     assert live.geocode("Paris, France")["country_code"] == "FR" and live.geocode("Paris TX")["region"] == "Texas"
     asked.clear()
     assert live.geocode("the Eiffel Tower")["latitude"] == 48.858 and ("landmark", "Eiffel Tower") in asked
     live.landmarks = lambda name: (_ for _ in ()).throw(ConnectionError("Wikidata down"))
     assert live.geocode("Nowhere Landmark") is None  # a failed lookup is "not found", never a crash
+
+
+def test_geocode_takes_the_far_bigger_of_two_towns_with_one_name():
+    """The list begins with the county seat in South Carolina; "sunset in Bamberg" was answered for it."""
+    town = lambda name, region, code, people, zone, kind="PPL": {"name": name, "admin1": region, "country_code": code, "population": people, "timezone": zone, "feature_code": kind, "latitude": 1.0, "longitude": 2.0}  # noqa: E731
+    lists = {"Bamberg": [town("Bamberg", "South Carolina", "US", 3383, "America/New_York", "PPLA2"), town("Bamberg", "Bavaria", "DE", 70047, "Europe/Berlin", "PPLA3"), town("Bamberg", "Upper Austria", "AT", None, "Europe/Vienna")],
+             "Leeds": [town("Leeds", "England", "GB", 536280, "Europe/London"), town("Leeds", "Alabama", "US", 11936, "America/Chicago")],
+             "Springfield": [town("Springfield", "Missouri", "US", 166810, "America/Chicago"), town("Springfield", "Massachusetts", "US", 154341, "America/New_York")],
+             "Georgia": [town("Georgia", "", "GE", 3700000, "Asia/Tbilisi", "PCLI"), town("Georgia", "Georgia", "US", 10700000, "America/New_York", "ADM1")]}
+    live = LiveData(lambda url: {"results": lists[url.split("name=")[1].split("&")[0]]})
+    assert (live.geocode("Bamberg")["region"], live.geocode("Bamberg")["timezone"]) == ("Bavaria", "Europe/Berlin")
+    assert live.geocode("Leeds")["country_code"] == "GB" and live.geocode("Springfield")["region"] == "Missouri"
+    assert live.geocode("Georgia")["country_code"] == "GE"              # a country stays what the list puts first
 
 
 def test_wikidata_place_needs_a_coordinate_on_earth():
@@ -541,3 +554,101 @@ def test_wikidata_place_needs_a_coordinate_on_earth():
 
 def test_ovapi_internal_route_keys_are_not_shown_as_line_numbers():
     assert route_name("ovapi", "152342") == "" and route_name("ovapi", "M51") == "M51"
+
+
+# ------------------------------------------------------------------ what a name stands for: "Goa", "Florida", "Lake Como"
+def _items(*rows):
+    """Wikidata's two answers for a search: (identifier, matched text, label, description, spot, people, countries)."""
+    def claims(spot, people, countries):
+        value = lambda content, **more: {"mainsnak": {"datavalue": {"value": content}}, "rank": "normal", **more}
+        return {**({"P625": [value({"latitude": spot[0], "longitude": spot[1]})]} if spot else {}), **({"P1082": [value({"amount": f"+{people}"})]} if people else {}),
+                "P17": [value({"id": country}) for country in countries] + [value({"id": "Q129286"}, qualifiers={"P582": [{}]})]}          # British India, over since 1947
+    search = {"search": [{"id": row[0], "label": row[2], "match": {"text": row[1]}} for row in rows]}
+    entities = {"entities": {row[0]: {"labels": {"en": {"value": row[2]}}, "descriptions": {"en": {"value": row[3]}}, "claims": claims(*row[4:])} for row in rows}}
+    return lambda url: search if "wbsearchentities" in url else entities
+
+
+@pytest.mark.parametrize("name,rows,found", [
+    ("Goa", [("Q28018111", "GOA", "GOA", "gene ontology annotations", None, 0, ()), ("Q208782", "Goa", "Goa", "municipality of the Philippines in the province of Camarines Sur", (13.7, 123.5), 63912, ("Q928",)),
+             ("Q1171", "Goa", "Goa", "state in western India", (15.4, 74.0), 1458545, ("Q668",))], ("Goa", 15.4, "region", False)),
+    ("Bombay", [("Q1156", "Bombay", "Mumbai", "capital city of Maharashtra, India", (19.1, 72.9), 15414288, ("Q668",))], ("Mumbai", 19.1, "city", False)),
+    ("Peking", [("Q956", "Peking Shi", "Beijing", "capital city of China", (39.9, 116.4), 21893095, ("Q148",)), ("Q249918", "Peking", "Peking", "historic German steel-hulled four-masted barque", (53.5, 10.0), 0, ("Q183",))], ("Beijing", 39.9, "city", False)),
+    ("Grand Canyon", [("Q4570025", "Grand Canyon University", "Grand Canyon University", "private Christian university in Phoenix, Arizona", (33.5, -112.1), 0, ("Q30",)),
+                      ("Q118841", "Grand Canyon", "Grand Canyon", "steep-sided canyon in Arizona, United States", (36.1, -112.1), 0, ("Q30",)),
+                      ("Q816", "Grand Canyon State", "Arizona", "state of the United States of America", (34.3, -111.7), 7151502, ("Q30",))], ("Grand Canyon", 36.1, "", False)),
+    ("Andalusia", [("Q5783", "Andalusia", "Andalusia", "autonomous community of Spain", (37.4, -6.0), 8619616, ("Q29",)), ("Q489765", "Andalusia", "Andalusia", "city in Covington County, Alabama, USA", (31.3, -86.5), 8805, ("Q30",))],
+     ("Andalusia", 37.4, "region", False)),
+    ("Punjab", [("Q169132", "Punjab", "Punjab", "geographic region divided between Pakistan and India", (31.0, 74.0), 0, ("Q843", "Q668")), ("Q22424", "Punjab", "Punjab", "Indian state", (30.8, 75.5), 27743338, ("Q668",))], ("Punjab", 31.0, "region", True)),
+    ("Skye", [("Q207257", "Skye", "Isle of Skye", "largest and most northerly large island in the Inner Hebrides of Scotland", (57.35, -6.3), 10008, ("Q145",))], ("Isle of Skye", 57.35, "region", False)),
+])
+def test_wikidata_says_which_land_or_city_bears_a_name(name, rows, found):
+    from app.intelligence.live import wikidata_land
+
+    place = wikidata_land(_items(*rows), name)
+    assert (place["name"], place["latitude"], place["kind"], place["shared"]) == found
+
+
+def test_and_nothing_for_a_name_that_only_begins_like_one():
+    from app.intelligence.live import wikidata_land
+
+    assert wikidata_land(_items(("Q83311", "Persian Empire", "Persian Empire", "succession of empires", (33.0, 53.0), 0, ())), "Persia") is None
+    assert wikidata_land(lambda url: {"search": []}, "zzzz") is None
+
+
+def _town(name, region, code, people, latitude, longitude, kind="PPL"):
+    return {"name": name, "admin1": region, "country_code": code, "population": people, "timezone": "UTC", "feature_code": kind, "latitude": latitude, "longitude": longitude}
+
+
+@pytest.mark.parametrize("name,geonames,wikidata,taken", [
+    ("Goa", _town("Genoa", "Liguria", "IT", 580097, 44.4, 8.9), (15.4, 74.0, "region", False, 1458545), 15.4),
+    ("Florida", _town("Floridablanca", "Santander", "CO", 267591, 7.1, -73.1), (28.1, -81.6, "region", True, 21538187), 28.1),
+    ("Andalusia", _town("Andalusia", "Alabama", "US", 9063, 31.3, -86.5), (37.4, -6.0, "region", True, 8619616), 37.4),
+    ("Madras", _town("Madras", "Oregon", "US", 6662, 44.6, -121.1), (13.1, 80.3, "city", True, 6599000), 13.1),
+    ("Lake Como", _town("Lake Como", "New Jersey", "US", 1759, 40.2, -74.0), (46.0, 9.3, "", True, 0), 46.0),
+    ("Machu Picchu", _town("Machu Picchu", None, "AQ", 30, -62.1, -58.5), (-13.2, -72.5, "", True, 0), -13.2),
+    ("Bethlehem", _town("Bethlehem", "Free State", "ZA", 76667, -28.2, 28.3), (31.7, 35.2, "city", True, 36000), 31.7),
+    # And these stay what they were: as big, no better known, the same place, a big city, a country.
+    ("Troy", _town("Troy", "New York", "US", 49906, 42.7, -73.7), (42.6, -83.1, "city", False, 87294), 42.7),
+    ("Haworth", _town("Haworth", "New Jersey", "US", 3470, 40.96, -73.99), (53.8, -2.0, "", False, 6379), 40.96),
+    ("Lourdes", _town("Lourdes", "Occitanie", "FR", 13976, 43.09, -0.05), (43.1, -0.04, "", True, 13000), 43.09),
+    ("Washington", _town("Washington D.C.", "District of Columbia", "US", 689545, 38.9, -77.0), (47.5, -120.5, "region", True, 7705281), 38.9),
+    ("Georgia", _town("Georgia", "", "GE", 3700000, 42.0, 43.5, "PCLI"), (33.0, -83.5, "region", True, 10711908), 42.0),
+])
+def test_a_state_an_island_or_a_lake_is_no_small_town_of_the_same_name(name, geonames, wikidata, taken):
+    """The weather "in Florida" was asked for in a town in Colombia, "in Andalusia" in one in Alabama, "at Lake Como" in New Jersey, "in Goa" in Genoa (2026-12-24)."""
+    live = LiveData(lambda url: {"results": [geonames]})
+    latitude, longitude, kind, first, people = wikidata
+    live.lands = lambda asked: {"name": asked, "latitude": latitude, "longitude": longitude, "country_code": None, "kind": kind, "first": first, "people": people, "shared": False}
+    assert live.geocode(name)["latitude"] == taken
+
+
+def test_without_the_second_look_up_the_first_stands():
+    live = LiveData(lambda url: {"results": [_town("Genoa", "Liguria", "IT", 580097, 44.4, 8.9)]})
+    assert live.geocode("Goa")["name"] == "Genoa"
+    live.lands = lambda name: (_ for _ in ()).throw(ConnectionError("Wikidata down"))
+    assert live.geocode("Goa")["name"] == "Genoa"
+
+
+def test_a_looked_up_land_is_named_with_its_country_and_has_a_clock():
+    from app.intelligence.fusion import Fusion
+
+    lands = {"Goa": (15.4, 74.0, "region", False), "Punjab": (31.0, 74.0, "region", True), "Siberia": (60.0, 105.0, "region", False), "Mount Rushmore": (43.88, -103.46, "", False)}
+    beside = {(15.4, 74.0): ("IN", "Goa", "Valpoy"), (31.0, 74.0): ("PK", "Punjab", "Pattoki"), (60.0, 105.0): ("RU", "Krasnoyarsk Krai", "Vanavara"), (43.88, -103.46): ("US", "South Dakota", "Keystone")}
+
+    class Live:
+        asked = []
+
+        def geocode(self, name):
+            self.asked.append(name)
+            if name in lands:
+                latitude, longitude, kind, shared = lands[name]
+                return {"name": name, "latitude": latitude, "longitude": longitude, "country_code": None, "region": None, "kind": kind, "shared": shared}
+            return {"name": "Keystone", "latitude": 43.9, "longitude": -103.42, "timezone": "America/Denver"} if name.startswith("Keystone") else None
+    live = Live()
+    fusion = Fusion(None, live, my_location=lambda: {"latitude": 41.98, "longitude": -86.11}, reverse=lambda latitude, longitude: dict(zip(("country_code", "region", "city"), beside.get((latitude, longitude), ("US", "Michigan", "Dowagiac")))))
+    said = {name: (place["name"], place["timezone"]) for name in lands for place in [fusion.resolve(name)]}
+    assert said == {"Goa": ("Goa, India", "Asia/Kolkata"), "Punjab": ("Punjab (the part in Pakistan)", "Asia/Karachi"), "Siberia": ("Siberia, Russia", None), "Mount Rushmore": ("Mount Rushmore, United States", "America/Denver")}
+    # The owner's own place is never sent to the look-up, not even as the town beside it.
+    live.asked.clear()
+    assert fusion.resolve("here")["name"] == "your location" and fusion.resolve("41.98, -86.11")["latitude"] == 41.98
+    assert live.asked == []

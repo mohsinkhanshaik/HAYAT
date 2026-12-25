@@ -117,7 +117,7 @@ def test_chart_book_trades_and_chain(markets):
     markets._cache.clear()
     markets.fetcher.down.add("blockscout")
     partial = markets.chain()
-    assert "ethereum" not in partial and partial["gaps"][0].startswith("Ethereum")
+    assert "ethereum" not in partial and partial["gaps"][0].startswith("Ethereum: Blockscout ") and "Error" not in partial["gaps"][0]
     with pytest.raises(ValueError):
         markets.chart("BTC", "5Y")
 
@@ -143,7 +143,7 @@ def test_watchlist_and_price_alerts_stay_local(markets):
     ("how much is eth", "market_quote", {"symbol": "ETH"}),
     ("price of solana in euros", "market_quote", {"symbol": "SOL", "quote": "EUR"}),
     ("PEPE price", "market_quote", {"symbol": "PEPE"}),
-    ("eth chart for the last month", "market_chart", {"symbol": "ETH", "span": "1M"}),
+    ("eth chart for the last month", "market_chart", {"symbol": "ETH", "asset": "crypto", "span": "1M", "asked": "chart"}),
     ("bitcoin order book", "market_book", {"symbol": "BTC"}),
     ("recent btc trades", "market_trades", {"symbol": "BTC"}),
     ("biggest crypto gainers today", "market_overview", {"sort": "change", "limit": 15}),
@@ -208,7 +208,7 @@ def test_tools_are_registered_read_only(markets, tmp_path):
     registry = ToolRegistry(PermissionManager({"default": "ALLOW"}, tmp_path))
     register_market_tools(registry, markets)
     from app.markets import register_market_event_tools
-    register_market_event_tools(registry, None, markets)  # world events need the intelligence manager; registered apart
+    register_market_event_tools(registry, object(), markets)  # world events need the intelligence manager; registered apart
     assert set(TOOL_NAMES) <= set(registry.names())
     result = registry.execute("market_quote", {"symbol": "eth"})
     assert result.success and result.output["symbol"] == "ETH"

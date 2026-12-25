@@ -36,6 +36,7 @@ from typing import Any
 
 from app.config import PROJECT_ROOT
 from app.logging import log_swallowed
+from app.localtime import minute as local_minute
 
 _log = logging.getLogger(__name__)
 
@@ -207,7 +208,7 @@ class CrashRecovery:
         if not self.unclean:
             return ""
         stranded = self.reconcile()
-        when = str(self.previous.get("started_at", ""))[:19].replace("T", " ")
+        when = local_minute(self.previous.get("started_at"), seconds=True)
         opening = ("I didn't shut down cleanly last time"
                    + (f" -- that session started {when}." if when else "."))
         if not stranded:

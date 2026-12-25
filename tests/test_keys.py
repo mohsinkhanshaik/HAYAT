@@ -85,13 +85,26 @@ def test_a_key_test_that_asked_nobody_never_reads_as_a_failure():
                                                            "Test again in a minute.")
 
 
+def test_no_test_reads_or_writes_the_owners_keys(monkeypatch, tmp_path):
+    """The job APIs read the .env themselves: with keys saved for two of them, a job test in the owner's installation asked those too (2026-12-24)."""
+    from app.config import PROJECT_ROOT
+    from app.jobs import keyed
+
+    assert keys.ENV_PATH != PROJECT_ROOT / ".env" and keys.read_env() == {} and not any(keyed.configured(name) for name in keyed.PROVIDERS)
+    # The path is looked up at each call: a test's own file is the one that is read, written and cleared.
+    monkeypatch.setattr(keys, "ENV_PATH", tmp_path / "own.env")
+    monkeypatch.setenv("HAYAT_KEY_JOOBLE", "")  # first, so that undoing ends with no key set: save() writes into the environment, too
+    keys.save("HAYAT_KEY_JOOBLE", "abcd-1234-efgh")
+    monkeypatch.delenv("HAYAT_KEY_JOOBLE")
+    assert keyed.configured("jooble") and (tmp_path / "own.env").exists()
+    keys.remove("HAYAT_KEY_JOOBLE")
+    assert not keyed.configured("jooble") and keys.read_env() == {}
+
+
 def test_the_keys_window_saves_tests_and_clears_the_field(shared_tk, env, monkeypatch):
     from app.gui_keys import KeysWindow
     from app.gui_theme import Palette
     monkeypatch.setattr(keys, "ENV_PATH", env)
-    monkeypatch.setattr(keys.save, "__defaults__", (env,))
-    monkeypatch.setattr(keys.remove, "__defaults__", (env,))
-    monkeypatch.setattr(keys.status, "__defaults__", (env,))
     opened = []
 
     class GUI(Palette):

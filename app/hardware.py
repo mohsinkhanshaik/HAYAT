@@ -318,9 +318,10 @@ def _reclaimable_vram() -> tuple[int, list[str]]:
     try:
         import httpx
 
+        from app.http_trust import verify_for
         from app.models.local import discovery_timeout
 
-        response = httpx.get(f"{base}/api/ps", timeout=discovery_timeout(base))
+        response = httpx.get(f"{base}/api/ps", timeout=discovery_timeout(base), verify=verify_for(base, env=True))
         response.raise_for_status()
         loaded = response.json().get("models", []) or []
     except Exception:

@@ -139,7 +139,7 @@ def test_the_profile_reads_a_cv_file_and_keeps_the_owners_changes(tmp_path):
     assert preferences["locations"] == ["Hyderabad", "India"]
     with pytest.raises(ValueError, match="Unknown preference"):
         profile.set_preferences({"password": "x"})
-    with pytest.raises(ValueError, match="greenhouse:name"):
+    with pytest.raises(ValueError, match="system:name"):
         profile.set_preferences({"companies": ["stripe"]})
     with pytest.raises(ValueError, match="PDF, Word"):
         profile.read_cv(tmp_path / "profile.json")
@@ -254,7 +254,9 @@ def center(tmp_path):
     built = JobCenter(tmp_path / "jobs", Fetcher(), opener=opened.append)
     built.opened = opened
     built.read_cv(str(cv_file))
-    built.set_preferences({"locations": ["Hyderabad, India"]})
+    # The fake boards above answer for the older sources; the ones added on 2026-12-21 have tests of their own.
+    built.set_preferences({"locations": ["Hyderabad, India"],
+                           "paused_sources": ["weworkremotely", "remotefirstjobs", "fourdayweek", "authenticjobs", "jobspresso"]})
     return built
 
 
@@ -467,8 +469,10 @@ def test_discover_finds_a_public_board_only_and_can_follow(center):
     boards = discover(center.fetcher, "Stripe Inc.")
     assert boards and boards[0]["ats"] == "greenhouse" and boards[0]["slug"] == "stripe" and boards[0]["jobs"] == 2
     assert "Data Analyst" in boards[0]["samples"]
-    # Only public keyless ATS hosts are ever contacted.
-    assert all(any(host in url for host in ("greenhouse.io", "lever.co", "ashbyhq.com")) for url in center.fetcher.calls)
+    # Only the board systems' own public addresses are ever contacted.
+    hosts = ("greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "recruitee.com", "personio.de", "breezy.hr", "pinpointhq.com",
+             "teamtailor.com", "rippling.com", "bamboohr.com")
+    assert all(any(host in url for host in hosts) for url in center.fetcher.calls)
     # A company with no public board returns nothing, not an error.
     assert discover(DiscoverFetcher(hit="nobody"), "Ghost LLC") == []
     # follow=true adds the board to the owner's searches.
@@ -588,7 +592,7 @@ def test_the_jobs_window(shared_tk, center):
                     or "Run a job search first" in window.learn_text.get("1.0", "end"))
         window.tabs.select(5)
         assert wait(lambda: window.source_tree.get_children())
-        assert "remoteok" in window.source_tree.get_children()
+        assert window.source_tree.exists("remoteok")
     finally:
         window.close()
 
@@ -751,9 +755,10 @@ def test_a_job_matched_by_its_text_says_so_beside_the_listed_place():
 
     row = {"number": 77, "title": "Python Developer", "company": "AssetIntel", "score": 42, "verdict": "weak",
            "mode": "remote", "location": "United States", "source_name": "Himalayas"}
-    assert "United States (listed; filter matched stated eligibility)" in _row_line(row, "India")
-    assert "(listed)" not in _row_line(row, "USA")  # an alias of the listed country is not a text match
-    assert "(listed)" not in _row_line(row, "")
+    assert "United States (can be done from India)" in _row_line(row, "India")
+    assert "can be done" not in _row_line(row, "USA")  # an alias of the listed country is not a text match
+    assert "can be done" not in _row_line(row, "")
+    assert "can be done" not in _row_line({**row, "location": "Remote / Worldwide"}, "India")  # open to everyone: nothing to add
 
 
 def test_without_a_cv_the_profile_does_not_claim_one_was_read(center):

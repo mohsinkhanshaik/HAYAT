@@ -264,17 +264,19 @@ _PROMPTS: set[str] | None = None
 
 
 def is_holdout(text: str) -> bool:
-    """True when ``text`` contains one of the held-out questions: this set's, or the unfamiliar set's of 2026-12-19
-    (unfamiliar.py). Training ingestion and self-practice ask this one gate."""
+    """True when ``text`` contains one of the held-out questions: this set's, the unfamiliar set's of 2026-12-19
+    (unfamiliar.py) or the straight-answer set's of 2026-12-21 (straight_answers.py). Training ingestion and
+    self-practice ask this one gate."""
     global _PROMPTS
     if _PROMPTS is None:
         _PROMPTS = {_normal(case["prompt"].split(ANSWER_ONLY)[0].split(CONFIDENCE_ASK)[0]) for case in build_cases()}
     value = _normal(text)
     if bool(value) and any(prompt in value for prompt in _PROMPTS):
         return True
+    from app.evaluation.straight_answers import is_straight_case
     from app.evaluation.unfamiliar import is_unfamiliar
 
-    return is_unfamiliar(text)
+    return is_unfamiliar(text) or is_straight_case(text)
 
 
 def split_confidence(answer: str) -> tuple[str, float | None]:

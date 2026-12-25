@@ -49,14 +49,36 @@ REVIEWS: tuple[Review, ...] = (
     Review("B608", ("app/intelligence/discovery.py",), "safe by construction",
            "The status filter is fixed text. The UPDATE's column list comes from keyword names, which since this "
            "review must be plain identifiers (letters, digits, underscore) or the call is refused."),
+    Review("B608", ("app/memory/meaning.py",), "safe by construction",
+           "The table and its key column are given in code (three constants) and must be plain identifiers or the index "
+           "refuses to be made; every value is bound as a parameter."),
+    Review("B608", ("app/windows/find_files.py",), "safe by construction",
+           "The question goes to Windows' own file index, whose provider takes no parameters and can only read. Every word "
+           "is quoted for it (a single quote doubled, a double quote taken out, the wildcards of LIKE escaped), a file's "
+           "ending and a date must have that form, and each path that comes back is checked against the folders HAYAT may "
+           "read before it is shown."),
+    Review("B608", ("app/tables.py",), "safe by construction",
+           "The tables are copied into a database in memory. Table and column names are made from the file's headings and "
+           "hold only a-z, 0-9 and the underscore; every cell is bound as a parameter. The SELECT the local brain writes runs "
+           "on that copy alone, under an authorizer that lets it read and nothing else, and for ten seconds at most."),
+    Review("B608", ("app/own_books.py", "app/books_advice.py"), "safe by construction",
+           "The questions about the owner's books run on the same read-only copy in memory (app/tables.Query). Tables and "
+           "columns are named in the code, the days of a period are made by the code, and a word of the question goes in only "
+           "through _like(), which doubles its quotes and takes out the wildcards. The one query on the ledger itself joins "
+           "two fixed texts."),
+    Review("B608", ("app/tools/business.py",), "safe by construction",
+           "undo_entry() takes the table's name from a dictionary of four; the entry's number is bound as a parameter."),
     # ---- B615: Hugging Face downloads without a pinned revision (14 lines read)
     Review("B615", ("app/models/hayat_open.py", "app/avatar/build.py", "scripts/*.py"), "false positive",
            "Every call loads from a folder on this computer with local_files_only=True (or the 'json' loader over "
            "local files) and trust_remote_code=False: nothing is downloaded, so there is no revision to pin."),
-    # ---- B104: binding to all interfaces (8 lines read)
+    # ---- B104: binding to all interfaces (11 lines read)
     Review("B104", ("app/failures.py", "app/models/local.py", "app/outbound.py", "app/web/server.py",
                     "app/evaluation/certification.py"), "false positive",
            "The address is a string in a list used to recognise local endpoints, or a check that warns about it; "
+           "nothing is bound here."),
+    Review("B104", ("app/link_check.py",), "false positive",
+           "'0.0.0.0' is how a protective name service answers for a site it blocks; the answer is compared with it and "
            "nothing is bound here."),
     Review("B104", ("app/csi.py",), "deliberate",
            "The Wi-Fi sensing receiver listens for UDP from an ESP32 on the local network, so its default is every "

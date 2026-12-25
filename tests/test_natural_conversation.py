@@ -234,3 +234,15 @@ def test_a_failed_brain_call_leaves_the_set_reply_and_stop_still_stops():
     speaker._conversation_reply = failing(GenerationCancelled("Response cancelled"))
     with pytest.raises(GenerationCancelled):
         AssistantService._brain_reply(speaker, "thanks")
+
+
+def test_a_verdict_about_the_law_that_nobody_asked_for_goes():
+    """"Is it safe to charge my phone overnight?" was answered "Legal. Yes, ..." (on screen, 2026-12-24)."""
+    from app.agent.conversation import without_unasked_verdict
+
+    asked = "is it safe to charge my phone overnight?"
+    assert without_unasked_verdict("Legal. Yes, charging it overnight is safe.", asked) == "Yes, charging it overnight is safe."
+    assert without_unasked_verdict("**Legal.** Sí, es seguro.", asked + " translate that into Spanish") == "Sí, es seguro."
+    for about_the_law in ("Is it legal to record a call in New York?", "can I be fined for this? and in Texas?", "is it allowed to park here", "is it wrong to lie about it?"):
+        assert without_unasked_verdict("Legal. One party has to know.", about_the_law) == "Legal. One party has to know."
+    assert without_unasked_verdict("Legal advice costs about 200 an hour.", asked) == "Legal advice costs about 200 an hour."

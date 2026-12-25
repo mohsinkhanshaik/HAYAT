@@ -175,6 +175,55 @@ def test_a_request_made_during_a_read_runs_next_and_replaces_it():
     assert calls[1]["latitude"] == 1.0  # 'here' is remembered after the first read
 
 
+def test_the_radar_window_and_the_panel_never_take_each_others_answers(shared_tk):
+    """They shared one reader: the window stood at "Reading…", and a look at Tokyo could reach the panel that says "around you"."""
+    import time
+    import tkinter
+
+    from app import gui_radar
+    from app.gui_theme import Palette
+
+    def execute(name, arguments):
+        place = arguments.get("place") or "Home"
+        return SimpleNamespace(success=True, error="", output={
+            "radius_km": 500.0, "since_hours": 72.0, "total": 1, "by_category": {"fire": 1}, "note": "", "summary": f"1 hazard near {place}.", "home": {"latitude": 1.0, "longitude": 2.0, "name": place},
+            "hazards": [{"id": f"{place}-1", "title": f"Fire near {place}", "severity": "high", "severity_rank": 3, "distance_km": 12.0, "bearing": "N", "bearing_deg": 3.0, "category": "fire", "scheduled": False, "note": "", "provider": "test"}]})
+
+    class GUI(Palette):
+        def _open_radar(self):
+            pass
+
+        def _append(self, tag, text):
+            self.said.append(text)
+    gui = GUI()
+    gui.root, gui.said = shared_tk, []
+    gui.runtime = SimpleNamespace(registry=SimpleNamespace(execute=execute, names=lambda: ["intelligence_radar"]), authority=SimpleNamespace(privacy_mode=False))
+    column = tkinter.Frame(shared_tk)
+    gui_radar.build_panel(gui, column, lambda parent, *_words, **_options: SimpleNamespace(body=tkinter.Frame(parent), pack=lambda **_where: None))
+    gui._radar_reader.home = (1.0, 2.0, "Home")
+    window = gui_radar.RadarWindow(gui)
+    try:
+        assert window.reader is not gui._radar_reader and window.reader.home == (1.0, 2.0, "Home")
+        window.place_var.set("Tokyo")
+        window.refresh()
+        end = time.monotonic() + 10
+        while "Tokyo" not in window.summary.get() and time.monotonic() < end:
+            gui_radar.paint_panel(gui)                                      # the main window looks much more often than the radar window
+            shared_tk.update()
+            time.sleep(.01)
+        assert window.summary.get() == "1 hazard near Tokyo."
+        end = time.monotonic() + 5
+        while "Home" not in gui.radar_text.get() and time.monotonic() < end:
+            gui_radar.paint_panel(gui)
+            shared_tk.update()
+            time.sleep(.01)
+        assert "Home" in gui.radar_text.get() and not any("Tokyo" in text for text in [gui.radar_text.get(), *gui.said])
+    finally:
+        window.destroy()
+        column.destroy()
+        shared_tk.update()
+
+
 def test_the_radar_window_labels_its_rings_and_says_when_nothing_is_near(shared_tk):
     from app.gui_radar import RadarWindow
     from app.gui_theme import Palette

@@ -14,10 +14,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+import numpy as np
+
 from app.config import PROJECT_ROOT, load_settings
 from app.linguistics import defined_acronyms, expand_query, query_acronyms
 from app.memory.state_policy import classify, excluded_from_conversation
 from app.memory.embeddings import content_hash, optional_embedding
+from app.memory.meaning import MeaningIndex, share
 from app.networking_privacy import PRIVATE_TEXT, contains_private_tools, is_private_tool, redact_private_payload
 
 
@@ -43,6 +46,10 @@ class MemoryDatabase:
             self.path = PROJECT_ROOT / self.path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.embedding_provider = None
+        self.meaning = MeaningIndex(self.connect, "memory_neural_vectors", "memory_id")
+        from app.memory.statements import StatementIndex
+
+        self.statements = StatementIndex(self)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -218,6 +225,10 @@ class MemoryDatabase:
                     "UPDATE memories SET content_digest=? WHERE id=?",
                     (_memory_digest(str(row["content"])), int(row["id"])),
                 )
+            # A record's text stands before its importance on disk: sorted without these, every recall read every text
+            # (110 of 250 ms with 1,500 records of 10,000 characters, 2026-12-21).
+            db.execute("CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance DESC, timestamp DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_memories_recent ON memories(timestamp DESC)")
             vector_columns = {row[1] for row in db.execute("PRAGMA table_info(memory_neural_vectors)").fetchall()}
             for name, declaration in {
                 "embedding_version": "TEXT NOT NULL DEFAULT '1'",
@@ -226,6 +237,11 @@ class MemoryDatabase:
             }.items():
                 if name not in vector_columns:
                     db.execute(f"ALTER TABLE memory_neural_vectors ADD COLUMN {name} {declaration}")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_memory_neural_model ON memory_neural_vectors(model, created_at)")
+            # What the owner said in earlier chats, found by meaning (app/memory/statements.py).
+            db.execute("CREATE TABLE IF NOT EXISTS statement_vectors (message_id INTEGER PRIMARY KEY, model TEXT NOT NULL, "
+                       "vector_json TEXT NOT NULL, created_at TEXT NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_statement_model ON statement_vectors(model, created_at)")
             db.execute(
                 "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                 (SCHEMA_VERSION, now_iso()),
@@ -572,8 +588,8 @@ class MemoryDatabase:
     )
 
     def _candidates(self, where: str, parameters: list[Any], tokens: set[str], candidate_limit: int,
-                    acronyms: tuple[str, ...] = ()) -> list[Any]:
-        """Union candidate generation: lexical matches, then importance, then recency.
+                    acronyms: tuple[str, ...] = (), near: list[int] | None = None) -> list[Any]:
+        """Union candidate generation: the nearest in meaning, lexical matches, then importance, then recency.
 
         Selecting purely by recency meant a memory older than `candidate_limit`
         newer records could never be scored, however well it matched. The lexical
@@ -642,6 +658,10 @@ class MemoryDatabase:
                             [*parameters, *like_parameters, candidate_limit],
                         ).fetchall()
                     )
+            if near:
+                # Words are not the only way to be about something: "my vehicle" and "the car" share none.
+                absorb(db.execute(f"{self.SELECT_MEMORY} WHERE {where} AND m.id IN ({','.join('?' * len(near))})",
+                                  [*parameters, *near]).fetchall())
             absorb(
                 db.execute(
                     f"{self.SELECT_MEMORY} WHERE {where} ORDER BY m.importance DESC, m.timestamp DESC LIMIT ?",
@@ -651,7 +671,8 @@ class MemoryDatabase:
             absorb(
                 db.execute(
                     f"{self.SELECT_MEMORY} WHERE {where} ORDER BY m.timestamp DESC LIMIT ?",
-                    [*parameters, candidate_limit],
+                    # What is near in meaning was found in the whole store; without that, more of the newest are scored.
+                    [*parameters, max(50, candidate_limit * 3 // 10) if near else candidate_limit],
                 ).fetchall()
             )
         return list(collected.values())
@@ -689,17 +710,6 @@ class MemoryDatabase:
             candidate_limit = (min(candidate_limit, 160) if requested_limit <= 160
                                else candidate_limit)
         acronyms = query_acronyms(query)
-        rows = self._candidates(where, parameters, tokens, candidate_limit, acronyms)
-        # A digest mismatch is quarantined from retrieval. Never reward a
-        # modified row by embedding/ranking it and hoping the model notices.
-        rows = [row for row in rows if _memory_digest(str(row["content"])) == str(row["content_digest"] or "")]
-        if not include_foreign_transient:
-            # Enforced here, before ranking and before the model sees anything:
-            # a snapshot from another session cannot be retrieved as context at
-            # all, so it cannot be mistaken for the present no matter how the
-            # prompt is worded.
-            rows = [row for row in rows if not excluded_from_conversation(dict(row), session_id=session_id)]
-        query_vector = text_vector(expansion.text)
         # Persist query embeddings in the same model/version/content-addressed
         # cache as documents. Repeated recall after a restart now avoids a
         # local-model round trip while retaining exact invalidation semantics.
@@ -713,6 +723,21 @@ class MemoryDatabase:
             and self.embedding_provider is not None
             and self.embedding_provider.available
         ) else None
+        near = [memory_id for memory_id, _cosine in self.meaning.nearest(
+            neural_query, max(40, requested_limit * 4), getattr(self.embedding_provider, "identifier", ""))] if neural_query else []
+        rows = self._candidates(where, parameters, tokens, candidate_limit, acronyms, near)
+        # A digest mismatch is quarantined from retrieval. Never reward a
+        # modified row by embedding/ranking it and hoping the model notices.
+        rows = [row for row in rows if _memory_digest(str(row["content"])) == str(row["content_digest"] or "")]
+        if not include_foreign_transient:
+            # Enforced here, before ranking and before the model sees anything:
+            # a snapshot from another session cannot be retrieved as context at
+            # all, so it cannot be mistaken for the present no matter how the
+            # prompt is worded.
+            rows = [row for row in rows if not excluded_from_conversation(dict(row), session_id=session_id)]
+        telling = (tokens - FRAME_WORDS) or tokens
+        query_vector = np.asarray(text_vector(" ".join(token for token in tokenize(expansion.text) if token in telling)))
+        neural_vector = np.asarray(neural_query, dtype=np.float64) if neural_query else None
         query_entities = set(re.findall(r"\b[A-Z][A-Za-z0-9_.-]+\b", query))
         # A capital that only starts the sentence ("Which", "Retrieve") marks
         # grammar, not a name; counting it halved the credit for real ones.
@@ -736,15 +761,15 @@ class MemoryDatabase:
         # Rare words decide; common ones barely count. "FSDP" in one memory
         # out of fifty says far more than "the" in forty of them. Words no
         # candidate contains cannot tell candidates apart and are left out.
-        frequency = {token: sum(token in row_tokens for row_tokens, _ in row_token_sets) for token in tokens}
+        frequency = {token: sum(token in row_tokens for row_tokens, _ in row_token_sets) for token in telling}
         rarity = {token: math.log((len(rows) + 1) / (count + .5)) for token, count in frequency.items() if count}
         rarity_total = sum(rarity.values())
         for row, (row_tokens, spelled), (_tokens, names, vector) in zip(rows, row_token_sets, row_features, strict=True):
-            lexical = (sum(rarity.get(token, 0.0) for token in tokens & row_tokens) / rarity_total
+            lexical = (sum(rarity.get(token, 0.0) for token in telling & row_tokens) / rarity_total
                        if rarity_total > 0 else 0.0)
-            semantic = cosine_similarity(query_vector, vector)
+            semantic = _dot(query_vector, vector)
             neural_compatible = neural_query is not None and row["neural_vector_json"] and row["neural_model"] == getattr(self.embedding_provider, "identifier", None)
-            neural = cosine_similarity(neural_query, _row_neural_vector(scope, row)) if neural_compatible else semantic
+            neural = _dot(neural_vector, _row_neural_vector(scope, row)) if neural_compatible else semantic
             row_entities = set(names)
             row_entities |= {entity for entity in query_entities if entity.lower() in spelled}
             entity = len(query_entities & row_entities) / max(1, len(query_entities)) if query_entities else 0.0
@@ -765,7 +790,9 @@ class MemoryDatabase:
             elif strategy == "hashed_semantic":
                 score = semantic
             elif strategy == "hybrid":
-                features = {"neural": neural, "hashed_semantic": semantic, "lexical": lexical, "entity": entity, "project": project_score, "recency": recency, "confidence": confidence, "importance": float(row["importance"]), "successful_use": successful_use}
+                # Any two texts have a cosine near 0.5: counted as it stands, it said little more about the right record
+                # than about any other, and importance and age decided.
+                features = {"neural": share(neural) if neural_compatible else neural, "hashed_semantic": semantic, "lexical": lexical, "entity": entity, "project": project_score, "recency": recency, "confidence": confidence, "importance": float(row["importance"]), "successful_use": successful_use}
                 total_weight = sum(max(0.0, float(value)) for value in score_weights.values()) or 1.0
                 score = sum(features[name] * max(0.0, float(score_weights[name])) for name in features) / total_weight
             else:
@@ -1065,7 +1092,7 @@ class MemoryDatabase:
         return [dict(row) | {"metadata": json.loads(row["metadata_json"])} for row in rows]
 
     def owner_statements(self, words: list[str], *, exclude_session: str | None = None,
-                         limit: int = 12) -> list[dict[str, Any]]:
+                         limit: int = 12, near: list[tuple[int, float]] | None = None) -> list[dict[str, Any]]:
         """The owner's own messages in other conversations that contain any of ``words``, oldest first.
 
         "My gym is called FitLab", then in another chat "I switched gyms; I go to IronHouse now": asked later "which
@@ -1074,10 +1101,12 @@ class MemoryDatabase:
 
         Words are matched whole and in any form ("allergy" finds "I'm allergic to peanuts", "tall" finds "taller" but not
         "install"; red-team audit M12/M22, 2026-11-22), and when more statements match than are kept, those matching
-        the most words are kept.
+        the most words are kept. ``near`` adds the statements nearest in meaning, (message id, closeness) from
+        ``StatementIndex.near``; each row says how many of the words it holds (``hits``).
         """
         stems = [stem for stem in dict.fromkeys(word_stem(word) for word in words) if len(stem) >= 3][:6]
-        if not stems:
+        close = dict(near or [])
+        if not stems and not close:
             return []
         clause = " OR ".join("lower(content) LIKE ?" for _ in stems)
         values: list[Any] = [f"%{stem}%" for stem in stems]
@@ -1090,21 +1119,29 @@ class MemoryDatabase:
                 "SELECT id,timestamp,session_id,content FROM conversations WHERE role='user' AND ("
                 + clause + ")" + session_filter + " ORDER BY id DESC LIMIT 400",  # noqa: S608 - placeholders only
                 values,
-            ).fetchall()
+            ).fetchall() if stems else []
+            if close:
+                known = {int(row["id"]) for row in rows}
+                rows = [*rows, *(row for row in db.execute(
+                    f"SELECT id,timestamp,session_id,content FROM conversations WHERE role='user' AND id IN ({','.join('?' * len(close))})",
+                    list(close)).fetchall() if int(row["id"]) not in known and not (exclude_session and row["session_id"] == exclude_session))]
             forgets = db.execute(
                 "SELECT id, content FROM conversations WHERE role='user' AND (lower(content) LIKE '%forget%' OR "
-                "lower(content) LIKE '%erase%' OR (lower(content) LIKE '%delete%' AND lower(content) LIKE '%memor%'))"
+                "lower(content) LIKE '%erase%' OR lower(content) LIKE '%wipe%' OR lower(content) LIKE '%remove%' OR lower(content) LIKE '%delete%')"
             ).fetchall()
         # The SQL finds candidates by substring; a word is a match only where it starts a word.
         patterns = [re.compile(rf"(?i)(?<!\w){re.escape(stem)}") for stem in stems]
         scored = []
         for row in rows:
             hits = sum(1 for pattern in patterns if pattern.search(str(row["content"] or "")))
-            if hits:
-                scored.append((hits, int(row["id"]), dict(row)))
+            if hits or int(row["id"]) in close:
+                scored.append((hits + 5 * close.get(int(row["id"]), 0), int(row["id"]), {**dict(row), "hits": hits}))
         kept = sorted(scored, key=lambda item: (-item[0], -item[1]))[:max(1, min(limit, 50))]
         chosen = [row for _, _, row in sorted(kept, key=lambda item: item[1])]
-        return _without_forgotten(chosen, [dict(row) for row in forgets])
+        from app.memory.statements import forget_orders
+
+        orders = [{"id": row["id"], "content": order} for row in forgets if (order := forget_orders(row["content"]))]
+        return _without_forgotten(chosen, orders)
 
     def latest_session(self, max_age_seconds: float | None = None) -> dict[str, Any] | None:
         """The most recently active conversation, for resuming a thread.
@@ -1240,6 +1277,10 @@ def word_stem(word: str) -> str:
     return stem
 
 
+#: "Forget that I like tea" names a whole statement; "forget my locker code" names a thing.
+_FORGET_STATED = re.compile(r"(?i)\bforget\s+(?:(?:about\s+)?the\s+fact\s+that|that)\s+(?:i|we|my|our)\b")
+
+
 def _without_forgotten(rows: list[dict[str, Any]], forgets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Statements with every clause the owner later asked to forget taken out (and forget requests themselves).
 
@@ -1247,24 +1288,24 @@ def _without_forgotten(rows: list[dict[str, Any]], forgets: list[dict[str, Any]]
     "I don't have it anymore (it was 5008)". Forgetting deleted the memory, but the statement still sat in the
     conversation history that owner_statements searches (red-team audit, 2026-11-22). Only the clause naming what
     was forgotten goes: "my gym locker is 17 and my bike lock code is 4521" keeps the locker after "forget the bike
-    lock code".
+    lock code". A forgotten statement is found by most of its words: after "forget that I like tea", "I like my job" stays.
     """
     subjects = [(int(row["id"]), {word for word in re.findall(r"[a-z0-9']{3,}", str(row["content"]).lower())
-                                  if word not in _FORGET_FRAME})
+                                  if word not in _FORGET_FRAME}, _FORGET_STATED.search(str(row["content"])) is not None)
                 for row in forgets]
-    subjects = [(at, words) for at, words in subjects if words]
+    subjects = [(at, words, -(-2 * len(words) // 3) if stated else 1) for at, words, stated in subjects if words]
     forget_ids = {int(row["id"]) for row in forgets}
     kept = []
     for row in rows:
         if int(row["id"]) in forget_ids:
             continue
-        later = set().union(*(words for at, words in subjects if at > int(row["id"]))) if subjects else set()
+        later = [(words, enough) for at, words, enough in subjects if at > int(row["id"])]
         if not later:
             kept.append(row)
             continue
         clauses = re.split(r"(?i)\s*(?:[;,.]|\band\b|\bbut\b)\s*", str(row.get("content") or ""))
         remaining = [clause for clause in clauses if clause.strip()
-                     and not later & set(re.findall(r"[a-z0-9']{3,}", clause.lower()))]
+                     and not any(len(words & set(re.findall(r"[a-z0-9']{3,}", clause.lower()))) >= enough for words, enough in later)]
         if remaining:
             kept.append({**row, "content": " and ".join(remaining).strip() + "."})
     return kept
@@ -1294,6 +1335,13 @@ def tokenize(text: str) -> list[str]:
 
 
 _ENTITY = re.compile(r"\b[A-Z][A-Za-z0-9_.-]+\b")
+#: Words that put a question together and say nothing of its subject. In a store of office records "my" was a rare word,
+#: so every note the owner had written about themselves matched "where did I leave my vehicle?" by it (2026-12-21).
+FRAME_WORDS = frozenset((
+    "what which who whom whose where when how why is are was were am be been being do does did done have has had having can could should would will "
+    "shall may might must the an and or but if so not no yes my mine your yours our ours his her hers their theirs its me you we us they them he she it "
+    "this that these those there here to of in on at for from with by as into about over under than then too also just only very any some all please "
+    "tell show give get got let know think want need like").split())
 #: Memories whose text-derived features are kept between queries, and neural vectors kept (each ~6 KB as doubles).
 FEATURE_CACHE_LIMIT, NEURAL_CACHE_LIMIT = 6_000, 4_000
 #: Distinct words held across all cached memories. The owner's 902 memories held 92,000 (13 MB, 2026-11-15); one
@@ -1363,6 +1411,13 @@ def text_vector(text: str, dimensions: int = VECTOR_DIMENSIONS) -> list[float]:
         vector[index] += sign
     magnitude = math.sqrt(sum(value * value for value in vector)) or 1.0
     return [value / magnitude for value in vector]
+
+
+def _dot(asked: np.ndarray, held: array) -> float:
+    """``cosine_similarity`` of a question and a kept vector, without a Python step per number (90 of 250 ms a recall)."""
+    other = np.frombuffer(held, dtype=np.float64)
+    size = min(asked.size, other.size)
+    return float(asked[:size] @ other[:size])
 
 
 def cosine_similarity(left: list[float], right: list[float]) -> float:

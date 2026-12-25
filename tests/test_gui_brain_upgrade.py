@@ -80,3 +80,19 @@ def test_brain_quality_controls_render_and_self_view(shared_tk):
         _grab(gui, '72-operational-self-view', studio)
     finally:
         _release(gui)
+
+
+def test_a_low_window_gives_the_brain_the_room(shared_tk):
+    """Two rows of buttons and the timeline left the brain a fifth of the page (on screen, 2026-12-24)."""
+    from app.gui_brain import BrainTimeline
+    from app.gui_theme import Palette
+
+    timeline = BrainTimeline(shared_tk, Palette, lambda moment: None)
+    try:
+        usual = int(timeline.cget('height'))
+        timeline.compact(True)
+        assert int(timeline.cget('height')) <= usual - 30 and timeline.LANE >= 10          # its names stay readable
+        timeline.compact(False)
+        assert int(timeline.cget('height')) == usual and BrainTimeline.LANE == timeline.LANE
+    finally:
+        timeline.destroy()

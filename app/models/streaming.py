@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 
+from app.http_trust import verify_for
 from app.concurrency import on_fork
 from app.models.base import ModelError, ModelResponse
 from app.logging import log_swallowed
@@ -177,11 +178,11 @@ def post_cancellable(url: str, *, payload: dict, timeout, headers: dict | None =
     if not events or httpx.post is not _GENUINE_POST:
         if cancelled(events):
             raise GenerationCancelled("Response cancelled")
-        return httpx.post(url, json=payload, timeout=timeout, trust_env=False, **extra)
+        return httpx.post(url, json=payload, timeout=timeout, trust_env=False, verify=verify_for(url), **extra)
     if cancelled(events):
         raise GenerationCancelled("Response cancelled")
     finished = threading.Event()
-    with httpx.Client(timeout=timeout, trust_env=False) as client:
+    with httpx.Client(timeout=timeout, trust_env=False, verify=verify_for(url)) as client:
 
         def watch() -> None:
             while not finished.wait(.05):
@@ -289,7 +290,7 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
     size = 0
     stop_monitor = threading.Event()
     try:
-        with httpx.stream("POST", endpoint, json=payload, headers=headers, timeout=provider.timeout, trust_env=False) as response:
+        with httpx.stream("POST", endpoint, json=payload, headers=headers, timeout=provider.timeout, trust_env=False, verify=verify_for(endpoint)) as response:
             response.raise_for_status()
 
             def watch_cancel():
@@ -370,7 +371,8 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
     if not compatible:
         from app.models.local import _note_generation
 
-        _note_generation(final, payload["model"])  # the server's own token count and timing, for the Mind window
+        # The server's own token count and timing, for the Mind window, and whether it had to load the model first.
+        _note_generation(final, payload["model"], provider.base_url)
     return ModelResponse("".join(content), final.get("model", payload["model"]), provider.name,
         usage=final.get("usage", {}) if compatible else {
             "prompt_tokens": final.get("prompt_eval_count"), "completion_tokens": final.get("eval_count")},

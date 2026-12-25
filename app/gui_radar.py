@@ -228,8 +228,11 @@ class RadarWindow(tk.Toplevel):
         super().__init__(gui.root)
         self.withdraw()
         self.gui, self.palette = gui, type(gui)
-        self.reader = getattr(gui, "_radar_reader", None) or RadarReader(gui.runtime.registry)
-        gui._radar_reader = self.reader
+        # A reader of its own: the panel in the main window asks for "here" on its own clock, and whoever looked first took the
+        # other's answer away (found on 24 December 2026: the window stood at "Reading…", and a look at Tokyo could reach the
+        # panel, which says "around you"). Only where "here" is, is shared: finding it takes a while.
+        self.reader = RadarReader(gui.runtime.registry)
+        self.reader.home = getattr(getattr(gui, "_radar_reader", None), "home", None)
         self.title("HAYAT · Around me")
         self.transient(gui.root)
         self.configure(bg=gui.BLACK)

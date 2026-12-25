@@ -41,7 +41,8 @@ _CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
         rf"(?i){_SUBJECT}\s+(?:retrieved|captured|opened)\s+(?:the |a |your |current |latest |live |traffic |camera )*"
         r"(?:camera feed|camera snapshot|camera frame)\b")),
     ('played media', re.compile(
-        r"(?i)(?:\b(?:i|we)(?:'m| am| are|'ve| have)?\s+(?:now\s+)?(?:playing|played|started playing)\b|"
+        r"(?i)(?:\b(?:i|we)(?:'m| am| are|'ve| have)?\s+(?:now\s+)?(?:playing|played|started playing)\b"
+        r"(?!\s+(?:(?:your|the|this|that|it)\s+)?(?:(?:business\s+)?(?:plans?|numbers|year|months?|scenarios?)|through)\b)|"
         r"\b(?:video|song|clip|baby shark)\b[^.\n]{0,45}\b(?:is (?:now )?playing|has started|playing now)\b)")),
     ("sent a message", re.compile(
         rf"(?i){_SUBJECT}\s+(?:sent|re-?sent|e-?mailed|dispatched|messaged|texted|mailed|forwarded|replied\s+to|"
@@ -210,9 +211,15 @@ _SCRIPT = re.compile(
     r"something\s+like|for\s+example|e\.g\.)\s*[:,-]?\s*(?:\"[^\"\n]{8,}\"|“[^”\n]{8,}”)")
 
 
+#: Any other quoted words with an "I" or a "we" in them are somebody's words too. Advice on asking for a pay rise listed
+#: "Here's what I've delivered…" as good wording, was written a second time for it (13 seconds) and still got "Not done
+#: ... sent a message" on top (live, 2026-12-23). A quoted path or name stays: "I saved it to "D:\\x\\y.pdf"" is a claim.
+_SPOKEN = re.compile(r"\"[^\"\n]{4,600}\"|“[^”\n]{4,600}”")
+
+
 def _without_scripts(text: str) -> str:
     kept = [line for line in str(text or "").splitlines() if not line.lstrip().startswith(">")]
-    return _SCRIPT.sub(" ", "\n".join(kept))
+    return _SPOKEN.sub(lambda match: "…" if re.search(r"\b(?:I|[Ww]e)\b", match[0]) else match[0], _SCRIPT.sub(" ", "\n".join(kept)))
 
 
 _CALCULATION = re.compile(r"(?i)\b(?:programs?|script|code|python|calculat\w+|comput\w+|enumerat\w+|simulat\w+|brute[- ]force|"

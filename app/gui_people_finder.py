@@ -22,6 +22,7 @@ from app.gui_resources import BooleanVar, StringVar
 from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app import concurrency
+from app.localtime import minute as local_minute
 
 EXAMPLES = ("CTOs of fintech companies in UAE", "Founders of fintech startups in India", "CEOs of banks in Germany",
             "Top machine learning researchers in India", "Python developers in Hyderabad", "Executives at Infosys")
@@ -411,7 +412,7 @@ class PeopleFinderWindow(tk.Toplevel):
             self._earlier = self.make().recent(30)
         except Exception:  # a missing folder or unreadable file: no earlier searches to show
             self._earlier = []
-        self.earlier.configure(values=[f"{row['searched_at'][:16].replace('T', ' ')} · {row['goal']} ({row['people']})"
+        self.earlier.configure(values=[f"{local_minute(row['searched_at'])} · {row['goal']} ({row['people']})"
                                        for row in self._earlier])
 
     def open_earlier(self) -> None:

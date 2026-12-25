@@ -13,6 +13,10 @@ Before a task is planned, the experiences of similar goals become short lessons
 in the planner's context. When a step fails mid-task, the re-planner is told
 what fixed that tool's failure before.
 
+A repair that worked for unrelated goals is a strategy: "after a file was not found, looking for it first worked in
+three different tasks". It is kept by what failed and what was done about it, not by the goal, so it also helps a tool
+that never failed this way before (``strategies_in``).
+
 Lessons are evidence, not rules. They inform the planner; they never change
 code, permissions or behaviour on their own, and a lesson stops appearing once
 newer experience contradicts it (it is ranked by recency and outcome counts).
@@ -57,6 +61,10 @@ def failure_class(reason: str) -> str:
     """A small vocabulary for why a step failed, so different wordings of one cause meet."""
     text = str(reason or "").lower()
     for name, pattern in (
+        ("busy", r"being used by another process|winerror 32\b|database is locked|resource busy|already running"),
+        ("rate_limit", r"\b429\b|too many requests|rate.?limit|quota"),
+        ("sign_in", r"\b401\b|unauthori[sz]ed|not signed in|sign in (?:first|again)|token (?:has )?expired|login required"),
+        ("missing_module", r"no module named|modulenotfounderror"),
         ("not_found", r"not found|no such file|does not exist|cannot find|winerror 2\b|404"),
         ("permission", r"permission|denied|not allowed|forbidden|403|deny"),
         ("network", r"connect|timed? ?out|getaddrinfo|unreachable|dns|network|10060|10061|ssl"),
@@ -65,10 +73,100 @@ def failure_class(reason: str) -> str:
         ("unavailable", r"unavailable|not running|not configured|not set up|missing|no model"),
         ("verification", r"verification|check failed|did not appear|not visible|mismatch"),
         ("command_failed", r"exit_code=[1-9]|exited with code|non-zero exit"),
+        ("nothing_found", r"no (?:results?|matches|entries|records?|articles?|pages?)\b|nothing (?:was )?found|empty (?:page|reply|result)"),
     ):
         if re.search(pattern, text):
             return name
     return "other"
+
+
+#: What a repair was, as a planner reads it.
+REPAIRS = {
+    "again": "running the same step again",
+    "changed": "calling the same tool with other arguments",
+    "repeat": "trying the same tool once more",                  # a record from before 2026-12-21 does not say which
+    "first": "running {step} first and then the same tool",
+    "instead": "using {step} instead",
+}
+
+
+def _passed(event: dict[str, Any]) -> bool:
+    return bool((event.get("verification") or {}).get("passed"))
+
+
+def repair_of(failed: dict[str, Any], after: list[dict[str, Any]]) -> dict[str, Any]:
+    """What repaired a failed step, {} when nothing after it worked: the step that changed the outcome, not every step
+    the task went on with. "missed" lists what was tried first and did not help."""
+    tool = str(failed.get("tool") or "")
+    missed: list[str] = []
+    for index, event in enumerate(after):
+        name = str(event.get("tool") or "")
+        if name != tool:
+            kind = "first" if any(str(later.get("tool") or "") == tool and _passed(later) for later in after[index + 1:]) else "instead"
+        elif "arguments" not in event or "arguments" not in failed:
+            kind = "repeat"
+        else:
+            kind = "again" if event["arguments"] == failed["arguments"] else "changed"
+        if _passed(event):
+            return {"kind": kind, "step": name if name != tool else "", "missed": sorted(set(missed))}
+        missed.append(kind if name == tool else f"{kind}:{name}")
+    return {}
+
+
+def _repair_in(row: Any) -> dict[str, Any]:
+    """A record's repair; one from before repairs were kept is read from the steps that worked after the failure."""
+    keys = row.keys()
+    if "repair" in keys and row["repair"] not in ("", None, "{}"):
+        return json.loads(row["repair"])
+    steps = json.loads(row["fix_tools"] or "[]")
+    if not steps:
+        return {}
+    tool = row["failed_tool"]
+    kind = "repeat" if steps[0] == tool else "first" if tool in steps[1:] else "instead"
+    return {"kind": kind, "step": "" if steps[0] == tool else steps[0], "missed": []}
+
+
+def _unrelated(goals: list[frozenset[str]]) -> int:
+    """How many of these goals have nothing to do with each other (under 30 % of their words shared, pair by pair)."""
+    apart: list[frozenset[str]] = []
+    for goal in goals:
+        if goal and all(similarity(goal, other) < 0.3 for other in apart):
+            apart.append(goal)
+    return len(apart)
+
+
+def strategies_in(rows: list[Any], least_goals: int = 2) -> list[dict[str, Any]]:
+    """The repairs that carried over to unrelated goals, the best supported first: the same way out of the same kind of
+    failure. One of an unknown kind ("other") says nothing about the next, so it makes no strategy."""
+    found: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def entry(klass: str, kind: str, step: str) -> dict[str, Any]:
+        return found.setdefault((klass, kind, step), {"failure": klass, "kind": kind, "step": step, "worked": 0, "missed": 0,
+                                                      "tools": [], "goals": []})
+
+    for row in rows:
+        klass = row["failure_class"]
+        if not row["failed_tool"] or klass in ("", "other"):
+            continue
+        repair = _repair_in(row)
+        for tried in repair.get("missed") or []:
+            kind, _, step = str(tried).partition(":")
+            entry(klass, kind, step)["missed"] += 1
+        if row["success"] and repair.get("kind") in REPAIRS:
+            item = entry(klass, repair["kind"], repair.get("step") or "")
+            item["worked"] += 1
+            item["goals"].append(frozenset(str(row["words"]).split()))
+            if row["failed_tool"] not in item["tools"]:
+                item["tools"].append(row["failed_tool"])
+    general = []
+    for item in found.values():
+        unrelated = _unrelated(item.pop("goals"))
+        if unrelated >= least_goals and item["worked"] > item["missed"]:
+            how = REPAIRS[item["kind"]].format(step=item["step"])
+            general.append({**item, "goals": unrelated, "how": how,
+                            "text": f"After a {item['failure'].replace('_', ' ')} failure ({', '.join(item['tools'][:3])}), {how} worked "
+                                    f"{item['worked']} of {item['worked'] + item['missed']} time(s), in {unrelated} unrelated tasks."})
+    return sorted(general, key=lambda item: (-item["goals"], -item["worked"]))
 
 
 class ExperienceMemory:
@@ -90,6 +188,8 @@ class ExperienceMemory:
                     failure_reason TEXT NOT NULL DEFAULT '', fix_tools TEXT NOT NULL DEFAULT '[]');
                 CREATE INDEX IF NOT EXISTS experiences_failed_tool ON experiences(failed_tool, failure_class);
             """)
+            if "repair" not in {row["name"] for row in db.execute("PRAGMA table_info(experiences)")}:
+                db.execute("ALTER TABLE experiences ADD COLUMN repair TEXT NOT NULL DEFAULT '{}'")
             self._ready = True
         return db
 
@@ -100,9 +200,10 @@ class ExperienceMemory:
         if not history:
             return None
         tools = [str(event.get("tool")) for event in history if event.get("tool")]
-        first_failure = next((event for event in history if not (event.get("verification") or {}).get("passed")), None)
+        first_failure = next((event for event in history if not _passed(event)), None)
         failed_tool = reason = klass = ""
         fix: list[str] = []
+        repair: dict[str, Any] = {}
         if first_failure is not None:
             result = first_failure.get("result") or {}
             failed_tool = str(first_failure.get("tool") or "")
@@ -110,15 +211,15 @@ class ExperienceMemory:
             klass = failure_class(reason)
             after = history[history.index(first_failure) + 1:]
             # The fix is what passed after the failure, and only if the task then succeeded.
-            fix = [str(event.get("tool")) for event in after
-                   if (event.get("verification") or {}).get("passed")] if complete else []
+            fix = [str(event.get("tool")) for event in after if _passed(event)] if complete else []
+            repair = repair_of(first_failure, after) if complete else {}
         row = (datetime.now(UTC).isoformat(), task_id, str(goal)[:500], " ".join(sorted(words(goal))), kind,
-               json.dumps(tools), int(bool(complete)), failed_tool, klass, reason, json.dumps(fix))
+               json.dumps(tools), int(bool(complete)), failed_tool, klass, reason, json.dumps(fix), json.dumps(repair))
         with self._lock, self._db() as db:
             db.execute("INSERT INTO experiences (at, task_id, goal, words, kind, tools, success, failed_tool, "
-                       "failure_class, failure_reason, fix_tools) VALUES (?,?,?,?,?,?,?,?,?,?,?)", row)
+                       "failure_class, failure_reason, fix_tools, repair) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", row)
         return {"tools": tools, "success": bool(complete), "failed_tool": failed_tool, "failure_class": klass,
-                "fix_tools": fix}
+                "fix_tools": fix, "repair": repair}
 
     def backfill_from_logs(self, folder: Path, limit: int = 3000, since: str = BACKFILL_SINCE) -> int:
         """Learn once from the task logs already on disk (data/logs/task-*.jsonl).
@@ -197,8 +298,27 @@ class ExperienceMemory:
                           "times": failure["count"], "fix": fix.split(" -> ") if fix else [], "text": text})
         return found[:limit]
 
+    def strategies(self) -> list[dict[str, Any]]:
+        """Repairs that carried over to goals which have nothing to do with each other (``strategies_in``)."""
+        with self._lock, self._db() as db:
+            rows = db.execute("SELECT * FROM experiences WHERE failed_tool != '' ORDER BY id DESC LIMIT 2000").fetchall()
+        return strategies_in(rows)
+
+    def _carried_over(self, tool: str, klass: str, known: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Strategies other tools taught that make sense for this one. Another tool that stood in for it is only of use
+        to a tool of the same area; trying again, or with other arguments, is of use to any."""
+        from app.capabilities import CATALOG, tools_in
+
+        def same_area(step: str) -> bool:
+            return any({tool, step} <= set(tools_in(capability, [tool, step])) for capability in CATALOG)
+
+        steps = {tuple(item["fix"]) for item in known}
+        return [item for item in self.strategies() if item["failure"] == klass and item["tools"] != [tool]
+                and item["step"] != tool and (item["step"],) not in steps and (not item["step"] or same_area(item["step"]))]
+
     def fixes_for(self, tool: str, error: str, limit: int = 3) -> list[dict[str, Any]]:
-        """What worked after this tool failed this way before, on any goal."""
+        """What worked after this tool failed this way before, on any goal; then what worked for other tools that failed
+        the same way in unrelated tasks, so a tool's first failure is not met empty-handed."""
         klass = failure_class(error)
         with self._lock, self._db() as db:
             rows = db.execute("SELECT fix_tools, goal, at FROM experiences WHERE failed_tool=? AND failure_class=? "
@@ -208,9 +328,12 @@ class ExperienceMemory:
             fix = " -> ".join(json.loads(row["fix_tools"]))
             entry = counted.setdefault(fix, {"fix": json.loads(row["fix_tools"]), "times": 0, "example": row["goal"]})
             entry["times"] += 1
-        return [{**entry, "text": f"When {tool} failed with {klass} before, this worked {entry['times']} time(s): "
-                                  f"{' -> '.join(entry['fix'])} (e.g. \"{entry['example'][:70]}\")."}
-                for entry in sorted(counted.values(), key=lambda item: -item["times"])[:limit]]
+        own = [{**entry, "text": f"When {tool} failed with {klass} before, this worked {entry['times']} time(s): "
+                                 f"{' -> '.join(entry['fix'])} (e.g. \"{entry['example'][:70]}\")."}
+               for entry in sorted(counted.values(), key=lambda item: -item["times"])[:limit]]
+        if len(own) < limit and klass != "other":
+            own += [{"kind": "strategy", "text": item["text"]} for item in self._carried_over(tool, klass, own)[:limit - len(own)]]
+        return own
 
     def stats(self) -> dict[str, Any]:
         with self._lock, self._db() as db:

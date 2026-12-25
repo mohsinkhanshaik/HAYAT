@@ -197,6 +197,8 @@ class TaskHome(ScrollableColumn):
         self.clear_button = ttk.Button(self.filters, text='Clear', command=self.clear_filters,
                                         style='Compact.Hayat.TButton', width=6)
         self.clear_button.grid(row=0, column=2, padx=(6, 0))
+        from app.gui_help import Tooltip
+        Tooltip(self.clear_button, 'Empty the search field and show every task again.', palette)    # "Clear" clears the chat elsewhere
         self.category_picker = ttk.Combobox(self.filters, textvariable=self.category, state='readonly',
                                              values=('All tasks', 'Work', 'Create', 'Explore', 'System'), width=13)
         self.category_picker.grid(row=0, column=3, sticky='ew', padx=(8, 0))

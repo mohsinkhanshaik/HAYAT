@@ -257,7 +257,29 @@ def comparison_answer(text: str) -> str | None:
             f"{_format(abs(values[winner] - values[loser]))}.\nCalculated locally from your numbers.")
 
 
+_MONEY_NAME = r"(?:(?:us|american)\s+dollars?|dollars?|euros?|pounds?(?:\s+sterling)?|quid|(?:(?:indian|pakistani)\s+)?rupees?|dirhams?|yen|yuan|francs?|riyals?|usd|eur|gbp|inr|pkr|aed|jpy|chf|cad|aud)"
+_ITS_MONEY = re.compile(rf"(?i)(?<=\d)\s*(?P<unit>{_MONEY_NAME})\b|(?P<sign>[$£€₹])\s*(?=\d)")
+
+
 def calculation_answer(text: str) -> str | None:
+    """Answer a complete, supported numeric request, in one currency if it names one ("What's 18% of 2450 dollars?")."""
+    answer = _calculated(text)
+    if answer is not None:
+        return answer
+    value = " ".join(str(text or "").split())
+    named = list(_ITS_MONEY.finditer(value))
+    units = {(match["unit"] or match["sign"]).casefold().removesuffix("s") for match in named}
+    if len(units) != 1 or len(value) > 200:
+        return None
+    answer = _calculated(re.sub(r"\s+(?=[?.!,]|$)", "", _ITS_MONEY.sub(" ", value)))
+    if answer is None or not (result := re.match(r"(?P<sum>[^\n=]+ = )(?P<value>-?\d[\d,]*(?:\.\d+)?)(?=[\s.(]|$)", answer)):
+        return None
+    sign, unit = named[0]["sign"], named[-1]["unit"]
+    amount = result["value"] + ("0" if re.search(r"\.\d$", result["value"]) else "")          # £287.50, not £287.5
+    return result["sum"] + (f"{sign}{amount}" if sign else f"{amount} {unit}") + answer[result.end():]
+
+
+def _calculated(text: str) -> str | None:
     """Answer a complete, supported numeric request or an unambiguous price chain.
 
     No eval, subprocess, code execution, lookup, or guessed external inputs.

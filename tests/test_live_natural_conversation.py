@@ -21,7 +21,7 @@ _ASKS_ROLE_AGAIN = re.compile(r"(?i)what (?:kind|type|sort) of (?:role|job|work|
 _ASKS_SKILLS_AGAIN = re.compile(r"(?i)(?:do|have|did) you (?:already |ever )?(?:use|used|know|written|write|worked with)"
                                 r"[^.?]{0,30}(?:linux|python)")
 _NARRATES = re.compile(r"(?im)^\s*(?:he|she|the owner|the user|mohsin)(?:'s| is| agreed| wants| asked| said)\b")
-_STORED_ANSWER = "Answer (recently verified local knowledge)"
+_STORED_ANSWER = "Ask me to look again if you want it checked anew."
 _HALF_SENT = "Your message stopped at"
 
 

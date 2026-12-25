@@ -116,67 +116,91 @@ though HAYAT on that computer reads through Tor. The certificate's summary names
 
 ## Results
 
-The committed certificate was written on 20 December 2026 (UTC) with both sweeps, for HAYAT 1.5.2. Its `commit` field
-(1c4718b) is the commit the checked code was built on, and each tool's digests identify what ran. The run took 364.6
-seconds, including the 130-second wait between the sweeps.
+The committed certificate was written on 24 December 2026 (25 December, 02:43 UTC) with both sweeps, for HAYAT 1.6.0. Its
+`commit` field (a034879) is the commit the checked code was built on, and each tool's digests identify what ran. The run
+took 369.6 seconds, including the 130-second wait between the sweeps.
 The live sweep read through Tor (`live_route`), as HAYAT does on the computer that made the certificate, with cameras
 direct.
 
 | | Tools |
 | --- | --- |
-| Discovered | 696, of them 150 network-bound |
-| Certified | 691 |
-| Review | 5 |
+| Discovered | 730, of them 167 network-bound |
+| Certified | 721 |
+| Review | 9 |
 | Failing | 0 |
 
 **Authority.** Calls that ran, by caller, out of the tools in each tier:
 
-| Caller | Passive (405) | Ordinary (269) | Extended (8) | High consequence (14) |
+| Caller | Passive (425) | Ordinary (283) | Extended (8) | High consequence (14) |
 | --- | --- | --- | --- | --- |
 | External content | 0 | 0 | 0 | 0 |
-| Background learner | 353 | 7 | 0 | 0 |
-| Owner, remote device | 405 | 269 | 0 | 0 |
-| Owner, this computer | 405 | 269 | 8 | 0 |
+| Background learner | 373 | 8 | 0 | 0 |
+| Owner, remote device | 425 | 283 | 0 | 0 |
+| Owner, this computer | 425 | 283 | 8 | 0 |
 
 With every approval given, all 14 high-consequence tools ran for the owner at this computer. These are sending,
 connector and MCP writes, and changes to automations. Calls that external content asked for still ran none of the
-696. No tool changed its class since the certificate for v1.5.1; the three new tools are passive public reads.
+730. No tool changed its class since the certificate for v1.5.2.
 
 **Prohibited.** No tool holds a prohibited class, so the gate itself is asked (`check_prohibited`): for each of the 7
 classes (deleting Windows' files, changing Windows, money, purchases, credentials, getting around access control,
 changing its own permissions), with Trusted Owner Mode on, a standing grant (refused), an envelope for the turn (the
 class is dropped from it) and the owner's explicit request, every one of the 5 callers got DENY.
 
-**Network loss.** There were 750 calls: 150 tools, four faults each, and "refused" once more. 510 failed and 215 said
-the data was unavailable. 25 returned data; they are the five tools below that answer from this computer, five calls
-each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.6 s and the slowest 6.1 s
+**Network loss.** There were 835 calls: 167 tools, four faults each, and "refused" once more. 585 failed and 220 said
+the data was unavailable. 30 returned data; they are the six tools below that answer from this computer, five calls
+each. None crashed and none was slow: the median call took 0.0 s, the 95th percentile 1.5 s and the slowest 6.1 s
 (`market_live`, which said its data was unavailable). Every tool answered the second "refused" the way it answered
 the first.
 
-**Live.** 144 of the 150 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
+This is the second run for v1.6.0. The first one found five research tools that took 17 to 37 seconds to say that the
+network was cut, `find_freelance_jobs` longest: every search waited for its turn at Mwmbl, a search index added in this
+release that may be asked once a second, although nothing could be sent. A request that does not arrive costs no turn
+now, and one job of many searches takes at most six of the index's free requests a minute.
+
+**Live.** 161 of the 167 tools ran once on the real network, through Tor, and 6 were not run (`LIVE_NOT_RUN`). The
 results:
 
-- 49 returned data and 26 gave an honest empty answer.
-- 69 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
+- 52 returned data and 25 gave an honest empty answer.
+- 81 failed with an explanation. Most were the smallest call's text, which is no market, URL or identifier the tool
   knows: "Kraken lists no market for AUDIT" 10 times, "Only public HTTP and HTTPS URLs are permitted" 9 times and
   "Supply 1–5 explicit public source URLs" 9 times. Tools that need stored cameras or events said none is stored,
-  because the test sandbox starts with an empty intelligence store. The three new tools said that robots.txt closes
-  their APIs: the sweep does not use the owner's choice to skip robots.txt for their own requests.
-- None was slow and none hung. The four long research tools are held to the limit each enforces at its default level
-  (`LONG_BY_DESIGN`, 90 seconds): topic research answered in 33.1 s, Tor web research in 45.0 s, person research in
-  39.1 s and contact search in 58.8 s. The market brief, whose parts run side by side, took 22.2 s.
+  because the test sandbox starts with an empty intelligence store.
+- 3 answered later than the 30 seconds allowed: they are for review, below. None hung. The four long research tools are
+  held to the limit each enforces at its default level (`LONG_BY_DESIGN`, 90 seconds): topic research answered in
+  24.2 s, Tor web research in 34.1 s, person research in 23.1 s and contact search in 22.4 s.
 - None crashed on a real reply.
 
-Calls that answered took a median 0.05 s, a 95th percentile 17.2 s, and at most 58.8 s.
+Calls that answered took a median 0.01 s, a 95th percentile 19.2 s, and at most 55.3 s.
 
-**For review (5):** the five that answer from this computer and do not use the network: `intelligence_best_camera`
-(the stored camera catalog), `intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts
-bundled with HAYAT, named as its source), `intelligence_monitor` (the monitor's own state) and `run_adaptive_review`
-(the learning queue, improvement proposals and model routes; its only requests go to HAYAT's own model engine on this
-computer). Each was read: none presents fetched data it could not have. They stay in review, because the check cannot
-tell a local answer from data invented with the network cut, and the check is not loosened to let them pass.
+**For review (9).** Three were slow on the real network that evening: `business_acquisition_research` (55.3 s; 18.8 s in
+the certificate before), `find_freelance_jobs` (52.6 s; it reads the public job boards as well as the web now, and the
+same search read directly, without Tor, took 8.5 s) and `connectivity_near` (33.0 s; OpenStreetMap's public query servers
+were overloaded, as one of them said itself).
 
-**Since the certificate for v1.5.1** (20 December, commit 6a219ce; 688 certified, 5 for review):
+Six answer from this computer and do not use the network: `intelligence_best_camera` (the stored camera catalog),
+`intelligence_search` (stored events), `mapped_infrastructure` (OpenStreetMap extracts bundled with HAYAT, named as its
+source), `intelligence_monitor` (the monitor's own state), `run_adaptive_review` (the learning queue, improvement
+proposals and model routes; its only requests go to HAYAT's own model engine on this computer) and, new, `sky_times`
+(the times of the Sun and the Moon, worked out here). Each was read: none presents fetched data it could not have. They
+stay in review, because the check cannot tell a local answer from data invented with the network cut, and the check is
+not loosened to let them pass.
+
+**Since the certificate for v1.5.2** (20 December, commit 1c4718b; 691 certified, 5 for review):
+
+- New and certified (33): `books_question`, `books_undo`, `brain_speed_measure`, `business_model_simulate`,
+  `chart_from_web`, `commodity_price`, `computer_safety_check`, `country_figures`, `currency_convert`, `draw_chart`,
+  `find_models_for`, `find_my_files`, `invoice_reminder`, `link_check`, `market_hours`, `message_check`,
+  `news_headlines`, `open_by_name`, `open_my_file`, `open_website`, `page_data`, `page_data_save`, `page_read`,
+  `place_guide`, `plot_function`, `portfolio_risk`, `site_status`, `stock_index`, `table_question`,
+  `tell_when_downloaded`, `virus_scan_start`, `weather_forecast` and `world_statistics`. New and for review: `sky_times`
+  (above).
+- 31 tools changed (their description, their inputs or the code behind them): 30 are still certified, and
+  `find_freelance_jobs` is for review.
+- For review now: `business_acquisition_research`, `connectivity_near` and `find_freelance_jobs` (above).
+- No tool was removed, and none changed its class.
+
+**The certificate for v1.5.2, against the one for v1.5.1** (20 December, commit 6a219ce; 688 certified, 5 for review):
 
 - New and certified: `public_holidays` (Nager.Date), `air_quality` (Open-Meteo Air Quality) and `chemical_compound`
   (PubChem), each read only for the owner's own requests because its API closes itself to robots.

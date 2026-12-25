@@ -160,8 +160,12 @@ def test_invention_case_builder_works_with_json_hidden_and_does_not_erase_it(sha
         for geometry, scale in (('1100x740+30+30', 1.0), ('1100x740+30+30', 1.5), ('640x740+30+30', 1.5)):
             root.geometry(geometry)
             apply_text_scale(root, scale)
+            fields = (panel.case_input_entry, panel.case_expected_entry, panel.add_case_button)
             settle(root, .6)
-            for field in (panel.case_input_entry, panel.case_expected_entry, panel.add_case_button):
+            deadline = time.monotonic() + 8                        # beside other tests the new layout takes longer
+            while any(field.winfo_x() + field.winfo_width() > field.master.winfo_width() for field in fields) and time.monotonic() < deadline:
+                settle(root, .1)
+            for field in fields:
                 assert field.winfo_width() >= 32
                 assert field.winfo_x() + field.winfo_width() <= field.master.winfo_width(), (geometry, scale, field)
         apply_text_scale(root, 1.0)

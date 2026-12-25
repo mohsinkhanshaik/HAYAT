@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -55,6 +56,22 @@ class Planner:
         normalized = " ".join(goal.lower().split())
         names = self.registry.names()
         from app.avatar.chat import direct_plan as avatar_plan
+        from app.message_check import direct_plan as safety_plan
+        from app.research.linked_pages import direct_plan as page_plan
+
+        if safety_steps := safety_plan(intent, names):
+            return [PlanStep(**step) for step in safety_steps]
+        if page_steps := page_plan(intent, names):
+            return [PlanStep(**step) for step in page_steps]
+        from app.windows.find_files import direct_plan as files_plan
+        if files_step := files_plan(goal, names, session):
+            return [PlanStep(**files_step)]
+        from app.windows.open_by_name import direct_plan as opening_plan
+        if opening_steps := opening_plan(intent, names):
+            return [PlanStep(**step) for step in opening_steps]
+        from app.plain_requests import direct_plan as plain_plan
+        if plain_steps := plain_plan(intent, names, session):
+            return [PlanStep(**step) for step in plain_steps]
         saving = getattr(intent, "entities", {}).get("save_reply")
         if isinstance(saving, dict) and {"write_file", "read_file"} <= set(names):
             # The text he was shown and said yes to, word for word (app/save_reply.py).
@@ -131,6 +148,14 @@ class Planner:
                 steps.insert(0, PlanStep('Refresh the public feeds this answer depends on', 'intelligence_refresh',
                                          {'feeds': feeds, 'due_only': True}, {'type': 'tool_success'}, max_retries=0))
             return steps
+        from app.research.page_data import direct_plan as rows_plan
+        rows_steps = rows_plan(goal, names, getattr(session, "last_rows", None) or False)
+        if rows_steps:
+            return [PlanStep(**step) for step in rows_steps]
+        from app.models.server_tuning import direct_plan as speed_plan
+        speed_step = speed_plan(goal, names)
+        if speed_step:
+            return [PlanStep(**speed_step)]
         from app.portfolio import direct_plan as portfolio_plan
         portfolio_step = portfolio_plan(goal, names)
         if portfolio_step:
@@ -172,7 +197,7 @@ class Planner:
         if video_plan:
             return [PlanStep(**video_plan)]
         from app.tools.computer import direct_computer_plan
-        computer_plan = direct_computer_plan(goal, self.registry.names())
+        computer_plan = direct_computer_plan(goal, self.registry.names(), session)
         if computer_plan:
             return [PlanStep(**step) for step in computer_plan]
         entities = getattr(intent, "entities", {}) if intent else {}
@@ -253,7 +278,8 @@ class Planner:
         if wallet_step:
             return [PlanStep(**wallet_step)]
         from app.business_deep import direct_plan as deep_plan
-        deep = deep_plan(goal, names)
+        from app.business_simulation import direct_plan as odds_plan
+        deep = deep_plan(goal, names) or odds_plan(goal, names)
         if deep:
             return [PlanStep(**deep)]
         business = self._business_plan(normalized, names)
@@ -394,7 +420,7 @@ class Planner:
                 "learn this page", "learn this website", "remember this page",
                 "capture this page", "capture this website", "scrape this page",
                 "scrape this website", "take a snippet", "screenshot this page",
-                "visit ", "browse ", "inspect ", "analyze ", "analyse ",
+                "visit ", "browse ", "inspect ", "analyze ", "analyse ", "screenshot of", "picture of", "capture ",
                 "snapshot", "scroll through", "look at ", "open ",
                 "access ", "acess ", "web scrap", "scrape", "summarize",
                 "summarise", "what's in it", "what is in it",
@@ -489,13 +515,20 @@ class Planner:
         if image_path and "describe_image" in self.registry.names():
             return [PlanStep("Show the image to the vision model and describe what is in it.", "describe_image",
                              {"path": str(image_path), "prompt": goal}, {"type": "vision_interpretation"})]
-        if "describe_screen" in self.registry.names() and any(phrase in normalized for phrase in ("what is on my screen", "what's on my screen", "tell me what is on my screen", "describe my screen")):
-            return [PlanStep("Capture and interpret the current Windows screen.", "describe_screen", {}, {"type": "vision_interpretation"})]
+        if "describe_screen" in self.registry.names():
+            from app.perception.screen_question import asked_of_screen
+
+            entities = getattr(intent, "entities", None) or {}
+            question = entities["question"] if entities.get("modality") == "vision" and "question" in entities else asked_of_screen(goal)
+            if question is not None:
+                return [PlanStep("Look at the screen" + (" and answer the question about it." if question else " and say what it shows."), "describe_screen", {"prompt": question} if question else {}, {"type": "vision_interpretation"})]
         camera_requested = bool(getattr(intent, "entities", {}).get("modality") == "camera") if intent is not None else False
         if "camera_status" in self.registry.names() and (camera_requested or any(word in normalized for word in ("camera", "webcam", "look through", "what am i showing", "read this label"))):
-            if any(phrase in normalized for phrase in ("turn off", "camera off", "stop camera")):
+            # "Is the camera on?" switched it on, and "how do I turn on the camera?" too (22 December 2026): asking is not telling.
+            asks = bool(re.match(r"\W*(?:(?:so|hey|hi|ok|okay|hayat|and|but)\b[\s,]*)*(?:is|are|was|were|does|did|do\s+(?:i|you|we)|have|has|why|how|what|which|when|where|who|whether|if)\b", normalized))
+            if not asks and any(phrase in normalized for phrase in ("turn off", "camera off", "stop camera")):
                 return [PlanStep("Release the camera and remove temporary frames.", "camera_off", {}, {"type": "tool_success"}, 0)]
-            if any(phrase in normalized for phrase in ("turn on", "camera on", "activate camera")):
+            if not asks and any(phrase in normalized for phrase in ("turn on", "camera on", "activate camera")):
                 return [PlanStep("Explicitly activate the configured camera.", "camera_on", {}, {"type": "tool_success"}, 0)]
             if any(phrase in normalized for phrase in ("what cameras", "list cameras", "camera devices")):
                 return [PlanStep("Read Windows camera device metadata without opening a stream.", "camera_devices", {}, {"type": "tool_success"}, 0)]
@@ -506,14 +539,17 @@ class Planner:
             # which never opens the device or captures anything.
             observation = bool(getattr(intent, "entities", {}).get("observation")) if intent is not None else False
             if observation or any(phrase in normalized for phrase in ("look through", "what am i showing", "what is this object", "read this label", "camera see", "through the camera", "look at me", "see me", "what do you see", "what can you see")):
-                return [PlanStep("Capture several temporary camera frames, compare them, analyze the clearest observations locally, and delete them.", "camera_observe", {"shots": 4, "interval_ms": 350}, {"type": "camera_observation"}, 0)]
+                return [PlanStep("Capture several temporary camera frames, compare them, analyze the clearest observations locally, and delete them.", "camera_observe",
+                                 {"shots": 4, "interval_ms": 350} | ({"prompt": str(intent.entities["question"])} if intent is not None and getattr(intent, "entities", {}).get("question") else {}), {"type": "camera_observation"}, 0)]
             return [PlanStep("Read explicit camera status without opening it.", "camera_status", {}, {"type": "tool_success"}, 0)]
-        if "clipboard_status" in self.registry.names() and any(phrase in normalized for phrase in ("clipboard", "what i copied", "copied image", "copy your answer")):
-            if "copied image" in normalized or "analyze" in normalized:
-                return [PlanStep("Analyze the copied image locally without retaining it.", "clipboard_analyze_image", {}, {"type": "tool_success"}, 0)]
-            if any(phrase in normalized for phrase in ("what i copied", "read clipboard", "use the code in my clipboard", "explain what i copied")):
-                return [PlanStep("Read clipboard text as ephemeral, non-persistent session data.", "clipboard_read_text", {}, {"type": "tool_success"}, 0)]
-            return [PlanStep("Inspect clipboard type without reading its content.", "clipboard_status", {}, {"type": "tool_success"}, 0)]
+        if "clipboard_status" in self.registry.names():
+            from app.clipboard_request import clipboard_request
+
+            wanted = (getattr(intent, "entities", None) or {}).get("clipboard") or clipboard_request(goal, str(getattr(session, "last_response", "") or ""))
+            if wanted and wanted.get("tool"):
+                said = {"clipboard_write_text": "Put the text on the clipboard and read it back.", "clipboard_analyze_image": "Look at the copied picture locally without keeping it.",
+                        "clipboard_read_text": "Read the clipboard; its content is not stored.", "clipboard_status": "See what kind of thing is on the clipboard without reading it."}
+                return [PlanStep(said[wanted["tool"]], wanted["tool"], dict(wanted["arguments"]), {"type": "tool_success"}, 0)]
         if "display_status" in self.registry.names() and any(phrase in normalized for phrase in ("monitor one", "monitor two", "monitor 1", "monitor 2", "second monitor", "other monitor", "which screen")):
             target = 2 if any(phrase in normalized for phrase in ("monitor two", "monitor 2", "second monitor", "other monitor")) else 1
             if "screenshot" in normalized or "look at" in normalized:
@@ -526,9 +562,13 @@ class Planner:
             return [PlanStep("Collect read-only incident evidence before proposing a change.", "incident_snapshot", {"scope": scope}, {"type": "tool_success"}, 0)]
         if re.fullmatch(r"(?:please )?(?:open|launch|bring up)(?: my| the)? ai (?:project(?: folder)?|folder)(?: please)?[.!?]?", normalized):
             return [PlanStep("Open the current AI project in File Explorer.", "open_project_folder", {}, {"type": "process_running"})]
-        application_match = re.fullmatch(r"(?:please )?(?:can you )?(?:open|launch|bring up)(?: the)? (chrome|edge|vscode|notepad|calculator|file explorer)(?: please)?[.!?]?", normalized)
-        if application_match:
-            application = application_match.group(1).replace(" ", "_")
+        # Only six of the seventeen were planned here: "open WhatsApp" and "open Excel" waited for the brain to write a plan of one step.
+        named = str(entities.get("application") or "")
+        if not named and re.match(r"(?:please )?(?:(?:can|could|would|will) you )?(?:please )?(?:open|launch|start|bring up)\b", normalized):   # planned without the router, as a step of something larger
+            from app.intent.router import IntentRouter
+            named = IntentRouter.application_in(normalized) or ""
+        if named and "launch_application" in names and re.fullmatch(r"(?:please )?(?:(?:can|could|would|will) you )?(?:please )?(?:open|launch|start|bring up)(?: up)?(?: the| my)? (?!.*\b(?:and|then|with|to)\b)[\w .]{2,34}?(?: please)?[.!?]?", normalized):
+            application = named.replace(" ", "_")
             return [PlanStep(f"Launch {application}.", "launch_application", {"application": application}, {"type": "application_window_exists", "application": application})]
         literal_file = re.fullmatch(
             r"(?is)(?:please\s+)?(?:create|make|write)\s+(?:a\s+)?(?:text\s+)?file\s+(?:called|named)\s+"
@@ -691,7 +731,7 @@ class Planner:
     FINDING_TOOLS = frozenset({"read_file", "list_folder", "search_files", "file_exists", "get_file_info", "calculate",
                                "python_execute_file", "python_execute_code", "read_editable_file",
                                "read_document_for_edit", "read_spreadsheet_for_edit", "knowledge_search", "web_search",
-                               "public_web_fetch"})
+                               "public_web_fetch", "page_read"})
     _CONTINUE_RULE = ("If a later step needs something you cannot know yet -- what a file says, a folder's listing, a "
                       "program's output, a calculation's result -- return only the steps up to and including the one "
                       "that finds it out, and set continue_after to true: you will be asked again with their results. "
@@ -793,20 +833,19 @@ class Planner:
         finally:
             self._known = set()
 
-    def _model_plan(self, goal: str, context: AgentContext | None, intent: Any | None = None, retry_empty: bool = True,
-                    continuing: bool = False) -> list[PlanStep]:
-        candidates = set(self._candidate_tools(goal))
-        preferred_shell = getattr(intent, "entities", {}).get("preferred_shell")
-        required_shell_tool = "powershell" if preferred_shell == "powershell" else "terminal" if preferred_shell == "cmd" else None
-        if required_shell_tool:
-            if required_shell_tool not in self.registry.names():
-                raise ValueError(f"The {preferred_shell.upper()} tool is unavailable in this runtime.")
-            candidates.add(required_shell_tool)
-            candidates.discard("terminal" if required_shell_tool == "powershell" else "powershell")
-        self.last_candidate_tools = sorted(candidates)
+    #: Seconds a list of tools is told as it was: what each tool's record says changes with every call, and the model server
+    #: would read the whole list again for it.
+    TOLD_FOR = 1800.0
+
+    def _tools_told(self, candidates: set[str]) -> list[dict[str, Any]]:
+        """The offered tools with their purpose, impact and record, word for word the same through a task."""
+        key, now = (id(self.registry), frozenset(candidates)), time.monotonic()
+        kept = self.__dict__.setdefault("_told", {})
+        if key in kept and now - kept[key][0] < self.TOLD_FOR:
+            return kept[key][1]
         metadata = {item["name"]: item for item in self.registry.describe()}
         understanding = getattr(self.registry, "understanding", None)
-        tool_info = []
+        told = []
         for schema in self.registry.schemas():
             name = schema["function"]["name"]
             if name not in candidates:
@@ -822,15 +861,34 @@ class Planner:
                         "typical_ms": record["avg_ms"],
                         "enough_evidence": record["enough_evidence"],
                     }
-            tool_info.append(profile)
+            told.append(profile)
+        if len(kept) > 40:
+            kept.clear()
+        kept[key] = (now, told)
+        return told
+
+    def _model_plan(self, goal: str, context: AgentContext | None, intent: Any | None = None, retry_empty: bool = True,
+                    continuing: bool = False) -> list[PlanStep]:
+        candidates = set(self._candidate_tools(goal))
+        preferred_shell = getattr(intent, "entities", {}).get("preferred_shell")
+        required_shell_tool = "powershell" if preferred_shell == "powershell" else "terminal" if preferred_shell == "cmd" else None
+        if required_shell_tool:
+            if required_shell_tool not in self.registry.names():
+                raise ValueError(f"The {preferred_shell.upper()} tool is unavailable in this runtime.")
+            candidates.add(required_shell_tool)
+            candidates.discard("terminal" if required_shell_tool == "powershell" else "powershell")
+        self.last_candidate_tools = sorted(candidates)
+        tool_info = self._tools_told(candidates)
+        # The tools and rules first, what this task has done last: every round of a task had the server read 3,500 to 6,000
+        # tokens again (8 to 15 s), because the history stood in front of the tools (measured, 2026-12-23).
         prompt = {
-            "goal": goal,
-            "interpreted_intent": intent.to_dict() if intent and hasattr(intent, "to_dict") else None,
-            "context": context.as_prompt_data() if context else {},
-            "researched_knowledge": self._knowledge_context(goal),
             "available_tools": tool_info,
             "rules": [UNTRUSTED_DATA_NOTICE, "Satisfy the user's final goal, not merely one tool call.", "Use only listed tools.", f"Return at most {self.max_steps} steps.", "Choose only tools whose stated purpose fits this request. Do not add tools just because they are available.", "When two tools can do the job, prefer the one with less impact and better observed reliability; too few past calls is unknown, not proof of reliability.", "Each step description must state its purpose and expected effect. Use a read-only observation before a state-changing step when it reduces uncertainty.", "Select explicit measurable postconditions and include every step required by the interpreted intent.", "When the goal needs several independent look-ups or reads (several places, files, sources), give each its own step, next to each other: consecutive read-only steps run at the same time.", "Never claim success."],
             "output": {"response_type": "action", "response": None, "goal": goal, "success_criteria": ["measurable final state"], "steps": [{"description": "...", "tool": "tool_name", "arguments": {}, "expected": {"type": "tool_success"}, "max_retries": 2}], "continue_after": False},
+            "goal": goal,
+            "interpreted_intent": intent.to_dict() if intent and hasattr(intent, "to_dict") else None,
+            "researched_knowledge": self._knowledge_context(goal),
+            "context": context.as_prompt_data() if context else {},
         }
         prompt["rules"].append(self._CONTINUE_RULE)
         derives = "python_execute_code" in candidates and self._transforms(goal)
@@ -870,15 +928,17 @@ class Planner:
                                    "name, arguments and return type, change nothing the test file checks, and run "
                                    "the test again after the edit.")
         if continuing:
-            prompt["rules"].append("task_history_untrusted lists the steps that already ran and what each returned. Do "
-                                   "not plan any of them again. Plan only what is still missing to reach the goal, "
-                                   "using the returned values exactly; return no steps when nothing is missing. "
-                                   "observation_untrusted.named_paths_not_on_disk_yet lists files the goal names "
-                                   "that do not exist: an output the goal asks for among them is not done yet.")
+            # After the history, not among the rules: a rule only later rounds have made the server read all tools again.
+            prompt["rules_for_this_round"] = later = [
+                "task_history_untrusted lists the steps that already ran and what each returned. Do not plan any of them again, "
+                "unless something has changed since that makes the result another one (a test after a correction). Plan only "
+                "what is still missing to reach the goal, using the returned values exactly; return no steps when nothing is "
+                "missing. observation_untrusted.named_paths_not_on_disk_yet lists files the goal names that do not exist: an "
+                "output the goal asks for among them is not done yet."]
             if code_task(goal) and self._TESTS_ASKED.search(goal):
                 # Live probes, 2026-12-16: tests the brain had just written expected "bcdf" from "abcdef", and the
                 # continuation returned no steps because the tests had run; right code was reported as failing.
-                prompt["rules"].append(self._FAILED_TEST_RULE)
+                later.append(self._FAILED_TEST_RULE)
         if any(name.startswith('computer_') for name in candidates):
             prompt['rules'].extend([
                 'Prefer named application or browser operations with readback over coordinate guesses. Observe the target before desktop input and observe the application after it.',
@@ -932,7 +992,9 @@ class Planner:
             Message("system", "You are the planner for a permission-controlled Windows agent. Return strict JSON only."),
             Message("user", json.dumps(prompt, default=str)),
         ]
-        response = self.model.generate(planning_messages, temperature=0.1, response_schema=response_schema, max_tokens=2048)
+        # A plan that writes a file holds its whole text: at 2,048 tokens a program of 200 lines was cut in the middle.
+        most = 6000 if {"write_file", "save_edited_file", "python_execute_code"} & candidates else 2048
+        response = self.model.generate(planning_messages, temperature=0.1, response_schema=response_schema, max_tokens=most)
         try:
             data = parse_json_object(response.content)
         except (ValueError, json.JSONDecodeError) as exc:
@@ -945,12 +1007,14 @@ class Planner:
                 Message("assistant", response.content),
                 Message("user", json.dumps({"error": f"{type(exc).__name__}: {exc}", "instruction": "That response was not valid JSON matching the schema. Return corrected, complete, strict JSON only -- no prose, no markdown fences."}, default=str)),
             ]
-            repaired = self.model.generate(repair_messages, temperature=0.0, response_schema=response_schema, max_tokens=2048)
+            repaired = self.model.generate(repair_messages, temperature=0.0, response_schema=response_schema, max_tokens=most)
             try:
                 data = parse_json_object(repaired.content)
             except (ValueError, json.JSONDecodeError) as second_exc:
                 raise ValueError(f"Planner returned malformed JSON twice; giving up rather than retrying indefinitely. Last error: {type(second_exc).__name__}: {second_exc}") from second_exc
-        broken = uncompilable_code(data)
+        # "Write broken.py with a syntax error in it": such a file is meant to be as it is.
+        meant = re.search(r"(?i)\bsyntax\s*error|\b(?:broken|invalid|incomplete|unfinished)\b(?!\s+(?:test|link|build))|\bdo(?:es)?(?:n't|\s+not)\s+compile\b", goal)
+        broken = uncompilable_code(data, files=not meant)
         if broken:
             # A planned program that does not compile is sent back once with the compiler's words; it is never run.
             fix_messages = planning_messages + [
@@ -960,13 +1024,13 @@ class Planner:
                     "complete plan as strict JSON. Write the strings inside the Python code with single quotes, so "
                     "that no double quote has to be escaped inside the JSON string.")}, default=str)),
             ]
-            fixed = self.model.generate(fix_messages, temperature=0.0, response_schema=response_schema, max_tokens=2048)
+            fixed = self.model.generate(fix_messages, temperature=0.0, response_schema=response_schema, max_tokens=most)
             try:
                 data = parse_json_object(fixed.content)
             except (ValueError, json.JSONDecodeError) as exc:
                 raise ValueError(f"Planner returned Python that does not compile ({broken}), and its correction was "
                                  "not valid JSON; nothing was run.") from exc
-            still = uncompilable_code(data)
+            still = uncompilable_code(data, files=False)     # a file may be saved as it is: its test will say what is wrong
             if still:
                 raise ValueError(f"Planner returned Python that does not compile, twice; nothing was run. {still}")
         self.last_direct_response = str(data.get("response") or "").strip() or None
@@ -1220,8 +1284,13 @@ class Planner:
                                   r"subtract|times|plus|minus)\b", lowered))
 
     _TESTS_ASKED = re.compile(r"(?i)\b(?:tests?|unit\s*tests?|test\s+cases?|asserts?|assertions?)\b")
-    _TEST_RULE = ("When you write tests, every expected value must be right: work it out by hand from the requirement, "
-                  "or compute it with a simple, obviously correct reference written in the test (a brute force over "
+    # "Merges overlapping intervals, with tests, and run it" (on screen, 2026-12-24): twenty checks with a brute force that took
+    # [1, 2] and [3, 4] for overlapping; five versions in seven minutes until the function agreed with the wrong reference.
+    _TEST_RULE = ("When you write tests, keep them few and plain: six to ten short cases with the empty input and the edges "
+                  "among them, each with an expected value anyone can see from the words of the request. Take those words in "
+                  "their usual meaning and add nothing to them: the request decides what is right. Every expected value must "
+                  "be right. Only where it can't be seen at a glance (an optimum, a count, a search) compute it with a simple, "
+                  "obviously correct reference written in the test (a brute force over "
                   "small inputs). When an input can have more than one right answer (ties, several results of the same "
                   "length, several valid pairs, any order), accept every right answer: never compare the result with "
                   "one particular answer, not even one the reference gives, but check the properties the requirement "
@@ -1231,8 +1300,10 @@ class Planner:
     _FAILED_TEST_RULE = ("When a test run in task_history_untrusted failed, the goal is not reached yet. For each "
                          "failing test, first work out whether its expected value is right for its input (check it "
                          "with python_execute_code when that helps, for example whether one string occurs in another). "
+                         "The words of the request decide that, not a reference you wrote: it can be wrong too. "
                          "Fix the test when its expected value is wrong, or the code when the code is wrong, then run "
-                         "the tests again. Keep every test: never delete or weaken one to make the run pass, and correct "
+                         "the tests again. Never change what the code is meant to do to make a test pass. "
+                         "Keep every test: never delete or weaken one to make the run pass, and correct "
                          "only an expected value you have checked. Return no steps only when the last run passed, or "
                          "when no change can settle which one is wrong.")
 
@@ -1242,6 +1313,14 @@ class Planner:
         from app.reverse_engineer import asked_of
 
         return asked_of(lowered)
+
+    _CHART_WORDS = r"\b(?:charts?|graphs?|plots?|histograms?|diagrams?|curves?|figures|bars?|pies?|lines?)\b"
+    #: Tools that a family name or one shared word brings along, and the words without which they are not offered:
+    #: "draw a cat astronaut" is a picture, "what's plugged into this pc" is no question about safety, and measuring the
+    #: model server takes two minutes.
+    _ONLY_FOR = {"draw_chart": _CHART_WORDS, "chart_from_web": _CHART_WORDS, "plot_function": _CHART_WORDS + r"|=|\bfunctions?\b",
+                 "brain_speed_measure": r"\b(?:speed|fast|faster|slow|slower|slowly|quick\w*|tun(?:e|ing)|measur\w+|tokens?)\b",
+                 "computer_safety_check": r"\b(?:safe\w*|secur\w+|protect\w*|virus\w*|malware|firewall|hack\w*|attack\w*|danger\w*|trojan|spyware|infected|intruder|defender|health\w*)\b"}
 
     def _candidate_tools(self, goal: str) -> list[str]:
         lowered = goal.lower()
@@ -1270,6 +1349,11 @@ class Planner:
             if mentions("pdf", "docx", "word", "spreadsheet", "xlsx", "excel", "presentation", "pptx", "powerpoint"):
                 focused |= {"write_pdf", "write_docx", "write_spreadsheet", "write_presentation", "read_document_for_edit",
                             "read_spreadsheet_for_edit", "edit_document_text", "edit_spreadsheet_cells"}
+            # A question about a table is counted on its rows, not read out of its text. Work that changes the table or
+            # writes a file keeps the tools above.
+            if (re.search(r"(?i)\.(?:csv|tsv|xls[xm])\b", goal) and not self._transforms(goal)
+                    and not re.search(r"(?i)\b(?:write|save|export|convert|append|create|make|add|remove|delete|rename|replace|fix|clean|sort|merge|update|change|edit|put|into)\b", request_words(goal))):
+                focused.add("table_question")
             if re.search(r"(?i)\b(?:zip|unzip|archive|extract|compress|decompress)\w*", request_words(goal)):
                 focused |= {"zip_folder", "extract_zip"}
             # An image in the work is looked at with the vision model or read with OCR: "In rt/W03 there is a
@@ -1292,6 +1376,10 @@ class Planner:
             return sorted(name for name in focused if name in names)
         prefixes: set[str] = set()
         explicit: set[str] = {"system_status"}
+        from app.windows.open_by_name import open_request
+
+        if opening := open_request(goal):  # "Show me Nairobi on the map" holds no word the rules below know
+            explicit.add(opening["tool"])
         writes_wanted = self.names_a_destination(lowered)
         if mentions("product", "template", "sell", "sale", "revenue", "income", "pricing", "bundle", "listing", "digital products", "make money"):
             prefixes.add("product_")
@@ -1349,7 +1437,7 @@ class Planner:
             # General questions need evidence tools, not every specialist's
             # registry/import/profile controls. Broad inclusion inflated even
             # local device and clipboard shortlists as the catalog grew.
-            explicit.update({"web_search", "public_web_fetch", "public_api_get", "research_topic",
+            explicit.update({"web_search", "public_web_fetch", "page_read", "public_api_get", "research_topic",
                              "capture_web_page", "knowledge_search", "explain_knowledge", "knowledge_conflicts"})
             if mentions('dataset', 'datasets', 'publication', 'publications', 'papers', 'doi', 'registry',
                         'indicator', 'world bank', 'literature', 'scientific'):
@@ -1460,6 +1548,7 @@ class Planner:
         # 2026-12-16). It stays for requests about a binary, an app's file or decompiling (its direct plans come first).
         if not self._reverse_engineering_asked(lowered):
             selected = [name for name in selected if not name.startswith("reverse_engineer_")]
+        selected = [name for name in selected if name not in self._ONLY_FOR or re.search(self._ONLY_FOR[name], lowered)]
         selected = selected or [name for name in names if name not in revenue_names]
         # The tool index and the capability areas match "write" too: "Write a one-line slogan for a bakery" was offered
         # write_file through them and the slogan became slogan.txt. Without a destination, file writes are not offered.
@@ -1521,17 +1610,21 @@ def media_quality(text: str) -> str:
 _SOURCE_ARGUMENT = {"python_execute_code": "code"}
 
 
-def uncompilable_code(data: dict[str, Any]) -> str:
+def uncompilable_code(data: dict[str, Any], *, files: bool = True) -> str:
     """The compiler's words for the first planned program that does not compile, or "" when every one does.
 
     Under schema-constrained decoding a double quote the brain left unescaped inside the JSON string ends the string:
     "Remove the duplicate lines ..." planned a program that stopped at `print(f`, and it was run and failed with
     "'(' was never closed", which ended the task (red-team audit T30, live 2026-11-29). Nothing has run at this point.
+    A Python file about to be saved is held to the same: one was written with an f-string's bracket left open, and the
+    first test run went on finding that out (field exam, 2026-12-23).
     """
     for number, item in enumerate(data.get("steps") or [], start=1):
         if not isinstance(item, dict) or not isinstance(item.get("arguments"), dict):
             continue
         code = item["arguments"].get(_SOURCE_ARGUMENT.get(str(item.get("tool")), ""))
+        if files and item.get("tool") in {"write_file", "save_edited_file"} and str(item["arguments"].get("path") or "").lower().endswith((".py", ".pyw")):
+            code = item["arguments"].get("content")
         if not isinstance(code, str):
             continue
         try:

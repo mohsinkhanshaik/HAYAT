@@ -5,7 +5,7 @@ import pytest
 
 from app.agent.conversation import ConversationService
 from app.memory.database import MemoryDatabase
-from app.sums import disagrees_with_itself, false_roundings, false_sums
+from app.sums import difference_left_out, disagrees_with_itself, false_roundings, false_sums, turned_round
 from tests.test_executive_invention import ScriptedModel
 
 
@@ -150,3 +150,63 @@ def test_a_reply_that_contradicts_itself_is_written_again(tmp_path):
     chat, memory = _chat(tmp_path, HAND + "Total: 36 + 9 + 9 = 54.", "54 points: 36 for the cards, 9 for the red one, 9 for blue.")
     assert chat.reply("And this one? green 8, blue 4, red 9, blue 8, blue 7").startswith("54 points")
     assert memory.conversation_history("sums")[-1]["content"].startswith("54 points")
+
+
+# -------------------------------------------------------------------------------------------- two amounts side by side
+
+@pytest.mark.parametrize("reply, says", [
+    # Field exam, 2026-12-23: the opening line, before any working.
+    ("The Nimbus plan costs more per gigabyte ($1.17/GB) than the Lumo plan ($2.13/GB), but it gives you ten times the data.",
+     "$1.17/GB is less than $2.13/GB, so it is the cheaper one of the two"),
+    ("Nimbus ($1.17/GB) is more expensive than Lumo ($2.13/GB).", "$1.17/GB is less than $2.13/GB, so it is the cheaper one of the two"),
+    ("The **flat** is cheaper per week ($210) than the room ($180).", "$210 is more than $180, so it is the dearer one of the two"),
+])
+def test_a_comparison_of_two_prices_the_wrong_way_round_is_caught(reply, says):
+    assert [str(one) for one in turned_round(reply)] == [says]
+
+
+@pytest.mark.parametrize("reply", [
+    "At $1.17 per GB, Nimbus is cheaper than Lumo at $2.13 per GB.", "Kestrel is cheaper at $0.40/GB compared to Lumo's $1.55/GB.",
+    "It costs $5 more than the $20 of the other.", "Plan A is $5 a month cheaper than plan B at $4.",                # a difference, no price
+    "Lumo isn't cheaper per GB ($2.13) than Nimbus ($1.17).", "If Lumo were cheaper ($2.13) than Nimbus ($1.17), I'd take it.",
+    "It costs more per month ($58.50) than per GB ($1.17/GB).", "It is cheaper ($30) than the other (€20).",         # two units, two moneys
+    "It is cheaper ($8) than the other ($5 + $6 shipping).", "It is cheaper ($1.2 million) than the other ($900).",
+    "Nimbus is cheaper per GB ($1.17), dearer per month ($58.50) than Lumo ($10.65).", "",
+])
+def test_other_talk_of_two_prices_is_left_alone(reply):
+    assert turned_round(reply) == []
+
+
+PER_GB = "ok and if Nimbus drops to $55.00, what's the difference per GB between them then?"
+WITHOUT = ("Nimbus at $55.00 works out to $1.10 per GB ($55.00 ÷ 50), so the gap versus Lumo's $2.13 per GB narrows slightly. Lumo would "
+           "be about 94 % more expensive per gigabyte than it was before.")
+
+
+def test_a_difference_that_was_asked_for_and_left_out_is_told():
+    assert str(difference_left_out(WITHOUT, PER_GB)) == "the difference between $2.13 per GB and $1.10 per GB is $1.03 per GB"
+    assert str(difference_left_out("The flat is $1,250 and the room $900.", "what's the price difference?")) == \
+        "the difference between $1,250 and $900 is $350.00"
+
+
+@pytest.mark.parametrize("reply, question", [
+    ("Nimbus at $55.00 ÷ 50 = $1.10/GB\n\nDifference: $2.13 − $1.10 = $1.03 per GB cheaper with Nimbus.", PER_GB),
+    ("Kestrel is $0.31/GB. Difference from Lumo ($1.55/GB): $1.24 cheaper per GB.", PER_GB),
+    ("Lumo costs $2.13 per GB and Nimbus $1.10 per GB, about 103 cents apart.", PER_GB),
+    (WITHOUT, "how much does each one cost per GB?"),                                          # nobody asked for it
+    ("Crocodiles grow to 6 m, alligators to 4 m.", "what's the difference between a crocodile and an alligator?"),
+    ("Lumo is $30, Nimbus $20, Kestrel $15.", "what's the price difference?"),                   # three: which two?
+    ("The room is $900 and the flat $1,250, so it's 28% cheaper.", "how much cheaper is the room?"),
+    ("The room is $900 and the flat €1,250.", "how much cheaper is the room?"),
+])
+def test_a_difference_that_is_there_or_was_not_asked_for(reply, question):
+    assert difference_left_out(reply, question) is None
+
+
+def test_the_reply_is_written_again_with_the_difference(tmp_path):
+    chat, _ = _chat(tmp_path, WITHOUT, "The difference is $1.03 per GB: Lumo costs $2.13 per GB, Nimbus then $1.10 per GB.")
+    assert chat.reply(PER_GB).startswith("The difference is $1.03 per GB")
+
+
+def test_a_difference_left_out_twice_is_added_by_code(tmp_path):
+    chat, _ = _chat(tmp_path, WITHOUT, WITHOUT)
+    assert chat.reply(PER_GB).endswith("Checked by calculation: the difference between $2.13 per GB and $1.10 per GB is $1.03 per GB.")

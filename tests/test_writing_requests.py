@@ -84,6 +84,17 @@ def test_how_it_should_be_is_not_a_second_thing_to_cover(text):
     assert required_topics(text) == []
 
 
+@pytest.mark.parametrize("text, piece", [
+    ("Create a 4-week workout program for beginners", "workout program"), ("write a training program for my dog", "training program"), ("create a loyalty program for my cafe", "loyalty program"),
+    ("make a training program that fits my schedule", "training program"), ("write a script for a youtube video about cats", "a script"), ("write a phone script for my sales calls", "phone script"),
+    ("write a title for my YouTube video", "title"), ("write a program for my wedding ceremony", "a program"), ("write a training program in python", ""), ("write a script to rename my photos", ""),
+    ("write code that sorts a list, with tests", ""), ("open youtube and write a comment", ""),
+])
+def test_a_program_or_a_script_in_words(text, piece):
+    """A workout program was sent to the coding path and ended in an error, a video's script to the browser (live, 2026-12-24)."""
+    assert piece_wanted(text) == piece
+
+
 def test_a_second_request_is_still_one_to_cover():
     assert len(required_topics("write a thank you note to Ana and mention the flowers")) == 2
     assert len(required_topics("write me a 4 week running plan and explain why rest days matter")) == 2

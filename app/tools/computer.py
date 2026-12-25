@@ -19,7 +19,7 @@ COMPUTER_TOOL_NAMES = ('computer_status', 'computer_screenshot', 'computer_mouse
                        'computer_scroll', 'computer_type', 'ui_read', 'ui_elements', 'ui_click', 'ui_type')
 
 
-def direct_computer_plan(goal: str, names):
+def direct_computer_plan(goal: str, names, session: Any = None):
     """Fast, exact desktop requests. Application-semantic tasks use the normal planner."""
     value = goal.strip().rstrip('.!?').lower()
     value = re.sub(r'^(?:please |can you |could you )', '', value)
@@ -55,7 +55,7 @@ def direct_computer_plan(goal: str, names):
         else:
             # Controls by name ("click Save in notepad", "type 'x' into File name"), from the original wording.
             from app.tools.ui_automation import ui_plan
-            steps = ui_plan(goal)
+            steps = ui_plan(goal, session)
             if not steps or any(tool not in names for _, tool, _ in steps):
                 return None
             return [{'description': description, 'tool': tool, 'arguments': arguments,
@@ -209,13 +209,21 @@ class ComputerTools:
     def type_text(self, text: str, interval: float = 0.02) -> dict[str, Any]:
         if not math.isfinite(interval) or not 0 <= interval <= .2 or len(text) > 32000:
             raise ValueError('Typing supports up to 32000 characters and intervals between 0 and 0.2 seconds')
-        # PyAutoGUI silently drops non-ASCII characters. Refuse rather than
-        # claim Arabic or other Unicode text was entered; named editors and
-        # clipboard tools support Unicode without guessing the focused target.
-        if not text.isascii():
-            raise ValueError('Use notepad_edit or clipboard_write_text for Unicode text; desktop key typing supports ASCII only')
-        self._backend().write(text, interval=interval)
+        # PyAutoGUI silently drops non-ASCII characters, so other scripts, accents and emoji go to Windows as the
+        # characters themselves (refused until 2026-12-22: "type こんにちは" ended in an error).
+        if text.isascii():
+            self._backend().write(text, interval=interval)
+        else:
+            from app.tools.ui_automation import literal_keys
+
+            self._send_unicode(literal_keys(text), interval)
         return {"typed_characters": len(text), "verification": 'Keys sent; read back the target to confirm the text.'}
+
+    @staticmethod
+    def _send_unicode(sequence: str, interval: float) -> None:
+        from pywinauto.keyboard import send_keys
+
+        send_keys(sequence, pause=interval, with_spaces=True)
 
     #: Key names as people and models write them, mapped to pyautogui's own (all lower case).
     _KEY_ALIASES = {"control": "ctrl", "windows": "win", "cmd": "win", "option": "alt", "escape": "esc",

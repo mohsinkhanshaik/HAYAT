@@ -27,6 +27,22 @@ DEFAULT_VIEW = {'show_home': True, 'home_alert_limit': 3, 'home_detail': 'compac
                 'map_mode': 'globe', 'globe': None}
 
 
+def owners_clock(value):
+    """A moment on this computer's clock, the world's beside it: "Dec 24, 10:01 AM (18:01 UTC)". A day without a time stays a day; the year
+    only when it is another one. The panel said "Last fetched: 2026-12-24T18:49:30.119220+00:00" (on screen, 2026-12-24)."""
+    from datetime import UTC, datetime
+    from app.intelligence.feeds import timestamp
+    stamp = timestamp(value)
+    if not stamp:
+        return ''
+    said = datetime.fromisoformat(stamp)
+    if len(str(value).strip()) <= 10:
+        return f"{said:%b} {said.day}, {said.year}"
+    here = said.astimezone()
+    year = '' if here.year == datetime.now().astimezone().year else f' {here.year}'
+    return f"{here:%b} {here.day}{year}, {here.hour % 12 or 12}:{here:%M %p} ({said.astimezone(UTC):%H:%M} UTC)"
+
+
 def relative_time(value, moment=None):
     """'5 min ago' style age of an ISO timestamp; empty when unknown."""
     from datetime import UTC, datetime
@@ -128,7 +144,10 @@ def validate_globe(globe):
     if 'quality' in globe and globe['quality'] not in GLOBE_QUALITIES:
         raise ValueError('Choose a registered globe quality.')
     if 'layer' in globe and globe['layer'] not in GLOBE_LAYERS:
-        raise ValueError('Choose a registered country layer.')
+        from app.figure_map import GLOBE_LAYERS as FIGURES  # the World Bank's figures (2026-12-24)
+
+        if globe['layer'] not in FIGURES:
+            raise ValueError('Choose a registered country layer.')
     if any(key in globe and type(globe[key]) is not bool for key in ('lighting', 'borders', 'spin')):
         raise ValueError('Globe switches must be true or false.')
     result = dict(globe)

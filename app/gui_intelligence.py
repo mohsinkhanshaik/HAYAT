@@ -18,7 +18,7 @@ from app.gui_theme import DarkScrolledText
 from app.gui_windows import MARGIN, place_over, placement, work_area
 from app.intelligence.classify import CATEGORIES, SEVERITY_COLOURS, SEVERITY_LABEL
 from app.intelligence.feeds import ALL_FEEDS, configured
-from app.intelligence.view import REGIONS, TIME_RANGES, MapViewport, format_point, relative_time
+from app.intelligence.view import REGIONS, TIME_RANGES, MapViewport, format_point, owners_clock, relative_time
 from app.gui_fonts import DISPLAY
 from app import concurrency
 
@@ -105,7 +105,7 @@ def readable_time(value):
     """'3 h ago · 2026-10-10 22:04 UTC' instead of '2026-10-10T22:04:41.340355+00:00'."""
     if not value:
         return 'Unknown'
-    return ' · '.join(part for part in (relative_time(value), str(value)[:16].replace('T', ' ') + ' UTC') if part)
+    return ' · '.join(part for part in (relative_time(value), owners_clock(value) or str(value)) if part)
 
 
 def alert_title(event):
@@ -152,9 +152,8 @@ def source_detail(source):
     rows = [('Feed', f"{source['title']} ({source['key']})"),
             ('State', source['status'] + (' · stale' if source['stale'] else '')),
             ('Items', source.get('count', 0)),
-            ('Last success', ' · '.join(part for part in (relative_time(source.get('last_success_at')),
-                                                         str(source.get('last_success_at') or '')[:16].replace('T', ' ')) if part) or 'never'),
-            ('Next check', str(source.get('next_attempt_at') or '—')[:16].replace('T', ' ') + (' UTC' if source.get('next_attempt_at') else '')),
+            ('Last success', readable_time(source['last_success_at']) if source.get('last_success_at') else 'never'),
+            ('Next check', owners_clock(source.get('next_attempt_at')) or '—'),
             ('Interval', f"{source.get('interval_seconds', 0) // 60} min"),
             ('Publisher', source.get('source_url') or source.get('url') or ''),
             ('Licence', source.get('license') or source.get('licence') or ''),
@@ -1534,9 +1533,9 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
         if row['feed'] == 'space_weather' and details.get('message'):
             lines.append(('Bulletin', ' '.join(details['message'].split())[:600], None))
         when = row.get('observed_at')
-        lines.append(('Event time (UTC)', (when[:19].replace('T', ' ') + f'  ({relative_time(when)})') if when else 'Unknown', None))
+        lines.append(('Event time', f'{owners_clock(when)}, {relative_time(when)}' if when and owners_clock(when) else 'Unknown', None))
         lines.append(('Source', f"{row['provider']} · {row['url']}", 'link'))
-        lines.append(('Last fetched', row.get('retrieved_at') or 'unknown', 'warn' if row.get('stale') else None))
+        lines.append(('Last fetched', owners_clock(row.get('retrieved_at')) or 'unknown', 'warn' if row.get('stale') else None))
         confidence = assessment['confidence']
         lines.append(('Verification', f"{confidence['label']} confidence — {confidence['basis']}", 'good' if confidence['level'] == 'high' else 'warn'))
         lines.append(('Matching watches', ', '.join(watch['title'] for watch in value['matching_watches']) or 'None', None))
@@ -1951,9 +1950,11 @@ class IntelligenceWindow(IntelligenceGlobeViews, IntelligenceMapViews, Intellige
         if not value.success:
             if value.tool == 'intelligence_camera_frame':
                 self.stop_camera_refresh()
-            self.feedback.set('Operation issue: ' + str(value.error))
+            from app.research.jobs import plain_source_errors
+            problem = plain_source_errors([('', str(value.error))])
+            self.feedback.set(problem)
             if value.tool == 'intelligence_analyze' and self.selected_record:
-                self._analyses[self.selected_record['event']['id']] = 'Analysis unavailable: ' + str(value.error)
+                self._analyses[self.selected_record['event']['id']] = 'Analysis unavailable: ' + problem
                 self.assessment_view.set('summary')
                 self.render_assessment()
         else:

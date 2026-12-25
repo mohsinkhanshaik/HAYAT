@@ -54,6 +54,9 @@ def report(history: list[dict[str, Any]]) -> str | None:
             section = (f"{output.get('count', 0)} revenue workflows are available. "
                        'Open Chat actions → Revenue workspace to search them and prepare a request.\n'
                        + str(output.get('outbound', '')))
+        elif name == 'find_freelance_jobs' and 'postings' in output:
+            from app.freelance import lines
+            section = '\n'.join(lines(output))
         elif output.get('text'):
             # Keep the full artifact in its saved file, and its opening in the chat.
             preview = str(output.get('preview') or '').strip()

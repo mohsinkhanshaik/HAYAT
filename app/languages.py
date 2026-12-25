@@ -178,6 +178,35 @@ def warm() -> None:
             _identifier = LanguageIdentifier.from_modelstring(model, norm_probs=True)
 
 
+#: Words an English message is held together by, and those of them no other language written in Latin letters shares.
+_ONLY_ENGLISH = frozenset("""the who whose what when where which why how are were does did have could would should tell about show give explain describe wrote won
+    between with from this that these those there they their them you your know think want need make made translate pronounce known famous called born died people
+    much many than then into because please say said mean means find book film town
+    yesterday today tomorrow tonight ago week weeks month months hour hours paid spent bought sold worked cost costs pounds""".split())
+_ENGLISH_WORDS = _ONLY_ENGLISH | frozenset("""a an is was be been am do has had can will may might must me i my we us our he she it its his her and or but not no yes of in on at by
+    for to without over under after before during since until if so as while very more most some any all both each every other another same new old first last next
+    best good great like get got see look read play watch open close start stop go going come came die live lived person man woman city country world year years day
+    time place river mountain island movie song band team club player singer actor author painter composer king queen president war battle history story word words
+    language compare difference name list define spell write win wins far long high tall big near
+    pay buy sell work working money dollars euros customer client morning evening""".split())
+_QUOTED = re.compile(r"“[^”]*”|«[^»]*»|\"[^\"]*\"|(?<!\w)['‘][^'’]*['’](?!\w)")
+
+
+def _english_around_names(text: str) -> bool:
+    """Whether the words around the names and the quoted words of a message are English: names say nothing about the language it is in.
+
+    "Who wrote Les Misérables?" was taken for French, "Who was Simón Bolívar?" for Spanish and "Tell me about Bedřich Smetana." for Czech:
+    the answer ended "You wrote in Czech" or came in that language (2026-12-22)."""
+    bare = _QUOTED.sub(" ", text)
+    words = [match for match in re.finditer(r"[^\W\d_]+(?:['’][^\W\d_]+)?", bare)]
+    own = [match.group().lower().split("'")[0].split("’")[0] for place, match in enumerate(words)
+           if place == 0 or not match.group()[0].isupper() or match.group() == "I" or bare[:match.start()].rstrip()[-1:] in {".", "!", "?", ":"}]
+    if len(own) < 2:
+        return False
+    share, only = sum(word in _ENGLISH_WORDS for word in own) / len(own), sum(word in _ONLY_ENGLISH for word in own)
+    return only >= 1 and share >= .75 or only >= 2 and share >= .5
+
+
 def detect(text: str) -> Detection | None:
     """Name the language of a message, or None when there is nothing to judge."""
     value = " ".join(str(text or "").split())
@@ -191,6 +220,8 @@ def detect(text: str) -> Detection | None:
             return Detection(code, language_name(code), probability, True)
         if not _LATIN_LETTER.search(value):
             return None
+        if _english_around_names(value):
+            return Detection("en", language_name("en"), 0.99, True)
         latin = [code for code in VOICES if script_of(language_name(code)) is None]
         code, probability = _langid(value, tuple(sorted(set(latin) - {"ar", "ur", "fa", "hi", "mr", "ne", "bn", "te",
                                                                         "ml", "ru", "uk", "bg", "sr", "kk", "el", "he",
@@ -204,6 +235,58 @@ def detect(text: str) -> Detection | None:
     # foreign sentences score 99-100%, so only those count.
     reliable = code != "en" and words >= 4 and probability >= 0.99
     return Detection(code, language_name(code), probability, reliable or code == "en")
+
+
+def in_conversation(text: str, current: str) -> Detection | None:
+    """``detect``, for a message in a conversation already held in ``current``: a few words do not change the language.
+
+    "E se depois eu der 15?", the second message of a Portuguese conversation, scored 99.7% as French, and the reply
+    ended "You wrote in French" (field exam, 2026-12-21). Short messages keep the language they were sent in, unless
+    another one is as good as certain ("Und wenn ich dann 7 verschenke?" in a Spanish conversation is German).
+    """
+    found = detect(text)
+    if not current or found is None or found.code in {"en", current} or script_of(text) is not None:
+        return found
+    words = len(re.findall(r"[^\W\d_]+", str(text)))
+    if words >= 8 and found.reliable:
+        return found
+    try:
+        code, probability = _langid(" ".join(str(text).split()), tuple(sorted({current, found.code})))
+    except Exception:
+        log_swallowed(_log, "comparing a message with the conversation's language")
+        return Detection(current, language_name(current), 0.0, True)
+    if words >= 4 and code == found.code and probability >= 0.9999:
+        return Detection(code, language_name(code), probability, True)
+    return Detection(current, language_name(current), 1.0 - probability if code == found.code else probability, True)
+
+
+#: The offer to learn a language's voice, in that language; {install} is the command to say, always in English. Any other
+#: language is offered in English. An English paragraph under a Spanish answer read as if the reply had changed language.
+OFFERS = {
+    "es": "Leo y escribo español. Di «{install}» y aprenderé también a hablarlo y a entenderlo de viva voz.",
+    "fr": "Je lis et j'écris le français. Dites « {install} » et j'apprendrai aussi à le parler et à le comprendre à l'oral.",
+    "de": "Ich lese und schreibe Deutsch. Sag „{install}“, dann lerne ich auch, es zu sprechen und zu verstehen.",
+    "pt": "Eu leio e escrevo português. Diga «{install}» e também aprendo a falar e a entender o português falado.",
+    "it": "Leggo e scrivo l'italiano. Di' «{install}» e imparerò anche a parlarlo e a capirlo a voce.",
+    "nl": "Ik lees en schrijf Nederlands. Zeg ‘{install}’ en ik leer het ook spreken en verstaan.",
+    "pl": "Czytam i piszę po polsku. Powiedz „{install}”, a nauczę się też mówić i rozumieć ze słuchu.",
+    "tr": "Türkçe okuyup yazabiliyorum. “{install}” dersen konuşmayı ve duyduğumu anlamayı da öğrenirim.",
+    "ru": "Я читаю и пишу по-русски. Скажите «{install}», и я научусь говорить и понимать на слух.",
+    "hi": "हिन्दी पढ़ना और लिखना मुझे आता है। “{install}” कहने पर इसे बोलना और सुनकर समझना भी आ जाएगा।",
+    "ur": "اردو پڑھنا اور لکھنا مجھے آتا ہے۔ “{install}” کہنے پر اسے بولنا اور سن کر سمجھنا بھی آ جائے گا۔",
+    "ar": "أقرأ العربية وأكتبها. قل «{install}» لأتعلّم التحدث بها وفهمها سماعًا أيضًا.",
+    "zh": "我能读写中文。说“{install}”，我也会学会说和听。",
+    "ja": "日本語の読み書きはできます。「{install}」と言えば、話すことと聞き取ることも覚えます。",
+    "id": "Saya bisa membaca dan menulis bahasa Indonesia. Katakan “{install}” agar saya juga belajar berbicara dan mendengarnya.",
+}
+
+
+def install_offer(code: str) -> str:
+    """The offer to speak and hear a language too, said in that language where HAYAT has the words for it."""
+    name = language_name(code)
+    said = OFFERS.get(code) or (f"You wrote in {name}. I can read it already -- say \"{{install}}\" and I'll learn to "
+                                "speak and hear it too.")
+    return said.format(install=f"install {name}")
 
 
 def clearly_english(text: str) -> bool:

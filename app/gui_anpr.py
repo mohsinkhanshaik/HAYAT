@@ -14,6 +14,7 @@ from app.gui_output import DisplayVar
 from app.gui_windows import place_over
 from app.gui_fonts import DISPLAY
 from app import concurrency
+from app.localtime import minute as local_minute
 
 SCOPE = ('For your own vehicles, authorized cameras, parking sites and test footage. HAYAT reads plate text only: '
          'no owner lookup, no addresses, no police or government databases, no fines or notices.')
@@ -391,7 +392,7 @@ class AnprDashboard(tk.Toplevel):
         for row in result['rows']:
             plate = row['corrected_plate'] or row['plate']
             self.records.insert('', 'end', iid=str(row['id']), text=plate + ('' if row['format_valid'] else ' ?'),
-                                values=(row['seen_at'][:19].replace('T', ' '), f"{(row['confidence'] or 0):.0%}", row['status'],
+                                values=(local_minute(row['seen_at'], seconds=True), f"{(row['confidence'] or 0):.0%}", row['status'],
                                         row.get('vehicle_label') or '—', row['source']))
         self.record_count.configure(text=f"{len(result['rows'])} shown of {result['total']} matching")
 
@@ -400,7 +401,7 @@ class AnprDashboard(tk.Toplevel):
         self._queue = {str(row['id']): row for row in self.store.review_queue()}
         for key, row in self._queue.items():
             self.queue_tree.insert('', 'end', iid=key, text=row['plate'], values=(f"{(row['confidence'] or 0):.0%}",
-                                   'fits' if row['format_valid'] else 'no match', row['seen_at'][:19].replace('T', ' '), row['source']))
+                                   'fits' if row['format_valid'] else 'no match', local_minute(row['seen_at'], seconds=True), row['source']))
 
     def refresh_vehicles(self):
         self.vehicle_tree.delete(*self.vehicle_tree.get_children())
@@ -412,7 +413,7 @@ class AnprDashboard(tk.Toplevel):
         self.event_tree.delete(*self.event_tree.get_children())
         for row in self.store.events('open'):
             self.event_tree.insert('', 'end', iid=str(row['id']), text=row['plate'],
-                                   values=(row['kind'].replace('_', ' '), row['created_at'][:19].replace('T', ' '), row['note']))
+                                   values=(row['kind'].replace('_', ' '), local_minute(row['created_at'], seconds=True), row['note']))
 
     # ------------------------------------------------------------------ actions
     def show_review_item(self):

@@ -101,6 +101,13 @@ def describe(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def without_sent_line(text: str, report: dict[str, Any]) -> str:
+    """The reply without its own closing "Sent out: …": a research answer ends with one, and the chat says the same right under it."""
+    head, _, last = str(text or "").rstrip().rpartition("\n\n")
+    said = any(line.startswith("Sent out: ") for line in describe(report))
+    return head if head and said and last.startswith("Sent out: ") and "\n" not in last else text
+
+
 def action_text(tool: str, category: str, arguments: dict[str, Any]) -> str:
     """One line for an outward action, naming where it went but never what it said."""
     target = ""

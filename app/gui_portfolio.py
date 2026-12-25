@@ -48,6 +48,8 @@ class PortfolioWindow(tk.Toplevel):
         self.status = tk.Label(head, text="", bg=p.BLACK, fg=p.MUTED, font=("Segoe UI", 9))
         self.status.pack(side="right")
         ttk.Button(head, text="Refresh prices", style="Hayat.TButton", command=self.reload).pack(side="right", padx=8)
+        ttk.Button(head, text="How much could it move?", style="Hayat.TButton", command=self.risk).pack(side="right")
+        self.risk_window: Any = None
         tk.Label(self, text="What you hold at your own bank, broker and exchange, valued live in US dollars. HAYAT holds nothing, trades "
                             "nothing and keeps no keys: record moves you made elsewhere, or watch a public crypto address.",
                  bg=p.BLACK, fg=p.MUTED, wraplength=1100, justify="left", anchor="w").pack(fill="x", padx=16)
@@ -67,8 +69,9 @@ class PortfolioWindow(tk.Toplevel):
                    ("price", "Price", 100), ("value", "Value (USD)", 110), ("gain", "Gain", 150), ("origin", "Amount from", 240))
         self.tree = ttk.Treeview(self, columns=[key for key, _title, _width in columns], show="headings", height=6)
         for key, title, width in columns:
-            self.tree.heading(key, text=title)
-            self.tree.column(key, width=width, stretch=key in ("account", "origin"), anchor="e" if key in ("price", "value", "gain") else "w")
+            side = "e" if key in ("quantity", "price", "value", "gain") else "w"
+            self.tree.heading(key, text=title, anchor=side)
+            self.tree.column(key, width=width, stretch=key in ("account", "origin"), anchor=side)
         self.tree.tag_configure("gain", foreground=GAIN)
         self.tree.tag_configure("loss", foreground=LOSS)
         self.tree.pack(fill="both", expand=True, padx=16, pady=(8, 0))
@@ -149,6 +152,18 @@ class PortfolioWindow(tk.Toplevel):
     def reload(self) -> None:
         self.run("view", self.portfolio.view, "Reading live prices…")
 
+    def risk(self) -> None:
+        from app.portfolio_risk import read
+        self.run("risk", lambda: read(self.portfolio), "Reading two years of daily prices…")
+
+    def show_risk(self, value: dict[str, Any]) -> None:
+        if self.risk_window is not None and self.risk_window.winfo_exists():
+            self.risk_window.show(value)
+            self.risk_window.lift()
+            return
+        from app.gui_portfolio_risk import RiskWindow
+        self.risk_window = RiskWindow(self, value)
+
     def record(self) -> None:
         values = {key: variable.get().strip() for key, variable in self.fields.items()}
         values["on_day"] = values["on_day"] or None
@@ -187,7 +202,7 @@ class PortfolioWindow(tk.Toplevel):
         self.split.configure(text="\n".join(parts))
         self.tree.delete(*self.tree.get_children())
         for row in value["holdings"]:
-            gain = f"{usd(row['gain_usd'])} ({row['gain_pct']:+.1f}%)" if row["gain_pct"] is not None else ""
+            gain = f"{usd(row['gain_usd'])} ({row['gain_pct']:+.1f}%)".replace("-", "−") if row["gain_pct"] is not None else ""
             origin = row["origin"] + (f" · {row['note']}" if row["note"] else "") + (f" · {row['price_source']}" if row["price_source"] else "")
             tag = ("gain",) if (row["gain_usd"] or 0) > 0 else ("loss",) if (row["gain_usd"] or 0) < 0 else ()
             self.tree.insert("", "end", iid=str(row["id"]), tags=tag, values=(

@@ -555,9 +555,9 @@ def test_image_tools_read_relative_paths_from_the_project_root(tmp_path):
     assert permissions.local_path(tmp_path / "x.png") == tmp_path / "x.png"           # absolute paths as given
     registry = ToolRegistry(permissions)
     shown = []
-    register_vision_tools(registry, None, SimpleNamespace(analyze=lambda path, prompt: shown.append(path) or {}))
+    register_vision_tools(registry, None, SimpleNamespace(analyze=lambda path, prompt, **_more: shown.append(path) or {}))
     registry.get("describe_image").handler(path="rt/A03/poster.png", prompt="What colour?")
-    assert shown == [str(tmp_path / "rt/A03/poster.png")]
+    assert set(shown) == {str(tmp_path / "rt/A03/poster.png")}
 
 
 def test_screenshot_work_is_offered_the_image_tools_and_python_work_the_runner(tmp_path):

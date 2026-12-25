@@ -55,7 +55,7 @@ def test_hacker_news_hiring_posts_are_read_as_postings_and_replies_are_not():
          "comment_text": "ICEYE | Platform Software Engineers (Senior/Staff) | Espoo, Finland / Berlin, Germany | ONSITE"
                          "<p>Python and Go on satellite data.</p>"},
         {"objectID": "12", "story_id": 9, "parent_id": 9, "created_at": "2026-11-02T17:00:00Z",
-         "comment_text": "SadServers | Software Engineer | REMOTE (Canada)"},
+         "comment_text": "SadServers | Software Engineer | REMOTE (Canada)<p>Linux and Python.</p>"},
         {"objectID": "13", "story_id": 9, "parent_id": 11, "comment_text": "Do you sponsor visas?"},       # a reply
         {"objectID": "14", "story_id": 9, "parent_id": 9, "comment_text": "We are a great team, ping me"},  # no first line
     ]}
@@ -64,6 +64,10 @@ def test_hacker_news_hiring_posts_are_read_as_postings_and_replies_are_not():
     iceye = rows["ICEYE"]
     assert iceye["title"] == "Platform Software Engineers (Senior/Staff)" and "Espoo" in iceye["location"]
     assert iceye["url"] == "https://news.ycombinator.com/item?id=11" and iceye["remote"] is None
+    # That search forgives typing errors: asked for "electrician" it also gave posts about electricity (live 2026-12-21).
+    posts = {"hits": [{"objectID": "15", "story_id": 9, "parent_id": 9, "comment_text": f"Volt | Developer | Toronto, ON<p>{text}</p>"}
+                      for text in ("We build electricity meters.", "Electricians wanted.")]}
+    assert [row["description"][-20:] for row in hnhiring_rows(posts, "electrician")] == ["Electricians wanted."]
     assert "satellite data" in iceye["description"] and iceye["source_name"] == "Hacker News: Who is hiring?"
     assert rows["SadServers"]["remote"] is True
 
@@ -94,11 +98,12 @@ def test_workable_boards_are_recognised_and_read():
 
 
 def test_new_sources_are_on_by_default_and_the_old_default_list_is_upgraded(tmp_path):
-    assert {"hnhiring", "company_boards"} <= set(DEFAULT_PREFERENCES["sources"]) <= set(FEEDS)
+    assert {"hnhiring", "company_boards", "weworkremotely", "fourdayweek"} <= set(DEFAULT_PREFERENCES["sources"]) <= set(FEEDS)
     assert "themuse" not in DEFAULT_PREFERENCES["sources"]
     profile = Profile(tmp_path / "profile.json")
-    profile.save({"preferences": {"sources": list(OLD_DEFAULT_SOURCES)}})
-    assert profile.load()["preferences"]["sources"] == DEFAULT_PREFERENCES["sources"]
+    for old in OLD_DEFAULT_SOURCES:
+        profile.save({"preferences": {"sources": list(old)}})
+        assert profile.load()["preferences"]["sources"] == DEFAULT_PREFERENCES["sources"]
     profile.save({"preferences": {"sources": ["himalayas", "themuse"]}})  # a real choice stays
     assert profile.load()["preferences"]["sources"] == ["himalayas", "themuse"]
 

@@ -22,6 +22,9 @@ or password pasted anywhere in the portfolio is refused and never stored.
 | "add address bc1… to my portfolio" | a public Bitcoin or Ethereum address, read from the chain |
 | "remove holding 3" | takes a holding off the record |
 | "show my portfolio", "what is my net worth?" | the valuation |
+| "how is my portfolio doing?", "which coins do I own?" | the valuation |
+| "how risky is my portfolio?", "what could I lose on my coins in a bad week?" | how far it has moved before (below) |
+| "what happens to my portfolio if bitcoin halves?" | what one coin's or share's move would do to it (below) |
 
 The window's form does the same for any move: **buy, sell, deposit, withdraw** or **set** an opening balance, with
 the price in USD, a fee, the account and the date. Accounts are named ("HDFC savings ····1234"), never numbered:
@@ -43,6 +46,35 @@ count it here.
   Ethereum, priced ERC-20 tokens are added (airdropped and illiquid tokens are left out, as in the Web3 explorer).
 * **Cost and gains:** average cost per holding. Buys add quantity and cost (with fees); sells realise profit or
   loss against the average and reduce the cost proportionally. Unrealised gain = value now − remaining cost.
+
+## How much could it move?
+
+"How risky is my portfolio?", "how much could I lose on my crypto?", "am I diversified?", or the window's **How much could
+it move?** button. HAYAT takes the amounts you hold **today** and carries them back over their own daily prices (Kraken's
+daily closes, up to 720 days; for a share, its tokenized share), on the days every holding has a price for:
+
+* **a normal day**, and what one day in twenty costs, as a share and in dollars of today's value;
+* **the worst** day, week and month, with their dates;
+* **the deepest fall** from a high: when it began, when it ended, and whether it has been made good since;
+* **which holding makes the ups and downs**: its part of the swings of today's mix, beside its part of the value;
+* **how spread out it is**: how closely each two holdings move together, and how many separate holdings yours count as
+  (the squared diversification ratio: two that move as one count as one).
+
+Cash is counted and stands still. A holding without a price, or with fewer than 90 days of them, is named and left out.
+This describes those days. It is not a forecast and not advice: the next fall can be deeper than any in the record.
+
+## What if bitcoin halves?
+
+"What happens to my portfolio if bitcoin falls 30%?", "if the market drops 25%, how much do I lose?", "if NVDA rises 20%, what do I
+gain?" (added 24 December 2026). HAYAT gives two sums:
+
+* **that move alone**, with everything else standing still;
+* **with what usually moves along**: how far each of your other holdings went in the weeks when that coin or share moved, over
+  up to 720 days of daily prices.
+
+An invented portfolio of 0.05 BTC, 0.8 ETH, 10 SOL, 4 Apple shares and $1,500 in cash, worth $7,139 that day: bitcoin at half takes
+16.9% from it on its own, and about 34% with ETH and SOL falling along as they have in the past. "What if bitcoin halves?" without a word
+about your own money is a question about bitcoin, and is answered as one.
 
 ## Net worth over time
 

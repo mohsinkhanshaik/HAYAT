@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from tkinter import font as tkfont
 from typing import Any
 
 from app.gui_a11y import activatable
@@ -18,6 +19,8 @@ from app.logging import log_swallowed
 _log = logging.getLogger(__name__)
 #: Longer titles are cut here so the header keeps to one row at 1536 px.
 MAX_TITLE = 30
+#: A name is never cut shorter than this to keep the header in one row.
+MIN_SHOWN = 12
 MENU_TOPICS = 8
 
 
@@ -33,6 +36,8 @@ class TopicChip:
         self.gui, self.badge = gui, badge
         self.topic_id = ""
         self.shown = True
+        self.text = str(badge.cget("text"))
+        self._row: Any = None
         badge.configure(cursor="hand2")
         activatable(badge, lambda: (self.open_menu(), "break")[1], gui)
 
@@ -65,9 +70,37 @@ class TopicChip:
             if row is not None:
                 title, topic_id = row["title"], row["topic_id"]
         self.topic_id = topic_id
-        text = chip_text(title)
+        return self.write(chip_text(title))
+
+    def write(self, text: str) -> str:
+        """The badge's text, and room for it: the header row keeps each part at the width it had, so a longer title showed only its middle."""
+        self.text = text
         self.badge.configure(text=text)
+        row = getattr(self.gui, "_conversation_actions", None)
+        if row is not None:
+            if self._row is not row:
+                self._row = row
+                row.bind("<Configure>", lambda _event: row.after_idle(self._fit), add="+")            # a wider window shows more of the name
+            row.after_idle(self._fit)                                                            # once the heading has been measured again
         return text
+
+    def _fit(self) -> None:
+        """The name takes the room that is left beside the buttons: a second row of them would be taken from the conversation."""
+        row = self._row
+        if row is None or not row.winfo_exists() or not self.badge.winfo_exists():
+            return
+        shown, text = str(self.badge.cget("text")), self.text
+        if text.startswith("◈ ") and row.winfo_width() > 200:
+            font = tkfont.Font(root=self.badge, font=self.badge.cget("font"))
+            others = sum(item.winfo_reqwidth() + row.gap for item in row.items) - font.measure(shown)
+            free = row.winfo_width() - others
+            while font.measure(text) > free and len(text) > MIN_SHOWN:
+                text = text.removesuffix("…")[:-1].rstrip() + "…"
+        if text != shown:
+            self.badge.configure(text=text)
+            row.after_idle(row.arrange)
+        else:
+            row.arrange()
 
     def show(self, visible: bool) -> None:
         """Only the chat page has a topic; other pages keep their own badge text."""

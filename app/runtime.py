@@ -104,7 +104,7 @@ from app.learning.labs import LabManager, register_lab_tools
 from app.backups import BackupManager, register_backup_tools
 from app.integrations.secrets import SecretBroker, register_secret_tools
 from app.integrations.connectors import ConnectorGateway, ConnectorRegistry, register_connector_tools
-from app.integrations.mcp_gateway import MCPGateway, register_builtin_web_research, register_mcp_tools
+from app.integrations.mcp_gateway import MCPGateway, register_builtin_web_research, register_mcp_tools, service_connected
 from app.integrations.browser_bridge import BrowserExtensionBridge, register_browser_bridge_tools
 from app.brain_mesh import BrainMesh
 from app.tools.brain_mesh import register_brain_mesh_tools
@@ -351,7 +351,7 @@ class Runtime:
         teams = getattr(self, 'teams', None)
         if teams is not None:
             cleanup('worker teams', teams.cancel_all)
-        for name in ("colibri_service", "screen_reader", "voice", "event_triggers", "browser_extension", "code_monitor", "price_alerts", "job_watcher", "reminders", "aircraft_history"):
+        for name in ("colibri_service", "screen_reader", "voice", "event_triggers", "browser_extension", "code_monitor", "price_alerts", "job_watcher", "reminders", "download_watch", "aircraft_history"):
             service = getattr(self, name, None)
             if service is not None:
                 cleanup(name, service.stop)
@@ -555,6 +555,21 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     approvals_lifecycle = ApprovalLifecycle(bus=events, store=authority_store, turns=turns)
     authority.approvals_lifecycle = approvals_lifecycle
     filesystem = register_filesystem_tools(registry, storage)
+    from app.windows.find_files import register_find_files_tools
+    own_files = register_find_files_tools(registry, registry.permissions)
+    # "Open Steam", "open YouTube", "open the Trade Center" (app/windows/open_by_name.py). What HAYAT opens for the owner to use.
+    from app.windows.open_by_name import Opener, register_open_by_name_tools
+    opener = register_open_by_name_tools(registry, Opener(said=lambda: ""))
+    # "Is the stock market open?" (app/market_hours.py): computed from the clock, no network.
+    from app.market_hours import register_market_hours_tools
+    register_market_hours_tools(registry)
+    # Charts in the chat from the owner's own figures or a file (app/charts.py).
+    from app.charts import register_chart_tools
+    register_chart_tools(registry, registry.permissions, own_files.find)
+    # "Tell me when the download is finished" (app/windows/download_watch.py). Said like a reminder, once the assistant is there.
+    from app.windows.download_watch import DownloadWatch, register_download_watch_tools
+    download_watch = DownloadWatch(lambda: own_files.home_folder("downloads"))
+    register_download_watch_tools(registry, download_watch)
     from app.tools.business import BusinessLedger, register_business_tools
     from app.tools.products import ProductStore, register_product_tools
     products = ProductStore(
@@ -645,6 +660,10 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     public_documents = PublicDocumentLearner(research, memory, storage, scanner=downloads.scanner)
     retrieval = RetrievalIndex(memory, embeddings.active)
     register_research_tools(registry, research, public_documents)
+    from app.research.page_data import register as register_page_data
+    register_page_data(registry, research, filesystem)
+    from app.research.linked_pages import register as register_page_read
+    register_page_read(registry, research)
     from app.intelligence.manager import IntelligenceManager
     from app.intelligence.tools import register_intelligence_tools
     from app.research.fetcher import PublicFetcher
@@ -670,6 +689,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     from app.markets_live import LiveStream
     markets.live = LiveStream()  # starts only when a price is first asked for, stops when idle
     register_market_tools(registry, markets)
+    from app.money_rates import MoneyRates, register_money_rates_tools
+    markets.rates = MoneyRates(lambda: markets.fetcher, lambda: markets)
+    register_money_rates_tools(registry, markets.rates)
     # Web3 (read-only chain data and an explorer) and Web 4.0 (how ready a site is for AI agents).
     from app.web3 import Web3Data
     from app.web3_chat import register_web3_tools
@@ -706,6 +728,14 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     jobs.search_provider = research.search
     job_watcher = JobWatcher(jobs, lambda text: None)  # its notice is connected once the assistant exists
     register_job_tools(registry, jobs, job_watcher)
+    # "Which region sold most in sales.xlsx?" (app/table_questions.py): the brain writes one SELECT, SQLite works it out on all rows.
+    from app.table_questions import register_table_tools
+    register_table_tools(registry, lambda: model, registry.permissions, own_files.find)
+    # "Who owes me money?", "what did I spend on software this year?" (app/own_books.py): counted on the ledger, never guessed.
+    from app.own_books import register_books_tools
+    register_books_tools(registry, business, lambda: model)
+    from app.own_documents import register_document_tools
+    register_document_tools(registry, business)
     from app.networking import NetworkingBook
     from app.tools.networking import register_networking_tools
     networking = NetworkingBook(memory.path.parent.parent / 'networking')
@@ -733,9 +763,11 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     register_brief_tools(registry, brief)
     research.attach_browser(browser)
     computer = register_computer_tools(registry)
-    # Desktop apps by their named controls (Windows UI Automation), not only by screen coordinates.
-    from app.tools.ui_automation import register_ui_automation_tools
-    register_ui_automation_tools(registry)
+    # Desktop apps by their named controls (Windows UI Automation), not only by screen coordinates; a program that names
+    # nothing (Tk, games, remote desktops) by looking at its window, with the brain's eyes for what has no words.
+    from app.perception.by_sight import Sight
+    from app.tools.ui_automation import UIAutomation, register_ui_automation_tools
+    register_ui_automation_tools(registry, UIAutomation(sight=Sight(lambda: vision.provider if vision is not None else None)))
     displays = DisplayManager(); register_display_tools(registry, displays)
     register_system_tools(registry)
     # What is plugged in, and where this computer is: read from Windows, never guessed.
@@ -748,6 +780,14 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     register_email_check_tools(
         registry, fetch=lambda url: mail_pages.fetch(url, 512 * 1024).content,
         own_addresses=lambda: {str(email.config.get(key) or '').lower() for key in ('from_address', 'username')} - {''})
+    # Is this link safe, is this message a scam? The address, public records and the words are read; nothing is opened or
+    # answered (app/link_check.py, app/message_check.py).
+    from app.link_check import register as register_link_check
+    from app.message_check import register as register_message_check
+    register_message_check(registry, register_link_check(registry, PublicFetcher('HAYAT-LinkCheck/1.0', timeout=8, delay=.2)), lambda: model)
+    # "Is my computer safe?" is answered from what Windows says about its own protection (app/computer_safety.py); nothing is changed.
+    from app.computer_safety import register as register_computer_safety
+    register_computer_safety(registry)
     # Wi-Fi channel state information: CSI devices connected, checked, recorded and read for movement (app/csi.py).
     from app.csi import register_csi_tools
     from app.sensing import SensingMonitor, register_sensing_tools
@@ -776,6 +816,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         guard_on=lambda: SHIELD.enabled))
     # Explicit onion research can start installed Tor on its background worker.
     research.ensure_tor = masks.tor.start
+    # An onion page, or one asked for through Tor, needs Tor for itself alone (app/research/onion.reader_for).
+    research.tor_once = masks.tor.for_one_page
     research.interlock = registry.interlock
     research.authority = authority
     def search_browser(url, tor_required=False):
@@ -859,10 +901,14 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         return json.loads(bytes(explore_fetcher.fetch(url, max_bytes, JSON_TYPES, headers).content))
     # Landmarks GeoNames does not list ("the Eiffel Tower") come from Wikidata, which requires a contact user agent.
     from functools import lru_cache
-    from app.intelligence.live import wikidata_place
+    from app.intelligence.live import wikidata_land, wikidata_place, wikidata_summit
     from app.research.people_finder import WIKIMEDIA_HEADERS
     intelligence.live.landmarks = lru_cache(maxsize=256)(
         lambda name: wikidata_place(lambda url: explore_json(url, 4 * 1024 * 1024, WIKIMEDIA_HEADERS), name))
+    intelligence.live.lands = lru_cache(maxsize=256)(  # "Kerala" is a state of India, not the farm in Finland that GeoNames' look-up gives
+        lambda name: wikidata_land(lambda url: explore_json(url, 4 * 1024 * 1024, WIKIMEDIA_HEADERS), name))
+    intelligence.explore.terrain.summits = lru_cache(maxsize=256)(
+        lambda name, near: wikidata_summit(lambda url: explore_json(url, 4 * 1024 * 1024, WIKIMEDIA_HEADERS), name, near))
     intelligence.gnss = GpsInterference(explore_json, intelligence.fusion.resolve)
     register_gnss_tools(registry, intelligence.gnss)
     intelligence.airspace = Airspace(explore_json, intelligence.store.path.parent / 'explore' / 'airspace', intelligence.fusion.resolve)
@@ -1022,10 +1068,12 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         return advisor
 
     def retrieve_context(query: str, limit: int = 8, session_id: str | None = None):
+        from app.memory.meaning import worth_showing
         from app.memory.state_policy import conversation_context
 
-        return conversation_context([*memory.retrieve(query, limit=limit, session_id=session_id),
-                                     *retrieval.search(query, limit=max(limit, min(64, limit * 4)))],
+        # The nearest are not always near: for a question no record answers, the reply gets none (app/memory/meaning.py).
+        return conversation_context([*worth_showing(memory.retrieve(query, limit=limit, session_id=session_id), query),
+                                     *worth_showing(retrieval.search(query, limit=max(limit, min(64, limit * 4))), query)],
                                     session_id=session_id, limit=limit)
 
     conversation = ConversationService(model, memory, session.session_id,
@@ -1036,11 +1084,20 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # An ordinary reply carries only a summary of the runtime state; read just that, not the whole machine.
     conversation.state_summary_supplier = lambda: {**state.summary(), "helper_roles": manager.roles()}
     conversation.tool_reference = lambda text: tool_reference(registry, tool_understanding, text)
+    from app.self_knowledge import own_facts
+    conversation.own_facts = lambda text: own_facts(text, runtime)
+    from app.books_advice import facts_note
+    conversation.books_facts = lambda text: facts_note(text, runtime.session, runtime.business)
     from app.capabilities import abilities_note
-    conversation.abilities_supplier = lambda: abilities_note(registry.names())
+    conversation.abilities_supplier = lambda: abilities_note([*registry.names(), *(tool for kind, tool in (("home", "home_assistant"), ("bank", "bank_read")) if service_connected(registry, kind))])
     conversation.known_contacts = lambda: known_contacts(business, memory.path)
     # A named user of what he asked about stays in a reply only when the knowledge store backs it (app/named_examples.py).
     conversation.example_support = research.knowledge.names_near
+    # The places of a town come from a travel guide or the open map, not from the brain's memory (2026-12-21).
+    conversation.place_facts = intelligence.explore.place_guide.note
+    # Sunset, prayer times and eclipses for a town that is not known on this computer, or for where it is (app/calendar_facts.py).
+    from app.calendar_facts import register_sky_times
+    register_sky_times(registry, intelligence.fusion.resolve)
     # HAYAT is the brain: it consults the DEEP model or a measured specialist
     # when a turn is worth it, then writes the reply itself. Choosing DEEP
     # preloads the DEEP advisor; the router's health breaker covers it.
@@ -1059,6 +1116,8 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # rules route almost everything, and a 35B call on each turn cost 5-9 s.
     intent_router = IntentRouter(classification_model)
     intent_router.files_root = lambda: registry.permissions.project_root
+    intent_router.books = business
+    intent_router.is_connected = lambda kind: service_connected(registry, kind)
     from app.tools.filesystem import FilesystemTools
     intent_router.files = FilesystemTools(registry.permissions)
     intent_router.recent_messages = lambda session_id: memory.conversation_history(session_id, 40)
@@ -1092,6 +1151,11 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
                     memory.reindex_embeddings()
                 except Exception:  # recall still works on words until the next start
                     log_swallowed(_log, "re-embedding memories with the active embedding model")
+                try:
+                    # What the owner said in earlier chats is found by meaning too; only messages without a vector are read.
+                    memory.statements.fill()
+                except Exception:  # the words of a question still find what was said
+                    log_swallowed(_log, "embedding what the owner said in earlier conversations")
             # The speller learns HAYAT's own words (tool and capability words) and the owner's vocabulary, so
             # "routr" reads as "router" and "mohsin" or "jaadoo" are never "corrected" (app/intent/spelling.py).
             try:
@@ -1163,6 +1227,23 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
         from app.invention_prior_art import register_prior_art_tool
 
         register_prior_art_tool(registry, research)
+    from app.models.model_search import ModelSearch, register_model_search_tools
+    from app.research.site_status import SiteStatus, register_site_status_tools
+    register_model_search_tools(registry, ModelSearch(lambda url: research.fetcher.get_json(url)))
+    register_site_status_tools(registry, SiteStatus(lambda: research.fetcher))
+    # "What is India's GDP?", "which countries have the most people?": the World Bank's figures (app/country_figures.py).
+    from app.country_figures import CountryFigures, register_country_figures_tools
+    country_figures = CountryFigures(lambda: research.fetcher, folder=memory.path.parent.parent / 'cache' / 'country_figures')
+    register_country_figures_tools(registry, country_figures)
+    if intelligence is not None:
+        intelligence.country_figures = country_figures                 # the 3D globe colours its countries by them
+    # "How many people die of malaria each year?": the charts of Our World in Data (app/world_data.py).
+    from app.world_data import WorldData, register_world_data_tools
+    world_data = WorldData(lambda: research.fetcher, lambda: model)
+    register_world_data_tools(registry, world_data)
+    # "Draw a chart of the tallest buildings": the tables of the first pages of a search (app/looked_up_chart.py).
+    from app.looked_up_chart import LookedUpChart, register_looked_up_chart_tools
+    register_looked_up_chart_tools(registry, LookedUpChart(lambda: research.search, lambda: research.fetcher, lambda: model, world=world_data))
     monitor_settings = settings.get("development", {}).get("code_monitor", {})
     from app.output import get_output
 
@@ -1299,6 +1380,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     register_retention_tools(registry, runtime.retention)
     register_scorecard_tools(registry, runtime.scorecard)
     register_forecast_tools(registry, runtime.forecasts)
+    from app.models.server_tuning import register_speed_tool
+
+    register_speed_tool(registry, runtime)
     from app.usefulness import register_usefulness_tools
     register_usefulness_tools(registry, lambda: runtime)
     # Research & advanced intelligence: robustness, code defence and model discovery (app/research_lab.py).
@@ -1367,6 +1451,12 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # while HAYAT was closed is said now, at start.
     runtime.reminders = reminders
     reminders.deliver = lambda row, text: runtime.assistant.deliver_notice(row, text, kind="reminder")
+    from app.privacy_masks import ROUTE as web_route
+    opener.said, opener.session, opener.gui = (lambda: runtime.session.last_user_input), (lambda: runtime.session), (lambda: getattr(runtime, "gui", None))
+    opener.through_tor, opener.masked = (lambda: web_route.proxy), (lambda url: masks.open_masked_browser(url=url))
+    opener.find_place = lambda name: intelligence.live.geocode(name)
+    runtime.download_watch = download_watch
+    download_watch.say, download_watch.chime = (lambda row, text: runtime.assistant.deliver_notice(row, text, kind="reminder")), reminders.chime
     if start_background_services and not background_disabled:
         reminders.start()
     runtime.research_jobs = ResearchJobs(
@@ -1449,11 +1539,15 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
             if item.get("role") == "user")
     for topic in learning_settings.get("seed_topics", []) or []:
         runtime.learner.enqueue(str(topic), source="configured_learning_seed", priority=40)
-    if learning_settings.get("enabled", False) and start_background_services and not background_disabled:
-        runtime.learner.start(
-            topics=runtime.learner.next_topic,
-            interval=float(learning_settings.get("interval_seconds", 900)),
-        )
+    # Started when the settings file says so, or when the owner said "keep learning 24/7" (app/learning/always.py): their word
+    # about learning does not switch any other background service on.
+    from app.learning.always import LearningSwitch, start_if_chosen
+    runtime.learning_switch = LearningSwitch(
+        runtime, configured=bool(learning_settings.get("enabled", False)) and background_autostart_allowed(settings),
+        interval=max(10.0, float(learning_settings.get("interval_seconds", 900))))
+    if start_background_services and not safe_mode and "PYTEST_CURRENT_TEST" not in os.environ \
+            and os.getenv("HAYAT_DISABLE_BACKGROUND", "").strip().lower() not in {"1", "true", "yes"}:
+        start_if_chosen(runtime.learning_switch)
     runtime.assistant = AssistantService(runtime)
     runtime.intelligence = intelligence
     runtime.markets = markets

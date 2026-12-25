@@ -174,6 +174,7 @@ class PublicFetcher:
             if self._http is not None and self._route_version is None:
                 return self._http  # a client handed in (tests, a mock transport) is used as given
             if self._http is None or self._route_version != version:
+                from app.http_trust import verify_for
                 from app.research.tor_transport import tor_transport
                 # The old connection is left to finish whatever another thread is still downloading on it.
                 self._http = httpx.Client(
@@ -181,6 +182,7 @@ class PublicFetcher:
                     follow_redirects=False,
                     transport=tor_transport(proxy, self.timeout) if proxy else None,
                     trust_env=False,
+                    verify=verify_for("https://"),
                     cookies=CookieJar(policy=_NoTrackingCookies()) if proxy else None,
                     headers={"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml,application/json,application/pdf,text/plain;q=0.9,*/*;q=0.2"},
                 )
@@ -414,11 +416,62 @@ class PublicFetcher:
         transfers().web(resource.final_url or url, purpose=self.purpose, size=len(resource.content or b""), ms=resource.elapsed_ms)
         return resource
 
+    def forwards_to(self, url: str, timeout: float | None = None) -> str:
+        """Where a link forwards to, read from its redirect header alone; "" when it does not forward (2026-12-22).
+
+        For shortened links: the target is not contacted, nothing of it is checked here and no page is downloaded. The link's
+        own address, robots.txt, the publisher's pauses, the rate limit and the route are treated as in ``fetch``."""
+        from app.models.streaming import check_cancelled
+        from app.research.request_budget import request_timeout
+        from app.transfers import transfers
+
+        check_cancelled()
+        if not getattr(self, "request_allowed", lambda: True)():
+            raise PermissionError("External research requests are disabled.")
+        started = time.perf_counter()
+        previous = getattr(self._request_route, "snapshot", None)
+        self._request_route.snapshot = self._route()
+        try:
+            current = self.validate_url(url)
+            if not self._allowed_by_robots(current):
+                raise self._robots_refusal(current)
+            host = urlsplit(current).hostname or ""
+            paused = self.cooldown(host)
+            if paused is not None:
+                raise PublisherCooldown(current, paused[0], reason=f"it answered {paused[1]} earlier")
+            limit = request_timeout(timeout if timeout is not None else self.timeout)
+            self._rate_limit(host, self._host_delay(current, host), limit, current)
+            with self.client.stream("GET", current, timeout=request_timeout(limit, kind="page_http"), follow_redirects=False) as response:
+                if response.status_code >= 400:
+                    self._refuse(response, current)
+                location = response.headers.get("location") if response.status_code in {301, 302, 303, 307, 308} else ""
+        except Exception as exc:
+            transfers().web(url, purpose=self.purpose, size=0, ms=int((time.perf_counter() - started) * 1000), status="failed",
+                            error=type(exc).__name__)
+            raise
+        finally:
+            if previous is None:
+                del self._request_route.snapshot
+            else:
+                self._request_route.snapshot = previous
+        transfers().web(url, purpose=self.purpose, size=0, ms=int((time.perf_counter() - started) * 1000))
+        return urljoin(current, location) if location else ""
+
     def keyed_json(self, method: str, url: str, *, secrets: tuple[str, ...] = (), json_body: Any = None,
                    request_headers: dict[str, str] | None = None, max_bytes: int = 4 * 1024 * 1024,
                    timeout: float | None = None) -> Any:
-        """A JSON API the owner holds a free key for (2026-12-19): GET or POST, with the checks ``fetch`` makes (the
-        address, robots.txt, publisher cooldowns and rate limits, the route) and none of its redirects.
+        """A JSON API the owner holds a free key for (2026-12-19), read as ``_keyed`` reads."""
+        return self._keyed(method, url, json.loads, secrets=secrets, json_body=json_body, request_headers=request_headers, max_bytes=max_bytes, timeout=timeout)
+
+    def keyed_text(self, method: str, url: str, *, secrets: tuple[str, ...] = (), request_headers: dict[str, str] | None = None,
+                   max_bytes: int = 4 * 1024 * 1024, timeout: float | None = None) -> str:
+        """The same for a service that answers in plain text (app/leak_check.py)."""
+        return self._keyed(method, url, lambda content: content.decode("utf-8", "replace"), secrets=secrets, request_headers=request_headers, max_bytes=max_bytes, timeout=timeout)
+
+    def _keyed(self, method: str, url: str, read: Callable[[bytes], Any], *, secrets: tuple[str, ...] = (), json_body: Any = None,
+               request_headers: dict[str, str] | None = None, max_bytes: int = 4 * 1024 * 1024, timeout: float | None = None) -> Any:
+        """GET or POST with the checks ``fetch`` makes (the address, robots.txt, publisher cooldowns and rate limits, the route)
+        and none of its redirects.
 
         Some APIs take the key in the web address (Jooble's path, Adzuna's query), which kept them out of HAYAT: the
         transfer log records every address. Here every value in ``secrets`` is replaced in the logged address and in
@@ -473,7 +526,7 @@ class PublicFetcher:
                         raise ValueError(f"Response exceeds {max_bytes} byte limit.")
                     chunks.append(chunk)
                 content = b"".join(chunks)
-            value = json.loads(content)
+            value = read(content)
         except Exception as exc:
             transfers().web(scrub(url), purpose=self.purpose, size=0, ms=int((time.perf_counter() - started) * 1000),
                             status="failed", error=type(exc).__name__)

@@ -55,3 +55,33 @@ def test_preexisting_disabled_collection_is_not_enabled_by_cleanup(monkeypatch):
     monkeypatch.setattr(resources.gc, 'enable', lambda: pytest.fail('Must preserve the original disabled state'))
     root = Root()
     resources.manage_tk_collection(root).close()
+
+
+def test_releasing_memory_leaves_a_window_s_objects_to_the_window_s_thread(monkeypatch):
+    """"Release memory" runs on a worker; Tk objects freed there end the whole program (2026-12-22)."""
+    calls = []
+    monkeypatch.setattr(resources, '_COLLECTION_GUARDS', set())
+    monkeypatch.setattr(resources, '_collection_was_enabled', False)
+    monkeypatch.setattr(resources.gc, 'disable', lambda: None)
+    monkeypatch.setattr(resources.gc, 'enable', lambda: None)
+    monkeypatch.setattr(resources.gc, 'collect', lambda generation=2: calls.append((threading.get_ident(), generation)) or 7)
+    assert resources.collect_unused() == 7 and calls.pop()          # no window: any thread may
+    guard = resources.manage_tk_collection(Root())
+    assert resources.collect_unused() == 7 and calls.pop() == (guard.owner, 2)          # the window's own thread
+    freed = []
+    worker = threading.Thread(target=lambda: freed.append(resources.collect_unused()))
+    worker.start(); worker.join()
+    assert freed == [0] and calls == []
+    guard.collect(); guard.collect()
+    assert calls == [(guard.owner, 2), (guard.owner, 0)]          # the window does it at its next turn, once
+    guard.close()
+
+
+def test_the_memory_release_asks_the_window(monkeypatch):
+    from app.resource_control import ResourceController
+    from tests.test_resource_control import _runtime
+
+    controller = ResourceController(_runtime()[0])
+    monkeypatch.setattr(controller, "_trim_working_set", lambda: True)
+    monkeypatch.setattr(resources, "collect_unused", lambda: 3)
+    assert controller.release_memory(unload_models=False)["gc_objects"] == 3

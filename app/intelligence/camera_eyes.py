@@ -125,11 +125,13 @@ class CameraEyes:
     def _describe(self, event_id: str, picture: dict[str, Any], question: str) -> dict[str, Any]:
         row = picture["row"]
         details = row["details"]
-        prompt = LOOK_PROMPT.format(title=row["title"], provider=details.get("provider") or row["feed"])
         asked = " ".join(str(question or "").split())[:300]
-        if asked:
-            prompt += f" The owner asks: {asked}"
-        analysis = self.vision.analyze(picture["path"], prompt)
+        if asked:                                                             # answered from the picture itself (app/perception/looking.py)
+            from app.perception.looking import look
+
+            analysis = look(self.vision, picture["path"]).answer(asked, f" (One current picture from a public camera: {row['title']}, {details.get('provider') or row['feed']}. Say plainly what one picture cannot tell.)")
+        else:
+            analysis = self.vision.analyze(picture["path"], LOOK_PROMPT.format(title=row["title"], provider=details.get("provider") or row["feed"]))
         seen = str(analysis.get("interpretation") or "").strip()
         place = "camera:" + event_id
         previous = None
@@ -156,8 +158,8 @@ _LOOK = re.compile(
 _CAMERA_PLACE = re.compile(r"(?i)^(?:public\s+|nearest\s+|best\s+)*(?:camera|cam|cctv|webcam)s?\s+(?:near|at|in|on|of|over)\s+(?P<place>.+)$")
 #: A registered camera's id, its source and its own id: "cameras_nyc:abc", "livestreams:makkah". A drive letter and its
 #: colon begin a path, not an id: "What is in D:\Pictures\IMG_0001.png?" was a look through a public camera called
-#: "D:\Pictures\IMG_0001.png" (2026-12-17).
-_CAMERA_ID = re.compile(r"(?i)^(?:camera\s+)?(?P<id>(?![a-z]:[\\/])[a-z0-9_]+:[^\s]+)$")
+#: "D:\Pictures\IMG_0001.png" (2026-12-17). A web address is not one either: "what is on https://example.org" (2026-12-22).
+_CAMERA_ID = re.compile(r"(?i)^(?:camera\s+)?(?P<id>(?![a-z]:[\\/]|(?:https?|ftp|file|mailto|rtsp|rtmp):)[a-z0-9_]+:[^\s]+)$")
 
 
 def look_request(text: str) -> dict[str, Any] | None:

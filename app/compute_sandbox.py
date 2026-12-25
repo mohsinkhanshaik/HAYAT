@@ -184,14 +184,103 @@ safe["__import__"], safe["type"] = _guarded_import, _type
 _SETTINGS = ("REMOVED = " + repr(_REMOVED_BUILTINS) + "\nEXPOSED = " + repr(EXPOSED) + "\nFRAMES = "
              + repr(sorted(_FRAMES)) + "\n")
 
+#: Ready for a program HAYAT's brain writes. ``Round`` is walked along, so no date or place is turned into a number and back:
+#: in made-up calendars that conversion was off by one in every third program (field exam, 2026-12-23). ``_seen`` tells the
+#: values behind an assertion that failed.
+READY = r"""
+class _Name(str):
+    # The place of a round with one place for each name: read as the name, taken apart as (name, number).
+    number = 1
+
+    def __iter__(self):
+        return iter((str(self), self.number))
+
+    def __getitem__(self, at):
+        return (str(self), self.number)[at]
+
+
+class Round:
+    def __init__(self, parts):
+        self.parts = [part if isinstance(part, (tuple, list)) else (part, 1) for part in parts]
+        self.single = all(count == 1 for _, count in self.parts)
+        self.places, used = [], {}
+        for name, count in self.parts:                  # a name that comes again goes on counting: ("night", 2)
+            self.places += [(str(name), used.get(name, 0) + number) for number in range(1, count + 1)]
+            used[name] = used.get(name, 0) + count
+        self.told = 0
+
+    def __len__(self):
+        return len(self.places)
+
+    def index(self, place):
+        if isinstance(place, _Name):
+            place = (str(place), place.number)
+        elif not isinstance(place, (tuple, list)):
+            place = (place, 1)
+        if len(place) == 2 and tuple(place) not in self.places and (place[1], place[0]) in self.places:
+            place = (place[1], place[0])
+        if tuple(place) not in self.places:
+            raise ValueError(f"{place!r} is no place of this round: its parts are {self.parts}")
+        return self.places.index(tuple(place))
+
+    def shown(self, place):
+        if not self.single:
+            return place
+        name = _Name(place[0])
+        name.number = place[1]
+        return name
+
+    def way(self, start, steps):
+        found, at, sign = [], self.index(start), 1 if steps >= 0 else -1
+        rounds, rest = divmod(abs(steps), len(self.places))
+        for _ in range(rest):
+            at = (at + sign) % len(self.places)
+            name, number = self.places[at]
+            if found and found[-1][0] == name and found[-1][2] + sign == number:
+                found[-1][2] = number
+            else:
+                found.append([name, number, number])
+        whole = [f"{rounds} whole rounds of {len(self.places)}"] if rounds else []
+        return ", ".join([*whole, *(name if self.single else f"{name} {first}-{last} ({abs(last - first) + 1})" for name, first, last in found[:40])])
+
+    def tell(self, text):
+        self.told += 1
+        if self.told <= 6:
+            print(text)
+
+    def move(self, start, steps):
+        end = self.places[(self.index(start) + steps) % len(self.places)]
+        self.tell(f"{steps} steps from {start}: {self.way(start, steps)} -> {self.shown(end)}")
+        return self.shown(end)
+
+    def steps(self, first, second):
+        count = (self.index(second) - self.index(first)) % len(self.places)
+        self.tell(f"from {first} to {second}: {self.way(first, count)} = {count} steps")
+        return count
+
+
+def _seen(*pairs):
+    told = []
+    for text, value in zip(pairs[::2], pairs[1::2]):
+        try:
+            told.append(f"{text} is {repr(value())[:120]}")
+        except Exception as exc:
+            told.append(f"{text} fails with {type(exc).__name__}: {str(exc)[:80]}")
+    return "; ".join(told)
+"""
+
 SNIPPET = _SETTINGS + _PRELUDE + r'''
 import io, contextlib, os
 code = open(sys.argv[1], encoding="utf-8").read()
 given = json.load(open(os.path.join(os.path.dirname(sys.argv[1]), "data.json"), encoding="utf-8"))
+ready = os.path.join(os.path.dirname(sys.argv[1]), "ready.py")
 out = io.StringIO()
 try:
     with contextlib.redirect_stdout(out):
-        exec(compile(code, "<tool>", "exec"), {**given, "__builtins__": safe, "__name__": "__main__"})
+        space = {**given, "__builtins__": safe, "__name__": "__main__"}
+        if os.path.exists(ready):
+            exec(compile(open(ready, encoding="utf-8").read(), "<ready>", "exec"), space)
+        exec(compile(code, "<tool>", "exec"), space)
 except BaseException as exc:
     line, step = None, exc.__traceback__
     while step is not None:
@@ -272,8 +361,9 @@ def _isolated(script: str, files: dict[str, str], timeout: float) -> subprocess.
                 pass
 
 
-def run_snippet(code: str, timeout: float = 20.0, data: dict[str, Any] | None = None) -> str:
-    """Run a model's calculation and return what it printed (or why it was refused or stopped).
+def run_snippet(code: str, timeout: float = 20.0, data: dict[str, Any] | None = None, *, ready: bool = False) -> str:
+    """Run a model's calculation and return what it printed (or why it was refused or stopped). ``ready`` puts the classes
+    and functions of READY at its hand.
 
     ``data`` are values the program finds under their names (a file's text to count in): plain JSON, so nothing but
     text, numbers, lists and dictionaries ever crosses into the sandbox."""
@@ -283,7 +373,8 @@ def run_snippet(code: str, timeout: float = 20.0, data: dict[str, Any] | None = 
     if reason:
         _recorded(False, error=f"refused before running: {reason}")
         return f"Refused before running: {reason}. Only pure calculation with the standard library is allowed."
-    done = _isolated(SNIPPET, {"code.py": code, "data.json": json.dumps(data or {}, ensure_ascii=False)}, timeout)
+    files = {"code.py": code, "data.json": json.dumps(data or {}, ensure_ascii=False)}
+    done = _isolated(SNIPPET, {**files, "ready.py": READY} if ready else files, timeout)
     if done is None:
         _recorded(False, error=f"stopped after {timeout:.0f} seconds")
         return f"Stopped: the code ran longer than {timeout:.0f} seconds."

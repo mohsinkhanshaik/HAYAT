@@ -6,21 +6,28 @@ Before this HAYAT knew heights only inside the United States (USGS EPQS, live.py
 | Feature | Source | Licence |
 |---|---|---|
 | Height above sea level | Re:Earth Terrain heights API (terrain.reearth.land/heights.json) | Mapterhorn DEM CC BY 4.0; EGM2008 geoid public domain (NGA) |
+| A mountain's surveyed height | Wikidata P2044 | CC0 |
 
 Re:Earth Terrain is keyless, needs no signup and asks only that one client does not dominate
 its traffic ("we may add rate limits without notice"). HAYAT therefore asks once per question
 with at most 64 points, and keeps every answer on disk for 30 days: terrain does not move. The
 DEM is Mapterhorn's blend of Copernicus GLO-30, NASADEM and others (roughly 30 m cells), so a
-summit reads lower than its surveyed height and there are no sea-floor depths.
+summit reads lower than its surveyed height and there are no sea-floor depths. "How high is Mount
+Rainier?" is therefore answered with the surveyed height, and the model's own reading beside it.
 """
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
-from typing import Any
+import re
+from typing import Any, Callable
 from urllib.parse import urlencode
 
 from app.intelligence.explore import distance_km
+from app.logging import log_swallowed
+
+_log = logging.getLogger(__name__)
 
 HEIGHTS = "https://terrain.reearth.land/heights.json"
 CREDIT = "Re:Earth Terrain · Mapterhorn (CC BY 4.0)"
@@ -29,6 +36,11 @@ MAX_POINTS = 64
 TTL = 30 * 86400
 #: Lowest and highest dry land on Earth with room for model noise; anything outside is not a height.
 LOWEST, HIGHEST = -500.0, 9000.0
+
+
+#: Names that say the place is a mountain.
+_SUMMIT = re.compile(r"(?i)^\s*(?:the\s+)?(?:(?:summit|top|peak)\s+of\s+)?(?P<name>(?:mount|mt\.?|mont|monte|ben|pico|piz|cerro|volc[aá]n)\s+\S.*|.+\s(?:mountain|peak|volcano))\s*$"
+                     r"|^\s*(?:the\s+)?(?:summit|top|peak)\s+of\s+(?P<other>\S.*)$")
 
 
 def great_circle(lat1: float, lon1: float, lat2: float, lon2: float, count: int) -> list[tuple[float, float]]:
@@ -63,6 +75,8 @@ def feet(metres: float) -> int:
 class Terrain:
     def __init__(self, explore: Any) -> None:
         self.explore = explore
+        #: (name, near) -> a mountain with its surveyed height (live.wikidata_summit); set by the runtime.
+        self.summits: Callable[[str, tuple[float, float] | None], dict[str, Any] | None] | None = None
 
     def heights(self, points: list[tuple[float, float]]) -> list[dict[str, float]]:
         """Heights above mean sea level for (latitude, longitude) points, in one request."""
@@ -84,16 +98,21 @@ class Terrain:
         return found
 
     def elevation(self, place: str = "here", to: str = "", samples: int = 32) -> dict[str, Any]:
-        start = self.explore._place(place)
+        peak = None if (to or "").strip() else self._peak(place)
+        start = peak or self.explore._place(place)
         base = {"intelligence": True, "source": f"{CREDIT}; EGM2008 geoid (NGA, public domain)",
                 "basis": "Ground height above mean sea level from a global terrain model of roughly 30 m cells, at the "
                          "point the place name resolves to. Summits read lower than their surveyed height, buildings are "
                          "not included, and the sea reads 0 m (no sea-floor depths). Not for navigation or safety-critical use."}
         if not (to or "").strip():
             height = self.heights([(start["latitude"], start["longitude"])])[0]
-            return {**base, "explore": "elevation", "place": start["name"], "latitude": start["latitude"],
-                    "longitude": start["longitude"], **height, "elevation_ft": feet(height["elevation_m"]),
-                    "sea_or_sea_level": height["elevation_m"] == 0}
+            found = {**base, "explore": "elevation", "place": start["name"], "latitude": start["latitude"],
+                     "longitude": start["longitude"], **height, "elevation_ft": feet(height["elevation_m"]),
+                     "sea_or_sea_level": height["elevation_m"] == 0}
+            if peak:
+                found |= {"surveyed_m": peak["height_m"], "surveyed_ft": feet(peak["height_m"]), "about": peak.get("description") or "",
+                          "source": f"{peak['source']}; {base['source']}"}
+            return found
         end = self.explore._place(to)
         length = distance_km(start["latitude"], start["longitude"], end["latitude"], end["longitude"])
         if length > 2000:
@@ -115,6 +134,24 @@ class Terrain:
                         "are not counted."}
 
 
+    def _peak(self, place: str) -> dict[str, Any] | None:
+        """The mountain asked about with its measured height; None for any other place, or when none is recorded or can be asked."""
+        text, _, where = (place or "").partition(",")
+        named = _SUMMIT.match(text)
+        if named is None or self.summits is None:
+            return None
+        name = re.sub(r"(?i)^mt\.?\s+", "Mount ", (named["name"] or named["other"]).strip())
+        try:
+            near = None
+            if where.strip():                                             # "Mount Washington, Kentucky" says which one is meant
+                spot = self.explore._place(place)
+                near = (spot["latitude"], spot["longitude"])
+            return self.summits(name, near) or (self.summits(bare, near) if (bare := re.sub(r"(?i)^mount\s+", "", name)) != name else None)
+        except Exception:
+            log_swallowed(_log, "reading a mountain's surveyed height")
+            return None
+
+
 TERRAIN_TOOLS = ("place_elevation",)
 
 
@@ -131,6 +168,11 @@ def register_terrain_tools(registry: Any, terrain: Terrain) -> None:
 def report_lines(value: dict[str, Any]) -> list[str]:
     if value["explore"] == "elevation":
         metres = value["elevation_m"]
+        if value.get("surveyed_m"):
+            about = f" ({value['about']})" if value.get("about") else ""
+            return [f"{value['place']}{about} is {value['surveyed_m']:,.0f} m ({value['surveyed_ft']:,} ft) high.",
+                    f"That is the surveyed height Wikidata records. The terrain model reads {metres:,.0f} m at its point on the map, "
+                    f"{value['latitude']:.4f}, {value['longitude']:.4f}. {CREDIT}."]
         if value.get("sea_or_sea_level"):
             line = f"{value['place']} reads 0 m: at sea level or over water (this model has no sea-floor depths)."
         elif metres < 0:

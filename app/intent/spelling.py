@@ -321,6 +321,31 @@ def correct(text: str) -> Spelling:
     return Spelling("".join(pieces), changes)
 
 
+#: What stays exactly as typed: code, and anything in quotation marks (it may be the text to write or to send).
+_AS_TYPED = re.compile(r"```.*?```|`[^`\n]+`|“[^”]*”|\"[^\"\n]*\"|„[^“”]*[“”]|«[^»]*»", re.S)
+_LATIN = "A-Za-z\u00c0-\u024f"
+_APOSTROPHE = re.compile(rf"(?<=[{_LATIN}])[\u2018\u2019\u02bc\uff07](?=[{_LATIN}])|(?<=[{_LATIN}])\u00b4(?=(?:s|t|re|ve|ll|d|m)\b)|(?<=s)\u2019(?=\s)(?![^\u2018]*\u2018)")
+#: Characters nobody sees; a page or a chat they were copied from put them in.
+_UNSEEN = re.compile("[\u200b\u2060\ufeff]")
+
+
+def straightened(text: str) -> str:
+    """The message with the typographic apostrophe of phones, Word and web pages as the plain one: "what’s" is "what's".
+
+    Of twenty of HAYAT's own example sentences with an apostrophe, eleven went another way with the curly one: "What can’t you
+    do?" was no longer a question about its limits, "today’s events" searched the web (2026-12-22). Text in quotation marks and
+    code keep theirs.
+    """
+    text = _UNSEEN.sub("", str(text))
+    if not re.search("[\u2018\u2019\u02bc\uff07\u00b4]", text):
+        return text
+    parts, start = [], 0
+    for kept in _AS_TYPED.finditer(text):
+        parts += [_APOSTROPHE.sub("'", text[start:kept.start()]), kept.group()]
+        start = kept.end()
+    return "".join([*parts, _APOSTROPHE.sub("'", text[start:])])
+
+
 def recall_words(text: str) -> list[str]:
     """Corrected forms to add to a memory or research search (the typed words stay; these are only added)."""
     return [fixed for _typed, fixed in correct(text).changes]

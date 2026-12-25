@@ -104,7 +104,7 @@ def test_sources_can_be_paused_and_reenabled_from_the_gui(jobs_window):
     window.source_tree.selection_set("remoteok")
     window.toggle_source()
     pump(window, lambda: "remoteok" not in window.center.profile.load()["preferences"]["sources"]
-         and "remoteok" not in window._source_settings["enabled"])
+         and window._source_settings["used"]["remoteok"] == "paused")
     assert "Searches run when you start them" in window.source_note.cget("text")
     window.toggle_source()
     pump(window, lambda: "remoteok" in window.center.profile.load()["preferences"]["sources"])

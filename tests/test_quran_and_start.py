@@ -105,10 +105,10 @@ def test_start_is_not_an_application_launch_unless_it_names_one():
     quran = router.route("start quran from starting with roman english so that i can read", state)
     assert quran.entities == {"quran": {}} and not quran.needs_clarification
     earning = router.route("start earning", state)
-    assert "approved application list" not in (earning.response or "")
+    assert "open_named" not in earning.entities
     assert "business_ideas" in earning.entities
     unknown = router.route("open frobnicator", state)
-    assert "approved application list" in (unknown.response or "")  # a real unknown program is still refused
+    assert unknown.entities["open_named"]["arguments"] == {"name": "frobnicator"}  # looked up in the Start menu, and said to be missing
 
 
 def test_camera_status_is_described_instead_of_nothing_to_show():

@@ -74,7 +74,7 @@ def test_download_governance_rejects_insecure_or_untrusted_sources(tmp_path: Pat
 
 
 def test_camera_observation_is_temporary_and_device_is_released(tmp_path: Path):
-    manager = CameraManager({"retain_frames": False}, vision=SimpleNamespace(analyze=lambda path, prompt: {"interpretation": "test"}))
+    manager = CameraManager({"retain_frames": False}, vision=SimpleNamespace(analyze=lambda path, prompt, **_more: {"interpretation": "test"}))
     manager.temp_root = tmp_path
     manager.ocr = SimpleNamespace(status=lambda: {"available": False}, read=lambda path: {"available": False, "text": ""})
 
@@ -87,8 +87,8 @@ def test_camera_observation_is_temporary_and_device_is_released(tmp_path: Path):
     result = manager.observe()
     assert result["raw_frame_retained"] is False
     assert result["frames_captured"] == 4
-    assert result["frames_analyzed"] == 3
-    assert result["analysis_method"] == "multi_frame_ranked_consensus"
+    assert result["frames_analyzed"] == 1, "the first look answered; the same scene is not paid for three times"
+    assert result["analysis_method"] == "clearest_frame_first"
     assert manager.state == CameraState.OFF and not list(tmp_path.glob("frame-*.jpg"))
 
 

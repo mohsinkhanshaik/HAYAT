@@ -203,3 +203,78 @@ def test_suggestions_offer_the_owners_thread_and_nothing_without_history(tmp_pat
     picks = model.suggestions()
     assert picks[:2] == [("Where we left off", "Where did we leave off?"), ("Continue Quran", "continue quran")]
     assert len(picks) <= 3 and all(len(label) <= 22 for label, _request in picks)
+
+
+# ------------------------------------------------------------- what a repair was, and where it carries over
+def _event(tool, passed, error="", **arguments):
+    return {"tool": tool, "arguments": arguments, "verification": {"passed": passed}, "result": {"error": error}}
+
+
+def test_a_repair_is_the_step_that_changed_the_outcome():
+    from app.experience import repair_of
+
+    failed = _event("read_file", False, "No such file", path="notes.txt")
+    # What came after the repair is not part of it, and what was tried in vain is kept apart.
+    assert repair_of(failed, [_event("read_file", False, "No such file", path="note.txt"), _event("search_files", True, name="notes"),
+                              _event("read_file", True, path="docs/notes.txt"), _event("write_file", True, path="out.txt")]) == {
+        "kind": "first", "step": "search_files", "missed": ["changed"]}
+    assert repair_of(failed, [_event("read_file", True, path="docs/notes.txt")]) == {"kind": "changed", "step": "", "missed": []}
+    assert repair_of(failed, [_event("read_file", True, path="notes.txt")])["kind"] == "again"
+    assert repair_of(failed, [_event("memory_search", True)]) == {"kind": "instead", "step": "memory_search", "missed": []}
+    assert repair_of(failed, [_event("read_file", False)]) == {} == repair_of(failed, [])
+
+
+def test_a_repair_that_worked_for_unrelated_goals_helps_a_tool_that_never_failed_so_before(tmp_path):
+    memory = ExperienceMemory(tmp_path / "experience.db")
+
+    def task(goal, tool, error, *after, complete=True):
+        memory.record(goal, [_event(tool, False, error, q=1), *after], complete)
+
+    task("summarise the quarterly sales report", "read_file", "No such file", _event("search_files", True), _event("read_file", True, q=2))
+    assert memory.strategies() == []                                              # once is an anecdote
+    task("summarise the quarterly sales report again", "read_file", "No such file", _event("search_files", True), _event("read_file", True, q=2))
+    assert memory.strategies() == []                                              # and so is the same task twice
+    task("tidy my holiday photos", "move_file", "cannot find the path", _event("search_files", True), _event("move_file", True, q=2))
+    strategy, = memory.strategies()
+    assert (strategy["kind"], strategy["step"], strategy["worked"], strategy["goals"], strategy["tools"]) == ("first", "search_files", 3, 2, ["move_file", "read_file"])
+    # The next tool of that area meets its first such failure with it; a tool of another area is not told to search files.
+    told = memory.fixes_for("copy_file", "No such file: a.txt")
+    assert [item["text"] for item in told] == ["After a not found failure (move_file, read_file), running search_files first and then the same "
+                                               "tool worked 3 of 3 time(s), in 2 unrelated tasks."]
+    assert memory.fixes_for("send_email", "address not found") == [] == memory.fixes_for("copy_file", "something odd happened")
+    # A tool's own record comes first, and a way out that mostly failed is no strategy.
+    assert memory.fixes_for("read_file", "No such file")[0]["times"] == 2
+    for index, goal in enumerate(("water the plants tonight", "book a dentist slot", "convert the song to mp3")):
+        task(goal, f"tool_{index}", "connection timed out", _event(f"tool_{index}", False, "timed out", q=1), _event("other", True))
+    assert not [item for item in memory.strategies() if item["kind"] == "again"]
+
+
+def test_an_older_record_is_read_and_its_file_gets_the_new_column(tmp_path):
+    import sqlite3
+
+    from app.experience import strategies_in
+
+    path = tmp_path / "experience.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""CREATE TABLE experiences (id INTEGER PRIMARY KEY, at TEXT NOT NULL, task_id TEXT, goal TEXT NOT NULL, words TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT '', tools TEXT NOT NULL, success INTEGER NOT NULL, failed_tool TEXT NOT NULL DEFAULT '',
+            failure_class TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '', fix_tools TEXT NOT NULL DEFAULT '[]');""")
+        for goal in ("open sales report", "book dentist slot"):
+            db.execute("INSERT INTO experiences (at, goal, words, tools, success, failed_tool, failure_class, fix_tools) VALUES "
+                       "('t', ?, ?, '[]', 1, 'browser_open', 'network', '[\"browser_open\", \"write_file\"]')", (goal, goal))
+    memory = ExperienceMemory(path)
+    strategy, = memory.strategies()
+    assert strategy["how"] == "trying the same tool once more" and strategy["goals"] == 2
+    memory.record("read the news", [_event("web_fetch", False, "timed out", url="a"), _event("web_fetch", True, url="a")], True)
+    with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("SELECT * FROM experiences").fetchall()
+    assert len(rows) == 3 and json.loads(rows[-1]["repair"])["kind"] == "again" and strategies_in(rows)
+
+
+def test_failure_classes_tell_apart_what_needs_another_way_out():
+    for text, expected in (("[WinError 32] The process cannot access the file because it is being used by another process", "busy"),
+                           ("HTTP 429 Too Many Requests", "rate_limit"), ("401 Unauthorized", "sign_in"),
+                           ("ModuleNotFoundError: No module named 'pandas'", "missing_module"), ("No results for that query", "nothing_found"),
+                           ("HTTP 404", "not_found"), ("PermissionError: [WinError 5] Access is denied", "permission"), ("odd", "other")):
+        assert failure_class(text) == expected, text

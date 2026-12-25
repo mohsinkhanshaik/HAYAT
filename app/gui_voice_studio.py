@@ -18,6 +18,8 @@ from app.gui_a11y import activatable
 from app.gui_resources import StringVar
 from app.gui_output import DisplayVar
 from app.gui_fonts import DISPLAY
+from app.gui_rich import insert_markdown, shortened, style_markdown
+from app.localtime import minute as local_minute
 
 #: The four stages a spoken request passes through, keyed by voice states.
 STAGES = (("listening", "Listening", "Capturing your voice"), ("transcribing", "Transcribing", "Converting to text"),
@@ -130,6 +132,7 @@ class VoicePage:
         self.transcript.tag_configure("you", foreground=p.ROYAL_SOFT, font=("Segoe UI Semibold", 9))
         self.transcript.tag_configure("hayat", foreground=p.GOLD, font=("Segoe UI Semibold", 9))
         self.transcript.tag_configure("muted", foreground=p.MUTED)
+        style_markdown(self.transcript, p)
         self._build_side()
         page.bind("<Configure>", self._responsive, add="+")
 
@@ -453,8 +456,13 @@ class VoicePage:
                               "replies appear here.", "muted")
         for item in history:
             role = "you" if item.get("role") == "user" else "hayat"
-            stamp = str(item.get("timestamp") or "")[11:16]
+            stamp = local_minute(item.get("timestamp"))[11:16]
             box.insert("end", ("You" if role == "you" else "HAYAT") + (f"  {stamp}" if stamp else "") + "\n", role)
-            box.insert("end", str(item.get("content") or "")[:1200] + "\n\n")
+            said = shortened(str(item.get("content") or ""), 1200)
+            if role == "you":
+                box.insert("end", said)
+            else:
+                insert_markdown(box, said)
+            box.insert("end", "\n\n")
         box.configure(state="disabled")
         box.see("end")

@@ -251,9 +251,59 @@ No search carries what the question says about its answer's form ("in two senten
 
 Research stops when validated evidence is sufficient, information gain falls, the budget expires, local-only knowledge is missing, or retrieval fails. It cannot browse indefinitely.
 
+### Search phrases and reading (2026-12-23)
+
+- **The brain's own search phrases.** The first search uses your question. While it runs, the brain writes two short
+  phrases of its own (four in Deep), and they go out together as the second search. Search engines answer short phrases
+  better: "court cases about card counting" found nothing before and now finds Uston v. Resorts International. Code:
+  [app/research/search_words.py](../app/research/search_words.py). `research.own_search_words: false` in
+  [config/settings.yaml](../config/settings.yaml) switches it off.
+- **Five pages at a time.** The next page starts as soon as one has come (`research.max_concurrency`). Once enough pages
+  are there, one that has taken longer than 6 seconds is left out, and the answer's source list says so.
+- **Only the failed sentences are written again.** Code checks each sentence of an answer against the pages it cites.
+  Up to four that fail go back to the brain with what is wrong; the rest of the answer stays as it was.
+
+| Measured on 23 December 2026 | Before | After |
+| --- | --- | --- |
+| Eight research questions with and without the own phrases | | 5 better, 3 equal, none worse; about as fast |
+| Reading nine pages, median of five questions | 3.4 s | 2.1 s |
+
+## A question about a page, and the rows on it
+
+**Give an address and ask** (22 December 2026): "What is https://… about?", "who wrote it?", "what does it cost?", "translate the
+second paragraph". The page is read once and the question is answered from it (`page_read`,
+[app/research/linked_pages.py](../app/research/linked_pages.py)). Follow-ups ("and is there one in Scotland?") stay with that page for
+half an hour. A page drawn by scripts is opened in the built-in browser only when the plain page holds almost no text. When a site
+refuses automated readers, the reply says so, and says what you can do yourself.
+
+**Take the rows**: "pull the table on https://… into Excel", "list the prices on https://…", "all pages of https://… as CSV"
+(`page_data`, `page_data_save`, [app/research/page_data.py](../app/research/page_data.py)). Tables, product cards, lists, schema.org
+data and the lists a page carries for its own scripts become named columns. "All pages" follows the page's own "next" link on the same
+site, at most 20 pages. A saved file never overwrites an older one, and a cell that a spreadsheet would run as a formula is kept as
+text.
+
+**Ask about the rows**: "which is the cheapest?", "how many are in stock?", "the average rating", "only the ones under £20"
+([app/research/row_questions.py](../app/research/row_questions.py)). A program counts, sorts and filters; the brain only says which
+column is meant. On a page with fifty rows the brain alone named the wrong best rating.
+
+Reading a page leaves out menus, banners and "related" lists and keeps the text, its tables, its captions and its code
+([app/research/page_text.py](../app/research/page_text.py)). On 29 real pages nothing but side content was lost, and one page went from
+20 words to 2,519.
+
+**Is a service down?** "Is GitHub down?" asks the service itself and its own status page (`site_status`,
+[app/research/site_status.py](../app/research/site_status.py)); it knows the pages of 32 services. **Figures about countries** come from the
+World Bank and **world statistics** from Our World in Data instead of a search. A chart of something else is drawn from the tables of the
+pages a search finds, with a second page as a check ([country figures](country-figures.md)).
+
+**When the internet is gone** a question that needs the web is answered with the reason, once and in plain words. What the brain knows
+about it follows, marked as not looked up; today's news and prices are not guessed at.
+
 ## Retrieval and extraction
 
-Search is provider-neutral. `auto` tries configured Brave Search, public DuckDuckGo HTML, and Bing RSS fallbacks. Results preserve title, URL, snippet, domain, rank, provider, date, intent, and score. Search snippets are discovery data and never claim evidence.
+Search is provider-neutral. `auto` tries configured Brave Search, then public DuckDuckGo HTML, the Bing RSS feed and Mwmbl, a free
+index of its own (no key; a thousand questions a month). A list of results that has nothing to do with the question is refused and the
+next index is asked ([app/research/on_topic.py](../app/research/on_topic.py)): Bing's feed answered 11 of 15 longer questions by their
+first word only. Each index gets the search words and nothing else. Results preserve title, URL, snippet, domain, rank, provider, date, intent, and score. Search snippets are discovery data and never claim evidence.
 
 ## Downloaded public documents
 

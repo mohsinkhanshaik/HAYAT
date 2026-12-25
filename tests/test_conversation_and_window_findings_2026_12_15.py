@@ -47,7 +47,8 @@ def test_asking_for_the_last_answer_in_another_form_stays_in_its_topic_and_the_n
                         now=START + timedelta(minutes=2, seconds=30))
     python = store.decide("s", "and for python?", now=START + timedelta(minutes=4))
     assert python.topic_id == rust.topic_id
-    assert python.query == "way to learn python in a month"
+    assert python.query == "a good way to learn python in a month"
+    assert python.anchored == "what's a good way to learn python in a month?"
     assert "too long" not in python.anchored
 
 
@@ -676,7 +677,7 @@ def test_a_failing_test_run_is_checked_before_the_task_stops(runtime):
             return ["capture"]
 
         def generate(self, messages, **kwargs):
-            seen.append(json.loads(messages[-1].content)["rules"])
+            seen.append(json.loads(messages[-1].content)["rules_for_this_round"])
             return ModelResponse('{"steps":[]}', "capture", "capture")
 
     goal = "Write a Python function longest_common_substring(a, b), add tests and run them"

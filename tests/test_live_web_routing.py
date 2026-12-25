@@ -8,6 +8,8 @@ where a request goes rather than what comes back.
 
 from __future__ import annotations
 
+import pytest
+
 from app.intent.live_web import clean_query, needs_live_web
 from app.intent.models import IntentKind
 from app.intent.router import IntentRouter
@@ -33,12 +35,12 @@ def test_material_that_only_exists_on_the_web_is_a_request_to_fetch_it():
     for text in (
         "find me tutorials on rust async",
         "get me the docs for httpx",
-        "pull up some papers on retrieval augmented generation",
         "show me examples of pydantic validators",
     ):
         need = needs_live_web(text)
         assert need is not None, text
         assert need.reason == "web_material_request", text
+    assert needs_live_web("pull up some papers on retrieval augmented generation").reason == "studies"      # from the catalogue of papers (app/research/studies.py)
 
 
 def test_fact_check_from_chat_uses_evidence_instead_of_model_recall():
@@ -126,6 +128,13 @@ def test_a_count_of_his_own_people_is_not_a_population_question():
         assert need is not None and need.reason == "changing_record", text
 
 
+def test_a_question_about_the_owner_s_own_people_is_not_searched():
+    """ "How is my mum doing today?" was looked up on the web for the word "today" (2026-12-22)."""
+    for text in ("how is my mum doing today?", "how is my little sister right now?", "is my dog okay today?", "when is my brother's birthday this year?"):
+        assert needs_live_web(text) is None, text
+    assert needs_live_web("what is the weather in Leeds today?") is not None
+
+
 def test_questions_about_hayat_itself_stay_with_the_runtime():
     """The runtime knows these and the web does not."""
     for text in (
@@ -163,12 +172,15 @@ def test_the_router_sends_live_web_requests_to_research_with_tools():
     session = SessionState()
     for text in (
         "find me tutorials on rust async",
-        "what is the price of gold right now",
+        "what is the price of a tesla model 3 right now",
         "look up how tls handshakes work",
     ):
         intent = router.route(text, session)
         assert intent.intent == IntentKind.RESEARCH, (text, intent.intent)
         assert intent.requires_tools, text
+    # Gold, oil, exchange rates and share indexes have public sources of their own (app/money_rates.py).
+    gold = router.route("what is the price of gold right now", session)
+    assert gold.intent == IntentKind.ACTION and gold.entities["plain_steps"] == [("commodity_price", {"name": "gold"})]
     # Crypto prices are read from the markets (app/markets.py), not searched for.
     crypto = router.route("what is the bitcoin price right now", session)
     assert crypto.intent == IntentKind.ACTION and crypto.entities["modality"] == "markets"
@@ -259,6 +271,25 @@ def test_only_the_words_that_say_go_and_look_are_dropped():
     assert intent.entities["query"] == "the current state of play for wasm components"
 
 
+@pytest.mark.parametrize("text", [
+    "what is the ECB interest rate now?", "what is the interest rate of the Bank of Japan?", "what is the mortgage rate in the UK now?", "what is the Fed funds rate?",
+    "who is the king of Spain?", "who is the mayor of Leeds?", "who is Germany's chancellor?", "who owns Aldi?", "who is the US president?", "how old is the current Pope?",
+    "what is the minimum wage in Germany?", "how much is the TV licence?", "what is the retirement age in France?", "who is the manager of Liverpool?",
+])
+def test_a_value_that_is_another_one_next_year_is_looked_up(text):
+    """The ECB's rate, its last cut and the month of it were given from memory, all three wrong (22 December 2026)."""
+    assert needs_live_web(text) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "what is an interest rate?", "what is a minimum wage?", "how do interest rates work?", "how much storage is free now?", "how much battery is left now?",
+    "what is happening now?", "who was the president in 1960?", "who was the first king of England?", "who founded Apple?", "who is the author of Dune?",
+    "who is the main character in Hamlet?", "who is the leader of this team?", "who is your owner?", "how old is the Eiffel Tower?", "how many of us are going now?",
+])
+def test_what_stays_so_and_what_is_the_owners_own_is_not_looked_up(text):
+    assert needs_live_web(text) is None
+
+
 def test_the_owners_own_past_is_not_a_web_search():
     """Live chat 2026-10-10: 'What did I have for breakfast today?' searched the web for 'breakfast today'."""
     from app.intent.live_web import needs_live_web
@@ -276,3 +307,25 @@ def test_colon_search_wrappers_leave_only_the_requested_subject():
         assert clean_query(text) == "what is the capital city of Australia"
     assert clean_query("Research the web browser API") == "the web browser API"
     assert clean_query("Search for web design examples") == "web design examples"
+
+
+@pytest.mark.parametrize("asked", [
+    "What's my heart rate right now?", "Is the bus I take every morning running late today?", "What's the weather like inside my fridge?", "How loud is it at the concert hall right now?",
+    "How full is the car park at the mall right now?", "Is the coffee in my cup still hot right now?", "How busy is my gym right now?", "How many unread messages do I have right now?",
+    "Is my front door locked right now?", "Is my flight on time today?", "Which of my shirts is clean today?", "is the library open today?", "Is the pharmacy on the corner open right now?",
+    "How many people are online on my friend's server right now?", "How warm is it in my bedroom right now?"])
+def test_what_only_the_person_there_can_see_is_not_searched_for(asked):
+    """They took 25 to 55 seconds and ended in "none of the sources ...", with the private words in the query (live, 2026-12-24)."""
+    from app.intent.live_web import needs_live_web
+
+    assert needs_live_web(asked) is None
+
+
+@pytest.mark.parametrize("asked", [
+    "Is my flight BA117 on time today?", "is my flight ba117 on time today?", "How busy is the gym at Westfield right now?", "Is the library in Leeds open today?", "how busy is the louvre right now?",
+    "Is the train strike still on today?", "What are my rights if my flight is cancelled right now?", "Do I have to wear a mask in hospitals right now?", "What's happening in my city today?",
+    "Is the library of congress open today?", "What's the weather in my city today?", "How many people are in space right now?", "How can I sell my old car online?", "Which countries are at war right now?"])
+def test_a_name_a_number_or_a_public_matter_is_still_looked_up(asked):
+    from app.intent.live_web import needs_live_web
+
+    assert needs_live_web(asked) is not None

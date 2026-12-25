@@ -7,6 +7,7 @@ write tool paths to HAYAT's authority kernel.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import sqlite3
@@ -20,10 +21,12 @@ from typing import Any, Iterator
 import anyio
 
 from app.config import PROJECT_ROOT
+from app.logging import log_swallowed
 from app.integrations.mcp_catalog import MCPToolError, checked_result, discover_tools, safe_catalog, search_tools
 from app.safety.sandbox import ProcessSandbox
 
 
+_log = logging.getLogger(__name__)
 _ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
 _ENV = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 
@@ -221,6 +224,30 @@ class MCPGateway:
                 yield connection
         finally:
             connection.close()
+
+
+#: What HAYAT has no tool for itself, by the name of the plain answer that says so (app/plain_requests.py).
+_SERVICES = {
+    "home": re.compile(r"(?i)home[\s_-]?(?:assistant|bridge|kit)|smart[\s_-]?home|\b(?:hass|hue|tuya|tado|nest|shelly|zigbee|tasmota|openhab|smartthings|homey|iot)\b"),
+    "bank": re.compile(r"(?i)\b(?:bank(?:ing|s)?|plaid|gocardless|truelayer|tink|teller|monzo|revolut|paypal|accounting)\b"),
+}
+
+
+def service_connected(registry: Any, kind: str) -> bool:
+    """Whether an enabled MCP server or connector is one for a home (lights, heating, locks) or a bank, read from their own lists."""
+    service = _SERVICES.get(kind)
+    if service is None:
+        return False
+    for tool in ("mcp_servers", "connector_list"):
+        try:
+            rows = registry.get(tool).handler()
+        except Exception:
+            log_swallowed(_log, f"reading {tool} for a service of the owner's")
+            continue
+        rows = rows if isinstance(rows, list) else next((value for value in rows.values() if isinstance(value, list)), []) if isinstance(rows, dict) else []
+        if any(isinstance(row, dict) and row.get("enabled") and service.search(" ".join(str(row.get(key) or "") for key in ("server_id", "connector_id", "name", "description", "command"))) for row in rows):
+            return True
+    return False
 
 
 def register_mcp_tools(registry: Any, gateway: MCPGateway) -> None:

@@ -125,6 +125,27 @@ def pace(text: str, intent: Any = None) -> str:
     return MEDIUM
 
 
+#: The owner wants it said plainly: "in simple words", "like I'm five", "for a beginner", "in one paragraph".
+_PLAINLY = re.compile(
+    r"(?i)\b(?:in\s+(?:very\s+)?(?:simple|plain|easy|everyday|layman'?s?)\s+(?:words|terms|english|language)|simply|briefly|"
+    r"in\s+short|like\s+i(?:'|’)?\s?a?m\s+(?:five|5|ten|10|a\s+(?:child|kid|beginner))|for\s+(?:a\s+|an?\s+complete\s+)?"
+    r"(?:child|children|kids?|beginners?|dummies)|in\s+(?:one|a|two|a\s+few)\s+(?:short\s+)?(?:sentences?|paragraphs?|words))\b")
+#: Up to here a question carries no conditions worth questioning first.
+_SHORT_QUESTION = 12
+
+
+def one_careful_answer(text: str) -> bool:
+    """Whether one answer does, without questioning itself first and a second opinion afterwards.
+
+    "explain in simple words how a heat pump warms a house" got both: three calls, 30 seconds instead of 12, and the
+    same answer at the end (2026-12-21). Work that needs the thought (a proof, a plan, an analysis, "think harder") and
+    a longer question with conditions in it ("explain why a mutex can still deadlock when every thread locks in the
+    same order") keep the examination.
+    """
+    value = " ".join(str(text or "").split())
+    return pace(value) != DEEP and (len(value.split()) <= _SHORT_QUESTION or bool(_PLAINLY.search(value)))
+
+
 def setting_of(configured: list[str]) -> str:
     """The speed setting a configured mode list stands for."""
     names = {str(item).upper() for item in configured}

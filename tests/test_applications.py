@@ -31,6 +31,7 @@ def test_planner_has_fast_safe_application_and_file_paths(tmp_path):
     registry.register("read_file", "read", {"type": "object"}, "low", "read", lambda **kwargs: {})
     planner = Planner(registry)
     assert planner.create_plan("Can you open Chrome?")[0].tool == "launch_application"
+    assert planner.create_plan("open WhatsApp")[0].arguments == {"application": "whatsapp"}
     steps = planner.create_plan("Create a text file called voice-test.txt containing hello from my AI.")
     assert [step.tool for step in steps] == ["write_file", "read_file"]
     # A bare spoken filename is stored under data/artifacts/ so generated files

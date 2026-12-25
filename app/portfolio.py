@@ -311,7 +311,7 @@ class Portfolio:
 
 
 # ---------------------------------------------------------------------- tools, chat, replies
-TOOL_NAMES = ("portfolio_view", "portfolio_record", "portfolio_watch_address", "portfolio_remove")
+TOOL_NAMES = ("portfolio_view", "portfolio_record", "portfolio_watch_address", "portfolio_remove", "portfolio_risk")
 
 
 def register_portfolio_tools(registry: Any, portfolio: Portfolio) -> None:
@@ -336,6 +336,8 @@ def register_portfolio_tools(registry: Any, portfolio: Portfolio) -> None:
     registry.register("portfolio_remove", "Remove a holding from the portfolio record.",
                       obj({"holding_id": {"type": "integer", "minimum": 1}}, ("holding_id",)), "low", "filesystem_write_project",
                       portfolio.remove)
+    from app.portfolio_risk import register as register_risk
+    register_risk(registry, portfolio)
 
 
 _LEAD = r"^(?:(?:hey\s+)?hayat[\s,.!:-]*)?(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
@@ -345,7 +347,10 @@ _COINS = {"bitcoin": "BTC", "btc": "BTC", "ethereum": "ETH", "eth": "ETH", "ethe
 _CASH = {"usd": "USD", "dollars": "USD", "dollar": "USD", "inr": "INR", "rupees": "INR", "rupee": "INR", "eur": "EUR", "euros": "EUR",
          "gbp": "GBP", "pounds": "GBP", "aed": "AED", "dirhams": "AED"}
 _VIEW = re.compile(_LEAD + r"(?:show\s+(?:me\s+)?|open\s+|what(?:'s|\s+is)\s+)?(?:my\s+)?(?:portfolio|net\s+worth|holdings)(?:\s+(?:now|today|in\s+usd))?"
-                   r"|how\s+much\s+(?:is\s+)?(?:my\s+)?(?:portfolio|crypto|stocks?|holdings)\s+(?:is\s+)?worth(?:\s+now)?|how\s+much\s+am\s+i\s+worth\s*[?.!]*$",
+                   r"|how\s+much\s+(?:is\s+|are\s+)?(?:my\s+)?(?:portfolio|crypto|stocks?|coins|shares|investments|holdings)\s+(?:is\s+|are\s+)?worth(?:\s+(?:now|today|right\s+now))?|how\s+much\s+am\s+i\s+worth\s*[?.!]*$"
+                   r"|what(?:'s|\s+is|\s+are)\s+my\s+(?:portfolio|crypto|stocks?|coins|shares|investments|holdings)\s+worth(?:\s+(?:now|today|right\s+now))?"
+                   r"|how(?:'s|\s+is|\s+are)\s+my\s+(?:portfolio|crypto|stocks|coins|shares|investments|holdings)\s+(?:doing|looking|going|performing)(?:\s+(?:now|today|right\s+now))?"
+                   r"|(?:what|which)\s+(?:coins|stocks|shares|crypto|investments|holdings)\s+do\s+i\s+(?:have|own|hold)(?:\s+(?:now|right\s+now))?",
                    re.IGNORECASE)
 _HOLD = re.compile(_LEAD + r"(?:(?P<verb>add|record|i\s+(?:have|hold|own|bought|sold)|i've\s+(?:bought|sold)|record\s+(?:a\s+)?(?:buy|sell)\s+of|"
                    r"(?:buy|sell)\s+record(?:ed)?\s+of))\s+(?P<qty>" + _NUMBER + r")\s+(?P<what>[A-Za-z.]{1,12})(?:\s+(?:shares?|coins?|stocks?))?"
@@ -361,6 +366,9 @@ def portfolio_request(text: str) -> dict[str, Any] | None:
     raw = " ".join(str(text or "").split())
     if not raw or len(raw) > 200:
         return None
+    from app.portfolio_risk import risk_request
+    if risk := risk_request(raw):
+        return risk
     if _VIEW.fullmatch(raw.rstrip("?.! ")) or _VIEW.match(raw) and raw.lower().rstrip("?.! ").endswith(("portfolio", "net worth", "holdings", "worth")):
         return {"tool": "portfolio_view", "arguments": {}}
     if match := _WATCH.match(raw):
@@ -398,10 +406,13 @@ def direct_plan(text: str, names: Any) -> dict[str, Any] | None:
 
 
 def usd(value: float | None) -> str:
-    return "—" if value is None else f"${value:,.2f}"
+    return "—" if value is None else f"{'−' if round(value, 2) < 0 else ''}${abs(value):,.2f}"
 
 
 def report_lines(value: dict[str, Any]) -> list[str]:
+    if value.get("portfolio_risk"):
+        from app.portfolio_risk import report_lines as risk_lines
+        return risk_lines(value)
     if value.get("recorded"):
         return [f"Recorded: {value['action']} {value['quantity']} {value['symbol']}" + (f" in {value['account']}" if value["account"] else "")
                 + f". Now recorded: {value['now_held']} {value['symbol']}.", value["note"]]

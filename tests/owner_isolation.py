@@ -28,12 +28,14 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import socket
 import sys
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 PROJECT = Path(__file__).resolve().parents[1]
 _THIS_FILE = os.path.normcase(os.path.abspath(__file__))
@@ -65,7 +67,10 @@ _CHANGES = {"os.rename": (0, 1), "os.remove": (0,), "os.rmdir": (0,), "shutil.rm
 
 def _norm(path: Any) -> str | None:
     try:
-        return os.path.normcase(os.path.abspath(os.fsdecode(path)))
+        text = os.fsdecode(path)
+        if text.startswith("file:"):  # how SQLite is told to open one for reading: file:D:/… or, from Path.as_uri(), file:///D:/…
+            text = re.sub(r"^/+(?=[A-Za-z]:)", "", unquote(text[5:].partition("?")[0]))
+        return os.path.normcase(os.path.abspath(text))
     except (TypeError, ValueError):
         return None
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 
 STOPWORDS = {
@@ -12,8 +13,23 @@ STOPWORDS = {
 }
 
 
+#: Letters that are no base letter with a mark on it.
+_LETTERS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "æ": "ae", "œ": "oe", "ı": "i", "ħ": "h"})
+
+
+def folded(text: str) -> str:
+    """Lower case without accents, so that "Kodeš" on one page and "Kodes" on another are the same name.
+
+    The names of an answer were looked for letter by letter: "Jan Kodeš won Wimbledon in 1973" was refused because the pages wrote
+    "Jan Kodes", and the whole research ran for it (21 instead of 9 seconds, 2026-12-22)."""
+    text = str(text or "").casefold()
+    if text.isascii():
+        return text
+    return "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char)).translate(_LETTERS)
+
+
 def tokens(text: str, minimum: int = 3) -> list[str]:
-    return [value for value in re.findall(r"[a-z0-9][a-z0-9_.+-]*", text.lower()) if len(value) >= minimum and value not in STOPWORDS]
+    return [value for value in re.findall(r"[a-z0-9][a-z0-9_.+-]*", folded(text)) if len(value) >= minimum and value not in STOPWORDS]
 
 
 def token_set(text: str, minimum: int = 3) -> set[str]:

@@ -66,7 +66,7 @@ class MemoryJob:
         self.handle, self.kernel = handle, kernel
 
     def close(self) -> None:
-        """Ends every process still in the job."""
-        if self.handle is not None:
-            self.kernel.CloseHandle(self.handle)
-            self.handle = None
+        """Ends every process still in the job. The handle is taken first: two callers must not close it twice, Windows may have given its number away."""
+        handle, self.handle = self.handle, None
+        if handle is not None:
+            self.kernel.CloseHandle(handle)

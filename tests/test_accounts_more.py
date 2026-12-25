@@ -113,3 +113,12 @@ def test_replies_are_said_in_words_and_whole_sentences():
     spoken = speakable(long, 120)
     assert len(spoken) <= 120 and spoken.endswith(".") and spoken.count("Line number") == 2
     assert speakable("") == "" and speakable("DeFi: $92.42 B locked").startswith("DeFi: 92.42 billion dollars")
+
+
+def test_a_file_is_said_by_its_name_and_not_by_its_whole_path():
+    from app.voice.rendering import spoken_text
+
+    said = "Saved the PDF to D:\\AI\\data\\outputs\\report one.pdf and a copy to C:\\Users\\me\\b.pdf."
+    assert speakable(said) == spoken_text(said) == "Saved the PDF to report one.pdf and a copy to b.pdf."
+    assert speakable("There are 3 cats.\n\nEach one I counted, marked on a copy: D:\\AI\\data\\artifacts\\looked-12ab.png") == "There are 3 cats."
+    assert speakable("Everything is in D:\\AI\\data\\outputs now.") == "Everything is in outputs now." and speakable("The ratio is 3:1.") == "The ratio is 3:1."

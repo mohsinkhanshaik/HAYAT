@@ -88,7 +88,7 @@ def test_abstraction_and_problem_solving_come_from_task_records(tmp_path):
     records = development._experience_rows(rt)
     abstraction = development._abstraction(rt, records)
     assert abstraction.value == 1 and not abstraction.passed  # one fix carried across unrelated goals; needs 2
-    assert "browser_open timeout -> " in abstraction.detail
+    assert "after timeout (browser_open): using web_fetch instead, 2 unrelated tasks" in abstraction.detail
     solving = development._problem_solving(records)
     # "open the sales report again" overlaps an earlier goal, so it is not unfamiliar; 14 others are.
     assert solving.detail.startswith("14 tasks") and solving.value == round(11 / 14, 3) and solving.passed

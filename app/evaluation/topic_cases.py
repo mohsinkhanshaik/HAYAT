@@ -88,6 +88,53 @@ CASES: list[tuple[str, list[Turn]]] = [
         ("Who won the 2022 FIFA World Cup final?", "new_topic", "football", None, 3),
         ("does a heat pump still work when it is minus 15 outside in winter", "return", "heat", None, 3),
     ]),
+    # The live audit and the timed chat of 20/21 December 2026.
+    ("a place swapped in a weather question", [
+        ("What's the weather in Berlin tomorrow?", "new_conversation", "weather", None, 0),
+        ("and in Munich?", "continue", "weather", ("weather", "munich"), 1),
+        ("what about the day after?", "continue", "weather", ("weather",), 1),
+    ]),
+    ("a price asked again for another thing", [
+        ("What is the price of silver today?", "new_conversation", "metal", None, 0),
+        ("and gold?", "continue", "metal", ("price", "gold"), 1),
+        ("was it higher last week?", "continue", "metal", ("gold",), 2),
+    ]),
+    ("a trip, money between friends, then the trip again", [
+        ("I'm planning a weekend in Porto with my sister in March. what should we not miss?", "new_conversation", "porto", None, 0),
+        ("she doesn't eat fish. where should we eat then?", "continue", "porto", None, 2),
+        ("my friend Lena owes me 240 euros and avoids the subject. how do I bring it up?", "other_person", "lena", None, 3),
+        ("make that shorter and friendlier", "continue", "lena", None, 1),
+        ("back to Porto: how many days do we need?", "return", "porto", ("porto",), 3),
+        ("thanks, that helps", "small_talk", "porto", None, 1),
+    ]),
+    ("two things explained one after the other", [
+        ("explain in simple words how a heat pump warms a house", "new_conversation", "heat", None, 0),
+        ("is it still worth it when it is minus 10 outside?", "continue", "heat", ("heat pump",), 2),
+        ("what's the difference between a stock and a bond?", "new_topic", "bond", None, 3),
+        ("and which one would you put a holiday fund in?", "continue", "bond", None, 2),
+        ("is it safe to eat eggs a week after the date?", "new_topic", "eggs", None, 2),
+    ]),
+    ("asking HAYAT about itself in between", [
+        ("How long do lentils need to boil?", "new_conversation", "lentil", None, 0),
+        ("which model are you running on, and who made you?", "new_topic", "self", None, 2),
+        ("ok back to the lentils: do I need to soak them?", "return", "lentil", ("lentil",), 2),
+    ]),
+    ("an appointment moved, with other talk in between", [
+        ("I have a dentist appointment, it moved from Friday to Tuesday. what date is that?", "new_conversation", "dentist", None, 0),
+        ("how do I get a red wine stain out of a white shirt?", "new_topic", "stain", None, 3),
+        ("and if it's already dry?", "continue", "stain", ("stain",), 1),
+        ("remind me what I said about the dentist", "return", "dentist", None, 2),
+    ]),
+    ("who holds an office, then another country", [
+        ("Who is the president of France?", "new_conversation", "office", None, 0),
+        ("and Germany?", "continue", "office", ("president", "germany"), 1),
+        ("how old is he?", "continue", "office", None, 1),
+    ]),
+    ("this year's winner after a question about software", [
+        ("What is the latest stable version of PostgreSQL?", "new_conversation", "postgres", None, 0),
+        ("who won Wimbledon this year?", "new_topic", "wimbledon", None, 2),
+        ("and last year?", "continue", "wimbledon", ("wimbledon",), 1),
+    ]),
 ]
 
 

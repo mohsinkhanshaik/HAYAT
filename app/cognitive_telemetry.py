@@ -184,8 +184,12 @@ def _linked(row: dict[str, Any]) -> list[str]:
 
 
 def explain_recall(memory: Any, question: str, limit: int = 5) -> list[dict[str, Any]]:
-    """Why each memory comes back for ``question``: the ranking's own score parts, strongest first."""
+    """Why each memory comes back for ``question``: the ranking's own score parts, strongest first, and whether it is
+    near enough to the question to be given to the reply (app/memory/meaning.py)."""
+    from app.memory.meaning import worth_showing
+
     found = memory.retrieve(question, limit=limit)
+    given = {row.get("id") for row in worth_showing(found, question)}
     explained = []
     for row in found:
         parts = {key: float(value) for key, value in (row.get("retrieval") or {}).items()
@@ -193,7 +197,7 @@ def explain_recall(memory: Any, question: str, limit: int = 5) -> list[dict[str,
         ordered = sorted(parts.items(), key=lambda item: -item[1])
         explained.append({
             "memory_id": row.get("id"), "type": row.get("memory_type"), "text": str(row.get("content", ""))[:200],
-            "score": round(float(row.get("relevance") or 0), 3),
+            "score": round(float(row.get("relevance") or 0), 3), "given": row.get("id") in given,
             "because": [f"{_FEATURE_WORDS[key]} ({value:.2f})" for key, value in ordered[:3]] or _linked(row),
             "linked_from": (row.get("retrieval") or {}).get("seed_id")})
     return explained

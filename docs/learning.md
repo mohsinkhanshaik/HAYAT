@@ -59,6 +59,22 @@ Every (item, skill) pair has a spaced-repetition box: boxes 0 and 1 keep it insi
 
 Topics without a built-in course are taught by the local model one idea at a time (`teach me docker`). Each step ends with a `Question:` line, the model judges the answer, and the lesson stays open in `pending_learning` until `stop lesson`. An open lesson no longer captures unrelated requests: the router hands obvious new requests (`open notepad`, long questions) to their normal path and keeps the lesson open. Since 2026-10-15 the same goes for talking to HAYAT instead of answering: a question ("how do you feel now?", "where are we?"), an instruction ("learn and understand", "tell me…") or a complaint. These were graded "Not quite" before. A complaint ("I didn't ask you that", "stop teaching") also sets the lesson aside. Arabic text in a language lesson is still taken as an answer.
 
+## Learning round the clock
+
+HAYAT's own learner reads public sources in the background about what you talk about and what it couldn't answer. Normally it runs once
+after "Start Learning" is pressed. **Learn 24/7** keeps it going, also after a restart.
+
+- **Switch it on or off:** in **Mind → Memory**, or say "keep learning 24/7" and "stop learning". "Are you learning right now?" tells
+  how it stands.
+- **Give it a subject:** "learn about tidal energy while I sleep". "What are you curious about?" lists what it wants to read next.
+- **You come first.** It stops reading while you talk to HAYAT or a task runs, and goes on afterwards.
+- **Only reading.** It has the same limits as before: public pages, a ceiling per hour and per day, no sign-ins, no messages, no files
+  of yours. Privacy mode and the emergency stop hold it back too.
+- What it reads is kept as claims with their sources. Claims that contradict each other are marked and looked into again
+  (see [Durable background learning](#durable-background-learning)).
+
+The switch is kept in `data/learning/always-on.json`. It is off until you turn it on. Code: [app/learning/always.py](../app/learning/always.py).
+
 ## Durable background learning
 
 Public-safe substantive questions, research requests, and teaching topics can enter a persistent SQLite learning queue at `data/learning/learning.db`. Greetings, immediate controls, trivial computer actions, secrets, private paths/context, child-mode speech, privacy-mode speech, code, and diagnostics do not. Queue items survive restart, are content-hash deduplicated, have bounded retry counts, and move through `pending`, `learning`, `learned`, or `failed` states. `/learn queue` shows that evidence; `/learn retry TOPIC` explicitly resets one reviewed failed item.
@@ -90,8 +106,8 @@ The 1 TB learning allocation is a storage ceiling, not a target or
 preallocation.
 
 Its queue is also filtered for what belongs in a public search box. Questions
-about the owner himself do not go into it -- his face, his money, his family,
-and his own self-improvement. "What would make me better" was typed into a
+about the owner do not go into it -- their face, their money, their family,
+and their own self-improvement. "What would make me better" was typed into a
 search engine and came back with life-coaching articles that were then stored
 as sourced claims; the object of the question decides, so "how can I improve
 query performance in postgres" is still researched.

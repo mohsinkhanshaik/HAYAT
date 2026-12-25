@@ -8,6 +8,9 @@ import re
 # night's and its search results were cached for 14 days.
 _RELATIVE = re.compile(
     r"\b(?:last night|yesterday|tonight|this (?:morning|afternoon|evening|week)|earlier today)\b", re.I)
+#: A stretch of the calendar: "who won the Nobel Peace Prize this year" is searched with the year it is.
+#: "Last season" is the one before this; "the last season of Strictly" is the newest there is, and "the last year" the past twelve months.
+_CALENDAR = re.compile(r"(?i)(?<!\bthe\s)\b(?:in\s+|during\s+)?(this|last|next)\s+(year|season|month)(?:['’]s)?\b")
 _MONTHS = {name: index for index, names in enumerate((
     ("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"), ("may",), ("june", "jun"),
     ("july", "jul"), ("august", "aug"), ("september", "sep", "sept"), ("october", "oct"),
@@ -66,11 +69,21 @@ def dated_query(query: str, today: date) -> str | None:
     """
     match = _RELATIVE.search(query or "")
     if match is None:
-        return None
+        named = _CALENDAR.sub(lambda found: _calendar_name(found[1].lower(), found[2].lower(), today), query or "")
+        return " ".join(named.split()) if named != (query or "") else None
     phrase = match[0].lower()
     day = today - timedelta(days=1) if phrase in {"last night", "yesterday"} else today
     when = f"{day:%B} {day.year}" if phrase == "this week" else f"{day:%B} {day.day}, {day.year}"
     return " ".join((query[:match.start()] + when + query[match.end():]).split())
+
+
+def _calendar_name(which: str, stretch: str, today: date) -> str:
+    """"this year" -> "2026", "last month" -> "November 2026"."""
+    step = {"last": -1, "this": 0, "next": 1}[which]
+    if stretch != "month":
+        return str(today.year + step)
+    months = today.year * 12 + today.month - 1 + step
+    return f"{date(months // 12, months % 12 + 1, 1):%B %Y}"
 
 
 def mentioned_dates(text: str) -> list[date]:
@@ -85,6 +98,39 @@ def mentioned_dates(text: str) -> list[date]:
             except ValueError:
                 continue
     return found
+
+
+#: What comes next is another one once it has been. "When is the next world expo?" was answered with the one of 2025, a year after it closed
+#: (22 December 2026). "The next prime" and "the next step" are no events.
+_COMES_NEXT = re.compile(
+    r"(?i)\b(?:next|upcoming)\s+(?!(?:prime|number|letter|digit|term|word|line|page|step|stage|element|planet|integer|multiple|power|question|"
+    r"biggest|largest|smallest|tallest|highest|longest|closest|nearest|best|most|to|in(?!\s+line\b)|after|door|one|day|week|month|year|time|move|thing|"
+    r"stop|exit|turn|turning|junction|room)\b)\w")
+
+
+def comes_next(question: str) -> bool:
+    """Whether a question asks for the first of its kind that is still to come."""
+    return bool(_COMES_NEXT.search(question or ""))
+
+
+def last_day_said(text: str) -> date | None:
+    """The latest day a text speaks of: the end of the month or the year where it names no day."""
+    value = text or ""
+    found = mentioned_dates(value)
+    for match in re.finditer(rf"(?i)\b{_MONTH}\s+((?:19|20)\d\d)\b", value):
+        if re.search(r"\d(?:st|nd|rd|th)?(?:\s+of)?\s+$", value[:match.start()]):                 # "5 December 2026" is the day, not the month
+            continue
+        month, year = _MONTHS[match[1].lower().rstrip(".")], int(match[2])
+        found.append(date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1))
+    if not found:
+        found = [date(int(year), 12, 31) for year in re.findall(r"(?<![\d.,-])((?:19|20)\d\d)(?![\d]|[.,]\d)", value)]
+    return max(found, default=None)
+
+
+def is_over(text: str, today: date) -> bool:
+    """Whether every date a text gives lies before today: that can't be "the next" of anything, whatever a page calls it."""
+    day = last_day_said(text)
+    return day is not None and day < today
 
 
 def source_date(value: str | None) -> date | None:

@@ -144,3 +144,24 @@ def test_research_searches_with_the_meaning_and_says_when_it_assumed_one(tmp_pat
         research.close()
     assert result.trace["meanings"] == [{"word": "jaguar", "meaning": "the car maker", "chosen_by": "conversation"}]
     assert searched and all("jaguar car" in query.lower() for query in searched)
+
+
+@pytest.mark.parametrize("typed, read", [
+    ("what’s today’s date?", "what's today's date?"), ("don’t save it", "don't save it"), ("I´m here and it＇s fine", "I'm here and it's fine"),
+    ("write “it’s done” in the note", "write “it’s done” in the note"),                # quoted words are kept as they were typed
+    ("what does `print(’a’)` do? it’s odd", "what does `print(’a’)` do? it's odd"), ("no apostrophe at all", "no apostrophe at all"), ("zero\u200bwidth", "zerowidth"),
+])
+def test_the_apostrophe_of_phones_and_word_is_read_as_the_plain_one(typed, read):
+    from app.intent.spelling import straightened
+
+    assert straightened(typed) == read
+
+
+@pytest.mark.parametrize("text", ["What can't you do?", "What's my IP address?", "What's on my screen?", "Which markets are affected by today's events?", "It's 20% off 80, what's the price?", "Don't tell me about downloads"])
+def test_a_sentence_goes_the_same_way_with_either_apostrophe(text):
+    """Eleven of twenty example sentences of HAYAT's own catalog went another way with the curly one (2026-12-22)."""
+    from app.intent.router import IntentRouter
+    from app.session import SessionState
+
+    straight, curly = (IntentRouter(None).route(said, SessionState()) for said in (text, text.replace("'", "’")))
+    assert (straight.intent, straight.entities, straight.control) == (curly.intent, curly.entities, curly.control)

@@ -126,3 +126,21 @@ def test_the_getting_started_guide_matches_the_catalog():
         assert capability.title in guide and capability.examples[0] in guide, capability.key
     for step in GETTING_STARTED:
         assert step in guide
+
+
+def test_the_guide_begins_with_what_most_people_begin_with():
+    shown = capabilities.in_order()
+    assert len(shown) == len(capabilities.CATALOG) == len({area.key for area in shown}) and [area.key for area in shown[:4]] == ["chat", "research", "memory", "files"]
+    assert set(capabilities._SHOWN_FIRST) == {area.key for area in capabilities.CATALOG}, "a new area needs its place in the list"
+
+
+def test_the_brain_is_told_which_accounts_exist_and_that_no_bank_or_fitness_band_does():
+    """"Connect a bank through Accounts & sign-in", "if you've linked a Fitbit there" (live, 2026-12-24): neither can be connected."""
+    from app.accounts import PROVIDERS
+
+    note = capabilities.abilities_note(["account_read", "account_check"])
+    assert all(provider.name in note for provider in PROVIDERS.values()) and "no bank, shop or health service" in note
+    assert "connect a bank" in note and "fitness band" in note
+    for limit in ("I can't see your savings account: no bank can be connected here.", "I can't read your heart rate.", "I can't get at your health app."):
+        assert capabilities.about_missing_ability(limit, ["account_read"]), limit
+    assert not capabilities.about_missing_ability("I can't search the web.", ["account_read"])

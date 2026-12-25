@@ -78,136 +78,381 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 
 | Area | What it does |
 | --- | --- |
-| [My animated face and expressions](#avatar) | A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. Displayed emotions do not establish subjective feelings or consciousness. |
-| [Private networking](#networking) | Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public professional sources, organize contacts privately, prepare unsent introductions and track follow-ups. |
-| [Replica app studio](#replica) | Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers. |
-| [Invention and executive reasoning](#invention) | Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it. |
-| [Learning atlas](#learning-atlas) | Explore twelve fields, find prerequisite gaps, and track your assessed understanding and review dates. |
-| [Global intelligence workspace](#public-intelligence) | Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit, airspace, typhoons, aurora, tides, airport weather, seas, rivers, radiation, plates, power plants, rocks and travel reach. |
-| [Radio, electricity and connectivity](#radio-connectivity) | Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines. |
-| [Markets & Trade Center](#markets) | Crypto and stocks streamed live, charts with expected ranges and a measured track record, world events by industry, alerts. Read-only: it never trades. |
-| [Accounts & sign-in](#accounts) | Connect your own Google, Microsoft, GitHub, LinkedIn, Notion and Slack accounts, then read your mail, calendar, files, repositories and channels. Sending or creating anything waits for your confirmation. |
-| [Jobs & applications](#jobs) | Search public jobs, compare CV evidence, simulate skills and plan practice in Career radar. Track applications and conditional interview forecasts. Sending requires your confirmation. |
-| [Web3 explorer & agentic web](#web3) | Blockchain networks, blocks, any address, transaction or ENS name, DeFi totals, and how ready a website is for AI agents (Web 4.0). Read-only: nothing is signed or sent. |
 | [Talk and get answers](#chat) | Ask anything in your own words, in English, Hinglish, Hindi, Urdu, Arabic or Telugu. HAYAT answers with an AI model on this computer: quick when you chat, careful when it matters. |
-| [Talk out loud](#voice) | Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "Hayat" and "Jarvis", in English, Hindi, Urdu, Arabic and Telugu. |
 | [Search the internet](#research) | Look things up on the web, read pages and papers, and report back with sources you can check. |
 | [Remember and recall](#memory) | Keep what you tell it and what it learns, bring it back when it matters, and keep a running understanding of what you are doing, what worked before and what is likely next. |
-| [Files and documents](#files) | Read, write, find and organise files, and make PDF or Word documents. |
-| [Analyze text](#text-analysis) | Measure a text's readability, key words, tone and parts of speech, from pasted text or a file, on this computer. |
+| [Files and documents](#files) | Find your own files by name, kind, date or the words inside them, open them, read, write and organise files, and make PDF or Word documents. |
+| [Ask your spreadsheets](#tables) | Answer questions about your own Excel, CSV or JSON tables with exact figures: totals, rankings, changes over time, differences and links. |
+| [Draw charts](#charts) | Turn figures into a line, bar or pie chart in the chat: figures you type, a CSV or Excel file, or figures I look up. I plot functions too. |
+| [Dates, holidays, Sun and Moon](#calendar) | Work out dates of holidays and feasts, clock changes, days between dates, sunrise, sunset, prayer times, Moon phases and eclipses, right on this computer. |
+| [Automate and remind](#automation) | Countdown timers, alarms and reminders that go off when due, once or again and again, rules that react to events, and jobs that run later or every day. |
+| [Talk out loud](#voice) | Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "Hayat" and "Jarvis", in English, Hindi, Urdu, Arabic and Telugu. |
+| [Use apps and the computer](#computer) | Open programs, Windows' settings pages and HAYAT's own windows by name, press buttons and menus, type into boxes, read a window, use the clipboard, list devices, and find where the computer is. |
+| [Browse websites for you](#browser) | Open web pages in its own browser, read them, click through, fill in fields and take screenshots, or open a site in your browser. |
+| [Messages and email](#messages) | Keep contacts, and send email or WhatsApp messages from your own accounts. |
+| [Earn and manage money](#money) | Start a business or service, price it, get a website and marketing kit, find clients, invoice them, prepare digital products for sale, and track actual income and withdrawal records. |
+| [Jobs & applications](#jobs) | Search public jobs, compare CV evidence, simulate skills and plan practice in Career radar. Track applications and conditional interview forecasts. Sending requires your confirmation. |
+| [Markets & Trade Center](#markets) | Crypto and stocks streamed live, charts with expected ranges and a measured track record, world events by industry, alerts. Read-only: it never trades. |
+| [Global intelligence workspace](#public-intelligence) | Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit, airspace, typhoons, aurora, tides, airport weather, seas, rivers, radiation, plates, power plants, rocks and travel reach. |
 | [Make images and videos](#media) | Create images, download and play videos in chat, edit clips, and create local preview links. |
 | [See through the camera and screen](#senses) | Look through the webcam or at your screen and say what is there, including reading text. |
-| [Image files and source evidence](#image-files) | Inspect technical image metadata, compare local duplicates, make a plain background transparent and verify exact copies on public source pages. |
-| [Confirm it's really you](#owner-check) | Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows keeps the biometric and answers only yes or no; HAYAT never sees it, and only you are enrolled. |
-| [Recognise people you enrol](#people-recognition) | Recognise only the people you enrol with their consent, in your own photos, and flag faces you haven't enrolled. Sensitive templates use Windows account encryption; close ties stay unnamed. Nobody is looked up online. |
-| [Use apps and the computer](#computer) | Open and close programs, read a window, press its buttons and menus by name, type into its boxes, use the clipboard while you watch, list the devices plugged in, and find where the computer is. |
-| [Wi-Fi sensing (CSI)](#wifi-sensing) | Connect a Wi-Fi channel state information (CSI) device, check it is live, record it, and sense movement. |
-| [Home network & router](#home-network) | See the Wi-Fi router you are connected to, its signal and health, nearby Wi-Fi networks, and the devices on your network. |
-| [Browse websites for you](#browser) | Open web pages in its own browser, read them, click through, fill in fields, and take screenshots. |
-| [Act for you online, with your OK](#act-online) | Fill in sign-up, registration and application forms, and publish your website, only after you confirm. |
+| [Check a link or message for scams](#scam-check) | Tell whether a text, an email, a screenshot or a QR code looks like a scam, and whose a link really is, before you open it. |
+| [Keep your computer and accounts safe](#computer-safety) | See whether this computer is protected and who uses its camera, start a virus scan, find out whether a password has been leaked, and get the right steps after a scam. |
+| [My animated face and expressions](#avatar) | A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. Displayed emotions do not establish subjective feelings or consciousness. |
 | [Write and run code](#code) | Write programs, run Python, PowerShell and CMD commands, and explain errors. |
-| [Messages and email](#messages) | Keep contacts, and send email or WhatsApp messages from your own accounts. |
+| [Analyze text](#text-analysis) | Measure a text's readability, key words, tone and parts of speech, from pasted text or a file, on this computer. |
+| [Learn languages](#languages) | Learn to read, write, listen to and speak Arabic, read the Quran with Roman-English transliteration, and chat or hear replies in other languages. |
+| [Keep learning](#learning) | Learn new topics in the background while you are away, and review what it learned. |
+| [Learning atlas](#learning-atlas) | Explore twelve fields, find prerequisite gaps, and track your assessed understanding and review dates. |
+| [Act for you online, with your OK](#act-online) | Fill in sign-up, registration and application forms, and publish your website, only after you confirm. |
+| [Accounts & sign-in](#accounts) | Connect your own Google, Microsoft, GitHub, LinkedIn, Notion and Slack accounts, then read your mail, calendar, files, repositories and channels. Sending or creating anything waits for your confirmation. |
+| [Freelance, sales and revenue workflows](#growth) | Find public opportunities, score supplied evidence, build local drafts and bundles, track experiments and report recorded revenue. |
+| [Portfolio & net worth (USD)](#portfolio) | Everything you own in US dollars: cash, stocks and crypto at your own bank, broker and exchange, valued live, with gains and net worth by day. HAYAT holds and trades nothing. |
+| [Radio, electricity and connectivity](#radio-connectivity) | Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines. |
+| [Image files and source evidence](#image-files) | Inspect technical image metadata, compare local duplicates, make a plain background transparent and verify exact copies on public source pages. |
+| [Recognise people you enrol](#people-recognition) | Recognise only the people you enrol with their consent, in your own photos, and flag faces you haven't enrolled. Sensitive templates use Windows account encryption; close ties stay unnamed. Nobody is looked up online. |
+| [Confirm it's really you](#owner-check) | Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows keeps the biometric and answers only yes or no; HAYAT never sees it, and only you are enrolled. |
 | [Keep your location private](#location-privacy) | See who can learn where you are, and keep HAYAT from giving it away. |
-| [Reverse engineer a binary or app](#reverse-engineer) | Take a program apart and see how it works, all on this computer. |
-| [Robustness, code security and model discovery](#research-lab) | Measure how HAYAT holds up against noisy and deceptive input, review its own code and packages for security weaknesses, and find out whether something in a table can be predicted. |
 | [Masks: Tor and a masked browser](#privacy-masks) | Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser. |
 | [Check an email address's setup](#email-check) | Check an address's mail provider, SPF, DMARC and DKIM, and whether it is printed on its website. |
-| [Earn and manage money](#money) | Start a business or service, price it, get a website and marketing kit, find clients, invoice them, prepare digital products for sale, and track actual income and withdrawal records. |
-| [Portfolio & net worth (USD)](#portfolio) | Everything you own in US dollars: cash, stocks and crypto at your own bank, broker and exchange, valued live, with gains and net worth by day. HAYAT holds and trades nothing. |
-| [Freelance, sales and revenue workflows](#growth) | Find public opportunities, score supplied evidence, build local drafts and bundles, track experiments and report recorded revenue. |
-| [Learn languages](#languages) | Learn to read, write, listen to and speak Arabic, read the Quran with Roman-English transliteration, and chat or hear replies in other languages. |
+| [Home network & router](#home-network) | See the Wi-Fi router you are connected to, its signal and health, nearby Wi-Fi networks, and the devices on your network. |
+| [Wi-Fi sensing (CSI)](#wifi-sensing) | Connect a Wi-Fi channel state information (CSI) device, check it is live, record it, and sense movement. |
+| [Private networking](#networking) | Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public professional sources, organize contacts privately, prepare unsent introductions and track follow-ups. |
+| [Web3 explorer & agentic web](#web3) | Blockchain networks, blocks, any address, transaction or ENS name, DeFi totals, and how ready a website is for AI agents (Web 4.0). Read-only: nothing is signed or sent. |
+| [Invention and executive reasoning](#invention) | Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it. |
+| [Robustness, code security and model discovery](#research-lab) | Measure how HAYAT holds up against noisy and deceptive input, review its own code and packages for security weaknesses, and find out whether something in a table can be predicted. |
+| [Reverse engineer a binary or app](#reverse-engineer) | Take a program apart and see how it works, all on this computer. |
+| [Replica app studio](#replica) | Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers. |
 | [Install apps and add-ons](#software) | Find and install programs, Python packages and AI models, after you say yes. |
 | [Connect other services](#connect) | Link services such as GitHub through connectors and MCP servers, with keys kept in the Windows credential store. |
-| [Automate and remind](#automation) | Countdown timers, alarms and reminders that go off when due, rules that react to events, and jobs that run later or every day. |
 | [Check itself and stay healthy](#health) | Check its own parts, models and resources, explain its tools, and back up its data. |
-| [Keep learning](#learning) | Learn new topics in the background while you are away, and review what it learned. |
 
-<a id="avatar"></a>
+<a id="chat"></a>
 
-### My animated face and expressions
+### Talk and get answers
 
-A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. Displayed emotions do not establish subjective feelings or consciousness.
+Ask anything in your own words, in English, Hinglish, Hindi, Urdu, Arabic or Telugu. HAYAT answers with an AI model on this computer: quick when you chat, careful when it matters.
 
-**How it works:** Open Studios > HAYAT's face (live, lip-synced), or its expression library. Ask for an expression, then say "reset your face" to return to automatic reactions.
-
-**Try saying:**
-
-- “Do you have a face?”
-- “Smile”
-- “Wink”
-- “Nod”
-- “Show your expressions”
-- “Reset your face”
-
-**Window:** Face expression library
-
-<a id="networking"></a>
-
-### Private networking
-
-Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public professional sources, organize contacts privately, prepare unsent introductions and track follow-ups.
-
-**How it works:** Open Studios > Private networking > Find people to contact and describe who you want to reach, e.g. "CTOs of fintech companies in UAE". Save the ones you want to the contact book. Find professional contacts gives public name/organization sources and team routes. Select deep for broader bounded discovery, or Public web through Tor for a required local Tor route. Add facts you know or public professional sources; record contact consent, inspect matching evidence and review a draft. Nothing is sent automatically.
+**How it works:** Type in the box at the bottom and press Send, or press Enter. You can also ask ChatGPT, Claude or Gemini a single question once you connect them. The Speed button beside the box chooses Auto, Fast, Medium or Deep; casual talk stays quick in every setting, and "think harder" gets more thought for one message. "Ask Claude: ..." sends just that question through Studios -> Connected AI.
 
 **Try saying:**
 
-- “Find people to contact: founders of fintech startups in India”
-- “Find top machine learning researchers in India”
-- “Show my private networking contacts”
-- “Draft an introduction to a saved contact”
+- “Explain how compound interest works, simply”
+- “Help me write a polite message asking for a day off”
+- “Fast mode”
+- “Ask Claude: what is a good name for a bakery?”
+- “kya haal hai bhai”
 
-**Window:** Private networking
+<a id="research"></a>
 
-<a id="replica"></a>
+### Search the internet
 
-### Replica app studio
+Look things up on the web, read pages and papers, and report back with sources you can check.
 
-Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers.
-
-**How it works:** Open Studios > Replica app studio. Choose a project, prepare a workflow and inspect missing prerequisites. Generate bounded slices with HAYAT, then verify the generated app; deploy prepares a checklist.
-
-**Try saying:**
-
-- “Replica workflows”
-- “Prepare replica recon in data/work/replica-app”
-- “Run replica recon in data/work/replica-app: Plan an original offline task list”
-
-**Window:** Replica app studio
-
-<a id="invention"></a>
-
-### Invention and executive reasoning
-
-Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it.
-
-**How it works:** Open Invention, create a goal and optionally supply numeric acceptance cases, then run bounded cycles. With cases, Work it out fits standard shapes without a model, unknown constants in a proposal are fitted, and Simulate sweeps each input, ranks what matters most and runs a Monte Carlo of every case. Experiment Lab checks declared dimensions and unit scales, converts units, and tests unseen cases without refitting or changing frozen acceptance cases. Theory proves each case exactly, works out the units every constant must carry and names the physical constant it matches, derives the law from units alone, proves properties and claims with sympy, and picks the measurement that tells rival formulas apart.
+**How it works:** Ask a question about something current, or start with "Research ...". Searches run in the background and report back when done. Figures about countries and towns come from the World Bank, Our World in Data and Wikidata, and a figure of every country can be shown on a map.
 
 **Try saying:**
 
-- “Create invention project: design a low-cost water monitor”
-- “List invention projects”
-- “Prefrontal cortex status”
-- “Dual brain status”
-- “Has anyone patented a solar water purifier made from clay?”
-- “Check prior art and feasibility for a bicycle that charges a phone from braking”
+- “Research the best laptop under 800 dollars”
+- “What is the latest version of Python?”
+- “Find research papers about sleep and memory”
+- “What does the research say about intermittent fasting?”
+- “Is GitHub down?”
+- “What is India's GDP?”
+- “Which countries have the most people?”
+- “How many people live in Nairobi?”
+- “Show life expectancy around the world on a map”
+- “How many people die of malaria each year?”
+- “Where does the world's electricity come from?”
 
-**Window:** Invention Workbench
+**Window:** Searches
 
-<a id="learning-atlas"></a>
+<a id="memory"></a>
 
-### Learning atlas
+### Remember and recall
 
-Explore twelve fields, find prerequisite gaps, and track your assessed understanding and review dates.
+Keep what you tell it and what it learns, bring it back when it matters, and keep a running understanding of what you are doing, what worked before and what is likely next.
 
-**How it works:** Open Studios → Learning atlas. Select a topic, prepare a lesson or quiz, then press Send.
+**How it works:** Tell it something to remember, or ask what it knows. Ask "what am I working on?" or "where did we leave off?". Open Memory in the left bar to browse.
 
 **Try saying:**
 
-- “Show learning roadmap”
-- “Show learning atlas”
-- “Help me understand everything”
+- “Remember that my sister's birthday is on 12 May”
+- “What do you remember about my project?”
+- “What do you know about solar panels, and where did you learn it?”
+- “Where did we leave off?”
+- “What have you learned from mistakes?”
+- “How connected is your memory network?”
+- “Import my ChatGPT history from D:/Downloads/chatgpt-export”
+- “Forget what I told you about my old address”
+- “How reliable are your answers, by my verdicts?”
+- “What are my goals?”
 
-**Window:** Learning atlas
+**Window:** Knowledge Library
+
+<a id="files"></a>
+
+### Files and documents
+
+Find your own files by name, kind, date or the words inside them, open them, read, write and organise files, and make PDF or Word documents.
+
+**How it works:** Name the file or folder, or drag a file onto the window for HAYAT to read. After a search say "open the second one", "show it in its folder" or "summarise the first one".
+
+**Try saying:**
+
+- “Make a PDF of my meeting notes”
+- “What's in my Downloads folder?”
+- “Find files with 'invoice' in the name”
+- “Where is my CV?”
+- “What did I download today?”
+- “Which of my files mention solar panels?”
+- “Show me my latest screenshots”
+
+<a id="tables"></a>
+
+### Ask your spreadsheets
+
+Answer questions about your own Excel, CSV or JSON tables with exact figures: totals, rankings, changes over time, differences and links.
+
+**How it works:** Name the file, or attach it, and ask as you would ask a colleague: "which region sold most in sales.xlsx?". Then go on: "and by month?", "only for the North", "as a chart". Every figure is counted on all rows on this computer; "show the calculation" gives the query. "Analyse sales.xlsx" gives an overview with what stands out. The file is only read.
+
+**Try saying:**
+
+- “Total sales by month in sales.xlsx”
+- “Which product sold most in my sales spreadsheet?”
+- “Analyse expenses.csv”
+- “Is the difference between the two groups in trial.csv real?”
+- “Chart average price by month from sales.xlsx”
+
+**Window:** Scientific Workbench
+
+<a id="charts"></a>
+
+### Draw charts
+
+Turn figures into a line, bar or pie chart in the chat: figures you type, a CSV or Excel file, or figures I look up. I plot functions too.
+
+**How it works:** Write the names and the figures: "make a pie chart: rent 800, food 300, fun 150". Name a file to draw from it: "chart revenue by month from sales.csv". The picture can be opened in full size, copied, or shown in its folder. Without figures, say what it is about, "draw a chart of the tallest buildings in the world": I read them from a table on the web and name the page. Prices have their own charts: "show me the gold chart for the year".
+
+**Try saying:**
+
+- “Make a pie chart: rent 800, food 300, fun 150”
+- “Make a bar chart: Monday 5, Tuesday 8, Wednesday 3”
+- “Draw a chart of the tallest buildings in the world”
+- “Plot y = x^2 - 3x from -2 to 5”
+
+<a id="calendar"></a>
+
+### Dates, holidays, Sun and Moon
+
+Work out dates of holidays and feasts, clock changes, days between dates, sunrise, sunset, prayer times, Moon phases and eclipses, right on this computer.
+
+**How it works:** Ask "When is Easter 2028?", "How many days until Eid?", "When do the clocks go back in the UK?", "What time is sunset in Leeds?" or "When is the next solar eclipse?". The answers are calculated, not remembered or searched for; a town I don't know is looked up first. "And in 2029?" or "and in Paris?" right after works too. It knows the time in every country, and days, weeks and months from a date.
+
+**Try saying:**
+
+- “What time is sunset in Leeds?”
+- “When is Easter 2028?”
+- “How many days until Diwali?”
+- “When do the clocks go forward in the UK?”
+- “When is the next full moon?”
+- “When is the next solar eclipse?”
+- “Prayer times in Bradford today”
+- “Is Monday a bank holiday?”
+- “What time is it in Nairobi?”
+- “What day is 100 days before 14 March 2027?”
+
+<a id="automation"></a>
+
+### Automate and remind
+
+Countdown timers, alarms and reminders that go off when due, once or again and again, rules that react to events, and jobs that run later or every day.
+
+**How it works:** Say "Start a timer for 10 minutes", "Set an alarm for 7:30", "Remind me on 3 March to pay the tax", "Remind me the day before Easter to ...", "Remind me on Mondays and Thursdays at 6 to train", "Every ..." or "When ...". What goes off is said in the chat, aloud and with a chime, while HAYAT runs.
+
+**Try saying:**
+
+- “Start a timer for 10 minutes called tea”
+- “Set an alarm for 7:30”
+- “Remind me in 20 minutes to call Ana”
+- “Remind me every day at 9 to drink water”
+- “Remind me on 3 March at 5pm to pay the tax”
+- “Remind me on the last Friday of every month to send the invoice”
+- “Show my automation rules”
+- “When a download finishes, tell me”
+
+<a id="voice"></a>
+
+### Talk out loud
+
+Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "Hayat" and "Jarvis", in English, Hindi, Urdu, Arabic and Telugu.
+
+**How it works:** Press Start voice below the chat. Hold Ctrl+Space to talk, or say "listen for Jarvis" and then just say "Jarvis, ..." or "Hayat, ...". Saying only the name gets "Yes?" and, if you were away, what happened. Choose how it talks with "warm and conversational", "calm and professional" or "expressive and energetic", and teach a word with "pronounce Mohsin as Moh-sin". It knows your voice from other people's and from its own ("learn my voice", then "only listen to me"), stays out of conversations between other people, and saves news for a pause.
+
+**Try saying:**
+
+- “Start voice”
+- “Listen for Jarvis”
+- “Always listen”
+- “Use the male voice”
+- “Calm and professional”
+- “Stop listening”
+
+**Window:** Voice settings
+
+<a id="computer"></a>
+
+### Use apps and the computer
+
+Open programs, Windows' settings pages and HAYAT's own windows by name, press buttons and menus, type into boxes, read a window, use the clipboard, list devices, and find where the computer is.
+
+**How it works:** Say which app and what to do; the name in your Start menu is enough. Risky actions ask you first. Command windows and administration tools stay with you. Location comes from Windows location, or roughly from your internet address, and it always says which.
+
+**Try saying:**
+
+- “Open Notepad and write a shopping list”
+- “Open Chrome”
+- “Open Bluetooth settings”
+- “Open the Trade Center”
+- “Show me Nairobi on the map”
+- “Click the Save button in notepad”
+- “What buttons are in the calculator app?”
+- “Press Ctrl+S in Notepad”
+- “Copy 'see you at 5' to the clipboard”
+- “List my devices”
+- “Where am I right now?”
+
+<a id="browser"></a>
+
+### Browse websites for you
+
+Open web pages in its own browser, read them, click through, fill in fields and take screenshots, or open a site in your browser.
+
+**How it works:** Give it a website address or name and what to do there. Logging in and paying stay with you. An address that looks like a trick is shown to you before it is opened.
+
+**Try saying:**
+
+- “Go to wikipedia.org and read the main page”
+- “Open youtube.com in the browser”
+- “Open YouTube and search for lofi music”
+- “Take a screenshot of example.com”
+
+<a id="messages"></a>
+
+### Messages and email
+
+Keep contacts, and send email or WhatsApp messages from your own accounts.
+
+**How it works:** Save a contact first, then ask HAYAT to send. It only sends when you ask it to.
+
+**Try saying:**
+
+- “Save Ahmed's email as ahmed@example.com”
+- “Email Ahmed that the report is ready”
+- “Send a WhatsApp to mom saying I'm on my way”
+
+**Window:** Email setup (Business)
+
+<a id="money"></a>
+
+### Earn and manage money
+
+Start a business or service, price it, get a website and marketing kit, find clients, invoice them, prepare digital products for sale, and track actual income and withdrawal records.
+
+**How it works:** Open Business → Products to create and refine deliverables, build a ZIP, and verify delivery. Say "Help me start a business", or open Business and its Launch tab. Or just ask about invoices, expenses, clients, hours, leads or your wallet: "I spent 38.50 on printer ink" is noted when you say yes, "undo that" takes it back. In chat, start with Customer NAME: their inquiry, then ask for the next customer action.
+
+**Try saying:**
+
+- “Create an invoice for Acme for 3 hours at 40 dollars”
+- “Who owes me money?”
+- “What did I spend on software this year?”
+- “Note an expense of 38.50 for printer ink”
+- “Show my wallet”
+- “Find freelance gigs for logo design and track them as leads”
+- “Help me start a business”
+- “Make a website for my business”
+- “Calculate my hourly rate for 2000 dollars a month at 20 hours a week”
+- “Show my income streams”
+- “Show my business brief”
+- “Do a deep review of my business”
+- “When will I get paid?”
+- “Add 5000 to my wallet from HDFC savings”
+- “Create a payment QR for INV-2026-0001”
+- “What should I do with my money?”
+- “Can I afford a 300 dollar laptop?”
+- “Set aside 25% of income for tax”
+- “Find solar installers in Austin, Texas and make a lead list”
+- “I want to make 1 billion by 2030, what would it take?”
+
+**Window:** Business
+
+<a id="jobs"></a>
+
+### Jobs & applications
+
+Search public jobs, compare CV evidence, simulate skills and plan practice in Career radar. Track applications and conditional interview forecasts. Sending requires your confirmation.
+
+**How it works:** Say "read my CV from C:\path\cv.pdf" (or use Studios → Jobs), then "find data analyst jobs", "show my job matches", "show job 12", "what should I learn", "find hidden jobs at Stripe", "what are my chances", "prepare an application for job 12" and "send my application for job 12". Say "I will relocate" to keep on-site roles elsewhere. Every few hours HAYAT searches on its own and tells you about strong matches; it never sends an application without your confirmation.
+
+**Try saying:**
+
+- “Find python jobs”
+- “Show my job matches”
+- “What should I learn”
+- “Find hidden jobs at Stripe”
+- “What are my chances”
+- “Prepare an application for job 3”
+- “Show my career radar”
+
+**Window:** Jobs
+
+<a id="markets"></a>
+
+### Markets & Trade Center
+
+Crypto and stocks streamed live, charts with expected ranges and a measured track record, world events by industry, alerts. Read-only: it never trades.
+
+**How it works:** Ask "bitcoin price", "show me the ETH chart for the week", "biggest crypto gainers today", "bitcoin fees" or "eth gas", "add solana to my watchlist", or "alert me when bitcoin goes above 90000". Open the Trade Center for the full market. Stocks too: "apple stock price", "how are stocks doing". "Bitcoin forecast" gives expected ranges with HAYAT’s own track record, never a promise. "Will bitcoin go up next year" or "bitcoin possibilities" measures every period from 1 hour to 1 year; "compare my watchlist over a month" ranks markets. "Which signals work for bitcoin" tests ten signals on its own past and says which survive the luck test; "what drives bitcoin" shows what it moves with and splits today’s move. The Trade Center has a 3D view of markets, odds and links. "Which markets are affected by today’s events" lines events up with industries. The Trade Center’s page World prices has 45 metals, fuels, farm goods, currencies and share indexes in one table, each with a chart. Exchange rates and the prices of gold, oil and other raw materials: "100 dollars in rupees", "gold price in Dubai", "is the euro up this week?", "tell me when gold goes above 3700". "Buy", "sell", "swap" or "send" crypto or stocks is always stopped and explained.
+
+**Try saying:**
+
+- “Bitcoin price”
+- “How much is ETH?”
+- “Show me the bitcoin chart”
+- “Biggest crypto gainers today”
+- “Bitcoin order book”
+- “Bitcoin fees”
+- “ETH gas”
+- “Web3 stats”
+- “Add solana to my watchlist”
+- “Alert me when bitcoin goes above 90000”
+- “Apple stock price”
+- “How are stocks doing?”
+- “Bitcoin forecast”
+- “Which markets are affected by today’s events?”
+- “What are the chances bitcoin goes up this week?”
+- “Why is NVDA down?”
+- “How is world trade?”
+- “When is the next fed meeting?”
+- “Any rumors about NVDA?”
+- “Will bitcoin go up next year?”
+- “Compare my watchlist over a month”
+- “Which signals work for bitcoin?”
+- “What drives bitcoin?”
+- “Give me a full bitcoin brief”
+- “How good have your market predictions been?”
+- “How are big funds positioned in bitcoin futures?”
+- “How does bitcoin react to earthquakes?”
+- “Is the news about nvidia negative?”
+- “Convert 100 dollars to rupees”
+- “What is the gold price in Dubai?”
+- “Is the euro up this week?”
+- “How is the stock market doing?”
+- “Is the stock market open today?”
+- “Show me the gold chart for the year”
+- “Open world prices”
+
+**Window:** Trade Center
 
 <a id="public-intelligence"></a>
 
@@ -280,234 +525,12 @@ Public feeds, about 43,400 cameras, maps, weather, alerts, space, fires, transit
 - “What rock is under Edinburgh?”
 - “How far can I walk in 15 minutes from Alexanderplatz?”
 - “What is the air quality in Delhi right now?”
+- “Museums in Vienna”
+- “Vegan restaurants in Porto”
+- “Hotels near the Eiffel Tower”
+- “What's in the news today?”
 
 **Window:** Global intelligence
-
-<a id="radio-connectivity"></a>
-
-### Radio, electricity and connectivity
-
-Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines.
-
-**How it works:** Ask "radio stations near Lahore", "radio stations called Jazz FM", or "what is the frequency of WAMU" for a U.S. station's FCC licence: frequency or channel, class, transmitter, power and the area its signal covers. "Play BBC Radio 4" listens through HAYAT's own audio player, and "stop the radio" ends it. The station directory (Radio Browser) closes its API to robots, so HAYAT uses it only for what you ask, and only when Research access is set to skip robots.txt for your own requests. "Is there electricity in Chad?" gives the share of people with power and the power plants nearby. "Free Wi-Fi near Alexanderplatz" and "cell towers near Leeds" list what OpenStreetMap has mapped: mapped infrastructure, not a coverage map. On the atlas: radio stations, night lights, undersea cables and pipelines, and power and telecom lines.
-
-**Try saying:**
-
-- “Radio stations near Lahore”
-- “What is the frequency of WAMU?”
-- “Play BBC Radio 4”
-- “Stop the radio”
-- “Is there electricity in Chad?”
-- “Free Wi-Fi near Alexanderplatz”
-- “Cell towers near Leeds”
-
-**Window:** Global intelligence
-
-<a id="markets"></a>
-
-### Markets & Trade Center
-
-Crypto and stocks streamed live, charts with expected ranges and a measured track record, world events by industry, alerts. Read-only: it never trades.
-
-**How it works:** Ask "bitcoin price", "show me the ETH chart for the week", "biggest crypto gainers today", "bitcoin fees" or "eth gas", "add solana to my watchlist", or "alert me when bitcoin goes above 90000". Open the Trade Center for the full market. Stocks too: "apple stock price", "how are stocks doing". "Bitcoin forecast" gives expected ranges with HAYAT’s own track record, never a promise. "Will bitcoin go up next year" or "bitcoin possibilities" measures every period from 1 hour to 1 year; "compare my watchlist over a month" ranks markets. "Which signals work for bitcoin" tests ten signals on its own past and says which survive the luck test; "what drives bitcoin" shows what it moves with and splits today’s move. The Trade Center has a 3D view of markets, odds and links. "Which markets are affected by today’s events" lines events up with industries. "Buy", "sell", "swap" or "send" crypto or stocks is always stopped and explained.
-
-**Try saying:**
-
-- “Bitcoin price”
-- “How much is ETH?”
-- “Show me the bitcoin chart”
-- “Biggest crypto gainers today”
-- “Bitcoin order book”
-- “Bitcoin fees”
-- “ETH gas”
-- “Web3 stats”
-- “Add solana to my watchlist”
-- “Alert me when bitcoin goes above 90000”
-- “Apple stock price”
-- “How are stocks doing?”
-- “Bitcoin forecast”
-- “Which markets are affected by today’s events?”
-- “What are the chances bitcoin goes up this week?”
-- “Why is NVDA down?”
-- “How is world trade?”
-- “When is the next fed meeting?”
-- “Any rumors about NVDA?”
-- “Will bitcoin go up next year?”
-- “Compare my watchlist over a month”
-- “Which signals work for bitcoin?”
-- “What drives bitcoin?”
-- “Give me a full bitcoin brief”
-- “How good have your market predictions been?”
-- “How are big funds positioned in bitcoin futures?”
-- “How does bitcoin react to earthquakes?”
-- “Is the news about nvidia negative?”
-
-**Window:** Trade Center
-
-<a id="accounts"></a>
-
-### Accounts & sign-in
-
-Connect your own Google, Microsoft, GitHub, LinkedIn, Notion and Slack accounts, then read your mail, calendar, files, repositories and channels. Sending or creating anything waits for your confirmation.
-
-**How it works:** Open Studios → Accounts & sign-in and pick a way to sign in, easiest first: a code you approve on the provider’s page, your browser, or a pasted token. HAYAT never sees your password. Then ask "check my gmail", "my outlook calendar", "my github notifications", "search notion for invoices" or "which accounts are connected?".
-
-**Try saying:**
-
-- “Check my gmail”
-- “Which accounts are connected?”
-- “My outlook calendar”
-- “My github notifications”
-- “Search notion for invoices”
-- “Connect my google account”
-
-**Window:** Accounts & sign-in
-
-<a id="jobs"></a>
-
-### Jobs & applications
-
-Search public jobs, compare CV evidence, simulate skills and plan practice in Career radar. Track applications and conditional interview forecasts. Sending requires your confirmation.
-
-**How it works:** Say "read my CV from C:\path\cv.pdf" (or use Studios → Jobs), then "find data analyst jobs", "show my job matches", "show job 12", "what should I learn", "find hidden jobs at Stripe", "what are my chances", "prepare an application for job 12" and "send my application for job 12". Say "I will relocate" to keep on-site roles elsewhere. Every few hours HAYAT searches on its own and tells you about strong matches; it never sends an application without your confirmation.
-
-**Try saying:**
-
-- “Find python jobs”
-- “Show my job matches”
-- “What should I learn”
-- “Find hidden jobs at Stripe”
-- “What are my chances”
-- “Prepare an application for job 3”
-- “Show my career radar”
-
-**Window:** Jobs
-
-<a id="web3"></a>
-
-### Web3 explorer & agentic web
-
-Blockchain networks, blocks, any address, transaction or ENS name, DeFi totals, and how ready a website is for AI agents (Web 4.0). Read-only: nothing is signed or sent.
-
-**How it works:** Ask "look up vitalik.eth", paste a Bitcoin or Ethereum address or transaction hash, "latest bitcoin blocks", "bitcoin hashrate", "lightning network", "layer 2 gas", "how much is locked in DeFi" or "biggest stablecoins". For the agentic web: "is stripe.com ready for AI agents?" or "does nytimes.com block AI crawlers?". Open the Web3 explorer for networks, live blocks, the explorer, DeFi and the agent-web check.
-
-**Try saying:**
-
-- “Look up vitalik.eth”
-- “Watch vitalik.eth”
-- “Latest bitcoin blocks”
-- “Bitcoin hashrate”
-- “Lightning network”
-- “Layer 2 gas”
-- “How much is locked in DeFi?”
-- “Biggest stablecoins”
-- “Is stripe.com ready for AI agents?”
-- “Does nytimes.com block AI crawlers?”
-
-**Window:** Web3 explorer
-
-<a id="chat"></a>
-
-### Talk and get answers
-
-Ask anything in your own words, in English, Hinglish, Hindi, Urdu, Arabic or Telugu. HAYAT answers with an AI model on this computer: quick when you chat, careful when it matters.
-
-**How it works:** Type in the box at the bottom and press Send, or press Enter. You can also ask ChatGPT, Claude or Gemini a single question once you connect them. The Speed button beside the box chooses Auto, Fast, Medium or Deep; casual talk stays quick in every setting, and "think harder" gets more thought for one message. "Ask Claude: ..." sends just that question through Studios -> Connected AI.
-
-**Try saying:**
-
-- “Explain how compound interest works, simply”
-- “Help me write a polite message asking for a day off”
-- “Fast mode”
-- “Ask Claude: what is a good name for a bakery?”
-- “kya haal hai bhai”
-
-<a id="voice"></a>
-
-### Talk out loud
-
-Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "Hayat" and "Jarvis", in English, Hindi, Urdu, Arabic and Telugu.
-
-**How it works:** Press Start voice below the chat. Hold Ctrl+Space to talk, or say "listen for Jarvis" and then just say "Jarvis, ..." or "Hayat, ...". Saying only the name gets "Yes?" and, if you were away, what happened. Choose how it talks with "warm and conversational", "calm and professional" or "expressive and energetic", and teach a word with "pronounce Mohsin as Moh-sin". It knows your voice from other people's and from its own ("learn my voice", then "only listen to me"), stays out of conversations between other people, and saves news for a pause.
-
-**Try saying:**
-
-- “Start voice”
-- “Listen for Jarvis”
-- “Always listen”
-- “Use the male voice”
-- “Calm and professional”
-- “Stop listening”
-
-**Window:** Voice settings
-
-<a id="research"></a>
-
-### Search the internet
-
-Look things up on the web, read pages and papers, and report back with sources you can check.
-
-**How it works:** Ask a question about something current, or start with "Research ...". Searches run in the background and report back when done.
-
-**Try saying:**
-
-- “Research the best laptop under 800 dollars”
-- “What is the latest version of Python?”
-- “Find research papers about sleep and memory”
-
-**Window:** Searches
-
-<a id="memory"></a>
-
-### Remember and recall
-
-Keep what you tell it and what it learns, bring it back when it matters, and keep a running understanding of what you are doing, what worked before and what is likely next.
-
-**How it works:** Tell it something to remember, or ask what it knows. Ask "what am I working on?" or "where did we leave off?". Open Memory in the left bar to browse.
-
-**Try saying:**
-
-- “Remember that my sister's birthday is on 12 May”
-- “What do you remember about my project?”
-- “What do you know about solar panels, and where did you learn it?”
-- “Where did we leave off?”
-- “What have you learned from mistakes?”
-- “How connected is your memory network?”
-- “Import my ChatGPT history from D:/Downloads/chatgpt-export”
-- “Forget what I told you about my old address”
-- “How reliable are your answers, by my verdicts?”
-- “What are my goals?”
-
-**Window:** Knowledge Library
-
-<a id="files"></a>
-
-### Files and documents
-
-Read, write, find and organise files, and make PDF or Word documents.
-
-**How it works:** Name the file or folder, or drag a file onto the window for HAYAT to read.
-
-**Try saying:**
-
-- “Make a PDF of my meeting notes”
-- “What's in my Downloads folder?”
-- “Find files with 'invoice' in the name”
-
-<a id="text-analysis"></a>
-
-### Analyze text
-
-Measure a text's readability, key words, tone and parts of speech, from pasted text or a file, on this computer.
-
-**How it works:** Say "sentiment of: …", "how readable is notes.md" or "keywords in report.txt". "Set up language tools" downloads NLTK's language data once (about 22 MB) so every part is exact.
-
-**Try saying:**
-
-- “Sentiment of: I love this phone but the battery is awful”
-- “How readable is docs/network.md”
-- “Keywords in notes.txt”
-- “Set up language tools”
 
 <a id="media"></a>
 
@@ -544,6 +567,236 @@ Look through the webcam or at your screen and say what is there, including readi
 - “Read the text in this screenshot”
 - “Describe the image D:/photos/receipt.png”
 
+<a id="scam-check"></a>
+
+### Check a link or message for scams
+
+Tell whether a text, an email, a screenshot or a QR code looks like a scam, and whose a link really is, before you open it.
+
+**How it works:** Paste the message with "is this a scam?", or attach a picture of it and ask. For a link, ask "is … safe?" or "who owns …?". The link stays closed unless you say "look at the page" ("who owns …?" reads the site's front page), and only the site's name is sent to three protective name services.
+
+**Try saying:**
+
+- “Is this a scam? Royal Mail: your parcel is waiting, pay £1.45 at royalmail-fee.top”
+- “Is paypa1.com safe?”
+- “Who owns example.com?”
+- “Should I trust this message?”
+
+**Window:** Security
+
+<a id="computer-safety"></a>
+
+### Keep your computer and accounts safe
+
+See whether this computer is protected and who uses its camera, start a virus scan, find out whether a password has been leaked, and get the right steps after a scam.
+
+**How it works:** Ask in chat. Protection is read from Windows and never changed: the reply names the page where you switch it on. Passwords are checked in Studios → Security, never in chat: only the first five characters of a check value leave this computer. Say what happened ("I gave my card details to a fake site") and the steps come in the order that counts.
+
+**Try saying:**
+
+- “Is my computer safe?”
+- “Is my firewall on?”
+- “Scan my computer for viruses”
+- “Is someone using my camera?”
+- “Has my password been leaked?”
+- “Make me a strong password”
+- “I gave my card details to a fake site”
+
+**Window:** Security
+
+<a id="avatar"></a>
+
+### My animated face and expressions
+
+A digital face with chat expressions, gestures, eye and head movements, hair motion and voice lip sync. Displayed emotions do not establish subjective feelings or consciousness.
+
+**How it works:** Open Studios > HAYAT's face (live, lip-synced), or its expression library. Ask for an expression, then say "reset your face" to return to automatic reactions.
+
+**Try saying:**
+
+- “Do you have a face?”
+- “Smile”
+- “Wink”
+- “Nod”
+- “Show your expressions”
+- “Reset your face”
+
+**Window:** Face expression library
+
+<a id="code"></a>
+
+### Write and run code
+
+Write programs, run Python, PowerShell and CMD commands, and explain errors.
+
+**How it works:** Ask for a program, or start with "Run PowerShell:" or "Run CMD:" for an exact command.
+
+**Try saying:**
+
+- “Write a Python program that renames photos by date”
+- “Run PowerShell: Get-Date”
+- “Explain this error: ModuleNotFoundError: No module named 'requests'”
+
+<a id="text-analysis"></a>
+
+### Analyze text
+
+Measure a text's readability, key words, tone and parts of speech, from pasted text or a file, on this computer.
+
+**How it works:** Say "sentiment of: …", "how readable is notes.md" or "keywords in report.txt". "Set up language tools" downloads NLTK's language data once (about 22 MB) so every part is exact.
+
+**Try saying:**
+
+- “Sentiment of: I love this phone but the battery is awful”
+- “How readable is docs/network.md”
+- “Keywords in notes.txt”
+- “Set up language tools”
+
+<a id="languages"></a>
+
+### Learn languages
+
+Learn to read, write, listen to and speak Arabic, read the Quran with Roman-English transliteration, and chat or hear replies in other languages.
+
+**How it works:** Say "Teach me Arabic", or open Learn a language from the Studios menu. Say "Read Surah Al-Fatiha" to read the Quran from the published text, then "continue quran".
+
+**Try saying:**
+
+- “Teach me Arabic”
+- “Talk to me in Arabic”
+- “Which languages can you speak?”
+- “Read Surah Al-Fatiha in Roman English”
+- “Continue quran”
+
+**Window:** Learn a language
+
+<a id="learning"></a>
+
+### Keep learning
+
+Learn new topics in the background while you are away, and review what it learned.
+
+**How it works:** Ask it to learn about something, or ask what it learned today. "Keep learning 24/7" keeps it reading public sources whenever HAYAT is open and you don't need it; "stop learning" ends that. The same switch is in Mind, on the Memory page.
+
+**Try saying:**
+
+- “What did you learn today?”
+- “Learn about electric cars in the background”
+- “Show your learning plan”
+- “Keep learning 24/7”
+- “Are you learning right now?”
+- “What are you curious about?”
+
+<a id="learning-atlas"></a>
+
+### Learning atlas
+
+Explore twelve fields, find prerequisite gaps, and track your assessed understanding and review dates.
+
+**How it works:** Open Studios → Learning atlas. Select a topic, prepare a lesson or quiz, then press Send.
+
+**Try saying:**
+
+- “Show learning roadmap”
+- “Show learning atlas”
+- “Help me understand everything”
+
+**Window:** Learning atlas
+
+<a id="act-online"></a>
+
+### Act for you online, with your OK
+
+Fill in sign-up, registration and application forms, and publish your website, only after you confirm.
+
+**How it works:** Ask it to fill a form or publish your site. You see every value and a screenshot first, type any password yourself, and confirm. Then it acts once, checks the result, and you say whether it is right.
+
+**Try saying:**
+
+- “Fill in the contact form on example.com with my name Mohsin and email me@example.com”
+- “Publish my business website”
+- “Show pending actions”
+
+**Window:** Pending confirmations
+
+<a id="accounts"></a>
+
+### Accounts & sign-in
+
+Connect your own Google, Microsoft, GitHub, LinkedIn, Notion and Slack accounts, then read your mail, calendar, files, repositories and channels. Sending or creating anything waits for your confirmation.
+
+**How it works:** Open Studios → Accounts & sign-in and pick a way to sign in, easiest first: a code you approve on the provider’s page, your browser, or a pasted token. HAYAT never sees your password. Then ask "check my gmail", "my outlook calendar", "my github notifications", "search notion for invoices" or "which accounts are connected?".
+
+**Try saying:**
+
+- “Check my gmail”
+- “Which accounts are connected?”
+- “My outlook calendar”
+- “My github notifications”
+- “Search notion for invoices”
+- “Connect my google account”
+
+**Window:** Accounts & sign-in
+
+<a id="growth"></a>
+
+### Freelance, sales and revenue workflows
+
+Find public opportunities, score supplied evidence, build local drafts and bundles, track experiments and report recorded revenue.
+
+**How it works:** Give HAYAT your actual skills, brief, source URLs or measurements. Drafts stay local; outbound campaigns require review and email setup.
+
+**Try saying:**
+
+- “Find freelance jobs for Python automation”
+- “Find freelance translation work in Berlin”
+- “Show my revenue dashboard”
+- “Show my sales pipeline”
+- “Find income ideas for Python and spreadsheets”
+- “Show Osiris playbook”
+
+**Window:** Revenue workspace
+
+<a id="portfolio"></a>
+
+### Portfolio & net worth (USD)
+
+Everything you own in US dollars: cash, stocks and crypto at your own bank, broker and exchange, valued live, with gains and net worth by day. HAYAT holds and trades nothing.
+
+**How it works:** Record what you hold, like "I have 2500 USD in my Chase account" or "I bought 10 AAPL shares at 180 on Schwab", then say "show my portfolio". "How risky is my portfolio?" counts what one position or one bad day would do to it. A public Bitcoin or Ethereum address can be read from the chain: "add address bc1… to my portfolio". Or open Portfolio & net worth from the Studios menu.
+
+**Try saying:**
+
+- “Show my portfolio”
+- “What is my net worth?”
+- “I hold 0.25 BTC at 58000 on Coinbase”
+- “I have 2500 USD in my Chase account”
+- “I sold 2 AAPL at 210”
+- “How risky is my portfolio?”
+- “What happens to my portfolio if bitcoin halves?”
+
+**Window:** Portfolio & net worth
+
+<a id="radio-connectivity"></a>
+
+### Radio, electricity and connectivity
+
+Radio stations near a place with frequencies, U.S. call signs, channels and coverage, listening to a station, electricity access, and mapped Wi-Fi, masts, cables and power lines.
+
+**How it works:** Ask "radio stations near Lahore", "radio stations called Jazz FM", or "what is the frequency of WAMU" for a U.S. station's FCC licence: frequency or channel, class, transmitter, power and the area its signal covers. "Play BBC Radio 4" listens through HAYAT's own audio player, and "stop the radio" ends it. The station directory (Radio Browser) closes its API to robots, so HAYAT uses it only for what you ask, and only when Research access is set to skip robots.txt for your own requests. "Is there electricity in Chad?" gives the share of people with power and the power plants nearby. "Free Wi-Fi near Alexanderplatz" and "cell towers near Leeds" list what OpenStreetMap has mapped: mapped infrastructure, not a coverage map. On the atlas: radio stations, night lights, undersea cables and pipelines, and power and telecom lines.
+
+**Try saying:**
+
+- “Radio stations near Lahore”
+- “What is the frequency of WAMU?”
+- “Play BBC Radio 4”
+- “Stop the radio”
+- “Is there electricity in Chad?”
+- “Free Wi-Fi near Alexanderplatz”
+- “Cell towers near Leeds”
+
+**Window:** Global intelligence
+
 <a id="image-files"></a>
 
 ### Image files and source evidence
@@ -562,20 +815,6 @@ Inspect technical image metadata, compare local duplicates, make a plain backgro
 
 **Window:** Open local image tools
 
-<a id="owner-check"></a>
-
-### Confirm it's really you
-
-Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows keeps the biometric and answers only yes or no; HAYAT never sees it, and only you are enrolled.
-
-**How it works:** Say the word, or HAYAT asks at the moment it matters. If Hello isn't set up, it tells you how to add it in Windows Settings. It confirms you are present; it never looks anyone up.
-
-**Try saying:**
-
-- “Confirm it's me with Windows Hello”
-- “Is Windows Hello set up on this machine?”
-- “Prove it's me before a sensitive step”
-
 <a id="people-recognition"></a>
 
 ### Recognise people you enrol
@@ -592,24 +831,89 @@ Recognise only the people you enrol with their consent, in your own photos, and 
 - “Forget the enrolled person Sam”
 - “Set up face recognition”
 
-<a id="computer"></a>
+<a id="owner-check"></a>
 
-### Use apps and the computer
+### Confirm it's really you
 
-Open and close programs, read a window, press its buttons and menus by name, type into its boxes, use the clipboard while you watch, list the devices plugged in, and find where the computer is.
+Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows keeps the biometric and answers only yes or no; HAYAT never sees it, and only you are enrolled.
 
-**How it works:** Say which app and what to do. Risky actions ask you first. Location comes from Windows location, or roughly from your internet address, and it always says which.
+**How it works:** Say the word, or HAYAT asks at the moment it matters. If Hello isn't set up, it tells you how to add it in Windows Settings. It confirms you are present; it never looks anyone up.
 
 **Try saying:**
 
-- “Open Notepad and write a shopping list”
-- “Open Chrome”
-- “Click the Save button in notepad”
-- “What buttons are in the calculator app?”
-- “Press Ctrl+S in Notepad”
-- “Copy 'see you at 5' to the clipboard”
-- “List my devices”
-- “Where am I right now?”
+- “Confirm it's me with Windows Hello”
+- “Is Windows Hello set up on this machine?”
+- “Prove it's me before a sensitive step”
+
+<a id="location-privacy"></a>
+
+### Keep your location private
+
+See who can learn where you are, and keep HAYAT from giving it away.
+
+**How it works:** HAYAT names places on this computer, holds messages and web requests that would send your precise location, strips GPS from photos it sends, and rounds positions it sends to public lookups. The check lists apps and websites allowed your location, what your internet address reveals and photos with GPS.
+
+**Try saying:**
+
+- “Who can see my location?”
+- “Set up private place names”
+- “Remove the location from holiday.jpg”
+- “Can anyone track my location?”
+
+**Window:** Location privacy
+
+<a id="privacy-masks"></a>
+
+### Masks: Tor and a masked browser
+
+Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser.
+
+**How it works:** Tor covers HAYAT's own web reading: set it up once (21 MB), then mask HAYAT; it is remembered. The masked browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. One page can go through Tor by itself, and an onion address always does. No VPN app is installed; one that is connected is still checked for DNS and IPv6 leaks. Public cameras can connect directly while the rest stays masked: many camera publishers refuse Tor.
+
+**Try saying:**
+
+- “How untrackable am I?”
+- “Turn Tor on”
+- “Is Tor on?”
+- “What is my IP address?”
+- “Read https://www.bbc.com/news through Tor”
+- “Open masked browser”
+- “Set up Tor”
+- “Let cameras connect directly”
+
+**Window:** Location privacy & masks
+
+<a id="email-check"></a>
+
+### Check an email address's setup
+
+Check an address's mail provider, SPF, DMARC and DKIM, and whether it is printed on its website.
+
+**How it works:** Give the address. An address has no location and its holder is never traced; for your own address ("check my email address ...") the check also says where you are now.
+
+**Try saying:**
+
+- “Check my email address me@mydomain.com”
+- “Check the mail setup of sales@example.com”
+- “Is my email me@mydomain.com set up correctly?”
+
+<a id="home-network"></a>
+
+### Home network & router
+
+See the Wi-Fi router you are connected to, its signal and health, nearby Wi-Fi networks, and the devices on your network.
+
+**How it works:** Ask about your router or internet. HAYAT reads Windows and the router's own status page (only the router, never a password) and changes nothing. Device names need the IEEE maker list, downloaded once when you ask.
+
+**Try saying:**
+
+- “Check my router”
+- “Who is on my wifi?”
+- “Show nearby wifi networks”
+- “How is my internet?”
+- “Update device vendor names”
+
+**Window:** Router & home network
 
 <a id="wifi-sensing"></a>
 
@@ -630,119 +934,64 @@ Connect a Wi-Fi channel state information (CSI) device, check it is live, record
 
 **Window:** Wi-Fi sensing
 
-<a id="home-network"></a>
+<a id="networking"></a>
 
-### Home network & router
+### Private networking
 
-See the Wi-Fi router you are connected to, its signal and health, nearby Wi-Fi networks, and the devices on your network.
+Find people to contact for a goal (founders, executives, researchers, developers, recruiters) from public professional sources, organize contacts privately, prepare unsent introductions and track follow-ups.
 
-**How it works:** Ask about your router or internet. HAYAT reads Windows and the router's own status page (only the router, never a password) and changes nothing. Device names need the IEEE maker list, downloaded once when you ask.
-
-**Try saying:**
-
-- “Check my router”
-- “Who is on my wifi?”
-- “Show nearby wifi networks”
-- “How is my internet?”
-- “Update device vendor names”
-
-**Window:** Router & home network
-
-<a id="browser"></a>
-
-### Browse websites for you
-
-Open web pages in its own browser, read them, click through, fill in fields, and take screenshots.
-
-**How it works:** Give it a website address and what to do there. Logging in and paying stay with you.
+**How it works:** Open Studios > Private networking > Find people to contact and describe who you want to reach, e.g. "CTOs of fintech companies in UAE". Save the ones you want to the contact book. Find professional contacts gives public name/organization sources and team routes. Select deep for broader bounded discovery, or Public web through Tor for a required local Tor route. Add facts you know or public professional sources; record contact consent, inspect matching evidence and review a draft. Nothing is sent automatically.
 
 **Try saying:**
 
-- “Go to wikipedia.org and read the main page”
-- “Open youtube.com in the browser”
-- “Take a screenshot of example.com”
+- “Find people to contact: founders of fintech startups in India”
+- “Find top machine learning researchers in India”
+- “Show my private networking contacts”
+- “Draft an introduction to a saved contact”
 
-<a id="act-online"></a>
+**Window:** Private networking
 
-### Act for you online, with your OK
+<a id="web3"></a>
 
-Fill in sign-up, registration and application forms, and publish your website, only after you confirm.
+### Web3 explorer & agentic web
 
-**How it works:** Ask it to fill a form or publish your site. You see every value and a screenshot first, type any password yourself, and confirm. Then it acts once, checks the result, and you say whether it is right.
+Blockchain networks, blocks, any address, transaction or ENS name, DeFi totals, and how ready a website is for AI agents (Web 4.0). Read-only: nothing is signed or sent.
 
-**Try saying:**
-
-- “Fill in the contact form on example.com with my name Mohsin and email me@example.com”
-- “Publish my business website”
-- “Show pending actions”
-
-**Window:** Pending confirmations
-
-<a id="code"></a>
-
-### Write and run code
-
-Write programs, run Python, PowerShell and CMD commands, and explain errors.
-
-**How it works:** Ask for a program, or start with "Run PowerShell:" or "Run CMD:" for an exact command.
+**How it works:** Ask "look up vitalik.eth", paste a Bitcoin or Ethereum address or transaction hash, "latest bitcoin blocks", "bitcoin hashrate", "lightning network", "layer 2 gas", "how much is locked in DeFi" or "biggest stablecoins". For the agentic web: "is stripe.com ready for AI agents?" or "does nytimes.com block AI crawlers?". Open the Web3 explorer for networks, live blocks, the explorer, DeFi and the agent-web check.
 
 **Try saying:**
 
-- “Write a Python program that renames photos by date”
-- “Run PowerShell: Get-Date”
-- “Explain this error: ModuleNotFoundError: No module named 'requests'”
+- “Look up vitalik.eth”
+- “Watch vitalik.eth”
+- “Latest bitcoin blocks”
+- “Bitcoin hashrate”
+- “Lightning network”
+- “Layer 2 gas”
+- “How much is locked in DeFi?”
+- “Biggest stablecoins”
+- “Is stripe.com ready for AI agents?”
+- “Does nytimes.com block AI crawlers?”
 
-<a id="messages"></a>
+**Window:** Web3 explorer
 
-### Messages and email
+<a id="invention"></a>
 
-Keep contacts, and send email or WhatsApp messages from your own accounts.
+### Invention and executive reasoning
 
-**How it works:** Save a contact first, then ask HAYAT to send. It only sends when you ask it to.
+Develop testable ideas with goals, a skeptical critic and saved experiment rounds, then work the formula out and simulate it.
 
-**Try saying:**
-
-- “Save Ahmed's email as ahmed@example.com”
-- “Email Ahmed that the report is ready”
-- “Send a WhatsApp to mom saying I'm on my way”
-
-**Window:** Email setup (Business)
-
-<a id="location-privacy"></a>
-
-### Keep your location private
-
-See who can learn where you are, and keep HAYAT from giving it away.
-
-**How it works:** HAYAT names places on this computer, holds messages and web requests that would send your precise location, strips GPS from photos it sends, and rounds positions it sends to public lookups. The check lists apps and websites allowed your location, what your internet address reveals and photos with GPS.
+**How it works:** Open Invention, create a goal and optionally supply numeric acceptance cases, then run bounded cycles. With cases, Work it out fits standard shapes without a model, unknown constants in a proposal are fitted, and Simulate sweeps each input, ranks what matters most and runs a Monte Carlo of every case. Experiment Lab checks declared dimensions and unit scales, converts units, and tests unseen cases without refitting or changing frozen acceptance cases. Theory proves each case exactly, works out the units every constant must carry and names the physical constant it matches, derives the law from units alone, proves properties and claims with sympy, and picks the measurement that tells rival formulas apart.
 
 **Try saying:**
 
-- “Who can see my location?”
-- “Set up private place names”
-- “Remove the location from holiday.jpg”
-- “Can anyone track my location?”
+- “Create invention project: design a low-cost water monitor”
+- “List invention projects”
+- “Prefrontal cortex status”
+- “Dual brain status”
+- “Has anyone patented a solar water purifier made from clay?”
+- “Check prior art and feasibility for a bicycle that charges a phone from braking”
 
-**Window:** Location privacy
-
-<a id="reverse-engineer"></a>
-
-### Reverse engineer a binary or app
-
-Take a program apart and see how it works, all on this computer.
-
-**How it works:** HAYAT uses REA (an open-source reverse-engineering engine) to open a target you own or are authorised to examine and report what it finds with evidence: native executables, Go/Rust/WASM/.NET/Android, JavaScript and Electron apps, firmware and captures. Ask it to open a file, then list the functions or strings, decompile one function, search, or trace a feature. Opening, extracting, running or editing notes wait for your confirmation; plain inspection does not.
-
-**Try saying:**
-
-- “Reverse engineer C:\apps\thing.exe”
-- “What's inside app.asar”
-- “List the functions”
-- “Decompile main”
-- “Show me the strings”
-- “Reverse-engineering tools”
-
-**Window:** Reverse engineering
+**Window:** Invention Workbench
 
 <a id="research-lab"></a>
 
@@ -764,121 +1013,40 @@ Measure how HAYAT holds up against noisy and deceptive input, review its own cod
 
 **Window:** Research lab
 
-<a id="privacy-masks"></a>
+<a id="reverse-engineer"></a>
 
-### Masks: Tor and a masked browser
+### Reverse engineer a binary or app
 
-Layers that hide where your connection comes from, run by HAYAT itself: Tor and a masked browser.
+Take a program apart and see how it works, all on this computer.
 
-**How it works:** Tor covers HAYAT's own web reading: set it up once (21 MB), then mask HAYAT; it is remembered. The masked browser is your own Edge or Chrome in a separate profile through that Tor, for your browsing. No VPN app is installed; one that is connected is still checked for DNS and IPv6 leaks. Public cameras can connect directly while the rest stays masked: many camera publishers refuse Tor.
-
-**Try saying:**
-
-- “How untrackable am I?”
-- “Mask HAYAT with Tor”
-- “Open masked browser”
-- “Set up Tor”
-- “Let cameras connect directly”
-
-**Window:** Location privacy & masks
-
-<a id="email-check"></a>
-
-### Check an email address's setup
-
-Check an address's mail provider, SPF, DMARC and DKIM, and whether it is printed on its website.
-
-**How it works:** Give the address. An address has no location and its holder is never traced; for your own address ("check my email address ...") the check also says where you are now.
+**How it works:** HAYAT uses REA (an open-source reverse-engineering engine) to open a target you own or are authorised to examine and report what it finds with evidence: native executables, Go/Rust/WASM/.NET/Android, JavaScript and Electron apps, firmware and captures. Ask it to open a file, then list the functions or strings, decompile one function, search, or trace a feature. Opening, extracting, running or editing notes wait for your confirmation; plain inspection does not.
 
 **Try saying:**
 
-- “Check my email address me@mydomain.com”
-- “Check the mail setup of sales@example.com”
-- “Is my email me@mydomain.com set up correctly?”
+- “Reverse engineer C:\apps\thing.exe”
+- “What's inside app.asar”
+- “List the functions”
+- “Decompile main”
+- “Show me the strings”
+- “Reverse-engineering tools”
 
-<a id="money"></a>
+**Window:** Reverse engineering
 
-### Earn and manage money
+<a id="replica"></a>
 
-Start a business or service, price it, get a website and marketing kit, find clients, invoice them, prepare digital products for sale, and track actual income and withdrawal records.
+### Replica app studio
 
-**How it works:** Open Business → Products to create and refine deliverables, build a ZIP, and verify delivery. Say "Help me start a business", or open Business and its Launch tab. Or just ask about invoices, clients, hours, leads or your wallet. In chat, start with Customer NAME: their inquiry, then ask for the next customer action.
+Plan and generate original app code with HAYAT, then run local parity, image, contrast, review, brand and listing checkers.
 
-**Try saying:**
-
-- “Create an invoice for Acme for 3 hours at 40 dollars”
-- “Show my wallet”
-- “Find freelance gigs for logo design and track them as leads”
-- “Help me start a business”
-- “Make a website for my business”
-- “Calculate my hourly rate for 2000 dollars a month at 20 hours a week”
-- “Show my income streams”
-- “Show my business brief”
-- “Do a deep review of my business”
-- “When will I get paid?”
-- “Add 5000 to my wallet from HDFC savings”
-- “Create a payment QR for INV-2026-0001”
-- “What should I do with my money?”
-- “Can I afford a 300 dollar laptop?”
-- “Set aside 25% of income for tax”
-- “Find solar installers in Austin, Texas and make a lead list”
-- “I want to make 1 billion by 2030, what would it take?”
-
-**Window:** Business
-
-<a id="portfolio"></a>
-
-### Portfolio & net worth (USD)
-
-Everything you own in US dollars: cash, stocks and crypto at your own bank, broker and exchange, valued live, with gains and net worth by day. HAYAT holds and trades nothing.
-
-**How it works:** Record what you hold, like "I have 2500 USD in my Chase account" or "I bought 10 AAPL shares at 180 on Schwab", then say "show my portfolio". A public Bitcoin or Ethereum address can be read from the chain: "add address bc1… to my portfolio". Or open Portfolio & net worth from the Studios menu.
+**How it works:** Open Studios > Replica app studio. Choose a project, prepare a workflow and inspect missing prerequisites. Generate bounded slices with HAYAT, then verify the generated app; deploy prepares a checklist.
 
 **Try saying:**
 
-- “Show my portfolio”
-- “What is my net worth?”
-- “I hold 0.25 BTC at 58000 on Coinbase”
-- “I have 2500 USD in my Chase account”
-- “I sold 2 AAPL at 210”
+- “Replica workflows”
+- “Prepare replica recon in data/work/replica-app”
+- “Run replica recon in data/work/replica-app: Plan an original offline task list”
 
-**Window:** Portfolio & net worth
-
-<a id="growth"></a>
-
-### Freelance, sales and revenue workflows
-
-Find public opportunities, score supplied evidence, build local drafts and bundles, track experiments and report recorded revenue.
-
-**How it works:** Give HAYAT your actual skills, brief, source URLs or measurements. Drafts stay local; outbound campaigns require review and email setup.
-
-**Try saying:**
-
-- “Find freelance jobs for Python automation”
-- “Show my revenue dashboard”
-- “Show my sales pipeline”
-- “Find income ideas for Python and spreadsheets”
-- “Show Osiris playbook”
-
-**Window:** Revenue workspace
-
-<a id="languages"></a>
-
-### Learn languages
-
-Learn to read, write, listen to and speak Arabic, read the Quran with Roman-English transliteration, and chat or hear replies in other languages.
-
-**How it works:** Say "Teach me Arabic", or open Learn a language from the Studios menu. Say "Read Surah Al-Fatiha" to read the Quran from the published text, then "continue quran".
-
-**Try saying:**
-
-- “Teach me Arabic”
-- “Talk to me in Arabic”
-- “Which languages can you speak?”
-- “Read Surah Al-Fatiha in Roman English”
-- “Continue quran”
-
-**Window:** Learn a language
+**Window:** Replica app studio
 
 <a id="software"></a>
 
@@ -908,23 +1076,6 @@ Link services such as GitHub through connectors and MCP servers, with keys kept 
 - “List my MCP servers”
 - “Is any secret stored for my connectors?”
 
-<a id="automation"></a>
-
-### Automate and remind
-
-Countdown timers, alarms and reminders that go off when due, rules that react to events, and jobs that run later or every day.
-
-**How it works:** Say "Start a timer for 10 minutes", "Set an alarm for 7:30", "Remind me in 20 minutes to ...", "Every ..." or "When ...". What goes off is said in the chat, aloud and with a chime, while HAYAT runs.
-
-**Try saying:**
-
-- “Start a timer for 10 minutes called tea”
-- “Set an alarm for 7:30”
-- “Remind me in 20 minutes to call Ana”
-- “Remind me every day at 9 to drink water”
-- “Show my automation rules”
-- “When a download finishes, tell me”
-
 <a id="health"></a>
 
 ### Check itself and stay healthy
@@ -943,19 +1094,6 @@ Check its own parts, models and resources, explain its tools, and back up its da
 - “Which tool would you use to make an invoice?”
 - “What are your parts doing right now?”
 - “Investigate why the last reply failed”
+- “Measure how fast your brain reads on this computer”
 
 **Window:** Brain 5D
-
-<a id="learning"></a>
-
-### Keep learning
-
-Learn new topics in the background while you are away, and review what it learned.
-
-**How it works:** Ask it to learn about something, or ask what it learned today.
-
-**Try saying:**
-
-- “What did you learn today?”
-- “Learn about electric cars in the background”
-- “Show your learning plan”

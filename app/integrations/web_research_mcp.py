@@ -211,7 +211,7 @@ def google_search_status() -> dict[str, Any]:
             "JSON API is closed to new customers and can incur charges."
         ),
         "supported": [
-            "free DuckDuckGo/Bing provider chain", "bounded robots-respecting page extraction",
+            "free DuckDuckGo/Bing/Mwmbl provider chain", "bounded robots-respecting page extraction",
             "explicit owner-opened Google browser snapshot inspection",
         ],
         "api_cost_usd": 0.0,

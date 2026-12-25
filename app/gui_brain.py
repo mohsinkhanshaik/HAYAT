@@ -2032,6 +2032,8 @@ class BrainTimeline(tk.Canvas):
     LANES = (("hearing", "Hearing"), ("seeing", "Seeing"), ("model", "Reasoning"), ("tool", "Tools"),
              ("research", "Research"), ("learning", "Learning"))
     LEFT, TOP, LANE, GAP = 78, 18, 13, 4
+    #: The lanes where the window is low: the brain above them gets the room.
+    LOW = (10, 2)
     #: Within this many pixels of the right edge counts as "now".
     LIVE_SNAP = 6
     #: The narrowest view, in seconds: a zoom can reach one burst of work.
@@ -2041,8 +2043,7 @@ class BrainTimeline(tk.Canvas):
 
     def __init__(self, parent: tk.Misc, palette: Any, on_moment: Callable[[float | None], None],
                  on_replay: Callable[[bool], None] | None = None) -> None:
-        height = self.TOP + len(self.LANES) * (self.LANE + self.GAP) + 30
-        super().__init__(parent, height=height, bg=palette.PANEL, bd=0, highlightthickness=1,
+        super().__init__(parent, height=self._tall(), bg=palette.PANEL, bd=0, highlightthickness=1,
                          highlightbackground=palette.LINE, highlightcolor=palette.GOLD,
                          takefocus=True, cursor="sb_h_double_arrow")
         self.palette, self.on_moment, self.on_replay = palette, on_moment, on_replay
@@ -2088,6 +2089,16 @@ class BrainTimeline(tk.Canvas):
             self.bind(sequence, lambda _event: (self.zoom(1.5), "break")[1])
         self.bind("<Key-0>", lambda _event: (self.fit(), "break")[1])
         self.bind("<Destroy>", lambda _event: self.stop_replay())
+
+    def _tall(self) -> int:
+        return self.TOP + len(self.LANES) * (self.LANE + self.GAP) + 30
+
+    def compact(self, low: bool) -> None:
+        """Thinner lanes where the window is low, the usual ones where it is not."""
+        lanes = self.LOW if low else (type(self).LANE, type(self).GAP)
+        if lanes != (self.LANE, self.GAP):
+            self.LANE, self.GAP = lanes
+            self.configure(height=self._tall())
 
     def colours(self) -> dict[str, str]:
         p = self.palette

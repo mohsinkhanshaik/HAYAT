@@ -26,6 +26,7 @@ from typing import Any
 
 import httpx
 
+from app.http_trust import verify_for
 from app.config import PROJECT_ROOT
 
 #: Installed engine versions, newest first; the newest complete one is used.
@@ -188,7 +189,7 @@ class ColibriService:
 
         for port in (11434, 11435):
             try:
-                response = httpx.get(f'http://127.0.0.1:{port}/api/ps', timeout=2, trust_env=False)
+                response = httpx.get(f'http://127.0.0.1:{port}/api/ps', timeout=2, trust_env=False, verify=verify_for('http://127.0.0.1'))
                 models = response.json().get('models', [])
             except (httpx.HTTPError, ValueError):
                 continue
@@ -268,7 +269,7 @@ class ColibriService:
         if owned:
             result.update(profile=self.profile, engine=self.engine)
         try:
-            response = httpx.get(self.BASE + '/models', timeout=2, trust_env=False)
+            response = httpx.get(self.BASE + '/models', timeout=2, trust_env=False, verify=verify_for(self.BASE))
             response.raise_for_status()
             result['models'] = [str(row['id']) for row in response.json().get('data', []) if row.get('id')]
             ids = {spec['model_id']: name for name, spec in PROFILES.items()}
@@ -289,7 +290,7 @@ class ColibriService:
         from app.models.colibri import parse_metrics, summarize_metrics
 
         try:
-            response = httpx.get(self.BASE.removesuffix('/v1') + '/metrics', timeout=2, trust_env=False)
+            response = httpx.get(self.BASE.removesuffix('/v1') + '/metrics', timeout=2, trust_env=False, verify=verify_for(self.BASE))
             response.raise_for_status()
             values = parse_metrics(response.text)
         except (httpx.HTTPError, AttributeError, TypeError) as error:

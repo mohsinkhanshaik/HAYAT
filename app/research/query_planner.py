@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, asdict
 from datetime import date
 
-from app.answer_format import without_answer_form
+from app.answer_format import proof_wanted, without_answer_form
 from app.research.freshness import dated_query
 from app.research.models import ResearchBudget
 from app.research.ranking import technical_question
@@ -18,6 +18,20 @@ RUMOUR_QUERY = re.compile(
     r"chemtrails?|flat earth|earth (?:is |really )?flat|is it true|really (?:happen\w*|real|true)|fact[ -]?check)\b")
 SIMPLE_LOOKUP = re.compile(r"(?i)^\s*(?:what (?:is|was|are)\b|who (?:is|was)\b|when did\b|"
                            r"how (?:fast|old|long|high)\b|(?:the )?(?:capital(?: city)?|currency|population) of\b)")
+
+
+#: Why a query is planned: the question without its small words, for an index that can do nothing with the whole of it.
+BARE = "The bare words of the question"
+_NUMBER = r"(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|a\s+(?:few|couple\s+of)|some|several)"
+#: "Name three books about …", "give me 5 …": how many and that they are to be named is for the answer, the search looks for the things.
+_A_LIST_OF = re.compile(
+    rf"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:name|list|recommend|suggest|cite|mention|(?:give|show|tell|find|get)(?:\s+me)?)\s+(?:me\s+)?"
+    rf"(?:{_NUMBER}\s+(?:(?:good|great)\s+)?(?=\w)|(?=(?:the|all)\s))|"
+    r"^\s*(?:please\s+)?tell\s+(?:me|us)\s+(?:(?:something|more|a\s+(?:bit|little)|everything|all)\s+)?about\s+")
+#: "... Name them with the year.", "... Name five with their authors."
+_HOW_TO_LIST = re.compile(rf"(?i)(?<=[.?!])\s+(?:please\s+)?(?:name|list|give|cite|include|mention)\s+(?:me\s+)?(?:them|{_NUMBER}|at\s+least|the\s+(?:names?|titles?|authors?|years?))\b[^.?!]*[.?!]?\s*$")
+_SMALL_WORDS = frozenset("""a an the is are was were be been do does did has have had can could will would should to of in on at by for from with and or that this these those
+ which what who whom whose when where why how there any some about into over under between it its their them they than then as if so not name""".split())
 
 
 @dataclass(slots=True)
@@ -45,6 +59,10 @@ class ResearchQueryPlanner:
         dated = dated_query(subject, date.today())
         if dated:
             candidates.append(PlannedQuery(dated, "freshness", 1.01, "The real date, so older 'last night' reports do not match"))
+        proof = proof_wanted(question)
+        if proof and proof not in subject.lower():
+            # "... Cite a court case.": the question is searched as it is, and once more for what is to be cited.
+            candidates.append(PlannedQuery(f"{subject} {proof}", "primary", 0.999, "What the answer is asked to cite"))
         lower = clean.lower()
         technical = technical_question(clean)
         scientific = any(word in lower for word in ("paper", "study", "effect", "evidence", "research", "dataset", "sample"))
@@ -55,10 +73,11 @@ class ResearchQueryPlanner:
         comparison_entities = self._comparison_entities(clean)
         # A tax question is answered by the state's or country's own revenue agency.
         from app.research.tax_sources import planned_queries as tax_queries
-        candidates.extend(PlannedQuery(text, "primary", 1.005, why) for text, why in tax_queries(clean, subject))
+        about = f"{clean} {proof}".strip()             # "... Give me the statute number." makes it a question of law
+        candidates.extend(PlannedQuery(text, "primary", 1.005, why) for text, why in tax_queries(about, subject))
         # So is a state's business, unemployment, labor, contracting or legal question, by its own agency.
         from app.research.state_agencies import planned_queries as state_queries
-        candidates.extend(PlannedQuery(text, "primary", 1.004, why) for text, why in state_queries(clean, subject))
+        candidates.extend(PlannedQuery(text, "primary", 1.004, why) for text, why in state_queries(about, subject))
         if RUMOUR_QUERY.search(lower):
             # Claims that travel as rumours: seek the official record and the
             # fact-checkers' work as well as pages repeating the claim.
@@ -113,6 +132,10 @@ class ResearchQueryPlanner:
                 else:
                     remainder.append(candidate)
             deduplicated = diverse + remainder
+        # An index answers some whole questions with nothing, or with pages on their first word: the same thing in its bare words, from the start.
+        bare = "" if version_context else self._bare_words(subject)
+        if bare and all(item.text.casefold() != bare.casefold() for item in deduplicated):
+            deduplicated.insert(1, PlannedQuery(bare, "primary", 0.998, BARE))
         return deduplicated[: budget.searches]
 
     @classmethod
@@ -158,14 +181,24 @@ class ResearchQueryPlanner:
         # protect my kids?" searched "... groomed online, so I can" (unfamiliar set dev-s8, 2026-12-19).
         value = re.sub(r"(?i)[,;]?\s+so\s+(?:that\s+)?(?:i|we)\s+(?:can|could|may|might|will|would)\b.*$", "", value)
         value = re.sub(r"(?i)^\s*(?:on what date did|what date did|when did)\s+", "", value)
+        value = _A_LIST_OF.sub("", _HOW_TO_LIST.sub("", value))
+        value = re.sub(r"(?i)^\s*how\s+(?:do|can|could|should|would)\s+(?:i|you|we|one|people)\s+(?=\w)", "how to ", value)
         value = re.sub(r"(?i)^\s*(?:what is|what are|how does|how do|does|is|are)\s+", "", value)
         # A leading lowercase article misleads search engines: Bing read "the capital city of Australia"
         # as Capital University and Capital One near the owner (2026-10-24); without it, Canberra.
         # A capitalised one is part of a name ("The Hague", "The Beatles") and stays.
         value = re.sub(r"^\s*(?:the|a|an)\s+(?=\w)", "", value)
+        value = re.sub(r"(?i)^\s*there\s+(?:any\s+|some\s+)?(?=\w)", "", value)                # what "are there any" leaves
         value = re.sub(r"(?i)\bfirst land humans on the moon\b", "Moon landing date", value)
         value = re.sub(r"(?i)\bfirst landed humans on the moon\b", "Moon landing date", value)
         return value.strip(" .,:;?") or question.strip()
+
+    @staticmethod
+    def _bare_words(subject: str) -> str:
+        """The subject without its small words, when enough of them go to make another search of it."""
+        words = subject.split()
+        kept = [word for word in words if word.lower().strip("'’.,?!") not in _SMALL_WORDS]
+        return " ".join(kept) if len(words) >= 6 and 3 <= len(kept) <= len(words) - 2 else ""
 
     @staticmethod
     def _search_subject(clean: str) -> str:

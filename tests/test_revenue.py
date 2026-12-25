@@ -103,7 +103,7 @@ def test_public_freelance_search_filters_domains_deduplicates_and_discloses_gaps
     result = workspace.execute('find_freelance_jobs', goal='Python automation', data={'platforms': ['upwork', 'contra']})
     assert len(result['results']) == 1 and result['gaps']
     assert result['results'][0]['opening_verified'] is False
-    assert calls == [['upwork.com'], ['contra.com']]
+    assert sorted(calls) == [['contra.com'], ['upwork.com']]            # asked side by side
 
 
 def test_proposal_is_a_read_back_artifact_with_verified_zip(workspace):

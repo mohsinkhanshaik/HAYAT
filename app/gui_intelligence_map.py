@@ -134,6 +134,11 @@ class IntelligenceMapViews:
         self.map_toolbar.arrange()
         self.request_draw()
 
+    def expand_map(self):
+        """The map alone in a window that was just opened; "Show details" then lays the lists out as in any new window."""
+        self.toggle_map_focus()
+        self._focus_layout = (None, (0, 0), False)
+
     def escape_map(self, _event=None):
         if self._map_focus:
             self.toggle_map_focus()
@@ -257,6 +262,10 @@ class IntelligenceMapViews:
             title, hint = 'All map layers are hidden', 'Open Layers to choose observations.'
         else:
             title, hint = 'No matching located observations', 'Clear filters or check Sources. Coverage is partial.'
+        if self._globe_pin or self.selected_country is not None:
+            # A place or a country was asked for and stands in the middle: one line below it, not a box over it (2026-12-24).
+            self.map.create_text(width/2, height-66, text=title, width=width-32, fill=MAP_TEXT, font=('Segoe UI', 9), tags='empty-map')
+            return
         box_width = min(350, width - 32)
         x, y = width / 2, height / 2
         round_rect(self.map, x - box_width/2, y-45, x+box_width/2, y+45, 10,

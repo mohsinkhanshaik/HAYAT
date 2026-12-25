@@ -206,7 +206,10 @@ lines are not drawn: no bundled source supports them.
 - **Colour countries by** people per km², GDP per person or income group
   (**Map options → Globe**). Numbers are split into five equal-count bands; the
   legend gives the ranges, the years and how each figure is worked out, and says
-  "historical, not live".
+  "historical, not live". **Countries by a World Bank figure** offers 45 more in five
+  groups, such as life expectancy, inflation or CO₂ per person. They are read from the
+  World Bank when you choose one, and a clicked country shows its own figure and its
+  place among the countries ([more about them](country-figures.md#on-a-map)).
 - **Go to place** (Ctrl+G, also in Map options) lists matching countries from the
   bundled outlines and towns from the GeoNames list on this computer (installed
   by Location privacy); nothing is looked up online. A town is pinned; a country
@@ -837,7 +840,8 @@ Ordinary phrasings reach the same tools
 | Ask | Tool used |
 |-----|-----------|
 | Which planes are flying over Dubai? · Air traffic over London · Planes near me | `intelligence_aircraft` (live ADS-B) |
-| Is it going to rain in Lahore tomorrow? · How windy is Chicago today? · Do I need an umbrella in London? | `intelligence_around` with weather: now, plus today / tomorrow / the day after (MET Norway) |
+| Is it going to rain in Lahore tomorrow? · How windy is Chicago today? · Do I need an umbrella in London? · 7 day forecast for Leeds | `weather_forecast` (MET Norway): the answer to what was asked, in the place's own hours |
+| What's the weather in Leeds this week? · Show me the weekend's weather as a chart | the same, with the forecast drawn under the answer: a column for each day, or every three hours for one or two days |
 | Any earthquakes near Tokyo right now? · Any storms near Florida? · Is there a hurricane anywhere? · Show me floods in Pakistan | `intelligence_objects` for that hazard, after refreshing its feeds |
 | Space weather today · Any cyber attacks reported today? | `intelligence_brief` for that feed, after refreshing it |
 | What happened near Karachi in the last week? | `intelligence_region_changes` |

@@ -99,10 +99,15 @@ def written_in(text: str) -> str:
     return "German" if german > max(8, english * 1.2) else "English" if english >= 5 else "unknown"
 
 
+#: "Hourly", "yearly": two feeds say it so. "$7 per hourly" was shown, and a yearly pay was never held against the owner's minimum.
+_PERIODS = {"hourly": "hour", "daily": "day", "weekly": "week", "monthly": "month", "yearly": "year", "annual": "year", "annually": "year", "annum": "year"}
+
+
 def salary(row: dict[str, Any], text: str) -> dict[str, Any] | None:
     if row.get("salary_min") or row.get("salary_max"):
+        said = str(row.get("salary_period") or "year").lower()
         return {"min": row.get("salary_min") or row.get("salary_max"), "max": row.get("salary_max") or row.get("salary_min"),
-                "currency": row.get("currency") or "", "period": row.get("salary_period") or "year", "from": "listing"}
+                "currency": row.get("currency") or "", "period": _PERIODS.get(said, said), "from": "listing"}
     for match in SALARY.finditer(text or ""):
         def amount(value, thousand):
             number = float(value.replace(",", "").replace(".", "") if re.search(r"[,.]\d{3}\b", value) else value)
@@ -236,5 +241,6 @@ def pay_text(pay: dict[str, Any] | None) -> str:
         return "not stated"
     symbol = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹"}.get(pay["currency"], pay["currency"] + " " if pay["currency"] else "")
     low, high = pay["min"], pay["max"]
-    show = lambda value: f"{value / 1000:g}k" if value >= 10000 else f"{value:g}"
+    def show(value: float) -> str:  # "£40k", "£46.5k", and "£39,959" as it is: "39.959k" read like a decimal point
+        return f"{value / 1000:g}k" if value >= 10000 and value % 100 == 0 else f"{value:,.0f}" if value >= 1000 else f"{value:g}"
     return f"{symbol}{show(low)}" + (f"–{symbol}{show(high)}" if high and high != low else "") + f" per {pay['period']}"

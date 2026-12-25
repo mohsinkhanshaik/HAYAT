@@ -27,13 +27,19 @@ def himalaya(number, title="Data Analyst"):
             "locationRestrictions": ["Japan"]}
 
 
-def test_himalayas_deep_search_fetches_later_pages_and_keeps_apply_link():
-    fetcher = Pages(lambda url: {"jobs": [himalaya(parse_qs(urlsplit(url).query)["page"][0])]})
+def test_himalayas_deep_search_asks_in_other_orders_and_never_for_a_page_its_robots_txt_closes():
+    fetcher = Pages(lambda url: {"jobs": [himalaya(len(fetcher.calls))], "totalCount": 300})
     found = collect(fetcher, ["himalayas"], ["analyst"], "deep")
-    assert len(found["jobs"]) == 5
-    assert [parse_qs(urlsplit(url).query)["page"] for url in fetcher.calls] == [[str(i)] for i in range(1, 6)]
+    assert len(found["jobs"]) == 5 and len(set(fetcher.calls)) == 5
+    asked = [parse_qs(urlsplit(url).query) for url in fetcher.calls]
+    assert asked[0] == {"q": ["analyst"]} and all(query["q"] == ["analyst"] and "page" not in query for query in asked)
     assert found["jobs"][4]["apply_url"] == "https://himalayas.app/jobs/5"
     assert found["sources"][0]["limited"] and found["coverage"]["exhaustive"] is False
+    from app.jobs import keyed
+    fetcher.calls.clear()
+    with keyed.searching("Leeds"):
+        collect(fetcher, ["himalayas"], ["analyst"])
+    assert [parse_qs(urlsplit(url).query) for url in fetcher.calls] == [{"q": ["analyst"], "country": ["GB"]}]
 
 
 def test_himalayas_browse_echoes_opaque_cursor_and_stops_at_end():
@@ -61,9 +67,9 @@ def test_jobicy_current_free_endpoint_pages_without_credentials():
 def test_later_page_error_retains_first_page_and_continues_other_sources():
     def respond(url):
         if "himalayas" in url:
-            if "page=2" in url:
+            if "sort=recent" in url:
                 raise TimeoutError("later page timed out")
-            return {"jobs": [himalaya(1)]}
+            return {"jobs": [himalaya(1)], "totalCount": 40}
         return {"jobs": [{"id": 2, "jobTitle": "Analyst", "url": "https://jobicy.com/jobs/2"}]}
     found = collect(Pages(respond), ["himalayas", "jobicy"], ["analyst"], "deep")
     assert len(found["jobs"]) == 2 and found["sources"][0]["kept"] == 1
@@ -80,10 +86,12 @@ def test_bad_or_repeated_cursor_cannot_loop_or_redirect(token):
 
 
 def test_repeated_page_stops_even_if_provider_ignores_page_number():
-    fetcher = Pages(lambda url: {"jobs": [himalaya(1)]})
-    found = collect(fetcher, ["himalayas"], ["analyst"], "maximum")
+    fetcher = Pages(lambda url: {"data": [{"id": 1, "title": "Analyst", "url": "https://4dayweek.io/job/1"}], "has_more": True})
+    found = collect(fetcher, ["fourdayweek"], ["analyst"], "maximum")
     assert len(fetcher.calls) == 2 and len(found["jobs"]) == 1
     assert "repeated" in found["sources"][0]["stop_reason"]
+    same = Pages(lambda url: {"jobs": [himalaya(1)], "totalCount": 300})  # another order of the same words gave nothing new
+    assert len(collect(same, ["himalayas"], ["analyst"], "maximum")["jobs"]) == 1 and len(same.calls) == 2
 
 
 def test_arbitrary_next_link_is_not_followed():
@@ -103,11 +111,11 @@ def test_stop_retains_collected_pages_and_does_not_start_another_source():
 
 
 def test_request_budget_is_shared_fairly_between_sources(monkeypatch):
-    monkeypatch.setitem(DEPTHS, "deep", {"pages": 20, "terms": 6, "requests": 4, "seconds": 180})
+    monkeypatch.setitem(DEPTHS, "deep", {"pages": 20, "terms": 6, "requests": 4, "seconds": 180, "source_seconds": 60})
     def respond(url):
         n = len(fetcher.calls)
         row = himalaya(n) if "himalayas" in url else {"id": n, "jobTitle": "Analyst", "url": f"https://jobicy.com/jobs/{n}"}
-        return {"jobs": [row], "nextCursor": str(n)}
+        return {"jobs": [row], "nextCursor": str(n), "totalCount": 300}
     fetcher = Pages(respond)
     found = collect(fetcher, ["himalayas", "jobicy"], ["analyst"], "deep")
     assert len(fetcher.calls) <= 4
@@ -153,11 +161,12 @@ def test_all_matching_saved_rows_are_accessible_and_chat_no_longer_cuts_at_ten(t
 
 def test_maximum_search_runs_full_pipeline_beyond_first_hundred_and_pages_saved_matches(tmp_path):
     def respond(url):
-        page = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
-        return {"jobs": [himalaya(page * 100 + n) for n in range(20)]}
+        page = len(fetcher.calls)
+        return {"jobs": [{"id": page * 100 + n, "jobTitle": "Data Analyst", "companyName": f"Employer {page * 100 + n}", "jobGeo": "Japan",
+                          "url": f"https://jobicy.com/jobs/{page * 100 + n}"} for n in range(20)], "nextCursor": f"after-{page}"}
     fetcher = Pages(respond)
     center = JobCenter(tmp_path / "jobs", fetcher)
-    center.set_preferences({"sources": ["himalayas"]})
+    center.set_preferences({"sources": ["jobicy"]})
     found = center.search(query="analyst", location="Worldwide", depth="maximum")
     assert len(fetcher.calls) == 20 and found["new"] == 400
     assert len(found["matches"]) == 100 and found["matching_total"] == 400 and found["next_offset"] == 100

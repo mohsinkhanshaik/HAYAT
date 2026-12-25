@@ -420,15 +420,19 @@ def profile_table(path: str | Path, *, max_rows: int = MAX_ROWS,
     return profile
 
 
-def demo_profile() -> dict:
-    """A deterministic instrument example, clearly labelled and never written."""
+def demo_text() -> str:
     lines = ["Trial,Temperature C,Response mV,Elapsed s,Batch"]
     for trial in range(1, 49):
         temperature = 18 + trial * .35
         response = 4.2 * temperature + math.sin(trial * .8) * 6
         elapsed = 30 + (trial * 7) % 37
         lines.append(f"{trial},{'' if trial in (8, 31) else f'{temperature:.2f}'},{response:.3f},{elapsed},{'A' if trial <= 24 else 'B'}")
-    return _profile("\n".join(lines), path="Built-in demo", name="Built-in demo", max_rows=MAX_ROWS, demo=True)
+    return "\n".join(lines)
+
+
+def demo_profile() -> dict:
+    """A deterministic instrument example, clearly labelled and never written."""
+    return _profile(demo_text(), path="Built-in demo", name="Built-in demo", max_rows=MAX_ROWS, demo=True)
 
 
 def _escape(value: object) -> str:
