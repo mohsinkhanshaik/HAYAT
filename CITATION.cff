@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "HAYAT: a local-first AI assistant for Windows"
+abstract: "HAYAT is an open-source AI assistant that runs a language model on the user's own Windows computer. It combines voice, memory, web research with sources, help with files and spreadsheets, and computer control behind permission tiers."
+authors:
+  - family-names: Shaik
+    given-names: Mohsin Khan
+    orcid: "https://orcid.org/0009-0001-8004-5051"
+repository-code: "https://github.com/mohsinkhanshaik/HAYAT"
+url: "https://mohsinkhanshaik.com/hayat"
+license: AGPL-3.0
+keywords:
+  - "local-first AI"
+  - "AI assistant"
+  - "large language models"
+  - "Ollama"
+  - "Windows"
