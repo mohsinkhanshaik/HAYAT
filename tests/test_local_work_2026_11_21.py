@@ -309,6 +309,39 @@ def test_an_edit_planned_without_the_hash_gets_the_one_this_task_read(tmp_path):
     assert seen["expected_sha256"] == ""
 
 
+def test_an_edit_after_an_ordinary_read_is_not_refused_and_somebody_elses_change_is(tmp_path):
+    """read_file shows no hash, so the first edit after it was refused as "File changed since it was read" (sealed exam, 28 December 2026: four of eight tasks)."""
+    from app.tools.file_editing import FileEditing
+    from app.tools.filesystem import FilesystemTools
+
+    permissions = PermissionManager({"default": "ALLOW", "permissions": {}}, tmp_path)
+    registry, files = ToolRegistry(permissions), FilesystemTools(permissions)
+    editing = FileEditing(files)
+    anything = {"type": "object", "properties": {}, "additionalProperties": True}
+    for name, handler in (("read_file", files.read_file), ("read_editable_file", editing.read_editable_file), ("edit_file", editing.edit_file)):
+        registry.register(name, name, anything, "low", "filesystem_read", handler)
+    code = tmp_path / "tags.py"
+    code.write_text("one = 1\ntwo = 2\n", encoding="utf-8")
+    executor, history = Executor(registry), []
+
+    def run(tool, **arguments):
+        step = PlanStep(tool, tool, arguments, {"type": "tool_success"}, 0)
+        result = executor.execute(step, history)
+        history.append({"tool": tool, "arguments": arguments, "result": result.to_dict()})
+        return result
+
+    assert "sha256" not in run("read_file", path=str(code)).output
+    assert run("edit_file", path=str(code), old_text="one = 1", new_text="one = 11", expected_sha256="").success
+    assert run("edit_file", path=str(code), old_text="two = 2", new_text="two = 22", expected_sha256="made-up").success                 # a second one, with a hash nobody showed it
+    first = run("read_editable_file", path=str(code)).output["sha256"]
+    assert run("edit_file", path=str(code), old_text="one = 11", new_text="one = 1", expected_sha256=first).success
+    assert run("edit_file", path=str(code), old_text="two = 22", new_text="two = 2", expected_sha256=first).success                     # its own edit in between
+    assert code.read_text(encoding="utf-8") == "one = 1\ntwo = 2\n"
+    code.write_text("one = 1\ntwo = 2\n# by somebody else\n", encoding="utf-8")
+    refused = run("edit_file", path=str(code), old_text="one = 1", new_text="one = 7", expected_sha256="")
+    assert not refused.success and "changed since it was read" in refused.error
+
+
 def test_a_continuation_that_only_repeats_what_ran_ends_the_task_as_done(tmp_path):
     memory = MemoryDatabase(tmp_path / "agent.db")
     memory.initialize()
@@ -522,3 +555,15 @@ def test_the_calculator_tool_is_exact_and_runs_no_code(tmp_path):
         with pytest.raises(Exception):
             run(hostile)
     assert registry.get("calculate").permission == "system_read"
+
+
+@pytest.mark.parametrize("text, reads_only", [
+    ("Without changing anything in demo/shop_2: if I put 2 x ink at 1211 cents in the cart with the code CRATE, what is the total?", True),
+    ("Look at swe/t_1/calc.py without changing it and tell me whether it would pass swe/t_1/test_calc.py", True),
+    ("Without changing data/a_1.csv, tell me the total", True), ("Tell me the total in data/a_1.csv", True),
+    ("Without changing anything in data/a_1.csv write the total to data/b_1.txt", False),
+    ("Sort data/a_1.csv without changing the header and save it as data/b_1.csv", False),
+    ("Without editing the test, fix swe/t_1/calc.py", False)])
+def test_change_nothing_is_understood_in_every_wording(text, reads_only):
+    """ "Without changing", "without writing" and "without saving" lose their e, and none of them was understood (28 December 2026)."""
+    assert bool(local_work_request(text).get("read_only")) is reads_only

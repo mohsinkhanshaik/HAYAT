@@ -26,6 +26,8 @@ FOAM = {"source": "task", "session_id": "monday", "content": (
     ("which figures should I trust again", False),        # says nothing about a subject of its own
     ("مجھے کتنے مربع میٹر چاہیے", False),                 # another script is compared by meaning only
     ("5 + 5", False),
+    ("Why does foam insulation yellow in the sun and does paint protect it", True),                         # one word of nine
+    ("how many panels of foam per square metre", False), ("remember the foam? is it safe near a stove", False),
 ])
 def test_a_record_comes_back_when_it_holds_what_the_question_is_about(question, another):
     assert about_another_matter(question, FOAM, "tuesday") is another
@@ -73,3 +75,52 @@ def test_the_prompt_does_not_carry_another_products_task(tmp_path):
     assert chat.last_recalled == []
     chat.reply("How many panels of Lysvorex foam do I need for 206 square metres of wall?")
     assert [item["content"] for item in chat.last_recalled] == [FOAM["content"]]
+
+
+# ------------------------------------------------------------------- what is no help for a request (29 December 2026)
+OTHER_INVOICE = {"source": "task", "session_id": "monday", "content": "Task succeeded. 1 verified step.\nGoal: Check the invoice in invoices/83.txt before we pay it.\nLast result:\nQuarry Bikes\nSubtotal 656.96"}
+WENT_WELL = {"source": "reflection", "session_id": "monday", "content": '{"what_worked": ["read_file"], "what_failed": [], "why": "Tool evidence and explicit verification determined the outcome."}'}
+WENT_WRONG = {"source": "reflection", "session_id": "monday", "content": '{"what_worked": [], "what_failed": ["read_file"], "why": "The invoice was locked by another program."}'}
+
+
+@pytest.mark.parametrize("said", ["Is the Quarry report finished?", "is the invoice check done", "what came out of the invoice check?", "how far are you with the invoices", "did you check the invoices?",
+                                  "what did you find in the invoices last week?", "what's the status of the invoice check"])
+def test_a_question_about_earlier_work_still_gets_the_record_of_it(said):
+    from app.agent.conversation import says_nothing_here
+
+    assert not about_another_matter(said, OTHER_INVOICE, "tuesday") and not says_nothing_here(said, OTHER_INVOICE, "tuesday")
+
+
+def test_another_invoice_is_not_shown_beside_the_one_that_is_asked_about():
+    """Lines and totals of three other invoices stood in the prompt (practice, 29 December 2026)."""
+    from app.agent.conversation import says_nothing_here
+
+    ask = "Check the invoice in invoices/84.txt before we pay it. Is everything right?"
+    assert says_nothing_here(ask, OTHER_INVOICE, "tuesday") and says_nothing_here(ask, WENT_WELL, "tuesday")
+    assert not says_nothing_here(ask, OTHER_INVOICE, "monday")                                                        # read two messages ago
+    assert not says_nothing_here("Check the invoice in invoices/84.txt the same way as yesterday.", OTHER_INVOICE, "tuesday")
+    assert not says_nothing_here("What was the subtotal of the invoice from Quarry Bikes?", OTHER_INVOICE, "tuesday")            # no file of its own: the record may be the answer
+    assert not says_nothing_here("What was the subtotal of the invoice from Quarry Bikes?", WENT_WRONG, "tuesday")
+    assert not says_nothing_here(ask, {**OTHER_INVOICE, "source": "conversation"}, "tuesday")
+    code = "This invoice test fails, find the bug. Do not change what is already right.\n```python\ndef total(rows):\n    return sum(rows)\n```"
+    assert says_nothing_here(code, OTHER_INVOICE, "tuesday")
+
+
+def test_a_request_with_its_own_material_gets_no_picture_of_the_owners_situation(tmp_path):
+    from tests.test_code_examples import _chat
+
+    chat, model, _memory = _chat(tmp_path, "All right.", "All right.", "All right.")
+    chat.situation_supplier = lambda: {"owner_focus": "Austin solar leads (4)"}
+    for said, wanted in (("What is due first in work/bills.csv?", False), ("What should I do next?", True), ("What is due first in work/bills.csv, like last time?", True)):
+        model.calls.clear()
+        chat.reply(said)
+        assert any("Austin solar leads" in str(message.content) for message in model.calls[0]) is wanted, said
+
+
+def test_what_points_back_is_seen_as_that():
+    """A second pattern of the same name had taken the place of this one: "remember ..." got no memories in quick talk (1.6.0, 24 to 29 December 2026)."""
+    from app.agent import conversation
+
+    for said in ("remember what I told you about the car?", "do it like last time", "what did I say about Lisbon?", "Who is my dentist?"):
+        assert conversation._POINTS_BACK.search(said), said
+    assert not conversation._POINTS_BACK.search("Want me to do any of those?") and conversation._ONE_OF_THOSE.search("Want me to do any of those?")

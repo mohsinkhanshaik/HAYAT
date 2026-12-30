@@ -89,3 +89,41 @@ def test_an_explanation_gets_more_room_than_a_count():
     for request in (ASKED, "How many lines are in lab/sheet.md? Tell me the number."):
         service._answer_from_observations(RequestIntent(IntentKind.ACTION, .95, request, True, False, True), done)
     assert [kwargs["max_tokens"] for _, kwargs in brain.asked] == [1000, 500]
+
+
+SERIES = "Create out/series.txt with the multiples of 8 from 8 up to 312, one per line, then tell me what they add up to."
+LINES = "\n".join(str(number) for number in range(8, 313, 8))
+
+
+def test_a_figure_the_task_worked_out_is_not_added_up_again_in_the_head():
+    """6240 came from the calculation and stood in the reply; under it stood 6200, added up by looking at the file (practice, 2026-12-28)."""
+    worked = {"tool": "calculate", "verification": {"passed": True}, "arguments": {"expression": "sum(range(8, 313, 8))"},
+              "result": {"success": True, "output": {"expression": "sum(range(8, 313, 8))", "value": 6240}}}
+    brain = Brain()
+    assert _service(brain)._answer_after_action(SERIES, SimpleNamespace(complete=True, history=[worked, _wrote("out/series.txt", LINES)]), answered=True) == ""
+    assert brain.asked == []
+
+
+def test_a_figure_nobody_worked_out_comes_from_a_program():
+    said = ["```python\nprint('RESULT:', sum(int(line) for line in TEXTS['the text'].split()))\n```", "They add up to 6240."]
+
+    class Writer(Brain):
+        def generate(self, messages, **kwargs):
+            self.asked.append((messages, kwargs))
+            return ModelResponse(said[len(self.asked) - 1], "stub", "stub")
+
+    brain = Writer()
+    done = SimpleNamespace(complete=True, history=[_wrote("out/series.txt", LINES)])
+    assert _service(brain)._answer_after_action(SERIES, done, answered=True) == "They add up to 6240."
+    assert "6240" in brain.asked[1][0][-1].content and "count nothing yourself" in brain.asked[1][0][0].content
+
+
+def test_a_file_the_reply_names_is_not_announced_once_more():
+    """"The file out/steps.txt was written (47 bytes)" and below it "Wrote file: ... (47 bytes)" (sealed exam, 2026-12-28)."""
+    path = r"D:\\files\\out\\steps.txt"
+    below = AssistantService._where_it_lies
+    assert below("The file `out/steps.txt` was written. It adds up to 816.", f"Wrote file: {path} (47 bytes)") == f"\n\n{path}"
+    assert below(f"I wrote {path}.", f"Wrote file: {path} (47 bytes)") == ""
+    assert below("Done, it adds up to 816.", f"Wrote file: {path} (47 bytes)") == f"\n\nWrote file: {path} (47 bytes)"
+    two = "Here is what I created:\n  - Wrote file: D:\\\\a.txt (3 bytes)\n  - Created folder: D:\\\\b"
+    assert below("a.txt is in the new folder b.", two) == "\n\nD:\\\\a.txt\nD:\\\\b" and below("a.txt is there.", two) == "\n\n" + two

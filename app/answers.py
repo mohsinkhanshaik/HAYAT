@@ -72,13 +72,14 @@ _DEPTH_MARKERS: tuple[tuple[Depth, re.Pattern[str]], ...] = (
 )
 
 #: An answer this short to a request for detail is a dictionary entry, not an
-#: explanation. Measured in words because sentences vary too much.
+#: explanation. Measured in words because sentences vary too much. Halved on 2026-12-28: today's brain ends an answer when it is whole, and
+#: each second call for a longer one took 10 to 25 seconds.
 _DICTIONARY_WORDS = {
     Depth.QUICK: 0,        # brevity is the point
     Depth.NORMAL: 0,       # no floor; a short answer can be a whole answer
-    Depth.DETAILED: 90,
-    Depth.DEEP: 220,
-    Depth.RESEARCH: 120,
+    Depth.DETAILED: 45,
+    Depth.DEEP: 110,
+    Depth.RESEARCH: 60,
 }
 
 # Reasoning effort and answer length are separate choices. A careful answer
@@ -197,9 +198,25 @@ def is_acknowledgement(text: str) -> bool:
     return bool(_ACKNOWLEDGEMENT.match(" ".join(str(text or "").split())))
 
 
+#: "Hey, how is it going?", "what's up?", "how are things?": nothing named that could be looked up ("how is it going with the peace talks?" names it).
+_HOW_IT_GOES = re.compile(
+    r"(?i)^\W*(?:(?:hey|hi|hiya|hello|yo|good\s+(?:morning|afternoon|evening)|long\s+time\s+no\s+see|so|well|and|hayat|there|mate|buddy|man|bro|dude|friend)[\s,.!]+)*"
+    r"(?:how(?:['\u2019]?s|\s+is|\s+are|\s+was|\s+have|\s+has)?\s+(?:it|things?|life|everything|all|business|work|stuff|you|u|ya|(?:your|the)\s+(?:day|night|week|weekend|morning|evening))"
+    r"(?:\s+(?:all|been|going|doing|feeling|treating\s+you|so\s+far|today|tonight|lately|these\s+days|on\s+your\s+(?:end|side)|with\s+you|right\s+now|now|hayat|there|then|mate|man|bro|buddy|my\s+friend))*"
+    r"|what(?:['\u2019]?s|\s+is)\s+(?:up|new|good|happening|going\s+on|cooking)(?:\s+(?:with\s+(?:you|u)|today|tonight|hayat|there|man|bro|dude|buddy|mate))*"
+    r"|(?:is\s+)?everything\s+(?:ok(?:ay)?|good|al\s?right|fine)(?:\s+with\s+you)?|(?:are\s+)?(?:you|u)\s+(?:ok(?:ay)?|good|al\s?right|there))\W*$")
+
+
+def asks_how_it_goes(text: str) -> bool:
+    """Whether a message only asks how somebody is or how things are, as one does to begin a talk."""
+    return _HOW_IT_GOES.match(" ".join(str(text or "").split())) is not None
+
+
 def is_small_talk(text: str) -> bool:
     """A few words of conversation about us, not a question, a request or a problem."""
     value = " ".join(str(text or "").split())
+    if asks_how_it_goes(value):
+        return True
     words = value.split()
     if not words or len(words) > 6 or _SUBSTANTIVE_START.match(value):
         return False
@@ -245,6 +262,10 @@ def detect_depth(text: str, modes: set[str] | None = None) -> Depth:
     value = " ".join(str(text or "").split())
     if brief_output_requested(value):
         return Depth.QUICK
+    from app.asked_length import wanted
+
+    if wanted(value) is not None:
+        return Depth.NORMAL                     # its length is said, and held to (app/asked_length.py)
     if _EXACT_FORMAT.search(value) and not any(
             pattern.search(value) for depth, pattern in _DEPTH_MARKERS if depth in {Depth.DEEP, Depth.DETAILED}):
         # An exact format (JSON, "exactly three", "nothing else") is judged by
@@ -450,6 +471,9 @@ def required_topics(text: str) -> list[str]:
     # Completeness here checks termination; it does not verify the arithmetic.
     if is_self_contained_calculation(text):
         return []
+    # "How do you say 'the parcel has arrived' in Arabic?" is answered in Arabic: the right phrase ended "I could not properly cover: How do you say ..." (live, 2026-12-29).
+    if _PHRASE_ASKED.match(" ".join(str(text or "").split())) or re.match(r"(?i)^\W*(?:(?:please|can\s+you|could\s+you)\s+)*translate\b", str(text or "")):
+        return []
     # Talk is not a list of deliverables. "nah I'm not actually quitting, just annoyed" was split into topics, the reply
     # was sent back twice for "never addressed: nah I'm not ..." and ended "I could not properly cover: ...", and "but
     # finally weekend hai" came back as the same reply three times (live, 2026-11-12). A statement, or a short
@@ -498,7 +522,10 @@ def required_topics(text: str) -> list[str]:
         return []
     # "In one sentence, what is photosynthesis?" made "In one sentence" a topic
     # the answer never named, so a second sentence was demanded and appended.
-    text = _FORMAT_DIRECTIVE_END.sub("", _FORMAT_DIRECTIVE_START.sub("", str(text or "")))
+    from app.asked_length import without_length
+
+    text = _FORMAT_DIRECTIVE_START.sub("", without_length(str(text or "")))
+    text = text[:-400] + _FORMAT_DIRECTIVE_END.sub("", text[-400:])                 # it stands at the end: over a long message the search took minutes
     # A message of a few words has no parts to split. Treating "yo" or "salam"
     # as a topic the reply had to name made a friendly reply "incomplete", and
     # the brain was sent back to explain the word: 30-70 seconds and a lecture
@@ -509,7 +536,8 @@ def required_topics(text: str) -> list[str]:
     try:
         from app.research.comprehension import decompose
 
-        parts = decompose(text)
+        # "What is the output for [3, 9]?", "the revenue (quantity times price, summed)": what stands in brackets is one thing. Cut at its comma, "9]?" was a topic no reply could cover.
+        parts = [part.translate(_INSIDE_BACK) for part in decompose(_BRACKETED.sub(lambda match: re.sub(r"(?i)\band\b", "\ue003", match.group(0)).translate(_INSIDE), text))]
     except Exception:
         return []
     # Drop fragments that carry no actual subject. A stream-of-consciousness
@@ -528,19 +556,31 @@ def required_topics(text: str) -> list[str]:
     real = [part for part in real if not _STATED_FACT.search(part) or _asks(part)]
     # "Anyway back to the dog, what should I call him?": the first half steers, it asks nothing. "To the nearest cent"
     # and "don't guess" say how to answer, not what.
-    real = [part for part in real if _asks(part) or not (_STEERS.match(part) or _MANNER.match(part) or _TONE.match(part))]
+    real = [part for part in real if _asks(part) or not (_STEERS.match(part) or _MANNER.match(part) or _TONE.match(part) or _HOW_TOLD.match(part))]
     # "Tell me about Jan Kodeš, the tennis player": the second half says which one is meant. An account that called him "a Wimbledon
     # champion" ended "I could not properly cover: the tennis player" (2026-12-22).
     real = [part for part in real if not (_WHICH_ONE.match(part) and re.search(
         rf"[A-Z][\w'’.-]*(?:\s+[\w'’.-]+){{0,5}},\s+{re.escape(part)}(?=[\s.?!]*$|,)", text))]
+    # "Somebody who has not run for ten years and wants to manage five kilometres": the second half tells more of the person.
+    real = [part for index, part in enumerate(real) if not index or "?" in part or not _MORE_OF_THEM.match(part)]
     # A piece of writing is one thing: in "a birthday message for my sister, funny but kind, with one joke" the rest says
     # how it should be, and no good message names it. Only a part that asks for something itself is a second one.
     from app.intent.writing import one_piece
 
-    if len(real) > 1 and one_piece(text):
+    if len(real) > 1 and (one_piece(text) or _A_TEXT.match(text)):
         real = [part for index, part in enumerate(real)
-                if not index or _asks(part) or _ORDERS.match(part) or _WANTS.search(part)]
+                if not index or "?" in part or _ORDERS.match(part) or _WANTS.search(part) or _asks(part) and not _TELLS_MORE.match(part)]
     return real if len(real) > 1 else []
+
+
+#: A text to be written, whatever kind: "Write a dialogue between a father and his daughter, who wants to give up her studies". What follows describes it; cut at the comma, "who wants to give
+#: up her studies" was a topic, and an explanation of the dialogue was hung below it (29 December 2026). Programs have rules of their own.
+_A_TEXT = re.compile(r"(?i)^\W*(?:(?:please|now|and|then|can\s+you|could\s+you|would\s+you|hayat|help\s+me(?:\s+to)?)[\s,]+)*(?:write|draft|compose|continue|finish|rewrite|reword)\b"
+                     r"(?![^.?!\n]{0,40}\b(?:function|program|script|class|code|method|query|regex|module|test|macro|formula)s?\b)")
+_TELLS_MORE = re.compile(r"(?i)^\s*(?:and\s+)?(?:who|whom|whose|which|where|when|while|why|how)\b[^?]*$")
+_MORE_OF_THEM = re.compile(r"(?i)^\s*(?:and\s+|but\s+|or\s+)?(?:wants?|needs?|likes?|hates?|loves?|has|have|is|are|was|were|cannot|can['’]t|doesn['’]t|never|always)\s+(?!(?:it|there|this|that|they|he|she|you|i|we)\b)")
+_BRACKETED = re.compile(r"\([^()\n]{0,200}\)|\[[^\[\]\n]{0,200}\]|`[^`\n]{1,200}`")
+_INSIDE, _INSIDE_BACK = {ord(","): "\ue000", ord(";"): "\ue001", ord("?"): "\ue002"}, {0xE000: ",", 0xE001: ";", 0xE002: "?", 0xE003: "and"}
 
 
 def _asks(part: str) -> bool:
@@ -566,6 +606,29 @@ _TONE = re.compile(
     r"|^\s*(?:(?:about|around|roughly|at\s+most|max(?:imum)?|under|up\s+to|no\s+more\s+than)\s+)?(?:\d[\d,]*|one|two|three|four|five|"
     r"six|seven|eight|nine|ten|a\s+few)\s+(?:short\s+|long\s+)?(?:words?|sentences?|lines?|paragraphs?|pages?|bullets?|bullet\s+points?)"
     r"(?:\s+(?:max|long|at\s+most|each|only))?\s*[.!]?$")
+_FEW = r"(?:\d[\d,]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|a\s+few|a\s+couple\s+of|some|half\s+an?)"
+#: How something is to be told, for whom and with what: "in about 200 words", "in three short paragraphs", "in plain English", "for a school magazine", "like a good teacher", "with an example".
+#: Such a part was taken for a topic no reply names. "Explain how a vaccine works, in about 200 words" was sent back twice, came out as three versions one below the other, 562 words, and
+#: ended "I could not properly cover: in about 200 words" (29 December 2026).
+_HOW_TOLD = re.compile(
+    r"(?i)^\s*(?:and\s+|but\s+|all\s+)?(?:"
+    rf"(?:(?:in|on|with|using)\s+)?(?:(?:about|around|roughly|approximately|at\s+least|at\s+most|max(?:imum)?(?:\s+of)?|minimum(?:\s+of)?|under|less\s+than|fewer\s+than|up\s+to|no\s+(?:more|less|fewer)\s+than|"
+    rf"between|only|just|exactly)\s+)*{_FEW}(?:\s*(?:-|–|to|and|or)\s*{_FEW})?\s+(?:(?:short|long|brief|simple|clear|numbered|full|small)\s+)*"
+    r"(?:words?|sentences?|lines?|paragraphs?|pages?|bullets?|bullet\s+points?|points?|steps?|minutes?|characters?|parts?|sections?)"
+    r"(?:\s+(?:or\s+(?:so|less|fewer|more)|long|max(?:imum)?|minimum|at\s+(?:most|least)|each|only|in\s+(?:total|all|length)))?"
+    r"|in\s+(?:very\s+|really\s+|good\s+)?(?:simple|plain|easy|everyday|normal|clear|short|your\s+own|my\s+own|layman['’]?s?|lay|non-?technical|other|basic)\s+(?:words?|terms?|language|english|sentences?|steps?|form|way)"
+    r"|in\s+(?:detail|depth|short|brief|general|full|a\s+nutshell|an?\s+(?:\w+\s+){1,2}(?:way|manner|style|tone|form))"
+    r"|for\s+(?:(?:an?|my|our|the|some|his|her|their|young|small|total|complete|absolute)\s+)*(?:[\w-]+\s+){0,2}(?:presentation|magazine|newspaper|newsletter|blog|website|class|lesson|school|course|homework|"
+    r"assignment|essay|report|talk|speech|podcast|video|post|flyer|leaflet|brochure|poster|child|children|kids?|beginners?|students?|pupils?|adults?|teenagers?|friends?|colleagues?|customers?|clients?|boss|"
+    r"manager|team|grandmother|grandma|granny|grandfather|grandpa|mother|mum|mom|dad|father|son|daughter|audience|readers?|somebody|someone|people|lay\s?(?:man|men|person|people)|non-?experts?|[\w-]*year[- ]olds?)"
+    r"(?:\s+(?:who|that|with|without|of|in|at|about|whose|[a-z]+ing)\b.{0,60})?"
+    r"|(?:just\s+)?(?:like|as)\s+(?:(?:if|though)\s+)?(?:an?|i|i['’]m|you|to|we|my)\b.{0,60}"
+    r"|with(?:out)?\s+(?:(?:an?|some|any|one|two|three|\d+|a\s+few|short|good|clear|concrete|simple|real|practical|everyday|too\s+many)\s+)*(?:examples?|analog(?:y|ies)|comparisons?|headings?|bullet\s+points?|bullets|"
+    r"jargon|formulas?|emojis?|introduction|conclusion|summary|title|headline|humou?r|technical\s+terms?)(?:\s+(?:and|or)\s+\w+(?:\s+\w+)?)?(?:\s+(?:(?:for\s+)?each(?:\s+of\s+them)?|(?:over|of|from|about|on|in)\b.{0,40}))?"
+    r"|(\w+)\s+by\s+\1|one\s+after\s+(?:the\s+other|another)|not\s+(?:just|only|merely|simply)\b.{0,60}|(?:one|each)(?:\s+\w+)?\s+(?:per|on\s+(?:a|its\s+own|one))\s+(?:line|row)"
+    r"|(?:like|such\s+as|e\.g\.|for\s+example)\s+[\[({\"'`\d].{0,120}"
+    r"|(?:please\s+)?(?:answer|reply)(?:\s+(?:it|me|this))?\s+(?:from|out\s+of|by|with|without|only|in|honestly|directly)\b.{0,60}|without\s+(?:any\s+|using\s+)*(?:tools?|a\s+search|searching|the\s+(?:web|internet)|looking\s+it\s+up)"
+    r")\s*[.!]?$")
 #: An order whatever its verb: "Retrieve the actual logs", "Determine whether ...", "Look into my ...".
 _ORDERS = re.compile(
     r"(?i)^\s*(?:and\s+|then\s+|also\s+)*(?!(?:in|on|at|by|for|from|with|of|to|as|if|when|while|after|before|since|"
@@ -683,7 +746,7 @@ _EXPLANATION_ASKED = re.compile(
     r"should|to|come)|what\s+(?:causes?|makes?|happens?|would\s+happen|if)|tell\s+me\s+(?:about|more|how|why))\b|"
     r"^\W*(?:(?:so|ok(?:ay)?|and|great|now|wait)[,\s]+)*what(?:'s|’s|\s+is|\s+are|\s+was|\s+were)\s+\S")
 #: An explanation nobody asked to be detailed: past this many words it is more than a definition.
-_EXPLAINED_WORDS = 60
+_EXPLAINED_WORDS = 30
 
 
 def _length_floor(question: str, depth: Depth) -> int:
@@ -711,10 +774,21 @@ def _length_floor(question: str, depth: Depth) -> int:
         "?" not in value and _PROBLEM.search(value) and len(value.split()) <= 12) else 0
 
 
+def _in_another_script(answer: str, question: str) -> bool:
+    """Whether most letters of the answer belong to another script than the question's."""
+    def latin(text: str) -> float:
+        letters = [letter for letter in text if letter.isalpha()]
+        return sum(letter < "\u0250" for letter in letters) / len(letters) if letters else 1.0
+
+    return (latin(question) >= .5) != (latin(answer) >= .5)
+
+
 def assess(answer: str, *, question: str = "", depth: Depth | None = None,
            topics: list[str] | None = None, finish_reason: str = "",
-           modes: set[str] | None = None) -> Completeness:
+           modes: set[str] | None = None, worked_out: bool = False) -> Completeness:
     """Decide whether this answer can be shown as finished.
+
+    ``worked_out``: a program ran for it. What it found may be one name.
 
     `finish_reason` is what the provider said about why generation stopped.
     Believed when it reports a length limit, and never relied on alone: a
@@ -722,10 +796,12 @@ def assess(answer: str, *, question: str = "", depth: Depth | None = None,
     of the text is the more honest witness of the two.
     """
     depth = depth if depth is not None else detect_depth(question, modes)
-    topics = topics if topics is not None else required_topics(question)
+    topics = topics if topics is not None else required_topics(without_closing_lines(question))
     body = str(answer or "").strip()
     words = body.split()
     result = Completeness(complete=True, depth=depth, word_count=len(words))
+    if topics and _in_another_script(body, question):
+        topics = []                                  # the words of an English question are not looked for in an Arabic answer
 
     if not body:
         result.complete = False
@@ -762,7 +838,9 @@ def assess(answer: str, *, question: str = "", depth: Depth | None = None,
     # A reply that asks for the missing detail is complete as it stands: "Book
     # it for tomorrow." got a clarifying question, was sent back twice as "45
     # words for a deep answer" and grew to 233 words.
-    if floor and (_asks_for_detail(body) or _checked_composite_witness(question, body)):
+    # So is what was worked out, and what a request wants in a form of its own ("end with these two lines: ANSWER: ..."): "Wren Bellamy", found by a program, was sent
+    # back as "15 words for a deep answer", and the whole table was typed once more, 56 seconds (sealed exam, 28 December 2026).
+    if floor and (worked_out or closing_lines(question) or _asks_for_detail(body) or _checked_composite_witness(question, body)):
         floor = 0
     if _says_composite(question, body) and not _checked_composite_witness(question, body):
         result.too_shallow = True
@@ -816,6 +894,59 @@ def answer_line_last(answer: str, question: str) -> str:
         return answer
     line = lines.pop(marked[-1])
     return "\n".join(lines).rstrip() + "\n\n" + line.strip()
+
+
+#: "End your reply with exactly these two lines:", and the lines below it, each with a name and a colon.
+_CLOSING_LEAD = (r"(?i)\b(?:end|finish|close|conclude)\s+(?:(?:your|the)\s+(?:reply|answer|response|message)\s+)?with\s+(?:exactly\s+)?(?:this|these|the\s+following)\s+"
+                 r"(?:\w+\s+)?lines?\b")
+_CLOSING_ASKED = re.compile(_CLOSING_LEAD + r"[^\n:]{0,40}:[ \t]*\n(?P<lines>(?:[ \t]*\w[\w /-]{0,30}:[^\n]*(?:\n|\Z)){1,5})")
+
+
+def closing_lines(question: str) -> list[str]:
+    """The lines a request wants at the end of the reply, as it wrote them: ["ANSWER: <your final answer>", "CONFIDENCE: <0-100>"].
+
+    The person asks for them in their own words; the same sentence inside a mail they pasted asks for nothing."""
+    from app.pasted import own_words
+
+    found = _CLOSING_ASKED.search(str(question or ""))
+    if found is None or re.search(_CLOSING_LEAD, own_words(question)) is None:
+        return []
+    return [line.strip() for line in found["lines"].splitlines() if line.strip()]
+
+
+#: "One line for each job", "each on its own line", "one per line": the form a list is to have.
+_LINE_EACH = re.compile(r"(?i)\b(?:one|a|an?\s+(?:own|new|separate)|its\s+own|single)\s+lines?\s+(?:for|per)\s+(?:each|every|\w+)\b|\bone\s+(?:\w+\s+)?(?:per|a|on\s+each)\s+line\b|"
+                        r"\bon\s+(?:a|an|its|their|his|her)\s+(?:own|separate|new)\s+lines?\b|\bon\s+separate\s+lines\b|\bone\s+line\s+each\b|\bline\s+by\s+line\b")
+
+
+def own_lines(answer: str, question: str) -> str:
+    """The items of a reply on lines of their own, where that was asked for and they came in one paragraph.
+
+    "Photos \u2014 Dario, Thursday. Offer \u2014 Yusuf, Tuesday." was the reply to "one line for each job: job, name, day" (office tasks, 28 December 2026)."""
+    from app.pasted import own_words
+    from app.research.sentences import split_sentences
+
+    text = str(answer or "").strip()
+    if "\n" in text or "```" in text or not _LINE_EACH.search(own_words(str(question or ""))):
+        return answer
+    parts = [part.strip() for sentence in split_sentences(text) for part in re.split(r"(?<=;)\s+", sentence) if part.strip()]
+    return "\n".join(part.rstrip(";") for part in parts) if len(parts) > 1 and max(map(len, parts)) <= 200 else answer
+
+
+def without_closing_lines(question: str) -> str:
+    """The request without its wish for closing lines: how a reply ends is no subject it has to cover."""
+    found = _CLOSING_ASKED.search(str(question or "")) if closing_lines(question) else None
+    return question if found is None else _WHEN_DONE.sub("", question[:found.start()].rstrip() + "\n\n" + question[found.end():]).strip()
+
+
+#: What is left of "When you are done, end your reply with ..." without its end.
+_WHEN_DONE = re.compile(r"(?i)(?:^|(?<=\n))[ \t]*(?:when|once|after|as\s+soon\s+as)\s+(?:you(?:['’]re|\s+are|\s+have|['’]ve)?\s+)?(?:done|finished|ready|answered|that)\b[^\n.?!]{0,30},?[ \t]*(?=\n|$)")
+
+
+def closing_line(name: str, answer: str) -> str:
+    """The line of a reply that begins with this name and a colon, "" when it has none."""
+    name = name.split(":", 1)[0].strip().casefold() + ":"
+    return next((line.strip() for line in reversed(str(answer or "").splitlines()) if line.strip(" \t*_`>#-").casefold().replace("**:", ":").startswith(name)), "")
 
 
 _IS_PRIME = re.compile(
@@ -903,6 +1034,11 @@ def _ends_finished(body: str) -> bool:
     # (live probe, 2026-12-15). Letters of scripts below U+2000 (Telugu, Arabic) count as words, not as closing marks.
     last_line = tail.splitlines()[-1].strip()
     if _LISTED_LINE.match(last_line) and len(last_line.split()) <= 15:
+        return True
+    # A letter ends with the name under its greeting: "Warmly," then "Ana". Sent back for the rest, the brain wrote "Let me know if you'd like
+    # any changes to the message!" behind the name (2026-12-28).
+    signed = [line.strip() for line in tail.splitlines() if line.strip()][-2:]
+    if len(signed) == 2 and signed[0].endswith(",") and len(signed[0].split()) <= 5 and len(last_line.split()) <= 5:
         return True
     # The same under its label on the line above: "Urdu:" then "میٹنگ جمعرات دوپہر کو منتقل ہو گئی" (live probe, 2026-12-15).
     if len(last_line.split()) <= 15 and re.search(r"[^\W\d_]", last_line) and not re.search(r"[A-Za-z]", last_line):
@@ -1185,7 +1321,30 @@ def tight_bold(text: str) -> str:
     return "".join(part if place % 2 else _LOOSE_BOLD.sub(r"**\1**", part) for place, part in enumerate(parts))
 
 
-def drop_repeated_paragraphs(answer: str, previous: str) -> str:
+_FENCED = re.compile(r"(?m)^[ \t]*```(?:text|txt|plaintext|plain)?[ \t]*\n(?P<inside>.*?)\n[ \t]*```[ \t]*$", re.S)
+#: What makes the inside of a block more than sentences: code, a prompt, a drawing, a table with columns, a path.
+_NO_PLAIN_TEXT = re.compile(r"(?m)[{}\[\]\\|<>`~]|\w\(|;\s*$|==|!=|\+=|^\s*(?:def|class|import|from|return|print|if|for|while|else|elif|try|SELECT|INSERT|UPDATE|CREATE|function|const|let|var|sudo|git|pip|npm|cd|curl|\$|>|#)(?:\s|$)|"
+                            r"[─│┌┐└┘├┤═║]|^(?:[^,\n]*,){3,}[^,\n]*$|\S {3,}\S|\S\t+\S|^\s*[\w.-]+\s*[:=]\s*\S+\s*$\n^\s*[\w.-]+\s*[:=]\s*\S+\s*$")
+_WANTS_A_BLOCK = re.compile(r"(?i)\b(?:code|block|script|program|snippet|template|file|csv|json|yaml|xml|html|sql|regex|command|ascii|diagram|poem|letter|e-?mail|message|post|table|copy|paste|format\w*|verbatim|word\s+for\s+word)\b")
+
+
+def without_needless_blocks(answer: str, question: str = "") -> str:
+    """Sentences and lists stand as such, not in a code block.
+
+    "- 50 GB plan: $774 ($64.50 × 12)" and the difference below it came in a block for code, in small fixed letters (live, twice on 29 December 2026)."""
+    if "```" not in str(answer or "") or _WANTS_A_BLOCK.search(question or ""):
+        return answer
+
+    def opened(match: re.Match[str]) -> str:
+        inside = match["inside"].strip("\n")
+        lines = [line for line in inside.split("\n") if line.strip()]
+        words = sum(len(re.findall(r"[^\W\d_]{2,}", line)) >= 2 for line in lines)
+        return inside if len(lines) > 1 and words * 10 >= len(lines) * 6 and not _NO_PLAIN_TEXT.search(inside) else match[0]
+
+    return _FENCED.sub(opened, answer)
+
+
+def drop_repeated_paragraphs(answer: str, previous: str, question: str = "") -> str:
     """Remove paragraphs copied from the previous reply.
 
     The model sometimes answers and then pastes a paragraph from its last
@@ -1193,6 +1352,13 @@ def drop_repeated_paragraphs(answer: str, previous: str) -> str:
     ended with the same "Mohsin, I hear you clearly now..." block. A paragraph
     that already appeared (or nearly so) in the previous reply is dropped;
     the reply is kept whole if nothing would be left.
+
+    What was asked for stays, said before or not: "how much does each one cost per GB?" lost the sentence with both
+    prices, because the reply before had told them unasked (28 December 2026). ``question``: what the reply answers.
+
+    The same sentence with other figures is a new one. "Red cards count double: the two red cards (9 and 4) add another 13, bringing the total to 51" was cut out of a hand of cards, for
+    the hand before had "(6 and 2) add another 8, bringing the total to 30", and the working jumped from 38 to 66 (found on 29 December 2026). A reply that works out a second case in the
+    form of the first keeps all its steps, also those that come out alike.
     """
     if not previous or not answer:
         return answer
@@ -1202,13 +1368,19 @@ def drop_repeated_paragraphs(answer: str, previous: str) -> str:
     earlier = [squash(part) for part in re.split(r"\n\s*\n", previous) if len(squash(part)) >= 60]
     if not earlier:
         return answer
-    kept = []
-    for part in re.split(r"\n\s*\n", answer):
-        text = squash(part)
-        repeated = len(text) >= 60 and any(
-            fuzz.ratio(text, old) >= 90 or (len(text) >= 120 and (text in old or old.startswith(text[:120])))
-            for old in earlier)
-        if not repeated:
-            kept.append(part)
-    result = "\n\n".join(part.strip() for part in kept if part.strip())
+    from app.topics import content_words
+
+    parts = re.split(r"\n\s*\n", answer)
+    figures = lambda value: re.findall(r"\d+(?:[.,:]\d+)*", value)  # noqa: E731
+    if any(len(text) >= 60 and fuzz.ratio(text, old) >= 80 and figures(text) != figures(old) for text in map(squash, parts) for old in earlier):
+        return answer
+    again = [len(text) >= 60 and any(
+        fuzz.ratio(text, old) >= 90 or (len(text) >= 120 and (text in old or old.startswith(text[:120])))
+        for old in earlier) for text in map(squash, parts)]
+    asked = set(content_words(question))
+    said = {word for part, repeated in zip(parts, again) if not repeated for word in content_words(part)}
+    for place, part in enumerate(parts):
+        if again[place] and (answers := asked & set(content_words(part)) - said):
+            again[place], said = False, said | answers
+    result = "\n\n".join(part.strip() for part, repeated in zip(parts, again) if part.strip() and not repeated)
     return result or answer

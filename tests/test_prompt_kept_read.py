@@ -237,3 +237,45 @@ def test_an_exchange_from_long_ago_comes_back_right_before_his_message(talk, mon
     # What comes back is read after this message's notes, so what the server has read already stays as it was.
     assert whole.index("which wood glue holds best on an oak table outside?") > whole.index(TURN_MARK)
     assert prompt[-1] == ("user", "back to the wood glue for the oak table: how long must it dry?")
+
+
+def test_the_first_request_has_the_start_read_by_itself_and_no_other_does(monkeypatch):
+    """One message after the other left no quiet second: each read all of its prompt again, 20 seconds (measured 29 December 2026)."""
+    primer, sent = _server(monkeypatch)
+    monkeypatch.setattr(prompt_cache, "IDLE_SECONDS", 60)
+    turn, other = _prompt(("user", "hi")), {"model": "brain", "messages": [{"role": "user", "content": "review this"}]}
+    primer.before("http://local", turn)
+    assert primer.ready("http://local", turn) is True
+    url, body = sent[0]
+    assert url.endswith("/api/generate") and body["raw"] is True and body["options"]["num_predict"] == 1
+    assert body["prompt"].rstrip("<").endswith("be kind.") and "hi" not in body["prompt"].split(STANDING_MARK)[1]                       # the shared start and no word more
+    primer.after("http://local", turn)
+    for next_one in (turn, other, _prompt(("user", "and now?")), other, turn):                                              # another prompt between does not take it away
+        primer.before("http://local", next_one)
+        assert primer.ready("http://local", next_one) is False
+        primer.after("http://local", next_one)
+    assert len(sent) == 1
+    primer.reloaded("http://local", "brain")                                                                                # after a rest it was unloaded
+    primer.before("http://local", turn)
+    assert primer.ready("http://local", turn) is True and len(sent) == 2
+
+
+def test_reading_the_start_can_be_stopped_and_a_failure_stops_nothing(monkeypatch):
+    import threading
+
+    from app.models.streaming import GenerationCancelled
+
+    primer, _sent = _server(monkeypatch)
+    turn, stop, let_go = _prompt(("user", "hi")), threading.Event(), threading.Event()
+    primer._poster = lambda url, body: let_go.wait(5) and SimpleNamespace(status_code=200)
+    primer.before("http://local", turn)
+    threading.Timer(0.1, stop.set).start()
+    began = time.monotonic()
+    with pytest.raises(GenerationCancelled):
+        primer.ready("http://local", turn, stop)
+    assert time.monotonic() - began < 2
+    let_go.set()
+    broken, _ = _server(monkeypatch)
+    broken._poster = lambda url, body: SimpleNamespace(status_code=500)
+    broken.before("http://local", turn)
+    assert broken.ready("http://local", turn) is False and broken.ready("http://local", turn) is False                       # tried once; the request itself reads everything

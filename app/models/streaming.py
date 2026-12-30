@@ -61,6 +61,11 @@ class PublicTextFilter:
         return "".join(output)
 
 
+def without_working(text: str) -> str:
+    """A whole reply without its private working, for an answer that did not come through the stream."""
+    return re.sub(r"(?is)<(think|analysis)>.*?(?:</\1>\s*|$)|</(?:think|analysis)>", "", str(text or ""))
+
+
 _stream: ContextVar[tuple | None] = ContextVar("hayat_answer_stream", default=None)
 #: More events that stop the model calls made inside them, innermost last: the turn's own (set when the owner takes
 #: the request back or replaces it, app/turns.py) and the agent task's (its cancel_current(), app/agent/core.py).
@@ -272,8 +277,24 @@ def generate_answer(provider, messages, *, stream: bool = True, **kwargs):
     return result
 
 
+#: A reply is looked at every so many characters while it is written, and ended when at least this many of them only say again what stood before.
+LOOK_EVERY, SAID_AGAIN = 1500, 1200
+
+
+def says_it_again(text: str) -> bool:
+    """Whether a reply has gone round in a circle for so long that the text guard (app/repetition.py) cuts it whatever comes next.
+
+    Without this it went on to its last word part: up to 4,096 of them, nearly two minutes, for a text that is thrown away."""
+    from app.repetition import without_runaway
+
+    return len(text) - len(without_runaway(text)) >= SAID_AGAIN
+
+
 def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
-    """Consume a local stream after enforcing the request boundary."""
+    """Consume a local stream after enforcing the request boundary.
+
+    Where functions were offered with the request, a call to one comes back in the response's ``tool_calls``; a call nobody
+    offered is still an error."""
     from app.policy.cost import require_local_endpoint
     require_local_endpoint(provider.base_url)
     # Captured here: the watcher below runs on its own thread, which cannot see this one's context.
@@ -284,10 +305,12 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
     payload = dict(payload, stream=True)
     headers = provider.headers if compatible else {}
     content = []
+    called: list[dict[str, Any]] = []
     public = PublicTextFilter()
     done = False
     final = {}
-    size = 0
+    size = looked = 0
+    circling = False
     stop_monitor = threading.Event()
     try:
         with httpx.stream("POST", endpoint, json=payload, headers=headers, timeout=provider.timeout, trust_env=False, verify=verify_for(endpoint)) as response:
@@ -335,7 +358,9 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
                         message = packet.get("message") or {}
                         text = message.get("content") or ""
                         if message.get("tool_calls"):
-                            raise ModelError("Unexpected tool proposal in conversation stream")
+                            if not payload.get("tools"):
+                                raise ModelError("Unexpected tool proposal in conversation stream")
+                            called.extend(message["tool_calls"])
                         final = packet
                         done = bool(packet.get("done"))
                     if packet.get("model"):
@@ -347,7 +372,10 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
                     if visible:
                         content.append(visible)
                         on_chunk(visible)
-                    if done:
+                    if size - looked >= LOOK_EVERY:
+                        looked = size
+                        circling = says_it_again("".join(content))
+                    if done or circling:
                         break
             finally:
                 stop_monitor.set()
@@ -362,18 +390,20 @@ def stream_local(provider, payload, *, compatible=False, on_chunk, cancel=None):
         stop_monitor.set()
     if cancelled(events):
         raise GenerationCancelled("Response cancelled")
-    if not done:
+    if not (done or circling):
         raise ModelError("Local response stream ended before completion")
     tail = public.feed("", final=True)
     if tail:
         content.append(tail)
         on_chunk(tail)
-    if not compatible:
+    if circling and not done:
+        _log.info("a reply that went round in a circle was ended after %d characters", size)      # leaving the stream ends the writing on the server too
+    elif not compatible:
         from app.models.local import _note_generation
 
         # The server's own token count and timing, for the Mind window, and whether it had to load the model first.
         _note_generation(final, payload["model"], provider.base_url)
-    return ModelResponse("".join(content), final.get("model", payload["model"]), provider.name,
+    return ModelResponse("".join(content), final.get("model", payload["model"]), provider.name, tool_calls=called,
         usage=final.get("usage", {}) if compatible else {
             "prompt_tokens": final.get("prompt_eval_count"), "completion_tokens": final.get("eval_count")},
         finish_reason=str(final.get("finish_reason" if compatible else "done_reason") or "stop"))

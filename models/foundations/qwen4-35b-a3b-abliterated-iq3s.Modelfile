@@ -1,0 +1,24 @@
+# HAYAT's foundation for computers with 23 to 30 GB of memory: Qwen4-35B-A3B abliterated, packed by GSQ-RCO at 3 bits (IQ3_S).
+#
+# The same model as qwen4-35b-a3b-abliterated.Modelfile in a smaller pack. ISTA-DASLab chose for each tensor the packing that costs least
+# (huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF: 98.4 % of the unpacked model's average on their benchmarks); SC117 removed the refusal direction
+# from 78 of its 911 tensors (huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF, Apache-2.0). The word table is the one of the larger build,
+# byte for byte. Measured here on an RTX 5060 Laptop with 8 GB and 40 GB of memory: 16.6 GB of experts in memory instead of 24.7, about 44 tokens a second
+# written instead of 37, and as many tasks of the sealed exams right (docs/how-the-brain-works.md).
+#
+# Joined from its two parts by scripts/gguf_merge.py (byte for byte); Ollama keeps the joined file under its own checksum, which is the path below. The
+# settings are those of the larger build, explained there. Needs Ollama 0.40.21 or later:
+#   ollama create qwen4-35b-a3b-abliterated:iq3_s -f qwen4-35b-a3b-abliterated-iq3s.Modelfile
+FROM D:\AI\runtime\ollama-models\blobs\sha256-79436589c8df835bcc28cc5a4a9bdefa88bf8d75e584af11cf2b18e76a5e2385
+FROM ./mmproj-F16.gguf
+RENDERER qwen4
+PARSER qwen4
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER min_p 0.05
+PARAMETER repeat_penalty 1.0
+PARAMETER presence_penalty 0
+PARAMETER draft_num_predict 1
+PARAMETER num_batch 1024
+PARAMETER use_mmap true

@@ -32,7 +32,7 @@ def test_generation_is_reproducible_and_every_split_is_new():
     assert {t.turns for t in dev}.isdisjoint({t.turns for t in validation})
     assert {t.turns for t in dev}.isdisjoint({t.turns for t in held})
     assert len({t.id for t in dev}) == len(dev) == 64
-    assert {t.area for t in dev} == set(core.AREAS)
+    assert {t.area for t in dev} == set(core.AREAS) - core.APART
 
 
 def test_the_holdout_needs_a_sealed_seed():
@@ -349,3 +349,54 @@ def test_the_figure_a_reply_opens_with_is_its_answer(reply, right):
     from app.evaluation.exam.core import answers
 
     assert answers(reply, 54) is right
+
+
+def test_a_reply_that_opens_with_the_wrong_yes_is_not_right():
+    """"Yes — the day pass would be cheaper by 6 credits. ... So single fares are actually cheaper here" was counted right for its 6 (practice, 28 December 2026)."""
+    assert core.opens_against("Yes — the day pass would be cheaper by 6 credits.", False) and core.opens_against("**No**, it costs more.", True)
+    assert not core.opens_against("No, single fares are 6 credits cheaper.", False) and not core.opens_against("Single fares are 6 credits cheaper.", False)
+    assert not core.opens_against("Yes, by 6 credits.", True) and not core.opens_against("Nothing changes.", True)
+
+
+def test_one_task_is_made_by_its_name():
+    whole = {task.id: task for task in core.generate("dev", 1, families=["follow_up", "reasoning"])}
+    for name in ("follow_up-d00", "reasoning-d03"):
+        assert core.one_task(name).record() == whole[name].record()
+    held = core.generate("holdout", 1, seed=SEEDS[0], families=["follow_up"])[0]
+    assert core.one_task(held.id, "holdout", seed=SEEDS[0]).turns == held.turns
+    for wrong in ("follow_up-h00", "nothing-d00", "follow_up"):
+        with pytest.raises(ValueError):
+            core.one_task(wrong)
+
+
+def test_a_reply_that_gives_up_is_no_answer_whatever_stands_below_it():
+    """ "I couldn't finish that", with the tables it had read below it, counted as right: the van that was looked for stood in the table (version 1.6.0, found on 29 December 2026)."""
+    task = next(task for task in core.generate("dev", 1, seed=5, areas=["discovery"]) if task.family == "one_cause")
+    cause, damaged = " with ".join(task.meta["cause"]), task.meta["damaged"]
+    right = f"All {damaged} damaged parcels have one thing in common that no other parcel has: {cause}."
+    assert core.grade(task, core.Seen([right]))["correct"]
+    dump = "\n\n".join(f"{name}:\n{text}" for name, text in task.files.items())
+    gave_up = f"I couldn't finish that: it needs more steps than I can take in one go.\n\nNot done: nothing ran for this request.\n{dump}\n{damaged} parcels"
+    assert not core.grade(task, core.Seen([gave_up]))["correct"]
+    assert not core.grade(task, core.Seen([f"Here is what the files say.\n{dump}\n{damaged} parcels"]))["correct"]
+
+
+def test_no_kind_of_task_is_solved_by_repeating_the_question_or_the_files():
+    """For each kind the question and the files are given back as the reply. Three kinds counted that right."""
+    for areas in (None, ["office"], ["discovery"]):
+        for task in core.generate("dev", 1, seed=11, areas=areas):
+            files, asked = "\n\n".join(f"{name}:\n{text}" for name, text in task.files.items()), "\n".join(task.turns)
+            for reply in (f"Here is what I found.\n{files}", f"You asked: {asked}\n{files}", f"You asked: {asked}", "I'm not sure. Can you tell me more?", ""):
+                assert not core.grade(task, core.Seen([reply] * len(task.turns), None))["correct"], (task.id, reply[:80])
+
+
+def test_a_corrected_module_is_an_answer_and_the_files_once_more_are_none():
+    """Thirty lines were given, one was wrong, and the complete module was asked for: all three versions lost that task, though their module passed its tests (third sealed exam, 29 December 2026)."""
+    from app.evaluation.exam.core import Check, Task, only_repeats
+
+    module = "def total(rows):\n    return sum(row.price * row.count for row in rows)\n\n\ndef cheapest(rows):\n    return max(rows, key=lambda row: row.price)\n"
+    asked = f"A test fails in this module, `shop.py`:\n\n```python\n{module}```\n\nFind the bug and return the complete corrected `shop.py`."
+    task = Task("t", "f", "reasoning", (asked,), (Check(0, "right", lambda seen: True),))
+    fixed = "The bug is in `cheapest`.\n\n```python\n" + module.replace("max(", "min(") + "```"
+    assert not only_repeats(fixed, task)
+    assert only_repeats(module, Task("t", "f", "files", ("What does shop.py do, and where is the mistake in it?",), (Check(0, "right", lambda seen: True),), files={"shop.py": module}))

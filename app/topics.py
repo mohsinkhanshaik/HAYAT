@@ -330,6 +330,42 @@ _RETURN_FILLER = frozenset("""
 go going get getting come coming back return returning revisit revisiting remember recall earlier before yesterday
 last time morning question topic thing discussion conversation chat discussed talked talking mentioned asked
 """.split())
+#: What a message says about its own subject being another one, no word of that subject: "unrelated, but quick: what's 61 times 33?".
+_NEW_TOPIC_FILLER = _RETURN_FILLER | frozenset("unrelated quick quickly different subject something anything else way btw another separate thing switch switching gears topics note forget moving let's talk".split())
+#: A message that opens by putting something right or by going on with a list: "oh wait, I misread the ticket, it's 20:45, not 19:35", "and 4.90 for olives", "Et si j'en donne 22 ?".
+_GOES_ON_HERE = re.compile(
+    r"(?i)^\W*(?:(?:oh|ah|ok(?:ay)?|sorry|no|hmm+|oops|ugh|wait|hang\s+on|hold\s+on)[,.!\s]+)*(?:"
+    r"scratch\s+that\b|(?:my\s+)?(?:mistake|bad)\b|correction\b|i\s+(?:misread|misspoke|mistyped|mixed\s+up|got\s+(?:it|that)\s+wrong|was\s+(?:looking\s+at|reading)\s+the\s+wrong)\b"
+    r"|(?:it|that)(?:['’]?s|\s+is|\s+was)\s+[^.?!]{1,40}?,?\s+not\s+\S|(?:and|plus|et|und|y|e)\s+(?!(?:you|yours?)\b))")
+#: Somebody or something that the message itself does not name: "a short text to her", "two hours before it leaves".
+_SOMEONE_HERE = re.compile(r"(?i)\b(?:him|her|hers|his|he|she)\b")
+_SOMETHING_HERE = re.compile(r"(?i)\b(?:before|after|until|till|when|once|while|unless|with|without|for|about|from|on)\s+it\b(?!\s+(?:rains?|snows?|is|was|gets?|starts?\s+(?:to\s+)?(?:rain|snow)))")
+_NAMES_SOMEBODY = re.compile(r"\b(?:my|our|your|the|a|an|this|that)\s+\w+|(?<![.!?]\s)(?<!^)\b(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|"
+                             r"September|October|November|December|I\b)[A-ZÀ-Þ]\w{2,}")
+
+
+def goes_on_here(text: str) -> bool:
+    """Whether a message puts something right or goes on with what was just said: it says nothing outside its own conversation."""
+    return _GOES_ON_HERE.search(str(text or "").strip()) is not None
+
+
+def rests_on_this_talk(text: str, before: str = "") -> bool:
+    """Whether only the conversation going on can say what a message means.
+
+    It puts something right, goes on with "and ...", ends the sentence that the message ``before`` had left open, or says "her" or "before it leaves" without naming anybody or
+    anything that could be. Such messages were filed under a new subject, and in the next conversation a message with the same words went back there: "Can you write a short text to
+    her confirming Friday?" got the exchange about another person, "it's 20:45, not 19:35" another flight (28 December 2026: 41 of 159 messages of the exam's conversations)."""
+    from app.unfinished import breaks_off, unfinished
+
+    value = " ".join(str(text or "").split())
+    if before and (unfinished(before) or breaks_off(before)) or goes_on_here(value):
+        return True
+    named = _NAMES_SOMEBODY.search(value)
+    someone, something = _SOMEONE_HERE.search(value), _SOMETHING_HERE.search(value)
+    return bool(someone and not _NAMES_SOMEBODY.search(value[:someone.start()].replace("a short", "").replace("a message", ""))
+                or something and not (named and named.start() < something.start() and re.match(r"[A-ZÀ-Þ]", named.group())))
+
+
 _CORRECTION = re.compile(
     r"(?i)^(?:(?:no|nope|nah|sorry|actually|wait|hey|hayat)[,.!\s]+)*(?:i\s+(?:mean|meant|was\s+asking|was\s+talking)"
     r"|i\s+(?:didn['’]?t|dint|did\s+not)\s+(?:ask|mean|say|want)|that(?:'s|’s|\s+is|\s+was)\s+not\s+what\s+i"
@@ -1000,8 +1036,12 @@ class ConversationTopics:
                 person = person_match.group("who").lower() + (f" {person_match.group('name')}" if person_match.group("name") else "")
 
             def best_other(words: dict[str, float]) -> tuple[sqlite3.Row | None, float]:
+                """The earlier topic that fits best: one of this conversation before one of another. "Back to that: when does the final start?" went to last week's final."""
                 scored = sorted(((similarity(words, json.loads(row["terms_json"] or "{}")), row) for row in candidates),
                                 key=lambda pair: pair[0], reverse=True)
+                if conversation is not None and not fresh:
+                    own = [pair for pair in scored if pair[0] >= 0.2 and pair[1]["conversation_id"] == conversation["conversation_id"]]
+                    scored = own or scored
                 return (scored[0][1], scored[0][0]) if scored and scored[0][0] > 0 else (None, 0.0)
 
             def shared(words: dict[str, float], row: sqlite3.Row | None) -> int:
@@ -1013,6 +1053,18 @@ class ConversationTopics:
 
             active_score = similarity(message_terms, json.loads(active["terms_json"] or "{}")) if active is not None else 0.0
             near: dict[str, float] = {}
+
+            def named_only_there(row: sqlite3.Row) -> bool:
+                """Whether the message speaks of something that the earlier topic is about and the current one is not.
+
+                Two talks about the same two phone plans, the second with other prices: "if Brisk drops to $16.70, what's the difference per GB?" went back to
+                the first, because "drops" and "difference" had been said there too, and was worked out with its price (28 December 2026). What the message
+                names is known where they are now; a verb that only the earlier talk had met is no reason to leave."""
+                if active is None or not shared(message_terms, active):
+                    return True
+                here, there = (json.loads(one["terms_json"] or "{}") for one in (active, row))
+                about = terms(f"{row['title']} {row['subject']}")
+                return any(there.get(key, 0.0) >= 0.3 and here.get(key, 0.0) < 0.3 and key in about for key in message_terms if not key.startswith("#"))
 
             def closeness(rows: list[sqlite3.Row]) -> dict[str, float] | None:
                 """How close the message is in meaning to each topic: to the nearest of the owner's last messages
@@ -1150,7 +1202,7 @@ class ConversationTopics:
             if not relation and not fresh and _CHANGES_FACT.match(value):
                 other, score = best_other(message_terms)
                 if (other is not None and score > active_score and shared(message_terms, other) >= 1
-                        and keeps_meaning(other, said_so=True)):
+                        and named_only_there(other) and keeps_meaning(other, said_so=True)):
                     relation, topic, confidence = "return", other, 0.75
                     reasons.append(f"updates something said in “{other['title']}” (match {score:.2f})")
             if (not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW
@@ -1182,7 +1234,7 @@ class ConversationTopics:
                 reasons.append("answers what HAYAT just asked")
             if not relation and _NEW_TOPIC.search(value):
                 said_new = True
-                other, score = best_other(message_terms)
+                other, score = best_other({key: weight for key, weight in message_terms.items() if key.lstrip("#") not in {_stem(word) for word in _NEW_TOPIC_FILLER}})
                 # Two shared words, as every other return needs: on "python" alone, "Let's talk about Python lists"
                 # went back to another session's "kill a stuck Python process", and the list questions after it were
                 # answered with process-killing code (live stress test, 2026-11-15).
@@ -1204,14 +1256,23 @@ class ConversationTopics:
                 # greeting's empty topic instead of leaving an empty topic behind.
                 relation, topic, confidence = "new_topic", active, 0.8
                 reasons.append("the first subject of this conversation")
+            if not relation and active is not None and not fresh and gap is not None and gap <= ANCHOR_WINDOW:
+                last = db.execute("SELECT text FROM topic_messages WHERE session_id=? AND role='user' ORDER BY id DESC LIMIT 1", (session_id,)).fetchone()
+                if rests_on_this_talk(value, str(last["text"] or "") if last is not None else ""):
+                    relation, topic, confidence = "continue", active, 0.75
+                    reasons.append("only this conversation says what it means")
             if not relation and active is not None and not fresh:
                 other, score = best_other(message_terms)
                 words_return = (other is not None and score >= RETURN_THRESHOLD and score > active_score + 0.2
                                 and shared(message_terms, other) >= 2)
                 # Asked only when the words would go back: a topic that shares the words but not the meaning neither
                 # takes the message nor pulls it out of the current topic.
-                refused = words_return and not keeps_meaning(other)
-                if active_score >= CONTINUE_THRESHOLD and not (other is not None and score >= active_score + 0.35
+                of_both = words_return and not named_only_there(other)
+                refused = words_return and (of_both or not keeps_meaning(other))
+                if of_both:
+                    relation, topic, confidence = "continue", active, 0.8
+                    reasons.append(f"speaks of what the current topic is about; the earlier talk about it, “{other['title']}”, stays where it is")
+                elif active_score >= CONTINUE_THRESHOLD and not (other is not None and score >= active_score + 0.35
                                                                and not refused):
                     relation, topic, confidence = "continue", active, min(0.95, 0.5 + active_score / 2)
                     reasons.append(f"shares its subject with the current topic (match {active_score:.2f})")

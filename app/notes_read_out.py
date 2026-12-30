@@ -36,6 +36,11 @@ _I_PLAN = re.compile(
 _PLAN = re.compile(
     r"(?i)\b(?:best|better|good|right)\s+(?:approach|response|reply|answer)\s*(?::|is\s+to\b|would\s+be\b)|\bkeep\s+(?:it|this|the\s+(?:reply|answer|response))\s+(?:short|brief|simple|warm|light|casual|natural|conversational|concise)\b"
     r"|\bthe\s+(?:question|request|message|phrasing)\s+(?:as\s+stated|is\s+(?:ambiguous|casual|unclear|short))\b")
+#: "The user wants me to compare two plans. Let me calculate ...": what somebody tells themselves before they answer.
+_LET_ME = re.compile(r"(?i)\b(?:let\s+me|I(?:['’]ll|\s+will|\s+should|\s+need\s+to|\s+have\s+to))\s+[a-z]+")
+#: The last of it: what stands below "Let me present this clearly." is the answer.
+_NOW_THE_ANSWER = re.compile(r"(?i)\b(?:let\s+me|I(?:['’]ll|\s+will|\s+should|\s+need\s+to)|now\s+I(?:['’]ll|\s+will)?)\s+(?:now\s+|just\s+|simply\s+)?(?:present|write|give|craft|compose|phrase|format|put|state|summari[sz]e|draft|provide|answer|respond|reply)\b"
+                             r"[^.!?\n]{0,90}[.!:]?\s*$")
 #: In a story or a letter people are spoken about, and somebody plans what to say.
 _A_PIECE = re.compile(r"(?i)\b(?:story|stories|poem|scene|dialogue|script|letter|diary|monologue|novel|chapter|lyrics|song|role-?play|pretend|imagine|character|persona)\b")
 _TO_THEM = re.compile(r"(?i)\byou(?:rself|rs|r)?\b")
@@ -69,12 +74,22 @@ def thinking_aloud(reply: str, question: str = "") -> bool:
     about = _ABOUT_THEM.search(before)
     if about is None or about.start() > 200 or re.search(r"(?i)\buser\b", about[0]) and re.search(r"(?i)\busers?\b", str(question or "")):
         return False
-    return _I_PLAN.search(before) is not None or _ASKED_ME.search(before) is not None and _PLAN.search(before) is not None
+    if _I_PLAN.search(before) or _ASKED_ME.search(before) and _PLAN.search(before):
+        return True
+    return about.start() <= 12 and re.match(r"(?i)the\s+user\b", about[0]) is not None and _LET_ME.search(said) is not None
+
+
+def answer_below(reply: str) -> str:
+    """The answer below thinking that ends by announcing it ("... Let me present this clearly."); "" when nothing announces one."""
+    parts = [part.strip() for part in re.split(r"\n\s*\n", str(reply or "")) if part.strip()]
+    last = max((at for at, part in enumerate(parts) if _NOW_THE_ANSWER.search(part)), default=-1)
+    rest = "\n\n".join(parts[last + 1:])
+    return rest if last >= 0 and len(rest.split()) >= 3 and not any(sign.search(rest) for sign in (_ABOUT_THEM, _I_PLAN)) else ""
 
 
 def after_the_thinking(reply: str) -> str:
     """The answer, when it stands in paragraphs of its own after the thinking; "" otherwise."""
     parts = [part.strip() for part in re.split(r"\n\s*\n", str(reply or "")) if part.strip()]
-    last = max((at for at, part in enumerate(parts) if any(sign.search(part) for sign in (_ABOUT_THEM, _I_PLAN, _PLAN))), default=-1)
+    last = max((at for at, part in enumerate(parts) if any(sign.search(part) for sign in (_ABOUT_THEM, _I_PLAN, _PLAN, _NOW_THE_ANSWER))), default=-1)
     rest = "\n\n".join(parts[last + 1:])
     return rest if len(rest.split()) >= 5 else ""

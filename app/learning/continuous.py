@@ -1172,6 +1172,9 @@ class ContinuousLearner:
         except Exception as exc:
             self.last_maintenance = {"at": datetime.now(UTC).isoformat(), "error": type(exc).__name__}
             log_swallowed(_log, "continuous learning maintenance")
+        settled = self.settle_contradictions(limit=6)
+        if settled.get("looked_at"):
+            self.last_maintenance["contradictions"] = settled
         # Spaced retention practice (app/memory/retention.py): can its memories still be recalled from their key words?
         retention = getattr(self.runtime, "retention", None)
         if retention is not None:
@@ -1189,6 +1192,15 @@ class ContinuousLearner:
                     self.last_maintenance["code_scan"] = {"new": scanned["new"], "open": scanned["open_by_severity"]}
             except Exception:
                 log_swallowed(_log, "daily security scan of HAYAT's own code")
+        # Once a month: is there a better brain, or something new for the one HAYAT has (app/models/model_watch.py)?
+        watch = getattr(self.runtime, "model_watch", None)
+        if watch is not None and not os.environ.get("HAYAT_TEST_SANDBOX"):
+            try:
+                if watch.due():
+                    found = watch.look()
+                    self.last_maintenance["new_models"] = len(found["for_my_brain"]) + len(found["new_models"])
+            except Exception:
+                log_swallowed(_log, "the monthly look for new models")
         # Forecasts whose check date has come: find out what actually happened (app/forecasts.py).
         forecasts = getattr(self.runtime, "forecasts", None)
         if forecasts is not None:
@@ -1197,6 +1209,24 @@ class ContinuousLearner:
                     lambda topic: self.enqueue(topic, source="forecast_check", priority=55))
             except Exception:
                 log_swallowed(_log, "queuing forecast checks")
+
+    def settle_contradictions(self, limit: int = 6) -> dict[str, int]:
+        """Let the brain go through open contradictions in what was learned (app/research/settling.py); counts of what came of it."""
+        knowledge, model = getattr(getattr(self.runtime, "research", None), "knowledge", None), getattr(self.runtime, "model", None)
+        if model is None or not hasattr(knowledge, "unsettled"):
+            return {}
+        from app.execution import execution_scope
+        from app.research.settling import settle
+
+        def look_up(question: str) -> bool:
+            return public_learning_topic(question) and self.enqueue(question, source="reflection_conflict", priority=60)
+
+        try:
+            with execution_scope(principal="BACKGROUND_LEARNER", task_id=None):
+                return settle(knowledge, model, limit=limit, look_up=look_up, stopping=lambda: self._stop.is_set() or self.paused)
+        except Exception:
+            log_swallowed(_log, "settling contradictions in what was learned")
+            return {}
 
     def _refresh_reference_packs_if_due(self) -> None:
         """Re-verify curated official facts before they expire (at most every six hours)."""
@@ -1658,17 +1688,18 @@ def reflection_topics(runtime: Any, limit: int = 2) -> list[tuple[str, str, int]
     if knowledge is None:
         return []
     candidates: list[tuple[str, str, int]] = []
-    try:
-        for conflict in knowledge.conflicts(unresolved_only=True, limit=limit):
-            if topic := conflict_resolution_topic(conflict):
-                candidates.append((topic, "reflection_conflict", 65))
-    except Exception:
-        log_swallowed(_log, "reading knowledge conflicts for reflection")
+    if getattr(runtime, "model", None) is None:            # with a brain, contradictions are settled first (settle_contradictions)
+        try:
+            for conflict in knowledge.conflicts(unresolved_only=True, limit=limit):
+                if topic := conflict_resolution_topic(conflict):
+                    candidates.append((topic, "reflection_conflict", 65))
+        except Exception:
+            log_swallowed(_log, "reading knowledge conflicts for reflection")
     if len(candidates) < limit:
         try:
             for entry in knowledge.stale_entries(limit=limit - len(candidates)):
                 query = " ".join(str(entry.get("query") or "").split())[:360]
-                if query:
+                if query and entry.get("used", True):
                     candidates.append((
                         f"Refresh and verify with current primary evidence: {query}",
                         "reflection_stale", 30,

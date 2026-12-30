@@ -71,7 +71,8 @@ def test_the_plan_reads_the_programs_and_the_reply_answers_from_the_reading(tmp_
     seen = list_processes("python", match="starts", limit=50)
     assert seen["running"] and any(item["pid"] == os.getpid() for item in seen["matched"]) or \
         seen["matched_count"] > 50
-    assert all(set(item) <= {"name", "pid", "memory_mb", "cpu_percent"} for item in seen["matched"]), \
+    assert next(item for item in seen["matched"] if item["pid"] == os.getpid())["part_of_hayat"].startswith("HAYAT") if seen["matched_count"] <= 50 else True
+    assert all(set(item) <= {"name", "pid", "memory_mb", "cpu_percent", "part_of_hayat"} for item in seen["matched"]), \
         "names, ids and memory only: a command line can hold a password"
     assert render(seen).startswith("Yes, ") and "running now" in render(seen)
     nothing = list_processes("zz-no-such-program-zz", match="contains")

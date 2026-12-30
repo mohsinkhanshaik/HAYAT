@@ -118,14 +118,13 @@ self-observation and self-improvement are not claims of subjective consciousness
 
 RENDERER qwen4
 PARSER qwen4
-# Qwen's recommended sampling, with mild repetition control.
+# Qwen's recommended sampling; what is less than a twentieth as likely as the best choice is left out.
 PARAMETER temperature 1
 PARAMETER top_k 20
 PARAMETER top_p 0.95
-PARAMETER min_p 0
+PARAMETER min_p 0.05
 PARAMETER presence_penalty 0
-PARAMETER repeat_penalty 1.1
-PARAMETER repeat_last_n 64
+PARAMETER repeat_penalty 1.0
 # Draft one token ahead with the multi-token-prediction head (Ollama's default is 4; drafts 3 and 4 were rarely
 # accepted, and each rejected draft costs time). The main model checks every draft, so answers do not change.
 PARAMETER draft_num_predict 1

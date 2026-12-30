@@ -51,7 +51,9 @@ def test_greeted_requests_are_done():
     assert router.route("good evening hayat, remind me to call Sam at 9", SessionState()).classification_source == "reminders"
     opened, plain = router.route("hi, open notepad", SessionState()), router.route("open notepad", SessionState())
     assert opened.intent is plain.intent and opened.goal == plain.goal
-    assert "how about you" in router.route("hi, how are you?", SessionState()).response.lower()                        # small talk stays small talk
+    from app.presence import _HOW_ARE_YOU
+
+    assert router.route("hi, how are you?", SessionState()).response in _HOW_ARE_YOU                        # small talk stays small talk, whichever phrase it draws
 
 
 # ---------------------------------------------------------------------- the clock

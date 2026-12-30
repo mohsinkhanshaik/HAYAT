@@ -283,6 +283,36 @@ def test_a_gui_turn_runs_off_the_tk_thread_and_reports_back_onto_it():
     assert "concurrency.thread(" in send and "daemon=True" in send
 
 
+def test_text_recognition_reads_one_picture_at_a_time(tmp_path, monkeypatch):
+    """Two readings at once: Windows aborted one of them, and both used the same helper pictures (found 2026-12-25)."""
+    from PIL import Image
+
+    from app.perception.camera import ocr
+
+    inside, together, texts = [], [], []
+
+    class Recogniser:
+        available = True
+
+        def read(self, path):
+            inside.append(path)
+            together.append(len(inside))
+            time.sleep(.01)
+            inside.remove(path)
+            return {"available": True, "text": "12345", "lines": ["12345"]}
+
+    picture = tmp_path / "receipt.png"
+    Image.new("RGB", (60, 20), "white").save(picture)
+    monkeypatch.setattr(ocr.LocalOCR, "_backend", lambda self: Recogniser())
+    threads = [threading.Thread(target=lambda: texts.append(ocr.LocalOCR().read(picture)["text"])) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert texts == ["12345"] * 4 and max(together) == 1
+    assert [path.name for path in tmp_path.iterdir()] == ["receipt.png"], "the helper pictures are deleted"
+
+
 def test_ocr_no_longer_refuses_when_the_caller_owns_a_loop():
     """asyncio.run refuses outright inside a running loop -- and refuses after
     creating the coroutine, so it fails with a 'never awaited' warning

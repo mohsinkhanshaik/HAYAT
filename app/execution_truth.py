@@ -809,6 +809,11 @@ def _seen_running(sentence: str, turn: list[Execution]) -> Execution | None:
                  and any(name in item.output.lower() for name in names)), None)
 
 
+#: "I ran a self-check on every part of myself": a look at a state, which reading tools do, not a program that was run.
+_RAN_A_CHECK = re.compile(r"(?i)\b(?:ran|run|running|did|performed|carried\s+out|completed)\b[^.!?;]{0,60}?\b(?:self[- ]?)?(?:checks?|check-?ups?|diagnos\w+|reviews?|audits?|inspections?)\b")
+_LOOKED_AT_A_STATE = ("check", "review", "status", "audit", "diagnos", "health", "inspect", "verify")
+
+
 def _verdict(claim: Claim, turn: list[Execution], history: list[Execution], background: bool) -> Verdict:
     if claim.kind == "missing_file":
         return Verdict(claim, "unbacked")
@@ -820,6 +825,9 @@ def _verdict(claim: Claim, turn: list[Execution], history: list[Execution], back
         pool = [item for item in turn if item.acts or item.permission == "compute_sandbox"]
     else:
         pool = [item for item in turn if _matches(claim.kind, item)]
+        if claim.kind == "run" and _RAN_A_CHECK.search(claim.sentence):
+            # HAYAT had read its self-check and its records, and its answer began "Not done: I didn't run anything." (2026-12-28).
+            pool += [item for item in turn if item.ok and any(word in item.tool.lower() for word in _LOOKED_AT_A_STATE)]
         # A named operation can be about earlier work ("did the backup finish?"), but only work that succeeded.
         if not any(item.ok for item in pool):
             pool += [item for item in history if item.ok and _matches(claim.kind, item) and item not in turn

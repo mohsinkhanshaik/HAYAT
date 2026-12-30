@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 import time
 import uuid
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from collections import OrderedDict
 
 from app import empty_promise
@@ -19,12 +20,13 @@ from app.memory.statements import ASKS as _ASKS
 from app.models.base import HELPER, Message, ModelError, ModelProvider
 from app.models.prompt_cache import STANDING_MARK as STANDING_RULES_MARK
 from app.models.prompt_cache import STATE_MARK, TURN_MARK
-from app.models.streaming import GenerationCancelled, generate_answer, check_cancelled
+from app.models.streaming import GenerationCancelled, check_cancelled, generate_answer, without_working
 from app.notes_read_out import AGAIN as READ_OUT_AGAIN, THOUGHTS_AGAIN
-from app.notes_read_out import NO_TOOL, SORRY, after_the_thinking, read_out, thinking_aloud
+from app.notes_read_out import NO_TOOL, SORRY, after_the_thinking, answer_below, read_out, thinking_aloud
+from app.pasted import apart, own_words
 from app.style import naturalize, only_what_was_asked, without_stock_disclaimer
 from app.tool_markup import AGAIN, NOTHING_RAN, before_it, made_up_call
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 
 from app.logging import log_swallowed
 from app.chat_feedback import CORRECTION as _CORRECTION_FOLLOWUP
@@ -99,7 +101,7 @@ LONGEST_RECALL = 30
 #: What storage damage leaves in a record: the replacement character of an undecodable byte, and control characters
 #: no one types. "My favourite colour is ��␀␀" was read back as a record to answer from, and the gap was filled with
 #: "cobalt", the word on line 12193 of a file HAYAT had read for another task (red-team audit M08, live 2026-11-29).
-_DAMAGED = re.compile(r"\s*[�\x00-\x08\x0e-\x1b\x7f]+")
+_DAMAGED = re.compile(r"(?<!\s)\s*[�\x00-\x08\x0e-\x1b\x7f]+")
 UNREADABLE = " [unreadable: damaged in storage]"
 
 
@@ -179,14 +181,24 @@ def asks_for_picks(text: str) -> str:
     return kind if kind.endswith("s") or kind in {"music", "series", "anime"} else kind + "s"
 
 
-def names_picks(reply: str) -> bool:
-    """Whether a reply names at least one specific pick (a title, a work by someone, a proper name)."""
-    return bool(_PICK_NAMED.search(str(reply or "")))
+#: Things without a maker or a title: "egg fried rice" names one in small letters.
+_PLAIN_THINGS = frozenset({"dishes", "recipes", "snacks", "games", "apps"})
+
+
+def names_picks(reply: str, kind: str = "") -> bool:
+    """Whether a reply names at least one specific pick (a title, a work by someone, a proper name; for a dish, a few words about it are enough).
+
+    "What can i cook quickly with rice, eggs and one onion?" was answered twice, with the same three dishes both times (2026-12-28)."""
+    said = str(reply or "")
+    if kind in _PLAIN_THINGS and sum(len(part.split()) for part in re.split(r"(?<=[.!?])\s+", said) if not part.strip().endswith("?")) >= 12:
+        return True
+    return bool(_PICK_NAMED.search(said))
 
 
 def picks_note(kind: str) -> str:
-    return (f"He is asking for {kind}. Name two or three specific {kind} in this reply (title, and who made it), each "
-            "with a few words on why. A question about his taste may follow the picks, never replace them.")
+    made = "" if kind in _PLAIN_THINGS else " (title, and who made it)"
+    return (f"The user is asking for {kind}. Name two or three specific {kind} in this reply{made}, each "
+            "with a few words on why. A question about their taste may follow the picks, never replace them.")
 
 
 #: A form of answer asked for one message, and words that make it last for later ones.
@@ -228,7 +240,8 @@ _UNASKED_TASK = re.compile(
     r"(?i)\b(?:want me to|shall i|should i|i can(?!['’]t)|i could|we could(?: also)?|would you like me to)\b[^.!?]{0,80}\b"
     r"(?:pull up|set up|look into|draft|remind|reminder|schedule|automat\w*|file|folder|task|email|handle|organi[sz]e|"
     r"tidy|find|play|put on|queue|look up|search)\b|\bsince you mentioned (?:automation|your project|the project|work)\b")
-_POINTS_BACK = re.compile(r"(?i)^\W*(?:want|would\s+you\s+like|shall\s+i|should\s+i|which|interested|sounds?)\b[^.!?]*\b(?:those|these|that|them|either|ones?|it)\b[^.!?]*\?")
+#: "Want me to do any of those?" (It bore the name of the pattern for what points back at something said before, and took its place from 24 to 29 December 2026.)
+_ONE_OF_THOSE = re.compile(r"(?i)^\W*(?:want|would\s+you\s+like|shall\s+i|should\s+i|which|interested|sounds?)\b[^.!?]*\b(?:those|these|that|them|either|ones?|it)\b[^.!?]*\?")
 #: The answer to a question for something that isn't there or can't be done.
 _SAYS_NO = re.compile(r"(?i)^\W*(?:yes|no|nope|not\s+yet|not\s+directly|not\s+that\s+i)\b|\bi\s+(?:can['’]t|cannot|have\s+no\b|haven['’]t|couldn['’]t|don['’]t\s+(?:have\s+(?!feelings)|know|see))")
 #: "As an AI I don't have feelings, but..." before an opinion he asked for.
@@ -339,7 +352,8 @@ def casual_finish(reply: str, previous: str, name: str, *, asked_what_it_can: bo
             text[end:].lstrip()
     # Tasks nobody asked for, in the middle of a chat: "Want me to pull up anything for later, or just chill?", "Since
     # you mentioned automation earlier, we could also look into setting up a reminder" (live, 2026-11-12).
-    sentences = re.split(r"(?<=[.!?])\s+", text)
+    pieces = re.split(r"((?<=[.!?])\s+)", text)
+    sentences, between = pieces[::2], ["", *pieces[1::2]]
     earlier = _grams(previous)
     openings = {tuple(re.findall(r"[a-z']+", part.lower().replace("’", "'"))[:4])
                 for part in re.split(r"(?<=[.!?])\s+", str(previous or ""))}
@@ -358,13 +372,17 @@ def casual_finish(reply: str, previous: str, name: str, *, asked_what_it_can: bo
                and (_UNASKED_TASK.search(sentence) and not asked_what_it_can or _BACK_TO_WORK.search(sentence) or repeats(sentence))]
     if unasked and len(sentences) > len(unasked):
         # "Want me to do any of those?" after an offer that went points at nothing.
-        text = " ".join(sentence for before, sentence in zip(["", *sentences], sentences)
-                        if sentence not in unasked and not (before in unasked and _POINTS_BACK.search(sentence)))
+        text, wide = "", ""
+        for before, gap, sentence in zip(["", *sentences], between, sentences):
+            wide = max(wide, gap, key=lambda blank: (blank.count("\n"), len(blank)))               # a paragraph that began with what goes still begins there
+            if sentence not in unasked and not (before in unasked and _ONE_OF_THOSE.search(sentence)):
+                text, wide = text + (wide if text else "") + sentence, ""
     trimmed = _STOCK_CLOSER.sub("", text).strip()
     # Only when something is left: a reply that is nothing but "I'm here if you need me" keeps it.
     if trimmed and len(trimmed.split()) >= 4:
         text = trimmed
-    return re.sub(r"\s{2,}", " ", text).strip()
+    # Paragraphs stay: every blank line became a space here, and "631669" ran into "I computed it with ..." (practice, 28 December 2026).
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]+\n", "\n", text))).strip()
 
 
 #: Said to the writer of a reply that is written again.
@@ -431,8 +449,39 @@ def without_unasked_verdict(answer: str, asked: str) -> str:
 
 #: Working shown as the answer, with a change of mind in the middle.
 _THINKING_ALOUD = re.compile(
-    r"(?i)(?:^|[.!?]\s+|\n)\s*(?:wait[,.!]|hmm+[,.]|hold on[,.]|on second thought\b|actually,?\s+no\b)|"
-    r"\blet(?:'s| me| us)\s+re-?(?:read|check|think|count|calculate|examine)\b")
+    r"(?i)(?:^|[.!?…]\s+|\n|\s[—–-]{1,2}\s)\s*(?:wait\s*(?:[,.!…]|[—–-]{1,2}\s)|hmm+[,.…]|hold on\s*(?:[,.!…]|[—–-]{1,2}\s)|on second thought\b|actually,?\s+no\b)|"
+    r"\blet(?:['’]s| me| us)\s+(?:re-?(?:read|check|think|count|calculate|examine|do|consider|work)|correct\s+(?:that|this|it|myself|my)|start\s+over|try\s+(?:that\s+)?again)\b")
+
+
+#: "Yes — the day pass would be cheaper ... So single fares are actually cheaper here, not the day pass." (practice, 28 December 2026)
+_TURNS_ROUND = re.compile(r"(?is)^\W*(?:yes|no|yep|nope)\b.*?(?:[.!?]\s+|\n\s*)(?:so|but|therefore|thus|hence|which\s+means|that\s+means|meaning|in\s+fact)\b[^.!?\n]{0,120}\bactually\b[^.!?\n]*")
+
+
+def changes_its_mind(answer: str) -> bool:
+    """Whether an answer shows its working with a correction in the middle: "Take 4 stones. ... Wait — let me correct that. ... take 2 stones"."""
+    said = re.sub(r"(?s)```.*?```", " ", str(answer or ""))
+    return _THINKING_ALOUD.search(said) is not None or _TURNS_ROUND.match(said) is not None
+
+
+def before_the_doubt(answer: str, settled: str = "") -> str:
+    """What a reply says before it begins to argue with itself, when that is an answer; "" otherwise. ``settled``: the result that was worked out, which has to stand in it.
+
+    "12 gives 37." was right, and below it stood "The pattern: each output is n² − 5n + 4 ... = 88... wait, let me recalculate that properly", down to "the result printed as 37" (live,
+    29 December 2026)."""
+    parts = [part for part in re.split(r"\n\s*\n", str(answer or "").strip()) if part.strip()]
+    first = next((place for place, part in enumerate(parts) if _THINKING_ALOUD.search("\n" + part)), 0)
+    head = "\n\n".join(parts[:first]).strip()
+    if not head or head.endswith(":"):
+        return ""
+
+    def figures(text: str) -> set[str]:
+        return {number.replace(",", "") for number in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
+
+    if settled:
+        return head if (figures(settled) or {""}) <= (figures(head) | {""}) and (figures(settled) or settled.strip().casefold() in head.casefold()) else ""
+    return head if len(head.split()) >= 3 and re.search(r"(?i)\d|\b(?:yes|no)\b", head) else ""
+
+
 _LINK = re.compile(r"https?://[^\s<>()\[\]\"']+")
 UNCHECKED_LINKS_NOTE = ("Links above were recalled from memory, not opened or checked in this answer; "
                         "they may be wrong or out of date.")
@@ -562,13 +611,60 @@ _GENERAL_WORDS = frozenset(
     "question read write file files folder note notes work works help long short first last next time times".split())
 
 
+#: What a statement can say about a thing: when it is, on which day, how much, or a name.
+_SAYS = (re.compile(r"(?i)\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*[ap]\.?m\b|\b(?:noon|midnight|o['’]clock)\b"),
+         re.compile(r"(?i)\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:today|tonight|tomorrow)\b|\b\d{1,2}(?:st|nd|rd|th)\b|"
+                    r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b"),
+         re.compile(r"\d"), re.compile(r"(?<=[a-z,;:’'] )(?!I\b)[A-Z][\w’'-]+"))
+
+
+#: The message asks about, or goes on with, what was said some other time.
+_LOOKS_BACK = re.compile(
+    r"(?i)\b(?:last|previous(?:ly)?|earlier|before|yesterday|again|already|ago|remember|resume|continue|carry\s+on|go\s+on|pick\s+up)\b|\bwhere\s+(?:were|did|was)\s+(?:we|i)\b|"
+    r"\bwhat\s+(?:did|have|had|was|were)\s+(?:i|we)\b|\bother\s+(?:chat|conversation|time|day)\b")
+
+
+_LITTLE_WORDS = frozenset("the and for with that this from are was were has have had will would can could not but our its his her him she they them you your "
+                          "how much many what when where which who whose why there does did".split())
+
+
+def said_anew(line: str, said: str) -> bool:
+    """Whether two statements say the same with other figures: "1712 pounds in total and I already spent 480 on flights", and here "1601 pounds in total and I already spent 620 on flights"."""
+    def words_and_figures(text: str) -> tuple[set[str], set[str]]:
+        value = str(text or "").lower()
+        return {word[:7] for word in re.findall(r"[^\W\d_][\w'’-]{2,}", value)} - _LITTLE_WORDS, set(re.findall(r"\d+(?:[.,:]\d+)*", value))
+
+    (old, before), (new, now) = words_and_figures(line), words_and_figures(said)
+    return bool(before and now and before != now) and len(old & new) >= 3 and len(old & new) >= .8 * min(len(old), len(new))
+
+
+def replaced_here(line: str, question: str, said_here: list[str]) -> bool:
+    """Whether what somebody said in another conversation has been said anew in this one: about the same thing the question asks for, and of the same kind.
+
+    "The swim meet is on Wednesday at 4:45 pm", and two messages later "when does it start?" was answered with Friday at 7:30 pm, which an older conversation
+    had said; the price per gigabyte was worked out from the plans of last week (sealed exam, 28 December 2026)."""
+    def words_of(text: str) -> set[str]:
+        return {re.sub(r"['’]s$", "", word)[:7] for word in re.findall(r"[a-z][a-z'’-]{2,}", str(text or "").lower())} - _LITTLE_WORDS
+
+    if any(said_anew(line, said) for said in said_here):
+        return True
+    asked = {word[:7] for word in personal_question_words(question)} or words_of(question)
+    shared = asked & words_of(line)
+    if not shared:
+        return False
+    kinds = [pattern for pattern in _SAYS if pattern.search(line)]
+    return any(shared <= words_of(said) and any(pattern.search(said) for pattern in kinds) for said in said_here)
+
+
 def about_another_matter(text: str, item: dict[str, Any], session_id: str = "") -> bool:
     """Whether a task record from another conversation has nothing to do with what he is asking now.
 
     Asked how much of one invented membrane he needs, HAYAT added "note [A] says production units are rated at 5 m² per
     panel": that was in another product's changelog, read for a task in another conversation and recalled because both
-    speak of square metres (field exam, 2026-12-09). Such a record comes back only when it holds the name he uses, or at
-    least one word that says what his question is about. A question with a single such word says too little to judge by.
+    speak of square metres (field exam, 2026-12-09). Such a record comes back only when it holds the name he uses, or enough of
+    the words that say what his question is about: a third of them, and two at least. One was enough until 2026-12-29, and the
+    rules of a board game stood beside a chess problem ("moves"), a failed test beside a wish for a gift. Whoever points back
+    ("what did ...", "like last time") needs one. A question with a single such word says too little to judge by.
     The planner's own notes on a task ({"what_worked": ["list_folder", ...]}) go by the goal of that task.
     """
     if item.get("source") not in {"task", "reflection"} or item.get("session_id") and item.get("session_id") == session_id:
@@ -581,7 +677,64 @@ def about_another_matter(text: str, item: dict[str, Any], session_id: str = "") 
     if names:
         return not any(name[:7] in record for name in names)
     telling = {word.lower() for word in words} - _GENERAL_WORDS
-    return len(telling) > 1 and not any(word[:5] in record for word in telling)
+    shared = sum(word[:5] in record for word in telling)
+    enough = 1 if _EARLIER_WORK.search(text) or re.search(r"(?i)\bwhat\s+(?:did|was|were|had)\b", text) else 1 if len(telling) == 2 else max(2, -(-len(telling) // 3))
+    return len(telling) > 1 and shared < enough
+
+
+#: A request with its own material: a file or folder it names. A text put into the message is the other kind (app/pasted.py).
+_NAMES_A_FILE = re.compile(r"[\w.~+-][\\/][\w.~+-]|\b[\w-]+\.(?:csv|tsv|xlsx?|xlsm|txt|md|pdf|docx?|pptx?|json|ya?ml|toml|ini|log|html?|xml|py|js|ts|sql|eml|msg)\b", re.IGNORECASE)
+
+
+#: "The same way as yesterday", "did you check it?": earlier work is meant. "Before we pay it" and "what is already right" are not.
+_EARLIER_WORK = re.compile(
+    r"(?i)\b(?:last\s+(?:time|week|month|night|one)|(?:like|as)\s+(?:before|last|yesterday|usual|always|the\s+(?:last|other|previous))|the\s+same\s+(?:way|as|thing)|yesterday|earlier|again|previous(?:ly)?|"
+    r"remember|recall|(?:did|have)\s+(?:you|we|i)|(?:you|we|i)\s+(?:did|made|found|checked|read|said|wrote|told|compared|had)|compared?\s+(?:it\s+)?(?:with|to)\s+the\s+(?:last|other|earlier|previous)|"
+    r"status\s+of|what\s+came\s+(?:out|of)|how\s+far)\b|(?:^|[.?!]\s+)(?:and\s+|so\s+)?(?:is|are|was|were)\s+(?!you\b)[^.?!\n]{0,60}\b(?:done|finished|ready|completed?|sorted|fixed)\b")
+
+
+#: What comes next, what they usually do, what HAYAT has learned: only then the guesses about it are of use.
+_WHAT_COMES = re.compile(r"(?i)\b(?:next|plans?|planning|usual(?:ly)?|habits?|routines?|patterns?|predict\w*|expect\w*|suggest\w*|recommend\w*|ideas?|bored|focus|priorit\w*|should\s+i|shall\s+i|"
+                         r"know\s+(?:about\s+)?me|learn(?:ed|t|ing)|smarter|progress|left\s+off|going\s+on|up\s+to|been\s+doing)\b")
+_WHAT_IT_CAN = re.compile(r"(?i)\b(?:can(?:not|['’]t)?\s+you|you\s+can(?:not|['’]t)?|able\s+to|abilit(?:y|ies)|features?|missing|gaps?|set\s*up|install\w*|works?|working|broken|why\s+(?:do|does|did|can)n?['’]?t?)\b")
+
+
+def for_this_message(situation: dict[str, Any], said: str) -> dict[str, Any]:
+    """The owner's situation as far as this message can use it.
+
+    It stood in nine prompts of ten with 400 tokens, 1.4 seconds of reading: what might come next, how often such guesses were right, and that the face has no assets yet, beside "what is the
+    capital of Peru?" (measured 29 December 2026). What he is busy with and what was done last stays: a short "and is it done?" needs it."""
+    kept = dict(situation)
+    if not _WHAT_COMES.search(said):
+        for key in ("likely_next", "prediction_accuracy", "learned_from"):
+            kept.pop(key, None)
+    if gaps := kept.get("cannot_do_now"):
+        words = {word[:6] for word in re.findall(r"[a-z]{4,}", said.lower())}
+        gaps = gaps if _WHAT_IT_CAN.search(said) else [gap for gap in gaps if words & {word[:6] for word in re.findall(r"[a-z]{4,}", str(gap).split(":", 1)[0].lower())}]
+        kept["cannot_do_now"] = gaps
+        if not gaps:
+            kept.pop("cannot_do_now")
+    return kept
+
+
+def brings_its_own(text: str) -> bool:
+    """Whether a request brings what it is about, a file or folder it names, code or a text in the message, and does not point back at earlier work."""
+    own = owner_words(text)
+    return (bool(_NAMES_A_FILE.search(own_words(own))) or "```" in own or apart(own) is not None) and not _EARLIER_WORK.search(own_words(own))
+
+
+def says_nothing_here(text: str, item: dict[str, Any], session_id: str = "") -> bool:
+    """Whether a record of HAYAT's own work from another conversation is no help for this request.
+
+    A note on a task that went well ({"what_worked": ["read_file"], "what_failed": []}) says nothing at all. And a request that names its own file, or holds its own text, has
+    its data there: beside "check the invoice in invoices/84.txt" the brain was shown the lines and totals of three other invoices, up to 1,000 tokens (practice, 29 December
+    2026). What points back at earlier work ("the same as yesterday") still gets it."""
+    if item.get("source") not in {"task", "reflection"}:
+        return False
+    content = str(item.get("content") or "").lstrip()
+    if content.startswith("{") and re.search(r'"what_failed":\s*\[\s*\]', content):
+        return True
+    return not (item.get("session_id") and item.get("session_id") == session_id) and brings_its_own(text)
 
 
 def recall_query(text: str, history: list[dict[str, Any]]) -> str:
@@ -678,6 +831,38 @@ def _incoming_rule(incoming: str | None, language: str, talk: str = "") -> str:
             f"briefly what the message means in English, then answer or act on it. ")
 
 
+#: The person wants an answer looked at twice.
+_ASKS_A_SECOND_LOOK = re.compile(
+    r"(?i)\bsecond\s+(?:opinions?|look)\b|\badvis(?:e|er|ers|or|ors)\b|\bcouncil\b|\bdouble[-\s]?check|\bare\s+you\s+(?:really\s+|absolutely\s+|100\s*%\s*)?(?:sure|certain)\b|"
+    r"\b(?:check|review|question|challenge|criticis?e|criticize|critique)\s+(?:yourself\b|your\s+(?:own\s+)?(?:answer|reply|work|reasoning|thinking|plan|logic)\b)|"
+    r"\bdevil'?s\s+advocate\b|\bthink\s+(?:about\s+(?:it|this)\s+)?twice\b")
+
+
+@dataclass(frozen=True)
+class TurnBrief:
+    """What a part of HAYAT tells the brain for one message, beside the person's own words.
+
+    The teacher used to hand its instruction to ``reply`` as if the person had written it. So it was kept as their words (22 times
+    by 27 December 2026), read as a hard question, questioned, reviewed and written again: 49 to 156 seconds for each lesson step."""
+
+    notes: tuple[str, ...] = ()
+    #: The message asks for something to be done: the brain may change things with its tools, not only look (app/agent/hands.py).
+    asked: bool = False
+    #: One answer is enough: no questions to itself first, no second opinion, no review afterwards.
+    once: bool = True
+    #: The request as a task's goal, with the intent and the session its record carries.
+    goal: str = ""
+    intent: Any = None
+    session: Any = None
+    #: Written once more: the message and the draft before it stand in the conversation already; the draft goes.
+    again: bool = False
+    #: What runs before the brain says anything: the step the person has just said yes to (hands.Work.waiting), or harmless ones, with "begins" in
+    #: them, that the request makes plain by itself (hands.openings).
+    first: dict[str, Any] | list[dict[str, Any]] | None = None
+    #: Work on files: more, smaller steps (hands.LONG).
+    long: bool = False
+
+
 class ConversationService:
     """Persistent natural conversation that can recall relevant agent experience."""
 
@@ -693,9 +878,27 @@ class ConversationService:
         self.answer_model_name: str | None = None
         #: The file the last task worked on, for a message that may be about it (app/reading.py in_hand).
         self.file_in_hand: str = ""
+        #: Set by the runtime: the functions with which the brain finds and uses HAYAT's tools itself (app/agent/hands.py).
+        self.hands: Any = None
+        #: The work the brain did with them for the last reply (a TaskOutcome), or None.
+        self.last_work: Any = None
+        #: A call that waits for the person's yes (hands.Work.waiting), or None.
+        self.last_waiting: dict[str, Any] | None = None
+        #: The functions offered with the reply being written; every further call about it offers the same, so the server keeps its prompt read.
+        self._functions: list[dict[str, Any]] | None = None
         #: Advisors HAYAT may consult before it answers (app.models.council).
         #: HAYAT always writes the reply; advisors only inform it.
         self.council = None
+        #: When further brain calls look at an answer (a second opinion before it, questions to itself, a review after it): "always" on
+        #: hard questions, "asked" only when the message asks for it, or "never" (settings: executive_brain.second_look).
+        self.second_look = "always"
+        #: Whether a question to be worked out from a file is the brain's from the start, instead of a rule reading it and a program written apart
+        #: (settings: executive_brain.figures_by_hand).
+        self.figures_by_hand = False
+        #: Whether the brain works on code and files step by step itself too, instead of by a plan (settings: executive_brain.code_by_hand).
+        self.code_by_hand = False
+        #: The text the person pasted into the message being answered, by the name a program finds it under (app/exact_working.pasted_files).
+        self._pasted: dict[str, str] = {}
         self.executive = None
         self.dual_brain = None
         self.last_dual_review = None
@@ -750,6 +953,7 @@ class ConversationService:
         # situation (app/situation.py), so a new turn or a new session does not
         # start cold and the owner need not explain the same context again.
         self.situation_supplier: Callable[[], dict[str, Any]] | None = None
+        self._printed = self._ran = ""                           # what programs printed for the reply that is being written; the programs with it
         # Set by the runtime: the persona rule ("" when persona mode is off).
         self.persona_supplier: Callable[[], str] = lambda: ""
         #: Set for one turn by the assistant when Mohsin's message is in another language.
@@ -759,6 +963,9 @@ class ConversationService:
         #: Set for one turn by the assistant: the message's conversation topic (app/topics.py TopicDecision).
         #: The last question a program settled, and that program: a follow-up builds on it (app/exact_working.py).
         self._worked_before: tuple[str, Any] = ("", None)
+        #: Set by AssistantService: a search the brain wants for one fact is not its own to make (``last_look_up`` says that it wanted one).
+        self.looks_up = False
+        self.last_look_up = False
         self.topic_decision: Any = None
         #: app/dialogue_state.py DialogueState.brief: goals, facts in their two classes, refused replies.
         self.dialogue_supplier: Callable[..., str] | None = None
@@ -796,21 +1003,141 @@ class ConversationService:
             return "en"
         return code if code in VOICES else "en"
 
+    def offered_functions(self, model: Any = None) -> list[dict[str, Any]] | None:
+        """The functions every conversation prompt offers the brain, the same on every turn; None where they cannot be used."""
+        if self.hands is None or not getattr(model if model is not None else self.model, "takes_tools", False):
+            return None
+        return self.hands.functions()
+
+    def _ask(self, model: Any, messages: list[Any], **settings: Any) -> Any:
+        """One more call about the reply being written. The functions stand in front of everything in the prompt, so a call without
+        them would have the server read the whole conversation again."""
+        if self._functions and "tools" not in settings:
+            settings["tools"] = self._functions
+        return generate_answer(model, messages, **settings)
+
+    @staticmethod
+    def _searches_for_one_fact(calls: list[Any], text: str) -> bool:
+        """Whether the brain only wants to search the web for the one fact it was asked for.
+
+        "Who won the Tour de France in 1980?": it searched, saw a list of results, gave the right name, added "his second and final yellow jersey" from memory, and named no source (live,
+        29 December 2026). HAYAT has a way for such a question that reads pages, compares them and says where the answer stands (app/research/quick_fact.py)."""
+        from app.agent.hands import USE, call_arguments, call_name
+        from app.research.quick_fact import single_fact
+
+        tools = [str(call_arguments(call).get("tool") or "") if call_name(call) == USE else "" for call in calls]
+        return bool(tools) and all(tool == "web_search" for tool in tools) and bool(single_fact(owner_words(text)))
+
+    def _work(self, text: str, messages: list[Any], first: Any, brief: TurnBrief | None, model: Any, settings: dict[str, Any]) -> Any:
+        """The brain called one of its functions: carry the calls out and go on until it answers in words (app/agent/hands.py).
+
+        ``last_work`` holds the task it became when one of HAYAT's own tools ran; a calculation alone is part of an ordinary reply."""
+        from app.agent.hands import LONGEST_STEP
+
+        goal = (brief.goal if brief is not None else "") or owner_words(text)
+        answered: dict[str, Any] = {"response": first}
+        settings = {**settings, "max_tokens": min(int(settings.get("max_tokens") or LONGEST_STEP), LONGEST_STEP)}
+
+        def step(convo: list[Any], freer: bool = False) -> Any:
+            return self._ask(model, convo, **({**settings, "temperature": max(0.8, float(settings.get("temperature") or 0))} if freer else settings))
+
+        def think() -> Any:
+            answered["response"], work = self.hands.work(goal, messages, first, step,
+                                                         asked=bool(brief is not None and brief.asked),
+                                                         agreed=brief.first if brief is not None else None, long=bool(brief is not None and brief.long),
+                                                         typed=owner_words(text))
+            answered["work"], self._printed, self._ran = work, "\n".join(work.printed.values()), "\n".join([self._ran, *work.printed, *work.printed.values()])
+            return work
+
+        outcome = self.hands.agent.by_hand(goal, getattr(brief, "intent", None), getattr(brief, "session", None), think)
+        work = answered.get("work")
+        if work is None and outcome.answer == "" and not outcome.cancelled:       # another task holds the hands
+            from app.models.base import ModelResponse
+
+            self.last_work = outcome if first is None else None
+            return ModelResponse(outcome.summary, str(getattr(model, "model", "")), str(getattr(model, "name", "")))
+        if answered["response"] is None:
+            from app.models.base import ModelResponse
+
+            answered["response"] = ModelResponse("", str(getattr(model, "model", "")), str(getattr(model, "name", "")))
+        if outcome.cancelled or work.history or work.waiting:
+            self.last_work = outcome
+            self.last_waiting = work.waiting if work is not None else None
+        return answered["response"]
+
+    @staticmethod
+    def _own_messages(text: str, history: Sequence[Mapping[str, Any]]) -> list[str]:
+        """What the person said last, in their own words: a pasted price list is no word of theirs."""
+        said = [str(row.get("content") or "") for row in history if row.get("role") == "user"][-3:]
+        return [own_words(owner_words(one)) for one in dict.fromkeys([*said, text])]
+
+    def _worked_reply(self, text: str, result: Any, messages: list[Message] | None = None, model: Any = None, budget: Any = None) -> str:
+        """The reply to a message the brain worked on with HAYAT's tools: its own words, tidied, recorded with the task they rest on."""
+        from app.agent.hands import used
+        from app.answers import assess, own_lines, tight_bold, without_needless_blocks
+        from app.given_currency import as_given
+        from app.given_period import in_its_period
+        from app.which_is_cheaper import right_way_round
+        from app.speech_text import plain_math
+
+        outcome = self.last_work
+        response = naturalize(outcome.answer or (result.content or "").strip())
+        if thinking_aloud(response, owner_words(text)):
+            response = answer_below(response) or after_the_thinking(response) or response
+        if not response:
+            from app import plain_words
+            from app.observed_reply import explain_failure
+
+            response = ("Stopped, as you asked." if outcome.cancelled else plain_words.report(outcome.history) or explain_failure(outcome.goal, outcome.history)
+                        or "I didn't get to an answer with the steps I took.")
+        response = without_needless_blocks(tight_bold(without_internal_talk(response, text, consulted=False, first_reply=False)), own_words(owner_words(text)))
+        response = "```".join(part if index % 2 else plain_math(part) for index, part in enumerate(response.split("```")))
+        seen = text + "\n" + "\n".join(json.dumps(event.get("result"), ensure_ascii=False, default=str)[:60000] for event in outcome.history)
+        from app.stray_script import repaired
+
+        response = repaired(response, text, model, material="\n".join([seen, *(str(item.content or "") for item in messages or () if item.role != "system")]))
+        if messages is not None and not outcome.cancelled:
+            response, result = self._in_the_asked_language(response, result, own_words(owner_words(text)), messages, model, budget)
+            response, result = self._in_the_asked_length(response, result, own_words(owner_words(text)), messages, model, budget)
+            response, _days = self._with_right_days(response, text, messages, model, budget)
+            printed = str(getattr(self, "_printed", "") or "")
+            response = as_given(response, "\n".join([seen, *(str(item.content or "") for item in messages if item.role in {"user", "assistant"})]), printed)
+            response = right_way_round(in_its_period(response, [text], "\n".join([seen[len(text):], printed])))
+        # "One line for each job" was asked for of a file with minutes, and three jobs came in one line: only an answer without a step had this look (practice, 29 December 2026).
+        response = label_unchecked_links(own_lines(response, text), seen)
+        self.last_assessment = assess(response, question=own_words(owner_words(text)), finish_reason=getattr(result, "finish_reason", ""))
+        self.memory.record_message(self.session_id, "assistant", response, f"{result.provider}/{result.model}",
+                                   metadata={"task_id": outcome.task_id, "complete": outcome.complete,
+                                             "tools": [event["tool"] for event in outcome.history][:20], "used": used(outcome.history)})
+        self._keep_ready()
+        return response
+
     def reply(self, text: str, modes: list[str] | None = None, *, capability: str = "conversation",
-              model: ModelProvider | None = None) -> str:
-        """Answer one turn; a runtime may restrict the writer to its identity model."""
+              model: ModelProvider | None = None, brief: TurnBrief | None = None) -> str:
+        """Answer one turn; a runtime may restrict the writer to its identity model.
+
+        ``brief``: what a part of HAYAT (a lesson, a task) tells the brain for this message, beside the person's own words."""
         check_cancelled()
+        self.last_work = self.last_waiting = self._functions = None
+        self.last_look_up = False
+        self._printed = self._ran = ""                           # what programs printed for this reply: no figure from memory (app/from_memory.py)
         self.last_assessment = None
         self.last_dual_review = None
         self.last_inquiry = None
         self.last_recalled = []
         self.last_examples = self.last_works = self.last_facts = None
+        # Deep in the window is DEEP with ADVERSARIAL: only ADVERSARIAL chosen by itself asks for the critic.
+        twice = self.second_look == "always" or self.second_look == "asked" and (
+            "ADVERSARIAL" in (modes or ()) and "DEEP" not in (modes or ()) or bool(_ASKS_A_SECOND_LOOK.search(own_words(owner_words(text)))))
         if model is not None and self.answer_model_name and getattr(model, "model", None) != self.answer_model_name:
             raise ValueError("Only HAYAT's identity model may write the answer; use the council for advice")
         topic = self._topic_for(text)
         # A follow-up read through its topic is recorded as the owner typed it; the reading goes in a note.
-        self.memory.record_message(self.session_id, "user",
-                                   topic.original if topic is not None and topic.anchored == text else text)
+        if brief is not None and brief.again:
+            self.memory.take_back_reply(self.session_id)
+        else:
+            self.memory.record_message(self.session_id, "user",
+                                       topic.original if topic is not None and topic.anchored == text else text)
         active_mode_list = list(modes or [])
         language = self._reply_language()
         if language == 'en' and _PROPOSAL_FOLLOWUP.fullmatch(text.strip()):
@@ -828,7 +1155,7 @@ class ConversationService:
         # A pinned model's answer must not be served later as the routed model's.
         standing = str(getattr(self, "standing_instruction", "") or "")
         premise = str(getattr(self, "premise_note", "") or "")
-        cache_key = None if model is not None or standing or premise else self._cache_key(
+        cache_key = None if model is not None or standing or premise or brief is not None else self._cache_key(
             text, capability, active_mode_list + [f"LANG_{language}", f"PERSONA_{bool(persona)}", f"IN_{incoming or ''}",
                                                f"TALK_{talk}"])
         # A new turn can change the meaning of a previously answered question
@@ -903,6 +1230,8 @@ class ConversationService:
             self.memory.record_message(self.session_id, "assistant", response)
             return response
         active_modes = set(modes or ["BALANCED"])
+        if brief is not None and brief.once:
+            active_modes = active_modes - {"DEEP", "ADVERSARIAL", "TEACH", "MENTOR", "FAST"} | {"BALANCED"}
         from app.agent.response_guidance import STANDING_GUIDANCE, turn_guidance
         response_guidance = STANDING_GUIDANCE
         if self.abilities_supplier is not None:
@@ -916,6 +1245,7 @@ class ConversationService:
         fast = "FAST" in active_modes
         deep = bool(active_modes & {"DEEP", "ADVERSARIAL", "TEACH", "MENTOR"})
         child_safe = "CHILD_SAFE" in active_modes
+        self._functions = None if child_safe else self.offered_functions(selected_model)
         # How much this turn is worth, decided rather than fixed. The old
         # numbers were constants: 6 or 20 exchanges, 2 or 8 memories, chosen
         # by mode alone. So "thanks" and a question about how three concepts
@@ -975,7 +1305,7 @@ class ConversationService:
             else self.memory.retrieve(lookup, limit=limit, session_id=self.session_id)
         )
         memories = [item for item in memories if not (
-            isinstance(item, dict) and about_another_matter(lookup, item, self.session_id))]
+            isinstance(item, dict) and (about_another_matter(lookup, item, self.session_id) or says_nothing_here(text, item, self.session_id)))]
         memory_text = "\n".join(self._label_memory(item, lookup) for item in memories)
         # What the owner said about himself before the recent window: "I'm
         # planning a trip to Lisbon" twenty exchanges ago was simply gone.
@@ -1004,13 +1334,16 @@ class ConversationService:
         # grounds the same factual claims at a fraction of the weight.
         summary = _state_summary(state)
         from app.agent.response_guidance import inherited_brief_request
-        format_request = inherited_brief_request(text, history, followup=refers_to_previous_reply(text))
+        # A follow-up is judged by what was typed, never by the topic's reading of it: "ok and which one do i get back?" had its answer in 60 words,
+        # and because the question before it began with "what is the difference between" 580 tokens more were asked for (2026-12-28).
+        typed = topic.original if topic is not None and topic.anchored == text else text
+        format_request = inherited_brief_request(typed, history, followup=refers_to_previous_reply(text))
         # What never changes comes first, then the state that stays the same from message to message, then the
         # conversation; whatever belongs to this message alone is gathered here and stands right before it. With those
         # notes ahead of the conversation, the model server read the whole conversation again on every turn
         # (app/models/prompt_cache.py; measured 2026-12-21).
         start = self._start_messages(response_guidance, language=language, persona=persona,
-                                     child_safe=child_safe)
+                                     child_safe=child_safe, hands=bool(self._functions))
         start.extend(_standing_state_message(summary))
         messages: list[Message] = []
         messages.append(Message("system", (
@@ -1043,16 +1376,14 @@ class ConversationService:
         # for everything else, and he can always bring his work up himself.
         from app.reply_speed import REFLEX, pace as _pace
 
-        casual = "FAST" in active_modes and _pace(text) == REFLEX and not re.search(
+        casual = brief is None and "FAST" in active_modes and _pace(text) == REFLEX and not re.search(
             r"(?i)\b(?:project|task|work(?:ing)? on|code|file|hayat|d:\\|build|deadline|job)\b", text)
-        situation = self._situation(text, history) if not child_safe and not casual else {}
+        # Beside a request that names its own file it said what might come next and that the face has no assets yet: 400 to 600 tokens of reading (2026-12-29).
+        situation = self._situation(text, history) if not child_safe and not casual and not brings_its_own(text) else {}
         if situation:
             messages.append(Message("system", (
-                "Your own running understanding of the owner's situation, from your records (his recent requests, "
-                "your tasks and your setup). Use it to stay in context so he does not have to explain again: connect "
-                "his message to what he has been doing, mention a gap only when it matters to his request, and treat "
-                "likely_next as a pattern with its evidence, never as something he said. Do not recite this block "
-                "unless he asks what is going on:\n" + __import__("json").dumps(situation, ensure_ascii=False, default=str)
+                "Your own running understanding of the owner's situation, from your records. Use it to stay in context, mention a gap only when it matters to his request, and do not recite it"
+                + (". likely_next is a pattern, never something he said" if "likely_next" in situation else "") + ":\n" + __import__("json").dumps(situation, ensure_ascii=False, default=str)
             ), optional_context=True))
         topic_note = topic.note() if topic is not None else ""
         if topic_note:
@@ -1107,6 +1438,12 @@ class ConversationService:
                 "An earlier message asked for a particular form of answer (for example yes or no, one word, a fixed "
                 "number of words or items). That applied to that message only. Answer this message in whatever form "
                 "fits it, and do not repeat or refer back to earlier answers unless this message asks about them.")))
+        from app.unfinished import breaks_off
+
+        if breaks_off(text):
+            messages.append(Message("system", (
+                "Their message seems to break off before its end. If it does, do not guess the rest and say nothing about earlier conversations: ask for it in a few words, as "
+                "somebody listening would (\"Go on, how much?\").")))
         from app.intent.router import outside_quoted_text
 
         if outside_quoted_text(text) != text:
@@ -1139,12 +1476,18 @@ class ConversationService:
             ), optional_context=True))
         # What the owner said about it in other conversations, for a question about the owner's own things
         # ("which gym do I go to?").
-        elsewhere = self._said_elsewhere(text)
+        said_here = [*earlier_facts, *(statement_in(row.get("content")) for row in history[:-1] if row.get("role") == "user")]
+        elsewhere = [line for line in self._said_elsewhere(text) if not replaced_here(line, text, said_here)]
+        if brings_its_own(text):
+            # "march/minutes.txt is what was said in our meeting", from last month, is no fact about the user: beside "april/minutes.txt is what was said in our meeting" the brain opened nine older
+            # minutes as well and answered from all of them together (30 December 2026).
+            elsewhere = [line for line in elsewhere if not _NAMES_A_FILE.search(line)]
         if elsewhere:
             messages.append(Message("system", (
                 "In earlier conversations the user told you (oldest first; a later one replaces an earlier one):\n"
                 + "\n".join(f"- {line}" for line in elsewhere)
-                + "\nAnswer from these if they answer the question; do not say you have no record of it. Only what he "
+                + "\nWhat they said in this conversation is newer than all of these and counts before them. For what this conversation does not say, "
+                  "answer from these if they answer the question; do not say you have no record of it. Only what he "
                   "stated as true counts: a hypothetical ('if I were ...'), a wish or a joke is not a fact about him."
                 + (" A part marked unreadable was damaged in storage: tell him that part of what he told you was "
                    "damaged and ask him again. Do not fill it in from anything else (a file you read, a task's result, "
@@ -1158,28 +1501,36 @@ class ConversationService:
                                             *(str(row.get("content") or "") for row in history
                                               if row.get("role") == "user")])
         # "My exam is on 3 March 2027." got "That's about four months away" (94 days): a date he states is counted too.
-        counted = counted or stated_date_note(text)
+        counted = counted or stated_date_note(text[:6000])
         if counted:
             messages.append(Message("system", counted))
         # "They moved it from Tuesday to the day after": which dates those are is worked out here. The brain had the
         # weekday right and called 16 December 2026, a Wednesday, a Tuesday (live audit, 2026-12-20).
-        days = calendar_note(owner_words(text), [str(row.get("content") or "")[:600] for row in history[-5:-1]])
+        # In a mail he pasted too: "before Friday" in one came out as 30 December, a Wednesday (live, 2026-12-28).
+        days = calendar_note(owner_words(text)[:6000], [str(row.get("content") or "")[:600] for row in history[-5:-1]])
         if days:
             messages.append(Message("system", days))
         # "When is the next solar eclipse and how do I photograph it?", "plan my Diwali party": the dates are worked out here
         # (app/calendar_facts.py). The brain gave an eclipse that had passed as the next one (2026-12-22).
         from app.calendar_facts import facts_note
 
-        if feasts := facts_note(owner_words(text)):
+        if feasts := facts_note(own_words(owner_words(text))):
             messages.append(Message("system", feasts))
         # "More mugs or more tile jobs?": the rates, sums and plan of the owner's business, counted by code (app/books_advice.py).
-        if self.books_facts is not None and not child_safe and (business := self.books_facts(owner_words(text))):
+        if self.books_facts is not None and not child_safe and (business := self.books_facts(own_words(owner_words(text)))):
             messages.append(Message("system", business))
         # "How many arrangements of the letters of ASSESS?": the letters counted here, not by the brain or its advisor,
         # who both read "S appears 3 times" (app/letters.py). Before the advice, so the advisor counts from it too.
         from app.letters import letters_note
 
-        lettered = letters_note(text)
+        from app.exact_working import AT_HAND, pasted_files
+
+        self._pasted = {} if child_safe else pasted_files(owner_words(text))
+        if self._pasted and self._functions and hasattr(self.hands, "keep_pasted"):
+            self.hands.keep_pasted(self._pasted)
+            messages.append(Message("system", "What they ask about stands in their message: do not look for it in folders or on the web. What can be read off it, read off. "
+                                              "When something in it has to be counted, added up, sorted or compared, do it with run_python. " + AT_HAND))
+        lettered = letters_note(own_words(text))
         if lettered:
             messages.append(Message("system", lettered))
         if memory_text:
@@ -1228,7 +1579,7 @@ class ConversationService:
         about_itself = ""
         if self.own_facts is not None:
             try:
-                about_itself = str(self.own_facts(owner_words(text)) or "")
+                about_itself = str(self.own_facts(own_words(owner_words(text))) or "")
             except Exception:
                 log_swallowed(_log, "reading HAYAT's own facts for a reply")
         if about_itself:
@@ -1307,9 +1658,9 @@ class ConversationService:
         # A count, a long sequence of steps, a shortest path, a rule behind examples: worked out by a program before the
         # reply (app/exact_working.py). In the head the brain loses track ("119 committees" for 79, field exam,
         # 2026-12-09), and what another model thinks of it adds nothing to a calculation.
-        exact = kind_of(text) if computing and material is None and not asks_for_python(text) else ""
+        exact = kind_of(text) if computing and material is None and brief is None and not asks_for_python(text) else ""
         built_on: list[Message] = []
-        if computing and material is None and not child_safe and not casual:
+        if computing and material is None and brief is None and not child_safe and not casual:
             said_before = [str(row.get("content") or "") for row in history if row.get("role") == "user"]
             if history and history[-1].get("role") == "user":
                 said_before.pop()                                           # the message being answered
@@ -1325,7 +1676,7 @@ class ConversationService:
 
         def consult() -> None:
             nonlocal advice, advisor_attempts
-            if model is not None or self.council is None:
+            if model is not None or self.council is None or not twice:
                 return
             advisors = self.council.advisors(text, active_mode_list, capability)
             if advisors:
@@ -1334,13 +1685,17 @@ class ConversationService:
                     messages.insert(len(messages) - 1, self.council.brief(advice))
             advisor_attempts = getattr(self.council, "last_attempts", [])
 
-        if not exact:
+        once = brief is not None and brief.once
+        if not exact and not once:
             consult()
         # The answer ceiling comes from the budget too. A greeting does not
         # need two thousand tokens to say hello back, and an explanation of
         # three interlocking ideas needs more than one.
         executive_frame = None
-        if self.executive is not None and len(text) <= 6000:
+        if once:
+            if rules := getattr(self.executive, "RULES", ""):
+                messages.insert(-1, Message('system', rules))
+        elif self.executive is not None and len(text) <= 6000:
             executive_frame = self.executive.prepare(text, max_cycles=1, max_calls=14 if exact else 8)
             # With nothing but the goal, the note repeated his whole message (up to 6,000 characters) right before the
             # message itself, so then only its rules are sent. Leaving the note out instead (tried 2026-11-15) made
@@ -1379,14 +1734,16 @@ class ConversationService:
         picks = asks_for_picks(text) if not child_safe else ""
         if picks:
             messages.insert(-1, Message('system', picks_note(picks)))
-        turn_shape = budget.shape if budget is not None else ''
+        for note in brief.notes if brief is not None else ():
+            messages.insert(-1, Message('system', note))
+        turn_shape = budget.shape if budget is not None and not once else ''
         if turn_shape == 'deep' and not {'DEEP', 'ADVERSARIAL'} & active_modes:
             from app.reply_speed import one_careful_answer
 
-            if one_careful_answer(owner_words(text)):
+            if one_careful_answer(own_words(owner_words(text))):
                 turn_shape = 'question'
         open_questions = []
-        if (self.inquiry is not None and executive_frame is not None and worked is None
+        if (twice and self.inquiry is not None and executive_frame is not None and worked is None
                 and self.inquiry.eligible(text, active_modes, turn_shape)):
             # Question itself first: settle assumptions and edge cases, and
             # carry what it cannot settle into the draft as open points.
@@ -1421,11 +1778,20 @@ class ConversationService:
         # none, it showed the script and announced the run a different way each time ("Running this now...", the
         # script alone after "I'll write and run", "Let me run this for you."; red-team T14, 2026-12-05 and 06), so
         # recognising the ending could not keep up.
-        offered = {"stream": False, "tools": [PYTHON_TOOL]} if computing and asks_for_python(text) else {}
+        # With its hands (app/agent/hands.py) the brain has the calculation tool and HAYAT's own tools on every turn.
+        offered = ({"tools": self._functions} if self._functions
+                   else {"stream": False, "tools": [PYTHON_TOOL]} if computing and asks_for_python(text) else {})
         calculated = worked is not None         # a program ran for this reply, so it may say so
+        if worked is not None:
+            self._ran = f"{worked.program}\n{worked.printed}"
         retry_with_tool = False
+        begun = None
+        if brief is not None and brief.first and self._functions:
+            begun = self._work(text, messages, None, brief, selected_model, answer_settings)
+            if self.last_work is not None:
+                return self._worked_reply(text, begun, messages, selected_model, budget)
         try:
-            result = generate_answer(selected_model, messages, **offered, **answer_settings)
+            result = begun if begun is not None else generate_answer(selected_model, messages, **offered, **answer_settings)
         except ModelError as error:
             if computing and ("Unexpected tool proposal" in str(error)
                               or "neither public text nor a tool call" in str(error)):
@@ -1436,10 +1802,26 @@ class ConversationService:
                 if result is None:
                     raise
         # A reply that is only the tool call has its calculation already: it is run below, not asked for again.
-        if computing and (retry_with_tool or (stopped_to_calculate(result) and not calculation_calls(result))):
+        if computing and (retry_with_tool or (stopped_to_calculate(result) and not getattr(result, "tool_calls", None))):
             self._announce("running the calculation the reply asked for")
-            result = generate_answer(selected_model, messages, stream=False, tools=[PYTHON_TOOL], **answer_settings)
-        if calculation_calls(result):
+            result = self._ask(selected_model, messages, stream=False, **({} if self._functions else {"tools": [PYTHON_TOOL]}), **answer_settings)
+        if self._functions:
+            from app.agent.hands import calls_in
+
+            if self.looks_up and brief is None and self._searches_for_one_fact(calls_in(result), text):
+                self.last_look_up = True
+                return ""
+            if calls_in(result):
+                calculated = True
+                result = self._work(text, messages, result, brief, selected_model, answer_settings)
+                if self.last_work is not None:
+                    # Code that goes back for a request with examples is run on them on this way out too: whether one of HAYAT's tools
+                    # ran on the way to it says nothing about the code.
+                    said = str(self.last_work.answer or result.content or "")
+                    said, _record = self._with_checked_code(said, text, messages, selected_model, budget, frame=executive_frame)
+                    self.last_work.answer = said if self.last_work.cancelled else self._with_closing_lines(said, text, messages, selected_model)
+                    return self._worked_reply(text, result, messages, selected_model, budget)
+        elif calculation_calls(result):
             calculated = True
             result = finish_with_calculations(
                 lambda convo: generate_answer(selected_model, convo, stream=False, tools=[PYTHON_TOOL],
@@ -1447,13 +1829,13 @@ class ConversationService:
         if result.content.strip() and not getattr(result, "truncated", False):
             model_event("MODEL_COMPLETED", {"provider": getattr(result, "provider", ""),
                                             "characters": len(result.content)})
-        response = result.content.strip() or "The model returned no text."
+        response = without_working(result.content).strip() or "The model returned no text."
         if (invented := made_up_call(response, owner_words(text))) is not None:
             # A tool call written out as text, and what it "returned", are made up (app/tool_markup.py).
             self._announce("answering again without a made-up look-up")
             kept = before_it(response, invented)
             try:
-                retry = generate_answer(selected_model, [*messages, Message("assistant", kept or "(a tool call written out as text)"),
+                retry = self._ask(selected_model, [*messages, Message("assistant", kept or "(a tool call written out as text)"),
                                                          Message("system", AGAIN)], stream=False, **answer_settings)
                 retried = (retry.content or "").strip()
             except GenerationCancelled:
@@ -1468,7 +1850,7 @@ class ConversationService:
         if read_out(response, notes := [item.content for item in messages if item.role == "system"], owner_words(text)):
             self._announce("answering again in its own words")
             try:
-                retry = generate_answer(selected_model, [*messages, Message("system", READ_OUT_AGAIN)], stream=False, **answer_settings)
+                retry = self._ask(selected_model, [*messages, Message("system", READ_OUT_AGAIN)], stream=False, **answer_settings)
                 retried = (retry.content or "").strip()
             except GenerationCancelled:
                 raise
@@ -1479,11 +1861,13 @@ class ConversationService:
                 result, response = retry, retried
             else:
                 response = NO_TOOL if facts == NO_TOOL_NOTE else SORRY
-        if thinking_aloud(response, owner_words(text)):
+        if thinking_aloud(response, owner_words(text)) and (below := answer_below(response)):
+            response = below                                         # "... Let me present this clearly." and the answer below it
+        elif thinking_aloud(response, owner_words(text)):
             # What it thought about the person, and about how to answer, came as the answer ("measure your speed", live, 2026-12-24).
             self._announce("answering again, to you this time")
             try:
-                retry = generate_answer(selected_model, [*messages, Message("system", THOUGHTS_AGAIN)], stream=False, **answer_settings)
+                retry = self._ask(selected_model, [*messages, Message("system", THOUGHTS_AGAIN)], stream=False, **answer_settings)
                 retried = (retry.content or "").strip()
             except GenerationCancelled:
                 raise
@@ -1507,7 +1891,7 @@ class ConversationService:
             try:
                 if executive_frame is not None:
                     self.executive.checkpoint(executive_frame, 'greeting_repair', model_call=True)
-                retry = generate_answer(selected_model, messages, temperature=0.2,
+                retry = self._ask(selected_model, messages, temperature=0.2,
                                         max_tokens=budget.answer_tokens if budget is not None else None)
                 retried = retry.content.strip()
             except GenerationCancelled:
@@ -1523,14 +1907,14 @@ class ConversationService:
                     "greeting. I did not treat that as a valid answer." + repair_failure +
                     " Use /doctor to inspect the model service or /models route to inspect the selected backend."
                 )
-        elif picks and not names_picks(response) and not getattr(result, "truncated", False):
+        elif picks and not names_picks(response, picks) and not getattr(result, "truncated", False):
             # Asked back ("what's your vibe?") instead of naming any: once more, with the asking-back named.
             try:
-                retry = generate_answer(selected_model, [*messages, Message("assistant", response), Message(
+                retry = self._ask(selected_model, [*messages, Message("assistant", response), Message(
                     "system", f"That reply named no {picks}. Answer again: name two or three specific {picks} "
                               "first, then ask about his taste if you like.")], **answer_settings)
                 retried = (retry.content or "").strip()
-                if retried and names_picks(retried) and not getattr(retry, "truncated", False):
+                if retried and names_picks(retried, picks) and not getattr(retry, "truncated", False):
                     result, response = retry, retried
             except GenerationCancelled:
                 raise
@@ -1541,7 +1925,7 @@ class ConversationService:
             self._announce("answering now instead of promising to")
             retried = ""
             try:
-                retry = generate_answer(selected_model, [*messages, Message("assistant", response), Message("system", empty_promise.AGAIN)], **answer_settings)
+                retry = self._ask(selected_model, [*messages, Message("assistant", response), Message("system", empty_promise.AGAIN)], **answer_settings)
                 retried = (retry.content or "").strip()
             except GenerationCancelled:
                 raise
@@ -1551,6 +1935,17 @@ class ConversationService:
                 result, response = retry, retried
             else:
                 response = empty_promise.without(retried) or empty_promise.without(response) or empty_promise.NOTHING_DONE
+        elif not getattr(result, "truncated", False) and empty_promise.only_offered(response, owner_words(text)):
+            self._announce("doing it instead of offering to")
+            try:
+                retry = self._ask(selected_model, [*messages, Message("assistant", response), Message("system", empty_promise.DO_IT)], **answer_settings)
+                retried = (retry.content or "").strip()
+                if retried and not empty_promise.only_offered(retried, owner_words(text)) and not getattr(retry, "tool_calls", None):
+                    result, response = retry, retried
+            except GenerationCancelled:
+                raise
+            except Exception:
+                log_swallowed(_log, "asking again after a reply that only offered")
         # No post-hoc chopping. FAST already asks the model for a compact
         # answer in the system prompt, which is an instruction it can satisfy
         # while still finishing a thought. Cutting the finished reply at a
@@ -1561,7 +1956,7 @@ class ConversationService:
         #
         # Brevity is a request. Amputation is not brevity, it is an answer
         # with the end removed.
-        if (self.dual_brain is not None and self.dual_brain.enabled and worked is None
+        if (twice and self.dual_brain is not None and self.dual_brain.enabled and worked is None and not once
                 and self.dual_brain.eligible(text, active_modes, turn_shape) and executive_frame is not None
                 and not self._is_empty_greeting(result.content, text) and result.content.strip()):
             earlier_turns = [(item["role"], item["content"]) for item in history[:-1]
@@ -1588,10 +1983,15 @@ class ConversationService:
         calculated = calculated or bool(code_record)        # his examples were run, so "I ran it" is true
         response, sums_record = self._with_true_sums(response, checked_question, messages, selected_model,
                                                      active_modes, budget, frame=executive_frame, worked=worked)
+        response, days_record = self._with_right_days(response, text, messages, selected_model, budget)
+        response = self._with_its_own_price(response, text, messages, selected_model, budget)
+        from app.changed_times import without_wrong_conclusion
+
+        response = without_wrong_conclusion(response, own_words(owner_words(text)))
         # "... on the last line as 'Answer: ...'": that line last, on its own (app/answers.answer_line_last).
         from app.answers import answer_line_last
 
-        response = answer_line_last(response, text)
+        response = self._with_closing_lines(answer_line_last(response, text), text, messages, selected_model)
         # Backstop for the model reprinting its last answer before adding
         # anything new: strip the reprint so the new material Mohsin asked for
         # leads, instead of being buried (or truncated) beneath a copy of what
@@ -1606,7 +2006,9 @@ class ConversationService:
             response = drop_restated_prefix(response, prior_answers[-1])
         response, claim_record = self._without_unbacked_claims(response, messages, selected_model, budget,
                                                               frame=executive_frame, calculated=calculated)
-        response = naturalize(response)
+        from app.answers import own_lines
+
+        response = own_lines(naturalize(response), text)
         response = without_internal_talk(response, text, consulted=bool(advice or self.last_dual_review),
                                          first_reply=not prior_answers)
         response = without_unasked_verdict(response, " ".join([*[str(item["content"]) for item in history if item["role"] == "user"][-4:], text]))
@@ -1618,8 +2020,8 @@ class ConversationService:
         response = "```".join(part if index % 2 else plain_math(part)
                               for index, part in enumerate(response.split("```")))
         # The last line of defence: a reply that is just what the pasted text ordered was not written for him.
-        if material is not None and obeyed_injection(response, material[1]):
-            response = injection_refused(material[1])
+        if (given := material or apart(owner_words(text))) is not None and obeyed_injection(response, given[1]):
+            response = injection_refused(given[1])
         # A quick turn where he sounds tired, sad, frustrated or worried is talk too, even when it names his project:
         # "I'm tired of working on this project" got "Want me to find some chill lo-fi beats for you?" (live,
         # 2026-11-12).
@@ -1640,6 +2042,13 @@ class ConversationService:
             if getattr(item, "role", "") == "user"
             and not str(getattr(item, "content", "")).startswith("You consulted other local models"))
         response = label_unchecked_links(response, seen)
+        from app.given_currency import as_given
+        from app.given_period import in_its_period
+        from app.which_is_cheaper import right_way_round
+
+        printed = "\n".join([str(getattr(self, "_printed", "") or ""), str(getattr(worked, "printed", "") or "")])
+        response = as_given(response, "\n".join([seen, *(str(item["content"] or "") for item in history[-8:])]), printed)
+        response = right_way_round(in_its_period(response, self._own_messages(text, history), printed))
         # The same rule for a phone number or email address: it has to have been found, not remembered.
         from app.action_claims import without_unrecorded_contacts
 
@@ -1650,10 +2059,10 @@ class ConversationService:
             record = seen
         response = without_unrecorded_contacts(response, record)
         # "8 pour cent des personnes测试结果 positives": letters of an alphabet nothing in this conversation uses.
-        from app.answers import tight_bold
+        from app.answers import tight_bold, without_needless_blocks
         from app.stray_script import repaired
 
-        response = tight_bold(response)
+        response = without_needless_blocks(tight_bold(response), own_words(owner_words(text)))
         response = repaired(response, text, selected_model, material="\n".join(str(getattr(item, "content", "")) for item in messages if getattr(item, "role", "") != "system"))
         # A project, product or company given as a user of what he asked about stays only when something HAYAT holds
         # says so; the rest are left out with an offer to search (app/named_examples.py). Asked about Merkle mountain
@@ -1695,7 +2104,7 @@ class ConversationService:
                                and (said := owner_words(str(row.get("content") or ""))) not in {asked, text}), "") if leans_on_topic(asked) else ""
                 notes = [made.text.rsplit("\n\n", 1)[-1] for made in (self.last_examples, self.last_works) if made is not None and made.changed]
                 earlier = [owner_words(str(row.get("content") or "")) for row in history if row.get("role") == "user"][-3:]
-                self.last_facts = check_facts(response, asked, selected_model, context=given, before=before, leave=notes, said=earlier)
+                self.last_facts = check_facts(response, asked, selected_model, context=given, before=before, leave=notes, said=earlier, printed=self._printed)
                 response = self.last_facts.text
         check_cancelled()
         model_label = f"{result.provider}/{result.model}"
@@ -1731,6 +2140,8 @@ class ConversationService:
             record_metadata.update(claim_record)
         if sums_record:
             record_metadata["sums"] = sums_record
+        if days_record:
+            record_metadata["days"] = days_record
         if code_record:
             record_metadata["examples_run"] = code_record
         if self.last_examples is not None and (self.last_examples.kept or self.last_examples.changed):
@@ -1815,7 +2226,7 @@ class ConversationService:
         it already said.
         """
         from app.answers import (assess, continuation_request, detect_depth,
-                                  is_degenerate_repeat, merge, required_topics,
+                                  is_degenerate_repeat, merge, required_topics, without_closing_lines,
                                   stop_at_first_repeat)
         from app.code_completion import UNMET_WISHES, code_task, merge_code_continuation, repair_guidance
         from app.models.base import ModelError
@@ -1824,9 +2235,10 @@ class ConversationService:
         # you just said you cannot see...]"). Coverage is judged against what
         # he asked, never the instruction: it used to list that note back to
         # him as a topic "I could not properly cover".
-        question = owner_words(question)
+        # Nor is a piece of a text he pasted: "I could not properly cover: name, note 2025-04-10" stood under an answer about a table.
+        question = own_words(owner_words(question))
         depth = detect_depth(question, modes)
-        topics = required_topics(question)
+        topics = required_topics(without_closing_lines(question))
         self.last_assessment = None
         if response.startswith('The current local model failed to answer this turn'):
             self.last_assessment = assess(response, question=question, depth=depth, topics=topics, modes=modes)
@@ -1849,13 +2261,14 @@ class ConversationService:
 
         from app.agent.response_guidance import brief_guidance
         concise = brief_guidance(question)
-        from app.agent.response_guidance import exceeds_brief_request
+        from app.agent.response_guidance import LONG_LIMIT, exceeds_brief_request
         if concise and exceeds_brief_request(response, question) and not code_task(question):
             # Generate a complete shorter answer; never cut off the existing
             # reply or accept an unfinished compression.
             from app.response_constraints import word_constraint, word_count
             contract = word_constraint(question)
-            for repair_index in range(2 if contract is not None and contract.exact else 1):
+            long = contract is not None and contract.maximum > LONG_LIMIT       # a text with a limit, not a short answer: 256 word parts cut every rewrite of it off
+            for repair_index in range(2 if contract is not None and (contract.exact or long) else 1):
                 if repair_index and time.monotonic() >= repair_deadline:
                     break
                 try:
@@ -1863,7 +2276,8 @@ class ConversationService:
                         self.executive.checkpoint(frame, 'brevity_repair', model_call=True)
                     rewrite_messages = list(messages) + [Message('assistant', response),
                         Message('system', concise + ' Rewrite the previous answer without changing its conclusion, '
-                                'arithmetic or factual qualifications. Do not add new claims.')]
+                                'arithmetic or factual qualifications. Do not add new claims.'
+                                + (f' It has {word_count(response)} words now: leave out what matters least.' if long else ''))]
                     if repair_index:
                         # A small final task keeps conflicting persona/history
                         # guidance from defeating the requested exact format.
@@ -1872,9 +2286,10 @@ class ConversationService:
                             'Contractions count as one word. Use uncontracted wording where needed. '
                             'Return only the rewritten answer.'), Message('user',
                             f'Question: {question}\nDraft: {response}\n'
-                            f'The draft has {word_count(response)} words; the required count is {contract.maximum}.')]
-                    rewritten = generate_answer(model, rewrite_messages, temperature=0.0,
-                        max_tokens=min(budget.answer_tokens, 256) if budget is not None else 256)
+                            f'The draft has {word_count(response)} words; the required count is {"at most " if long else ""}{contract.maximum}.')]
+                    room = contract.maximum * 3 + 120 if long else 256
+                    rewritten = self._ask(model, rewrite_messages, temperature=0.0,
+                        max_tokens=min(budget.answer_tokens, room) if budget is not None else room)
                     candidate = stop_at_first_repeat((rewritten.content or '').strip())
                     checked = assess(candidate, question=question, depth=depth, topics=topics,
                                      finish_reason=getattr(rewritten, 'finish_reason', ''), modes=modes)
@@ -1886,13 +2301,24 @@ class ConversationService:
                 except Exception:
                     log_swallowed(_log, 'rewriting an explicitly short answer')
                     break
-        if _THINKING_ALOUD.search(response) and not code_task(question):
+        from app.asked_language import wanted as asked_language
+        from app.asked_length import wanted as asked_length
+        if asked_language(question) and not code_task(question):
+            response, result = self._in_the_asked_language(response, result, question, messages, model, budget, frame=frame)
+        if (not concise and asked_length(question) is not None and not code_task(question) and getattr(result, 'finish_reason', '') not in {'length', 'max_tokens', 'max_length'}
+                and time.monotonic() < repair_deadline):
+            response, result = self._in_the_asked_length(response, result, question, messages, model, budget, frame=frame)
+        asked_before, worked = getattr(self, "_worked_before", ("", None))
+        settled = str(getattr(worked, "result", "") or "") if worked is not None and getattr(worked, "solved", False) and owner_words(asked_before) == question else ""
+        if settled and changes_its_mind(response) and not code_task(question) and (head := before_the_doubt(response, settled)):
+            response = head                                          # the result stands at the top, and what follows only argues with it
+        elif _THINKING_ALOUD.search(response) and not code_task(question):
             # "Three. You, your wife… equals two people? Wait, let's re-read
             # carefully" -- the working and a change of mind, shown as the answer.
             try:
                 if frame is not None:
                     self.executive.checkpoint(frame, 'clean_answer', model_call=True)
-                rewritten = generate_answer(model, list(messages) + [Message('assistant', response), Message(
+                rewritten = self._ask(model, list(messages) + [Message('assistant', response), Message(
                     'system', 'Your draft shows your working and changes its mind. Work it out privately, then '
                               'write only the final answer and its short reason. Every fact the user gave earlier '
                               'in this conversation still counts unless the user changed it. No "wait", no '
@@ -1901,6 +2327,8 @@ class ConversationService:
                 candidate = stop_at_first_repeat((rewritten.content or '').strip())
                 if candidate and not _THINKING_ALOUD.search(candidate):
                     response, result = candidate, rewritten
+                elif head := before_the_doubt(response):
+                    response = head
             except GenerationCancelled:
                 raise
             except Exception:
@@ -1909,7 +2337,7 @@ class ConversationService:
         while attempts < self.MAX_CONTINUATIONS:
             assessment = assess(
                 response, question=question, depth=depth, topics=topics,
-                finish_reason=getattr(result, "finish_reason", ""), modes=modes,
+                finish_reason=getattr(result, "finish_reason", ""), modes=modes, worked_out=bool(self._printed),
             )
             self.last_assessment = assessment
             if assessment.complete:
@@ -1938,7 +2366,7 @@ class ConversationService:
                     ]
                 if frame is not None:
                     self.executive.checkpoint(frame, 'completeness_repair', model_call=True)
-                more = generate_answer(
+                more = self._ask(
                     model, follow_up, temperature=0.1 if getattr(assessment, "artifact_issue", "") else 0.3,
                     max_tokens=budget.answer_tokens if budget is not None else None,
                 )
@@ -2076,12 +2504,22 @@ class ConversationService:
                        "looking for a rule that fits every example" if kind == "rule" else
                        "working it out with a short program")
         try:
-            return work_out(question, kind, messages, self._program_writer(model, frame), twice=twice)
+            return work_out(question, kind, messages, self._program_writer(model, frame), twice=twice, **self._beside_a_program(kind))
         except GenerationCancelled:
             raise
         except Exception:
             log_swallowed(_log, "working a question out with a program")
             return None
+
+    def _beside_a_program(self, kind: str) -> dict[str, Any]:
+        """The text the person pasted into this message or an earlier one of the conversation ("and which is the second best?"), for the programs of this
+        turn: how they are run with it, and what their writer is told."""
+        from app import exact_working
+
+        files = self._pasted if kind not in ("rule", "trace") else {}
+        if not files and kind not in ("rule", "trace") and self._functions and hasattr(self.hands, "texts"):
+            files = {name: text for name, text in self.hands.texts().items() if name == exact_working.PASTED}
+        return {"runner": lambda code: exact_working.run_program(code, files), "at_hand": exact_working.AT_HAND} if files else {}
 
     def _program_writer(self, model: Any, frame: Any) -> Callable[[list, float], str]:
         """One call to the brain for a program that the sandbox will run."""
@@ -2092,8 +2530,8 @@ class ConversationService:
                 self.executive.checkpoint(frame, 'work_out', model_call=True)
             settings = {"stream": False, "temperature": temperature, "max_tokens": 1400}
             try:
-                # Unoffered, because a tool in the prompt changes its opening and the whole of it is read again.
-                said = generate_answer(model, convo, **settings)
+                # A tool in the prompt changes its opening and the whole of it is read again: only what the conversation offers anyway.
+                said = self._ask(model, convo, **settings)
             except ModelError as error:
                 if "tool" not in str(error):
                     raise
@@ -2123,7 +2561,7 @@ class ConversationService:
             try:
                 fresh = [item for item in messages if getattr(item, "content", "") != note]
                 worked = second_look(worked, fresh, self._program_writer(model, frame), reply_gives=lambda result: not disagrees(
-                    replace(worked, result=result, others=()), response))
+                    replace(worked, result=result, others=()), response), **self._beside_a_program(worked.kind))
             except GenerationCancelled:
                 raise
             except Exception:
@@ -2140,7 +2578,7 @@ class ConversationService:
         try:
             if frame is not None:
                 self.executive.checkpoint(frame, 'worked_repair', model_call=True)
-            retry = generate_answer(model, [*messages, Message("assistant", response), Message(
+            retry = self._ask(model, [*messages, Message("assistant", response), Message(
                 "system", f"Your reply does not give what the program printed: {worked.result}. So its working has a mistake "
                           "in it, not only its last line. Write the whole reply once more, in the same form, taking every "
                           f"step and figure from what was printed:\n{worked.printed.strip()[-1500:]}\n"
@@ -2161,11 +2599,36 @@ class ConversationService:
             return settled(worked, response), {**record, "differs": True, "settled": True}
         return with_result_noted(worked, response), {**record, "differs": True}
 
+    def _without_needless_changes(self, reply: str, checked: Any, examples: list[Any], request: str, messages: list[Message], model: Any, budget: Any) -> tuple[str, list[str]]:
+        """A correction that passes is taken apart: a change its example passes without may alter what was right. The brain is shown each and writes the
+        reply once more (app/code_changes.py). (the reply to go on with, the changes that were taken back)"""
+        from app import code_changes, code_examples
+
+        asked = owner_words(request)
+        given = code_examples.code_in(asked, examples) if checked.passed and code_changes.asks_for_a_repair(asked) else ""
+        if not given:
+            return reply, []
+
+        def needless(text: str) -> list[Any]:
+            return code_changes.not_needed(given, code_examples.code_in(text, examples), lambda program: code_examples.run(program, examples).passed)
+
+        if not (extra := needless(reply)):
+            return reply, []
+        self._announce("checking which changes the correction needs")
+        again = self._ask(model, [*messages, Message("assistant", reply), Message("system", code_changes.take_back(extra))], temperature=0.1,
+                          max_tokens=budget.answer_tokens if budget is not None else None)
+        text = (again.content or "").strip()
+        code = code_examples.code_in(text, examples)
+        if not code or getattr(again, "truncated", False) or not code_examples.run(code, examples).passed or len(needless(text)) >= len(extra):
+            return reply, []                                                         # it stands by them, or the second version is no better
+        return text, [change.described() for change in extra]
+
     def _with_checked_code(self, response: str, request: str, messages: list[Message], model: Any, budget: Any, *,
                            frame=None) -> tuple[str, dict[str, Any]]:
         """Code for a request with examples is run on them, and written again while one fails (app/code_examples.py)."""
         from app import code_examples
         from app.exact_working import before_closing_lines
+        from app.models.streaming import private_answer_stream
 
         examples = code_examples.examples_in(owner_words(request))
         code = code_examples.code_in(response, examples) if examples else ""
@@ -2182,16 +2645,22 @@ class ConversationService:
                 self._announce("the code fails one of your examples -- correcting it")
                 if frame is not None:
                     self.executive.checkpoint(frame, 'example_repair', model_call=True)
-                retry = generate_answer(model, [*messages, Message("assistant", best), Message(
-                    "system", code_examples.repair_request(checked))], temperature=temperature,
-                    max_tokens=budget.answer_tokens if budget is not None else None)
+                second = temperature == 0.5
+                with private_answer_stream() if second else contextlib.nullcontext():
+                    retry = self._ask(model, [*messages, Message("assistant", best), Message(
+                        "system", code_examples.rule_by_rule(checked) if second else code_examples.repair_request(checked))], temperature=temperature,
+                        max_tokens=budget.answer_tokens if budget is not None else None)
                 candidate = (retry.content or "").strip()
                 again = code_examples.code_in(candidate, examples)
+                if again and second:
+                    candidate = code_examples.with_code(best, again, examples)          # the rules it went through are its working, not part of the reply
                 if not again or getattr(retry, "truncated", False) or code_examples.hard_coded(again, examples):
                     continue
                 result = code_examples.run(again, examples)
                 if not result.unchecked and len(result.failures) < len(checked.failures) or result.passed:
                     best, checked = candidate, result
+            best, taken_back = self._without_needless_changes(best, checked, examples, request, messages, model, budget)
+            best, twice = self._against_a_plain_version(best, checked, examples, request, messages, model, budget)
         except GenerationCancelled:
             raise
         except Exception:
@@ -2199,13 +2668,110 @@ class ConversationService:
             return response, {}
         if checked.unchecked:
             return response, {}
-        record: dict[str, Any] = {"examples": checked.total, "passed": checked.total - len(checked.failures)}
+        record: dict[str, Any] = {"examples": checked.total, "passed": checked.total - len(checked.failures), **({"taken_back": taken_back} if taken_back else {})}
         if checked is not first:
             record["corrected"] = first.described()
         if checked.failures:
             record["failing"] = checked.described()
+        if twice:
+            record["plain_version"] = twice
         said = code_examples.note(checked, owner_words(request))
+        if said and twice.get("tried") and not twice.get("different"):
+            said += f" On {twice['tried']} other inputs it agrees with a second version of it, written the plainest way."
+        if twice.get("open"):
+            said = f"{said} A second, plain version gives something else for some inputs, for example: {twice['open']}. Check which of the two you want there.".strip()
         return (before_closing_lines(best, said) if said else best), record
+
+    def _against_a_plain_version(self, reply: str, checked: Any, examples: list[Any], request: str, messages: list[Message], model: Any, budget: Any) -> tuple[str, dict[str, Any]]:
+        """A function that came out right on its examples is tried against a second one written the plainest way, on inputs made up here (app/plain_version.py).
+        (the reply to go on with, what the comparison found)"""
+        from app import code_changes, code_examples, plain_version
+        from app.models.streaming import private_answer_stream
+
+        code = code_examples.code_in(reply, examples)
+        if not checked.passed or not code or not plain_version.worth_it(code) or code_changes.asks_for_a_repair(owner_words(request)):
+            return reply, {}
+        self._announce("comparing it with a second, plain version")
+        room = budget.answer_tokens if budget is not None else None
+        with private_answer_stream():
+            written = self._ask(model, [*messages, Message("assistant", reply), Message("system", plain_version.WRITE)], temperature=0.2, max_tokens=min(room or 900, 900))
+        plain = code_examples.code_in(str(written.content or ""), examples)
+        if not plain or not code_examples.run(plain, examples).passed:
+            return reply, {}                                                            # the plain one is wrong itself: it says nothing about the other
+        found = plain_version.compare(code, plain, examples)
+        if found.unknown:
+            return reply, {}
+        record: dict[str, Any] = {"tried": found.tried, "different": found.different}
+        if not found.different:
+            return reply, record
+        self._announce("the two versions differ -- working one of those inputs out by hand")
+        for temperature in (0.1, 0.5):
+            with private_answer_stream():
+                again = self._ask(model, [*messages, Message("assistant", reply), Message("system", plain_version.DECIDE.format(shown=found.shown))], temperature=temperature, max_tokens=room)
+            text = str(again.content or "").strip()
+            if plain_version.MINE in text[-400:] and not code_examples.code_in(text, examples):
+                return reply, {**record, "kept": True}
+            fresh = code_examples.code_in(text, examples)
+            if not fresh or getattr(again, "truncated", False) or code_examples.hard_coded(fresh, examples) or not code_examples.run(fresh, examples).passed:
+                continue
+            left = plain_version.compare(fresh, plain, examples)
+            if not left.unknown and not left.different:
+                return text, {"tried": left.tried, "different": 0, "corrected": found.different}
+        return reply, {**record, "open": found.shown.splitlines()[0].removeprefix("- ")}
+
+    def _with_right_days(self, response: str, text: str, messages: list[Message], model: Any, budget: Any) -> tuple[str, dict[str, Any]]:
+        """A reply that names a day the calendar speaks against is written once more with the right one; what is still wrong then is put right here (app/reply_days.py)."""
+        from datetime import date
+
+        from app import reply_days
+
+        asked, today = own_words(owner_words(text)), date.today()
+        # What the person wrote in this conversation, the message being answered last: a day they gave for something is theirs.
+        said = [own_words(owner_words(str(item.content))) for item in messages if getattr(item, "role", "") == "user" and len(str(item.content)) <= 1200][-8:]
+        said = said if said and said[-1] == asked else [*said, asked]
+        wrong = reply_days.all_wrong(response, asked, said, today)
+        if not wrong:
+            return response, {}
+        record: dict[str, Any] = {"wrong": [item.told(today) for item in wrong]}
+        if len(response) > 1500:                                                       # a plan of many days: to write it all again would take half a minute
+            return reply_days.put_right(response, wrong, today), record
+        self._announce("a day in the reply does not agree with the calendar -- writing it again")
+        try:
+            again = self._ask(model, [*messages, Message("assistant", response), Message(
+                "system", "The calendar says otherwise:\n" + "\n".join(f"- {said}" for said in record["wrong"]) + "\nWrite the whole reply once more with the right days and with everything that "
+                          "follows from them: how far away they are, whether it is this week or the next, what lies before them. " + _UNSEEN)],
+                temperature=0.1, max_tokens=budget.answer_tokens if budget is not None else None)
+            candidate = str(again.content or "").strip()
+            if candidate and not getattr(again, "truncated", False) and len(left := reply_days.all_wrong(candidate, asked, said, today)) < len(wrong):
+                response, wrong, record["corrected"] = candidate, left, True
+        except GenerationCancelled:
+            raise
+        except Exception:
+            log_swallowed(_log, "writing a reply again with the right days")
+        return reply_days.put_right(response, wrong, today) if wrong else response, record
+
+    def _with_its_own_price(self, response: str, text: str, messages: list[Message], model: Any, budget: Any) -> str:
+        """A price out of a pasted text that belongs to something else there is no answer; the same look for files that were read is in app/agent/hands.py."""
+        from app.agent.hands import WHOSE, _OK
+        from app.figures import price_of_another
+
+        own, given = apart(owner_words(text)) or ("", "")
+        other = price_of_another(response, own, {"": given}) if own and given else None
+        if other is None:
+            return response
+        thing, figure, line = other
+        self._announce("a price in the reply belongs to something else -- looking again")
+        try:
+            again = self._ask(model, [*messages, Message("assistant", response), Message("system", WHOSE.format(thing=thing, figure=figure, line=line))],
+                              temperature=0.1, max_tokens=budget.answer_tokens if budget is not None else None)
+            said = str(again.content or "").strip()
+            if said and not _OK.match(said) and not getattr(again, "truncated", False):
+                return said
+        except GenerationCancelled:
+            raise
+        except Exception:
+            log_swallowed(_log, "looking again whose price a reply gives")
+        return response
 
     def _with_true_sums(self, response: str, question: str, messages: list[Message], model: Any, modes: set[str],
                         budget: Any, *, frame=None, worked: Any = None) -> tuple[str, dict[str, Any]]:
@@ -2223,8 +2789,8 @@ class ConversationService:
 
         question = owner_words(question)
         wrong = [str(item) for item in not_holding(response, question)]
-        if not wrong:
-            return response, {}
+        if not wrong or "Checked by calculation:" in response:                       # asked once already, with the programs in view (app/agent/hands.py)
+            return response, ({"flagged": wrong} if wrong else {})
         listed = "; ".join(wrong)
         exact = bool(worked is not None and worked.solved and worked.result and not worked.others
                      and not disagrees(worked, response))
@@ -2233,7 +2799,7 @@ class ConversationService:
         try:
             if frame is not None:
                 self.executive.checkpoint(frame, 'sum_repair', model_call=True)
-            retry = generate_answer(model, [*messages, Message("assistant", response), Message(
+            retry = self._ask(model, [*messages, Message("assistant", response), Message(
                 "system", f"Checked by exact calculation: {listed}. Work the answer out again from there and write the "
                           "whole reply once more, in the same form and about the same length, with the right figures. "
                           + (f"The final answer stays {worked.result}: a program worked it out. Take the steps from what "
@@ -2255,6 +2821,28 @@ class ConversationService:
         if exact:
             return settled(worked, response), {"flagged": wrong, "settled": True}
         return f"{response.rstrip()}\n\nChecked by calculation: {listed}.", {"flagged": wrong}
+
+    def _with_closing_lines(self, response: str, question: str, messages: list[Message], model: Any) -> str:
+        """The reply with the closing lines that were asked for.
+
+        "The cheapest route costs 31 coins" was right, and the line "ANSWER: 31" it was to end with was missing (exam, 28 December 2026). They are asked
+        for by themselves, not by writing everything again."""
+        from app.answers import closing_line, closing_lines
+
+        lacking = [line for line in closing_lines(owner_words(question)) if not closing_line(line, response)] if response.strip() else []
+        if not lacking:
+            return response
+        try:
+            told = self._ask(model, [*messages, Message("assistant", response), Message(
+                "system", "The user asked for a reply that ends with these lines, and they are missing. Write only these lines, filled in from your reply, "
+                          "with nothing before or after them:\n" + "\n".join(lacking))], temperature=0.0, max_tokens=60 + 60 * len(lacking))
+            found = [closing_line(line, getattr(told, "content", "") or "") for line in lacking]
+        except GenerationCancelled:
+            raise
+        except Exception:
+            log_swallowed(_log, "asking for the closing lines of a reply")
+            return response
+        return f"{response.rstrip()}\n\n" + "\n".join(found) if all(found) else response
 
     def _topic_for(self, text: str) -> Any:
         """This turn's topic decision, only when it was made for this very message (not a redo or a summary)."""
@@ -2306,6 +2894,8 @@ class ConversationService:
         except Exception:
             log_swallowed(_log, "reading what the owner said in other conversations")
             return []
+        from app.topics import goes_on_here
+
         own = _FIRST_PERSON.search(value) or _WE.search(value) or _POINTS_BACK.search(value)
         least = ABOUT if own else ABOUT_ANYONE
         # "How many people live in Canada?" is about Canada: what the owner said about other people has nothing to do with it.
@@ -2318,9 +2908,11 @@ class ConversationService:
                 continue
             # What he said, not what he asked for: "Suggest a snack; keep my allergy in mind" is not a fact.
             content = statement_in(row.get("content"))
-            if content:
+            if content and not goes_on_here(content):                          # "and 8.41 for bread plus 10.22 for tea" says nothing outside its own conversation
                 # A record damaged in storage says so, rather than passing on its broken characters as what he said.
                 line = _DAMAGED.sub(UNREADABLE, content) if _DAMAGED.search(content) else content
+                if row.get("corrected"):
+                    line = f"{line} (Then they put it right: {row['corrected'][:300]})"
                 found[line] = (close + 0.03 * hits, at)
         best = sorted(found, key=lambda line: found[line][0], reverse=True)[:8] if near else list(found)[-8:]
         return sorted(best, key=lambda line: found[line][1])
@@ -2350,7 +2942,24 @@ class ConversationService:
             log_swallowed(_log, "reading his mood and speaking style")
             return ""
 
-    def _start_messages(self, standing: str, *, language: str, persona: str, child_safe: bool) -> list[Message]:
+    #: How the brain may find things out, said once in the unchanging start of the prompt.
+    _WITHOUT_HANDS = ("Use the browser, research, internet, and tool fields in runtime state to describe what "
+                      "is available; an inactive browser page does not by itself mean browsing tools are absent. "
+                      "A search is a separate action: nothing you write here runs one. "
+                      "Never say you are searching, searched, or found something unless tool results "
+                      "in this conversation prove it. ")
+    _WITH_HANDS = ("You have hands: use_tool runs one of your own tools, find_tools searches for those it does not name, run_python calculates. "
+                   "Several independent steps can be called in one go. Reach for them when the "
+                   "answer depends on something nobody has said here: a file, this computer's state, something current or on the web, the user's "
+                   "records, or something to be done. Then do it in this turn, instead of saying you cannot, asking the user to paste it, "
+                   "guessing, or promising it for later. Work out sums, dates, counts and puzzles of more than one step with run_python, "
+                   "not in your head. Most messages need none: talk, opinions, advice, plans, preparation, explanations, "
+                   "translation and writing come from you, at once. What is asked for is done in this reply, never offered back (\"I can build you a plan, want "
+                   "me to?\"). Never say you searched, read, found or did something unless a function's "
+                   "result in this conversation shows it. ")
+    _SEARCH_APART = "Do not offer to search as a substitute for answering; clear research requests are routed to tools before this conversation. "
+
+    def _start_messages(self, standing: str, *, language: str, persona: str, child_safe: bool, hands: bool = False) -> list[Message]:
         """The start of every conversation prompt: who HAYAT is, its capability areas and the standing rules.
 
         Nothing in it depends on the message, so the model server keeps it read between turns, and it is primed as soon
@@ -2379,12 +2988,7 @@ class ConversationService:
                 "available, you have them -- never reply that you lack a camera or cannot see when the "
                 "state shows a camera subsystem, and never deny an observation the state records that "
                 "you already made. "
-                + _capability_primer() +
-                "Use the browser, research, internet, and tool fields in runtime state to describe what "
-                "is available; an inactive browser page does not by itself mean browsing tools are absent. "
-                "A search is a separate action: nothing you write here runs one. "
-                "Never say you are searching, searched, or found something unless tool results "
-                "in this conversation prove it. "
+                + _capability_primer() + (self._WITH_HANDS + self.hands.places() if hands else self._WITHOUT_HANDS) +
                 "Specialist agent roles and background workers are your helpers within this runtime. "
                 "They share your tools and permission rules; coordinate them for relevant tasks, and never "
                 "claim a helper acted unless its recorded result says so. The helper_roles field lists "
@@ -2394,7 +2998,7 @@ class ConversationService:
                 "A missing field in this snapshot does not prove a connector or browser tool is absent. Never assert that an account "
                 "is connected, disconnected, or unavailable without an observed account/tool result. "
                 "Avoid inferring the user's device, location, or display state. "
-                "Do not offer to search as a substitute for answering; clear research requests are routed to tools before this conversation. "
+                + ("" if hands else self._SEARCH_APART)
                 + "Reasoning effort is separate from response length. Honor explicit requests for a short answer or short working, including in Deep mode. For calculations, check each arithmetic operation and keep the final number consistent with the working; do not add unrelated examples. "
                 + "Talk naturally. Do not turn an ordinary reply into a document. Avoid headings and lists unless they make the answer materially clearer. Never decorate labels with asterisks. Emojis are welcome when they fit the moment, but use them sparingly rather than on every paragraph. "
                 + "A short follow-up like 'what do you mean by that', 'why', or 'go on' refers to the conversation "
@@ -2488,7 +3092,8 @@ class ConversationService:
             except Exception:
                 log_swallowed(_log, "describing HAYAT's abilities for the prompt start")
         return [{"role": message.role, "content": message.content} for message in self._start_messages(
-            standing, language=self._reply_language(), persona=self._persona_rule(), child_safe=False)]
+            standing, language=self._reply_language(), persona=self._persona_rule(), child_safe=False,
+            hands=self.offered_functions() is not None)]
 
     def _places_for(self, text: str, history: list[dict[str, Any]]) -> str:
         """The real places of the town a message asks about (place_facts), "" for any other message."""
@@ -2579,6 +3184,8 @@ class ConversationService:
             if item["role"] not in {"user", "assistant", "system"}:
                 continue
             shown.append(Message(item["role"], item["content"], optional_context=item["role"] == "system"))
+            if item["role"] == "assistant" and (rests_on := (item.get("metadata") or {}).get("used")):
+                shown.append(Message("system", "For that reply you used: " + "; ".join(map(str, rests_on)) + ".", optional_context=True))
             # An earlier model-written reply that claimed sends, files or lookups
             # that never happened is corrected where it sits. Left alone, each
             # fabrication became the next turn's "fact": the 2026-10-05 thread
@@ -2631,9 +3238,58 @@ class ConversationService:
         # The same when it is an earlier message the prompt shows: the conversation itself is right there.
         latest = " ".join(str(situation.get("latest_request") or "").split())
         said = [str(text), *(str(row.get("content") or "")[:600] for row in shown or [] if row.get("role") == "user")]
-        if latest and any(" ".join(one.split()).startswith(latest) for one in said):
+        if latest:
             situation.pop("latest_request")
-        return situation
+            # Asked and answered in another conversation. Told as his latest request, it was answered here too: "none of these notes mention Grivorite cells", the
+            # question of the conversation before (sealed exam, 28 December 2026). It is told only when he asks about earlier talk, and as what it is.
+            if _LOOKS_BACK.search(str(text)) and not any(" ".join(one.split()).startswith(latest) for one in said):
+                situation["last_request_of_another_conversation_answered_there"] = latest
+        return for_this_message(situation, own_words(owner_words(str(text))))
+
+    def _in_the_asked_language(self, response: str, result: Any, question: str, messages: list[Message], model: Any, budget: Any, *, frame=None) -> tuple[str, Any]:
+        """(the reply, the call it came from), written once more when it was asked for in a language it is not in (app/asked_language.py)."""
+        from app import asked_language
+
+        code = asked_language.wanted(question)
+        if not code or asked_language.is_in(response, code):
+            return response, result
+        try:
+            if frame is not None:
+                self.executive.checkpoint(frame, 'asked_language', model_call=True)
+            again = self._ask(model, list(messages) + [Message('assistant', response), Message('system', asked_language.again(code))], temperature=0.2,
+                              max_tokens=budget.answer_tokens if budget is not None else None)
+            candidate = (again.content or '').strip()
+            if candidate and asked_language.is_in(candidate, code) and len(candidate) >= .3 * len(response):
+                return candidate, again
+        except GenerationCancelled:
+            raise
+        except Exception:
+            log_swallowed(_log, 'writing a reply once more in the language that was asked for')
+        return response, result
+
+    def _in_the_asked_length(self, response: str, result: Any, question: str, messages: list[Message], model: Any, budget: Any, *, frame=None) -> tuple[str, Any]:
+        """(the reply, the call it came from), written once more when a length was asked for and it is far off (app/asked_length.py).
+
+        "About 250 words" got 327, and after the training 202: the brain cannot count while it writes."""
+        from app.answers import stop_at_first_repeat
+        from app.asked_length import wanted
+
+        length = wanted(question)
+        if length is None or not (off := length.off(response)):
+            return response, result
+        try:
+            if frame is not None:
+                self.executive.checkpoint(frame, 'asked_length', model_call=True)
+            again = self._ask(model, list(messages) + [Message('assistant', response), Message('system', length.again(response))], temperature=0.3,
+                              max_tokens=min(budget.answer_tokens, length.tokens) if budget is not None else length.tokens)
+            candidate = stop_at_first_repeat((again.content or '').strip())
+            if candidate and getattr(again, 'finish_reason', '') not in {'length', 'max_tokens', 'max_length'} and abs(length.off(candidate)) < abs(off):
+                return candidate, again
+        except GenerationCancelled:
+            raise
+        except Exception:
+            log_swallowed(_log, 'writing a text once more in the length that was asked for')
+        return response, result
 
     def _without_unbacked_claims(self, response: str, messages: list[Message], model: Any,
                                  budget: Any, *, frame=None, calculated: bool = False) -> tuple[str, dict[str, Any]]:
@@ -2645,14 +3301,19 @@ class ConversationService:
         before the text, so a plan can never read as a record. ``calculated``: a program did run for this reply, so
         "I checked every case with a program" is true.
         """
-        from app.action_claims import (about_a_calculation, affirmed_claims, correction_notice, correction_request,
-                                       unbacked_claims)
+        from app.action_claims import (WRITES_FOR_THEM, about_a_calculation, affirmed_claims, claims_of_the_writer, correction_notice,
+                                       correction_request, unbacked_claims)
+        from app.intent.writing import piece_wanted
 
         request = next((str(message.content) for message in reversed(messages)
                         if getattr(message, "role", None) == "user"), "")
+        said = own_words(owner_words(request))
+        writes_for_them = bool(WRITES_FOR_THEM.match(said) or piece_wanted(said))
+
         def unbacked(reply: str) -> list[str]:
-            found = unbacked_claims(reply) + affirmed_claims(request, reply)
-            return [claim for claim in found if not (calculated and about_a_calculation(claim))]
+            found = unbacked_claims(reply)
+            found = (claims_of_the_writer(found) if writes_for_them else found) + affirmed_claims(request, reply)
+            return [claim for claim in found if not (calculated and about_a_calculation(claim, str(getattr(self, "_ran", "") or "")))]
 
         claims = unbacked(response)
         if not claims:
@@ -2662,7 +3323,7 @@ class ConversationService:
         try:
             if frame is not None:
                 self.executive.checkpoint(frame, 'claim_repair', model_call=True)
-            retry = generate_answer(
+            retry = self._ask(
                 model, list(messages) + [Message("assistant", response), Message("system", correction_request(claims))],
                 temperature=0.2, max_tokens=budget.answer_tokens if budget is not None else None)
             rewritten = (retry.content or "").strip()

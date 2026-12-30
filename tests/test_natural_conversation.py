@@ -246,3 +246,44 @@ def test_a_verdict_about_the_law_that_nobody_asked_for_goes():
     for about_the_law in ("Is it legal to record a call in New York?", "can I be fined for this? and in Texas?", "is it allowed to park here", "is it wrong to lie about it?"):
         assert without_unasked_verdict("Legal. One party has to know.", about_the_law) == "Legal. One party has to know."
     assert without_unasked_verdict("Legal advice costs about 200 an hour.", asked) == "Legal advice costs about 200 an hour."
+
+
+def test_a_number_and_a_preposition_or_an_announcement_stop_halfway():
+    from app.unfinished import combine, ending_question, unfinished
+
+    for text in ("1135 euros in total and I already spent 680 on flights and 260 on", "can you add these up for me:", "translate this:", "it costs 5 for"):
+        assert unfinished(text), text
+    for text in ("turn it on", "set the volume to 30", "remind me at 5:", "note: buy milk", "what is this for", "translate this: good morning", "add these up:\n3\n4"):
+        assert not unfinished(text), text
+    assert ending_question("can you add these up for me:").startswith("Sure, send it over.")
+    assert combine("can you add these up for me:", "11.24 for olives, 11.98 for lemons") == "can you add these up for me: 11.24 for olives, 11.98 for lemons"
+
+
+def test_a_message_that_may_break_off_is_left_to_the_brain():
+    """ "I don't see any previous conversation about a trip budget in our chat history" was the reply to half a sentence (sealed exam, 28 December 2026)."""
+    from app.unfinished import breaks_off, unfinished
+
+    for text in ("ok so for the trip budget I have", "for my flat I need", "ok so the thing is", "in the first week we already spent"):
+        assert breaks_off(text) and not unfinished(text), text
+    for text in ("tell me what you have", "use the money that I have", "I think that's all I need", "do you know where she is", "that is how they are", "yes I have", "it was cheaper than I wanted",
+                 "I have two dogs and a cat", "what time is it"):
+        assert not breaks_off(text), text
+
+
+def test_paragraphs_of_a_casual_reply_stay():
+    from app.agent.conversation import casual_finish
+
+    assert casual_finish("631669\n\nI computed it with a small program.", "", "Mohsin") == "631669\n\nI computed it with a small program."
+    assert casual_finish("Nice.  A Sunday flight.\n\n\nWhere to?", "", "Mohsin") == "Nice. A Sunday flight.\n\nWhere to?"
+    talk = casual_finish("Leave at ten.\n\nWant me to set a reminder for that? The drive takes an hour.", "", "Mohsin")
+    assert talk.startswith("Leave at ten.\n\n") and "  " not in talk
+
+
+def test_a_yes_that_turns_into_a_no_is_written_again():
+    from app.agent.conversation import changes_its_mind
+
+    assert changes_its_mind("Yes — the day pass would be cheaper by 6 credits.\n\nSingle fares total: 16 credits.\n\nSo single fares are actually cheaper here, not the day pass.")
+    assert changes_its_mind("The arrangement places Linnea in house 5, Viggo in house 3... wait, let me use the verified solution.")
+    assert changes_its_mind("Take the 9:10 — wait, that one doesn't run on Sundays.")
+    assert not changes_its_mind("Yes, by 6 credits. The day pass pays off from the fourth trip on.")
+    assert not changes_its_mind("It opens at 9. If there's a queue, wait, it moves fast.")

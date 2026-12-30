@@ -19,10 +19,14 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import cache
+from pathlib import Path
 from typing import Any, Callable
 
-from app.compute_sandbox import check_source, run_snippet
+from app import places_time
+from app.compute_sandbox import READY, check_source, run_snippet
 from app.models.base import Message
+from app.pasted import apart
 
 # ---------------------------------------------------------------------------------------------- which questions
 
@@ -39,7 +43,7 @@ _STEP = re.compile(
     r"receiv(?:e|es|ed)|ship(?:s|ped)|sold|sells?|bought|buys?|spoil(?:s|ed)?|return(?:s|ed)|deposit(?:s|ed)?|"
     r"withdr(?:aw|aws|ew)|transferr?(?:s|ed)?|delivered|remov(?:e|es|ed)|add(?:s|ed)?|gives?|gave|spends?|spent|"
     r"doubles?|halves)\b")
-_SEQUENCE_MARK = re.compile(r"(?im)\b(?:day|step|round|turn|week|move|stage)\s+\d+\s*[:.)-]|^\s*\d{1,2}[.)]\s")
+_SEQUENCE_MARK = re.compile(r"(?im)\b(?:day|step|round|turn|week|move|stage)\s+\d+\s*[:.)-]|^[ \t]*\d{1,2}[.)]\s")
 _GRID = re.compile(r"(?i)\brow\s*1\b.*\brow\s*2\b")
 _COUNTING = re.compile(
     r"(?i)\bhow\s+many\s+(?:(?:different|distinct|possible|unique|valid|separate)\s+)*(?:ways|arrangements|orders|"
@@ -64,6 +68,16 @@ _LOGIC = re.compile(
     r"(?i)\b(?:exactly|only|just)\s+(?:one|two|three|four|\d+)\s+of\s+(?:them|these|the|those)\b[^.?!\n]{0,40}\b"
     r"(?:true|false|lying|liars?|telling|lies|truth|wrong|correct)\b|\bno\s+two\s+(?:of\s+\w+\s+)?\w+\s+(?:share|have|"
     r"are|is|of)\b|\b(?:knights?\s+and\s+knaves?|always\s+lies?|always\s+tells?\s+the\s+truth)\b")
+#: "Ana sits next to Ben", "the baker lives directly to the left of Tom": two such clues make an arrangement.
+_PLACED = re.compile(
+    r"(?i)\b(?:sits?|sat|lives?|stands?|speaks?|works?|plays?|comes?|goes|parks?|runs?|finish(?:es|ed)?|arrives?|is|are|was)\s+(?:not\s+)?(?:directly\s+|immediately\s+|right\s+|somewhere\s+|just\s+|exactly\s+)?"
+    r"(?:next\s+(?:to|door)|to\s+the\s+(?:left|right)\s+of|(?:left|right)\s+of|between\s+[A-Z]|before\s+[A-Z]|after\s+[A-Z]|opposite|beside|two\s+(?:places|seats|houses)\s+from)\b")
+#: "Ana is older than Ben": four of them make a chain that is followed by a program, not by eye.
+_COMPARED = re.compile(r"\b[A-ZÀ-Þ][\w'’-]+\s+(?:is|was|runs|ran|came|comes|finished|finishes|arrived|arrives|earns|earned|weighs|scored|has|stands|sits)\s+(?:(?:much|far|also|even|slightly|a\s+(?:bit|little))\s+)?"
+                       r"(?:(?:more|less|fewer)\s+\w+\s+than|\w{2,}er\s+than|less\s+than|more\s+than|ahead\s+of|behind|before|after|above|below)\s+[A-ZÀ-Þ][\w'’-]+")
+#: "Ana sits between Ben and Cem", "exactly two places lie between them": an arrangement, for the solver.
+_BETWEEN_THEM = re.compile(r"\bbetween\s+[A-Z]|\b(?:next\s+to|exactly|two\s+places|directly|immediately|adjacent)\b")
+_ORDER_ASKED = re.compile(r"(?i)\b(?:who|which|whom|whose)\b|\border\b|\brank\w*|\b(?:all|both)\b[^.?!\n]{0,40}\btrue\b|\bcontradict\w*|\binconsistent\b")
 _SCHEDULE = re.compile(r"(?i)\b(?:tasks?|jobs?|activit(?:y|ies)|steps?)\b.*\b\d+\s+(?:days?|hours?|weeks?|minutes?)\b.*"
                        r"\b(?:after|depends?|requires?|prerequisites?|until|before)\b", re.S)
 _DATES = re.compile(r"(?i)\bhow\s+many\s+(?:days|weeks|weekdays|working\s+days|business\s+days|mondays?|tuesdays?|"
@@ -72,6 +86,14 @@ _DATES = re.compile(r"(?i)\bhow\s+many\s+(?:days|weeks|weekdays|working\s+days|b
                     r"|\b(?:what|which)\s+(?:date|day)\b[^.?!\n]{0,40}\b\d+\s+(?:days?|weeks?|months?)\s+"
                     r"(?:after|before|from|later|earlier)\b")
 #: "Whose turn is it 171 days from now?", "which shift do I have in 40 days?": asked of a list that starts again after its end.
+#: A clock time that follows from others: "I want to be there two hours before it leaves, and the drive takes 55 minutes. When should I leave?" was worked out in
+#: the head as 10:35 for a flight at 12:10 (sealed exam, 28 December 2026).
+_LASTS = re.compile(r"(?i)\b(?:\d+(?:[.,]\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|forty-five|fifty|ninety|half|quarter)"
+                    r"(?:[\s-]+(?:and\s+an?\s+(?:half|quarter)|an?|of\s+an?))?[\s-]*(?:hours?|hrs?|h|minutes?|mins?)\b")
+_CLOCK = re.compile(r"(?i)\b\d{1,2}[:.]\d{2}\b(?:\s*[ap]\.?m\b)?|\b\d{1,2}\s*[ap]\.?m\b|\b(?:at|by|from|until|till)\s+\d{1,2}\b(?!\s*(?:%|percent|euros?|dollars?|pounds?|people|km|miles?|days?|weeks?))"
+                    r"|\b(?:noon|midnight)\b")
+_CLOCK_ASKED = re.compile(r"(?i)\b(?:(?:what|which)\s+time|when\s+(?:should|shall|must|do|does|did|will|would|can|could|is|are|am|was|were|have|has|to))\b[^.?!\n]{0,70}\b(?:leave|set\s+(?:off|out)|depart|head\s+(?:off|out)|start|begin|get\s+(?:up|there|home|back)|wake|"
+                          r"go|be\s+(?:there|done|ready|finished|back|home|over|free)|arrive|finish|end|over|land|put|switch|turn)\b")
 _ROUND_ASKED = re.compile(
     r"(?i)\b(?:what|which|who|whose)\b[^.?!\n]{0,60}(?:\b(?:in|after)\s+\d+\s+(?:days?|nights?|weeks?|months?|turns?|rounds?|steps?|places?|stops?|seats?)\b|"
     r"\b\d+\s+(?:days?|nights?|weeks?|months?|turns?|rounds?|steps?|places?|stops?|seats?)\s+(?:from|after|before|later|earlier|on|further|ago)\b)")
@@ -82,9 +104,10 @@ _GOES_ROUND = re.compile(
 #: One rule that puts an amount on something: "costs 4 credits plus 2 credits for each zone", "25% more", "a 50 credit fee".
 _RATE = re.compile(
     r"(?i)\b(?:costs?|charges?|charged|pays?|paid|earns?|scores?|worth|priced\s+at|fee|fine|fare|bonus|deposit|discount|surcharge|"
-    r"commission|penalty|refund(?:ed)?)\b[^.;?!\n]{0,40}?\d|\d[\d,.]*\s*(?:%|percent|per\s+cent)\s*(?:more|less|off|extra|cheaper|"
+    r"commission|penalty|refund(?:ed)?)\b[^.;?!\n]{0,40}?\d|\d[\d,.]{0,24}\s*(?:%|percent|per\s+cent)\s*(?:more|less|off|extra|cheaper|"
     r"higher|lower|discount|surcharge|commission|tax|interest|fee|on\s+top|of\s+the)\b|"
-    r"\d[\d,.]*\s*[\w$€£]*\s+(?:per|for\s+(?:each|every)|each|every|a)\s+\w+")
+    r"\d[\d,.]{0,24}\s*[\w$€£]{0,30}(?:\s+(?:metres?|meters?|feet|foot|yards?|inch(?:es)?|miles?|(?:kilo|centi)met(?:re|er)s?))?"      # "8 square metres per coat"
+    r"\s+(?:per|for\s+(?:each|every)|each|every|a)\s+\w+")
 _ASKS_AMOUNT = re.compile(
     r"(?i)\bhow\s+(?:much|many)\b|\bwhat(?:['’]s|\s+is|\s+are|\s+do|\s+does|\s+did|\s+will|\s+would|\s+should)\b[^.?!\n]{0,60}\b(?:cost|costs|total|sum|"
     r"price|fare|fares|fee|bill|pay|paid|earn|owe|charge|score|due|come\s+to|left|worth|difference|average)\b|\bwork\s+out\b|\bcalculate\b")
@@ -109,14 +132,20 @@ def goes_on_with(request: str, earlier: list[str]) -> str:
 
 def kind_of(request: str) -> str:
     """What one program can settle here: "trace", "rule", "steps", "count", "fewest", "logic", "schedule", "numbers",
-    "dates" or "rates"; "" for everything else, code to read included ("write a function that rotates ...")."""
+    "dates", "zones" (clocks of several places), "order" (who is faster than whom), "rates" or "figures" (of a table in the message); "" for everything else, code to read included ("write a function that rotates ...")."""
     text = str(request or "").strip()
-    if not text or len(text) > 8000:
+    if not text:
         return ""
+    if len(text) > 8000:                                                    # a long table is where a reader misses the most; of any other long text the parts below say nothing
+        return "figures" if _of_a_table(text) else ""
     if pasted_program(text):
         return "trace"
     value = " ".join(text.split())
-    if not _ASKS_A_VALUE.search(value) or _WANTS_CODE.search(value):
+    if _WANTS_CODE.search(value):
+        return ""
+    if _examples_inside(text)[1] is not None:                                # "f(2) = 7, f(5) = 16, f(9) = 28. What is f(12)?"
+        return "rule"
+    if not _ASKS_A_VALUE.search(value):
         return ""
     pairs, _ = examples_of(text)
     if len(pairs) >= 2 and _ASKS_RULE.search(value):
@@ -124,15 +153,24 @@ def kind_of(request: str) -> str:
     numbers = len(_NUMBER.findall(value))
     if numbers and _WHOLE_NUMBERS.search(value):
         return "numbers"
+    if numbers and places_time.asks(value):
+        return "zones"
     if numbers and (_DATES.search(value) or _ROUND_ASKED.search(value) and _GOES_ROUND.search(value) and (value.count(",") >= 2 or " then " in value)):
         return "dates"
+    if _CLOCK_ASKED.search(value) and len(_LASTS.findall(value)) + len(_CLOCK.findall(value)) >= 2 and _LASTS.search(value):
+        return "dates"
     if len(value.split()) < 12:
-        return ""
+        return "figures" if _of_a_table(text) else ""                       # "lamp;2;30" is one word
+    if len(_COMPARED.findall(value)) >= 4 and _ORDER_ASKED.search(value) and not _BETWEEN_THEM.search(value):
+        return "order"
+    placed = len(_PLACED.findall(value))
+    if placed >= 3 or placed >= 2 and _LOGIC.search(value):
+        return "logic"                                                                # its numbered clues are no steps
     steps = len(_STEP.findall(value))
     if (steps >= 4 or len(_SEQUENCE_MARK.findall(text)) >= 3 and steps or bool(_GRID.search(value) and steps)
             or (numbers >= 10 and steps >= 2)):
         return "steps"
-    if _LOGIC.search(value):
+    if _LOGIC.search(value) or placed >= 2:
         return "logic"
     if numbers >= 3 and _SCHEDULE.search(value) and re.search(r"(?i)\b(?:how\s+long|earliest|latest|finish|when|days?)\b",
                                                               value):
@@ -145,13 +183,55 @@ def kind_of(request: str) -> str:
     # wrong with it (field exam, 2026-12-21). Three shirts at 20 with 15% off stays with the brain and its calculator.
     if numbers >= 5 and len(_RATE.findall(value)) >= 2 and _ASKS_AMOUNT.search(value):
         return "rates"
-    return ""
+    return "figures" if _of_a_table(text) else ""
+
+
+#: In a table these ask for a row or a figure that a program finds and a reader misses: "the dearest", "more than 50", "who is in it twice".
+_IN_A_TABLE = re.compile(
+    r"(?i)\b(?:most|least|highest|lowest|largest|smallest|biggest|longest|shortest|cheapest|dearest|earliest|latest|oldest|newest|more\s+than|less\s+than|fewer\s+than|"
+    r"at\s+least|at\s+most|rank\w*|sort\w*|difference|duplicates?|twice|missing|unique|distinct)\b")
+
+
+def _of_a_table(text: str) -> bool:
+    """Whether a message holds a table of at least four rows and asks for a figure of it. Read with the eye, "Sabine" was a name from A to M, and 500 stood there for 24, given as 95 %
+    certain (a new task of the exam's kind, 29 December 2026)."""
+    from app.reading import asks_to_work_out
+
+    found = table_in(text)
+    return found is not None and (asks_to_work_out(found[0]) or _IN_A_TABLE.search(found[0]) is not None) and sum(any(map(str.isdigit, line)) for line in found[1].splitlines()[1:]) >= 4
+
+
+def table_in(message: str) -> tuple[str, str] | None:
+    """(the words around it, the table) of a message that holds a table of at least four rows. ``apart`` tells somebody's own words from a pasted text by what they say about it, and a
+    question like "What is the total of all quantities?" says nothing about it; a table is known by its form. Up to two lines between the rows may be none."""
+    lines = str(message or "").replace("\r\n", "\n").split("\n")
+    best: tuple[int, int, int] | None = None
+    for mark in "|;\t,":
+        counts = [line.count(mark) for line in lines]
+        start = 0
+        while start < len(lines):
+            many, end, rows = counts[start], start, 1
+            if not many:
+                start += 1
+                continue
+            for place in range(start + 1, len(lines)):
+                if counts[place] == many:
+                    end, rows = place, rows + 1
+                elif counts[place] or place - end > 2:
+                    break
+            if rows >= 5 and (best is None or rows > best[2]):
+                best = (start, end, rows)
+            start = end + 1
+    if best is None:
+        return None
+    around = "\n".join([*lines[:best[0]], *lines[best[1] + 1:]]).strip()
+    return (around, "\n".join(lines[best[0]:best[1] + 1])) if len(around) > 2 else None
 
 
 # ------------------------------------------------------------------------------------ examples of a hidden rule
 
 _ASKS_RULE = re.compile(r"(?i)\b(?:rule|pattern|transform(?:ation|ed|s)?|mapping|what\s+(?:is|does|would|should|comes?|"
-                        r"will)\b[^?\n]{0,80}\b(?:output|become|map|give|turn\s+into|for)\b)")
+                        r"will)\b[^?\n]{0,80}\b(?:output|become|map|give|turn\s+into|for|yield|return|make(?:\s+(?:of|out\s+of|from))?|come\s+out)\b)")
 _ARROW = r"(?:-+>|=+>|→|⇒|↦)"
 
 
@@ -160,6 +240,10 @@ def _pair_lines(between: str) -> re.Pattern:
                       rf"\s*{between}\s*(?:(?:output|out)\s*:\s*)?(?P<wanted>\S.*?)[ \t]*[.;,]?[ \t]*$", re.M | re.I)
 
 
+_NUMBER_HERE = r"-?\d+(?:\.\d+)?"
+#: Examples within a sentence: "If 2 gives 7, 5 gives 16 and 9 gives 28, what does 12 give?", "f(2) = 7, f(5) = 16". Numbers only: words would make an example of any sentence.
+_PAIR_INSIDE = re.compile(rf"(?i)(?<![\w.,$€£%-])(?:f\(\s*)?(?P<given>{_NUMBER_HERE})\s*\)?\s*(?:gives?|becomes?|makes?|yields?|returns?|(?:is\s+turned|turns?|goes)?\s*into|goes\s+to|maps?\s+to|"
+                          rf"comes\s+out\s+as|{_ARROW}|=)\s*(?P<wanted>{_NUMBER_HERE})(?!\w|[.,]\d|\s*[%$€£:x×*/+]|\s+(?:people|euros?|dollars?|pounds?|hours?|days?|minutes?|km|kg|g|m|cm)\b)")
 _PAIR, _PAIR_IN_WORDS = _pair_lines(_ARROW), _pair_lines(r"\b(?:becomes|turns\s+into)\b")
 _ASKED_FOR = re.compile(r"(?i)\b(?:output|result|answer|become|map(?:\s+to)?|for|of|does|is|give(?:\s+for)?)\b[^\[\](){}\"'\d\n]"
                         r"{0,30}(?P<what>\[[^\]\n]*\]|\([^)\n]*\)|\"[^\"\n]*\"|'[^'\n]*'|-?\d+(?:\.\d+)?)")
@@ -173,6 +257,21 @@ def _literal(text: str) -> tuple[bool, Any]:
         return False, text.strip()
 
 
+def _examples_inside(text: str) -> tuple[list[tuple[Any, Any]], Any]:
+    """The examples a sentence gives, as (given, wanted) numbers, and the one number it asks about after them.
+
+    "If 1 gives 4, 6 gives 19 and 10 gives 31, what does 20 give?" went to a program of the brain's own, whose rule failed two of the three examples: 60, for 61 (29 December 2026)."""
+    found = list(_PAIR_INSIDE.finditer(text))
+    pairs = [(_literal(m["given"])[1], _literal(m["wanted"])[1]) for m in found]
+    if len(pairs) < 2 or len({given for given, _ in pairs}) < len(pairs):
+        return [], None
+    rest = text[found[-1].end():]
+    asked = re.findall(rf"(?<![\w.]){_NUMBER_HERE}(?![\w]|\.\d)", rest)
+    if len(set(asked)) != 1 or "?" not in rest and not re.search(r"(?i)\bwhat\b", rest):
+        return [], None
+    return pairs, _literal(asked[0])[1]
+
+
 def examples_of(text: str) -> tuple[list[tuple[Any, Any]], Any]:
     """The worked examples in the question as (given, wanted), and the input it asks about (None when not found).
 
@@ -181,10 +280,10 @@ def examples_of(text: str) -> tuple[list[tuple[Any, Any]], Any]:
     for lines in (_PAIR, _PAIR_IN_WORDS):
         found = list(lines.finditer(text))
         raw = [(m["given"], m["wanted"]) for m in found if "?" not in m["wanted"] and "?" not in m["given"]]
-        if raw:
+        if raw and not (lines is _PAIR_IN_WORDS and any("," in a for a, _ in raw)):       # "2 becomes 6, 3 becomes 12, ..." is one line with several
             break
     else:
-        return [], None
+        return _examples_inside(text)
     last = found[-1].end()
     read = [(_literal(a), _literal(b)) for a, b in raw]
     plain = not all(a[0] and b[0] for a, b in read)
@@ -263,11 +362,54 @@ WRITE_PROGRAM = (
     "crossed are 2|3, 3|4 and 4|5, three of them, and from zone 2 to its neighbour zone 3 there is one; from the 3rd to the "
     "7th the nights are 3-4, 4-5, 5-6 and 6-7, four. Before the last line, assert that the result is one the question "
     "allows: a day its month or period has, a name from its lists, a number within the limits it states. "
-    "As the last line print('RESULT:', ...) with exactly what is asked for: the value and its unit, no sentence. "
+    "As the last line print('RESULT:', ...) with exactly what is asked for: the value and its unit, no sentence. Does the question ask whether "
+    "something is so, the program decides that too and prints yes or no before the value: 'no, 6 credits'. "
     "Calculation modules of the standard "
     "library only (math, itertools, collections, fractions, heapq, functools, datetime, re); no input(), files or "
     "network. If no calculation can answer it, because it needs a fact, an opinion or something the question does not "
     "state, write only: NO PROGRAM")
+#: For "logic": who lives where, who sits next to whom, which of the statements are true. The long prompt had the brain write the whole search
+#: itself, a thousand words of program, wrong four times in a row, and the name in the reply was then a guess (exam, 2026-12-28). With ``solve``
+#: (app/solver_kit.py) it only states the clues.
+WRITE_LOGIC = (
+    "Do not answer yet. The question describes an arrangement: who or what goes where, or which statements are true. That is easy to get wrong in "
+    "the head, and a program finds it at once. Write one short Python 3 program: a single ```python block and nothing else, built exactly like this one "
+    "for another question (\"What does Ida drink?\"). Copy its first line as it is; write none of those functions yourself, and no loops over permutations.\n"
+    "```python\n"
+    "from hayat_tools import solve, next_to, places_between, lies_between, partner\n"
+    "persons, drinks = ['Ida', 'Jon', 'Kim'], ['tea', 'milk', 'cola']\n"
+    "found = solve({name: [1, 2, 3] for name in persons + drinks}, [\n"
+    "    lambda v: v['Ida'] + 1 == v['milk'],  # Ida lives directly to the left of the milk drinker\n"
+    "    lambda v: next_to(v['Kim'], v['cola']),  # Kim lives next door to the cola drinker\n"
+    "    lambda v: v['Kim'] == v['tea'] or v['Jon'] == v['tea'],  # the tea drinker is Kim or Jon: the same place\n"
+    "    lambda v: v['Jon'] != 3,  # Jon does not live in house 3\n"
+    "], different=[persons, drinks], most=5)\n"
+    "print(len(found), 'solutions', found[:2])\n"
+    "# asked: What does Ida drink? One of the drinks, the one that belongs to Ida. (\"Who drinks tea?\" would be partner(found, 'tea', persons).)\n"
+    "print('RESULT:', partner(found, 'Ida', drinks))\n"
+    "```\n"
+    "solve gives every assignment that keeps all rules: one lambda for each clue, in the order of the question, none left out. places_between(a, b) == 2 "
+    "means that two places lie between them, lies_between(c, a, b) that c is somewhere between a and b. Every name in v stands for its place, so \"the dog "
+    "owner is Ana\" is v['dog'] == v['Ana'], and \"the dog owner lives in house 2\" is v['dog'] == 2. partner is for the last line only, never for a clue: "
+    "partner(found, one, group) is the member of the group at the same place as one (or at that place, when one is a number); it says by itself when there "
+    "is no solution or when the solutions differ. "
+    "For speakers who lie or tell the truth the values are True and False: lambda v: v['Ana'] == (not v['Ben']) for \"Ana says that Ben is lying\". Before the "
+    "last line copy the question itself as a comment, say which group its answer comes from, and print a member of that group. If the question gives words for \"no solution\" or \"cannot be told\", print "
+    "those in that case. If the question is no such arrangement, write only: NO PROGRAM")
+#: For "order": the whole program is one pair for each statement and one call.
+WRITE_ORDER = (
+    "Do not answer yet. The statements compare several names, and a chain of them is easily overlooked by eye. Write one short Python 3 program that follows them: a single ```python block and nothing else, "
+    "no function, no comments. Two functions are ready:\n"
+    "```python\n"
+    "from hayat_tools import who_is_ahead, whole_order\n"
+    "pairs = [('Ida', 'Jon'), ('Kim', 'Ida')]\n"
+    "print('RESULT:', who_is_ahead(pairs, 'Jon', 'Kim'))\n"
+    "print('RESULT:', whole_order(pairs))\n"
+    "```\n"
+    "pairs has one pair for each statement, in the order of the text, none left out, always with the same side first: the one that is more of what is asked for (faster, older, earlier). \"A is faster than B\" is "
+    "('A', 'B'), and \"A is slower than B\" is ('B', 'A'). who_is_ahead gives the name of the one of the two that stands first, 'cannot be told' or 'contradiction'; whole_order gives all of them in their order, "
+    "or says what is open. Use only the one that is asked for. If the question gives words for a contradiction or for what cannot be told, print those instead. If the statements compare no names in this "
+    "way, write only: NO PROGRAM")
 #: For "dates": measured on made-up calendars, where the long prompt gave long programs whose own checks held a figure from the
 #: head ("assert steps == 44", for 42) and threw a right program away (2026-12-23).
 WRITE_DATES = (
@@ -286,7 +428,8 @@ WRITE_DATES = (
     "week = Round([name, name, ...]) has one place for each name: week.move(name, n). Where a name comes again, (name, 2) is "
     "its second place.\n"
     "Every further rule the question states is modelled too. As the last line print('RESULT:', ...) with exactly what is asked "
-    "for: the value and its unit, or the date the way the question writes dates, no sentence. If no calculation can answer "
+    "for: the value and its unit, or the date the way the question writes dates, no sentence; before it yes or no, decided by the program, when the "
+    "question asks whether something is so. If no calculation can answer "
     "it, because it needs a fact, an opinion or something the question does not state, write only: NO PROGRAM")
 WRITE_RULE = (
     "Do not answer yet. The question gives examples of one hidden rule. Write the rule as a Python function rule(x): a "
@@ -298,6 +441,9 @@ _AGAIN = "Write the whole corrected program again, in one ```python block, endin
 #: sequence of ordinary operations has been tried (app/rule_search.py).
 _RULE_TRIES = (0.2, 0.7, 1.0)
 _PROGRAM_TRIES = (0.1, 0.3, 0.5)
+
+
+_ONE_SOLUTION = re.compile(r"(?m)^\W*1\s+solutions?\b")
 
 
 @dataclass(frozen=True)
@@ -316,6 +462,11 @@ class Worked:
     doubted: bool = False                   # it broke a check that held a figure from its writer's head, or can stop before its last step
     rule: str = ""                          # the rule the search found, in words
     also: str = ""                          # what else fits the examples, for the reply to mention
+
+    @property
+    def only_one(self) -> bool:
+        """Whether the solver went through every arrangement and exactly one keeps all the clues it was given."""
+        return self.kind == "logic" and self.solved and bool(self.result) and _ONE_SOLUTION.search(self.printed) is not None
 
     def note(self) -> str:
         """For the writer of the reply, right before the question."""
@@ -337,13 +488,15 @@ class Worked:
                 f"{self.program.strip()[:3000]}\n```\nIt printed:")
         rule = (" The rule fits every example in the question." if self.kind == "rule" else
                 " A second program, written afresh, gives the same." if self.agreed else
+                " Every arrangement was tried, and this is the only one that keeps all the clues." if self.only_one else
                 f" But other programs for the same question gave {' and '.join(self.others)}: find which of them models "
                 "the question as it is stated before you answer." if self.others else "")
         return (f"{what}\n{self.printed.strip()[-2000:]}\n\nWrite the reply from that.{rule} "
                 + ("Say what it prints and, briefly, why. " if self.kind == "trace" else
                    "Its answer is what follows RESULT. Show the way there in words and figures, as briefly as the question "
                    "allows, taking every figure from what was printed; show the program only if he asks for code. The "
-                   "result is settled, so write no trying out: no wrong turns, no 'wait', no 'let me check'. ")
+                   "result is settled, so call no function to check it and write no trying out: no wrong turns, no 'wait', no 'let me check'. "
+                   + ("" if _yes_or_no(self.result) else "Where the question wants a yes or a no, look at the figures first and open with the one they show. "))
                 + ("" if self.kind == "trace" else
                    "If the program gets something in the question wrong, say what, and give the right answer. ")
                 + "Claim no other check than this one.")
@@ -374,6 +527,18 @@ _RESULT = re.compile(r"(?m)^[ \t]*RESULT:[ \t]*(\S.*?)[ \t]*$")
 _NOTHING = re.compile(r"(?i)^(?:none|null|nan|\[\]|\{\}|not\s+found|no\s+(?:solution|answer|path)(?:\s+found)?|-1|inf)\.?$")
 
 
+#: What a note says of a result that needs no further look.
+_SETTLED = ("A second program, written afresh, gives the same.", "this is the only one that keeps all the clues.", "The rule fits every example in the question.")
+
+
+def settled_in(note: str) -> str:
+    """The result that a note for the reply (Worked.note) hands over as settled, "" for any other text."""
+    if not str(note or "").startswith("HAYAT worked this out just now") or not any(mark in note for mark in _SETTLED):
+        return ""
+    found = _RESULT.findall(note)
+    return found[-1] if found else ""
+
+
 def program_in(text: str) -> str:
     """The program in a reply that was asked for one: its last fenced block that parses, or the whole reply as code."""
     value = str(text or "")
@@ -393,9 +558,62 @@ def result_of(printed: str) -> str:
     return "" if not found or _FAILED.search(printed) else found[-1]
 
 
+#: Asked when a program ran well and printed its answer, but not on a line of its own.
+WHICH_LINE = ("A program worked the question out and printed:\n{printed}\n\nWrite one line and nothing else: RESULT: and then what in this output answers the question, the value and its unit. "
+              "Take it from the output as it stands and work nothing out yourself. When the answer is not in there, write RESULT: not there")
+
+
+_SAYS_FINAL = re.compile(r"(?i)\b(?:final(?:ly)?|total|answer|result|therefore|in\s+all|altogether|lowest|minimum|maximum|sum)\b|=>")
+
+
+#: A last line about the search itself, not about what it found: "checked 4096 cases".
+_TALLY = re.compile(r"(?i)\b(?:check(?:ed|s)?|tried|tries|tested|iterations?|cases|candidates|combinations|possibilities|seconds|elapsed|explored|visited)\b")
+
+
+def _comes_to(result: str, printed: str, asked: str = "") -> bool:
+    """Whether what another program printed ends in this result, though it has no RESULT line: "Total cost: 26 coins" for "26 coins". The same number from a program written afresh is no
+    accident; five programs all came to 107, and each was sent back for another (practice, 28 December 2026). In "Umar: 107, Zuzana: 97" it is the number of the one ``asked`` about."""
+    wanted = _values(result)
+    lines = [line for line in str(printed or "").splitlines() if line.strip()]
+    if len(wanted) != 1 or not lines or _FAILED.search(printed) or _refused(printed) or _TALLY.search(lines[-1]) or _yes_or_no(result):
+        return False                                                                             # the number says nothing about a yes or no before it
+    names = [name for name in re.findall(r"\b[A-Z][^\W\d_]{2,}", result) if not _SAYS_FINAL.search(name)]
+    if not all(_holds(lines[-1], name) for name in names):                                       # "1 Tesnokex" is not "day 1 of Kellinen"
+        return False
+    last = _values(lines[-1])
+    if len(last) > 1 and (question := re.findall(r"[^.?!\n]*\?", asked)):
+        pairs = re.findall(rf"([^\W\d_]{{2,}})['\"]?\s*(?::|=|has|have|is|->|→)\s*({_VALUE.pattern})", lines[-1], re.I)
+        last = [found for name, number in pairs if _holds(question[-1], name) for found in _values(number)]
+    return len(last) == 1 and abs(float(last[0][0]) - float(wanted[0][0])) <= 1e-6 * max(1.0, abs(float(wanted[0][0])))
+
+
+def _named_afterwards(printed: str, messages: list, ask: Callable[[list, float], str]) -> str:
+    """The answer in what a program printed without a RESULT line, "" when it is not there.
+
+    "Cost: 16" and the route were right at the first try. For want of the word RESULT a whole new program was asked for, up to six for one question, 16 seconds each
+    (sealed exam, 28 December 2026). To say which of a few lines is the answer takes the brain a second; every number of it has to stand in the output."""
+    shown = str(printed or "").strip()
+    if not shown or _FAILED.search(shown) or _refused(shown):
+        return ""
+    if "\n" not in shown and len(shown) <= 60 and len(_values(shown)) <= 1:                    # "Umar: 107, Zuzana: 97, Sabine: 11" is four results
+        return shown.rstrip(".")
+    result = result_of(str(ask([*messages, Message("system", WHICH_LINE.format(printed=shown[-1800:]))], 0.0) or ""))
+    if not result:                                                                              # it wrote something else, once a whole new program: a last line that says "final" says it itself
+        last = shown.splitlines()[-1].strip().rstrip(".")
+        return last if len(last) <= 80 and len(_values(last)) == 1 and _SAYS_FINAL.search(last) else ""
+    if _NOTHING.match(result) or "not there" in result.casefold() or len(result) > 300:
+        return ""
+    if _values(short := re.split(r"\s+[—–-]{1,2}\s+|\s*\((?=[^\d)]{3})|,?\s+(?:via|because|since|as|which)\b", result, maxsplit=1)[0]):
+        result = short.strip()                                                                  # "26 coins — the lowest total cost of a trip from Ironmoor (via Thornbury)"
+    there = {value for value, _places in _values(shown)}
+    words = set(re.findall(r"[^\W\d_]{3,}", shown.casefold()))
+    numbers = [value for value, _places in _values(result)]
+    return result if all(number in there for number in numbers) and (numbers or words & set(re.findall(r"[^\W\d_]{3,}", result.casefold()))) else ""
+
+
 def work_out(question: str, kind: str, messages: list, ask: Callable[[list, float], str], *,
              runner: Callable[[str], str] = run_snippet, twice: bool = False, seconds: float = 90.0,
-             clock: Callable[[], float] = time.monotonic) -> Worked | None:
+             clock: Callable[[], float] = time.monotonic, at_hand: str = "") -> Worked | None:
     """Work the question out in the sandbox. None when no program settled it: the question is then answered as usual.
 
     ``ask(messages, temperature)`` is one call to the brain that returns its text. ``messages`` is the turn's own
@@ -410,16 +628,19 @@ def work_out(question: str, kind: str, messages: list, ask: Callable[[list, floa
             return None
         return Worked("trace", code, f"{printed.rstrip()}{passes_of(code, runner)}", printed.strip())
     until = clock() + seconds
+    if kind == "zones":
+        earlier = "\n".join(str(getattr(item, "content", "") or "") for item in messages if getattr(item, "role", "") == "user")[-4000:]
+        at_hand = " ".join(filter(None, [places_time.how(question, earlier=earlier), at_hand]))
     if kind == "rule":
         return _find_rule(question, messages, ask, runner, until, clock)
-    first = _find_result(kind, messages, ask, runner, until, clock, _PROGRAM_TRIES)
-    if first is None or not (twice or first.doubted):
-        return first
+    first = _find_result(kind, messages, ask, runner, until, clock, _PROGRAM_TRIES, at_hand)
+    if first is None or not (twice or first.doubted) or first.only_one and not first.doubted:
+        return first                                                             # exactly one arrangement keeps every clue: a second program never found another (2026-12-28)
     found = [first]
     for temperature in (0.6, 0.8, 0.9, 1.0):
         if clock() > until:
             break
-        other = _find_result(kind, messages, ask, runner, until, clock, (temperature,))
+        other = _find_result(kind, messages, ask, runner, until, clock, (temperature,), at_hand, tuple(item.result for item in found))
         if other is None:
             continue
         agreeing = next((item for item in found if same_result(item.result, other.result, names_of(other.program))), None)
@@ -442,7 +663,7 @@ def _kept(question: str, program: str) -> int:
 
 def second_look(worked: Worked, messages: list, ask: Callable[[list, float], str], *,
                 runner: Callable[[str], str] = run_snippet, seconds: float = 60.0,
-                clock: Callable[[], float] = time.monotonic, reply_gives: Callable[[str], bool] | None = None) -> Worked:
+                clock: Callable[[], float] = time.monotonic, reply_gives: Callable[[str], bool] | None = None, at_hand: str = "") -> Worked:
     """A second program, written without sight of the first, for a result the writer of the reply will not take.
 
     The paths on a grid came to 270 by the program and to 240 in the reply, twice (championship, 2026-12-09). One of the
@@ -453,7 +674,7 @@ def second_look(worked: Worked, messages: list, ask: Callable[[list, float], str
         return worked
     until, seen, written = clock() + seconds, [], worked.attempts
     for temperature in (0.6, 0.8, 1.0):
-        other = _find_result(worked.kind, messages, ask, runner, until, clock, (temperature, min(1.0, temperature + 0.2)))
+        other = _find_result(worked.kind, messages, ask, runner, until, clock, (temperature, min(1.0, temperature + 0.2)), at_hand, (worked.result, *(item.result for item in seen)))
         if other is None:
             break
         written += other.attempts
@@ -667,16 +888,100 @@ def _with_the_ready_class(code: str) -> str:
     return "\n".join(lines)
 
 
-def run_program(code: str) -> str:
-    """Run a program the brain wrote for a question, the ready class ``Round`` at its hand."""
-    return run_snippet(_checks_told(_with_the_ready_class(code)), ready=True)
+#: What is ready in a program under ``hayat_tools``, with how many arguments it takes at least: a function of the same name with fewer is another one.
+READY_FUNCTIONS = {"solve": 2, "next_to": 2, "places_between": 2, "lies_between": 3, "partner": 3, "held": 2, "months": 2, "same_ones": 2}
+
+
+def ended_badly(printed: str) -> bool:
+    """Whether a program was refused or stopped with an error."""
+    return _refused(printed) or _FAILED.search(printed) is not None
+
+
+def weekday_without_a_date(code: str) -> bool:
+    """Whether a program asks for the weekday of something that was read as a clock time only.
+
+    strptime("09:00", "%H:%M") is nine o'clock on 1 January 1900, a Monday: no shift was on a Sunday, and the 50 % on top were missing (29 December 2026)."""
+    if not re.search(r"\.(?:iso)?weekday\(|%[Aa]\b", code):
+        return False
+    formats = re.findall(r"""strptime\([^()]*?,\s*[rf]?(["'])(?P<form>[^"'\n]*)\1""", code)
+    clocks = [form for _quote, form in formats if "%H" in form or "%I" in form]
+    return bool(clocks) and not any(re.search(r"%[djxcuU]", form) for _quote, form in formats) and not re.search(r"\bdate\(|\bdatetime\(\s*\w+\s*,|fromisoformat\(|\.today\(|\.now\(|\bcombine\(", code)
+
+
+def never_used(code: str) -> list[str]:
+    """What a program works out or writes down at its top level and then never reads.
+
+    A bill came out wrong in eight programs because the later number of visits stood in a list of its own that nothing used (sealed exam, 28 December 2026)."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    targets = [target for node in tree.body if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+               for target in (node.targets if isinstance(node, ast.Assign) else [node.target])]
+    read = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+    return list(dict.fromkeys(target.id for target in targets if isinstance(target, ast.Name) and target.id not in read and not target.id.startswith("_")))
+
+
+def without_own_copies(code: str) -> str:
+    """The program without the import of ``hayat_tools`` and without the brain's own versions of what is ready there.
+
+    Told that ``solve`` is ready, it wrote one of its own on top, half as long as the program, which failed on the first clue about somebody who had
+    no place yet; every clue was right (exam, 28 December 2026)."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
+    lines = code.split("\n")
+    for node in tree.body:
+        imported = isinstance(node, ast.ImportFrom) and node.module == "hayat_tools" or isinstance(node, ast.Import) and any(alias.name == "hayat_tools" for alias in node.names)
+        own = isinstance(node, ast.FunctionDef) and len(node.args.args) >= READY_FUNCTIONS.get(node.name, 99)
+        if imported or own:
+            first = min([node.lineno, *(item.lineno for item in getattr(node, "decorator_list", []))])
+            lines[first - 1:node.end_lineno] = [""] * (node.end_lineno - first + 1)               # the lines keep their numbers
+    return re.sub(r"\bhayat_tools\.", "", "\n".join(lines))
+
+
+@cache
+def _solver() -> str:
+    """The ready class and ``solve`` in one source, for the sandbox."""
+    return READY + "\n\n" + (Path(__file__).with_name("solver_kit.py")).read_text(encoding="utf-8")
+
+
+#: The text of a message with a pasted text in it, as a program finds it, and what the brain is told about it. It used to type the pasted figures into its
+#: program, 200 numbers at 33 tokens a second and twice over: 45 seconds for an average, and a longer list did not fit at all (2026-12-28).
+PASTED = "pasted.txt"
+AT_HAND = (f"The text they pasted stands beside your program as a file: open('{PASTED}') gives it line by line, rows('{PASTED}') the rows of a table with a heading as "
+           f"dictionaries (numbers are numbers already), open('{PASTED}').read() all of it. Read the data from there and never type it into the program. It begins like this:\n"
+           f"import re\ntext = open('{PASTED}').read()\nfound = re.findall(r'(...) ... (...)', text)")
+_OPENS = re.compile(r"(?<![\w.])open(?=\s*\()")
+
+
+def pasted_files(message: str) -> dict[str, str]:
+    """{"pasted.txt": the text} for a message with a longer pasted text that has something to count in it, else {}."""
+    found = apart(message) or table_in(message)
+    if found is None or len(found[1]) < 300 and not table_in(message) or sum(map(str.isdigit, found[1])) < 40 and found[1].count("\n") < 10 and not table_in(message):
+        return {}
+    return {PASTED: found[1]}
+
+
+_USES_THE_KIT = re.compile(r"\b(?:solve|who_is_ahead|whole_order|held|months|later|first_end|stands_in|ways_through|what_to_order|hours_within|same_ones|one_form|still_open|hours_in_common|time_there|time_between)\s*\(")
+
+
+def run_program(code: str, files: dict[str, str] | None = None) -> str:
+    """Run a program the brain wrote for a question, the ready class ``Round`` at its hand, ``solve`` where it calls it, and the pasted text as a file."""
+    code = without_own_copies(code)
+    if files and re.search(r"\b(?:open|rows)\s*\(", code):
+        ready = _solver().replace("\nFILES: dict = {}\n", "\n").replace("\nCUT: dict = {}\n", "\n")
+        return run_snippet(_checks_told(_with_the_ready_class(_OPENS.sub("opened", code))), ready=ready, data={"FILES": files, "CUT": {}})
+    return run_snippet(_checks_told(_with_the_ready_class(code)), ready=_solver() if _USES_THE_KIT.search(code) and "def solve" not in code else True)
 
 
 def _find_result(kind: str, messages: list, ask: Callable[[list, float], str], runner: Callable[[str], str],
-                 until: float, clock: Callable[[], float], tries: tuple[float, ...]) -> Worked | None:
-    """One program that runs and prints a RESULT, its errors sent back for another try."""
+                 until: float, clock: Callable[[], float], tries: tuple[float, ...], at_hand: str = "", known: tuple[str, ...] = ()) -> Worked | None:
+    """One program that runs and prints a RESULT, its errors sent back for another try. ``at_hand``: what it finds beside it, said last. ``known``: what programs before it came to; one that
+    ends in the same number without the word RESULT needs no question about it."""
     runner = run_program if runner is run_snippet else runner
-    how = WRITE_DATES if kind == "dates" else WRITE_PROGRAM
+    how = " ".join(filter(None, [{"dates": WRITE_DATES, "logic": WRITE_LOGIC, "order": WRITE_ORDER, "zones": ""}.get(kind, WRITE_PROGRAM), at_hand]))
     convo, seen, problem = [*messages, Message("system", how)], set(), ""
     user_said = [str(getattr(item, "content", "") or "") for item in messages if getattr(item, "role", "") == "user"]
     for attempt, temperature in enumerate(tries, 1):
@@ -692,6 +997,8 @@ def _find_result(kind: str, messages: list, ask: Callable[[list, float], str], r
             continue
         printed, code, guessed = _run_past_guesses(code, user_said, runner)
         result = result_of(printed)
+        if not result and "RESULT:" not in printed and (result := next((one for one in known if _comes_to(one, printed, user_said[-1] if user_said else "")), "") or _named_afterwards(printed, messages, ask)):
+            printed = f"{printed.rstrip()}\nRESULT: {result}"
         fault = fault_in(code, messages, runner) if result else _of_another_question(code, user_said)
         if result and not fault and (attempt > 1 or not _NOTHING.match(result)):
             return Worked(kind, code, printed, result, attempts=attempt, doubted=guessed or kind == "dates" and _stops_early(code, user_said))
@@ -930,11 +1237,20 @@ def _misnamed(worked: Worked, reply: str) -> bool:
     return False
 
 
+def _yes_or_no(text: str) -> str:
+    """"yes" or "no" when a result or a reply opens with one. "By how many credits is the day pass cheaper?" had printed 6 and nothing of the direction, and the reply
+    began "Yes — the day pass would be cheaper by 6 credits", over figures that showed the opposite (practice, 28 December 2026)."""
+    found = re.match(r"(?i)[\W_]*(yes|yep|yeah|no|nope)\b(?![-.]?\s*(?:one|of|\d))", str(text or ""))
+    return "" if found is None else "yes" if found[1].casefold().startswith("y") else "no"
+
+
 def same_result(one: str, other: str, names: list[tuple[str, ...]] | tuple = ()) -> bool:
     """Whether two programs found the same thing, however each worded it. ``names``: the lists one of them picks from."""
     if _squeezed(one) == _squeezed(other):
         return True
     if any(_holds(one, name) != _holds(other, name) for group in names for name in group):
+        return False
+    if (said := _yes_or_no(one)) and (against := _yes_or_no(other)) and said != against:
         return False
     ours, theirs = [value for value, _ in _values(one)], [value for value, _ in _values(other)]
     return bool(ours) and len(ours) == len(theirs) and all(
@@ -995,16 +1311,41 @@ def with_result_noted(worked: Worked, reply: str) -> str:
     return before_closing_lines(reply, f"The program I ran for this gives: {shown}")
 
 
+_FIGURE = r"(?P<figure>[-−]?\d[\d,]*(?:\.\d+)?)(?![\d:.,]*\d)\s*(?P<unit>[^\W\d_]{3,})?"
+_OPENS_WITH = re.compile(r"(?i)^\W*(?:(?:that|it|this|the\s+(?:\w+\s+){1,4}?)(?:['’]s|is|takes|needs|costs|comes\s+to)\s+|(?:that|it)\s+(?:is|takes|needs|costs|comes\s+to)\s+|"
+                         r"you\s+(?:need|pay|get|have)\s+|there\s+are\s+)?(?:exactly\s+|only\s+)?\W*" + _FIGURE)
+
+
+def _opens_otherwise(worked: Worked, reply: str) -> bool:
+    """Whether the reply begins with another figure than the one worked out, for the same thing. "8 steps. The search found a 10-step path, but that's not optimal", and as its
+    last line the right 10: whoever reads it takes the first (practice, 28 December 2026)."""
+    own, first = re.fullmatch(r"\W*" + _FIGURE + r"\W*", worked.result.strip()), next((line for line in str(reply or "").splitlines() if line.strip()), "")
+    said = _OPENS_WITH.match(first)
+    if own is None or said is None:
+        return False
+    (wanted, _), (shown, places) = _values(own["figure"])[0], _values(said["figure"])[0]
+    if _same(wanted, shown, places):
+        return False
+    ends = re.match(r"\W*(?:[.!:]|\*|\s[—–-]\s|$)", first[said.end():]) is not None                     # "8 steps." and no more is said to be the answer
+    if own["unit"] and said["unit"]:
+        return own["unit"][:4].casefold() == said["unit"][:4].casefold() and (ends or len(first.split()) <= 12)
+    return ends
+
+
 def disagrees(worked: Worked, reply: str) -> bool:
     """Whether the reply's final answer is something else than what the program worked out."""
     if not worked.solved or not worked.result or worked.others or worked.kind == "trace" and len(worked.result) > 200:
         return False
+    if _opens_otherwise(worked, reply) or (wanted_word := _yes_or_no(worked.result)) and (said_word := _yes_or_no(reply)) and said_word != wanted_word:
+        return True
     lines = _ANSWER_LINE.findall(str(reply or ""))
     final = lines[-1] if lines else re.sub(r"```.*?(?:```|\Z)", " ", str(reply or ""), flags=re.S)
     if _squeezed(worked.result) in _squeezed(final):
         return False
     if _misnamed(worked, final):
         return True
+    if (worked.kind == "zones" or re.fullmatch(r"\W*\d{1,2}:\d{2}\W*", worked.result)) and (otherwise := places_time.left_out(worked.result, final)) is not None:
+        return otherwise                                                              # "from 3 to 5 pm" says what "15:00 to 17:00" does
     wanted = _values(worked.result)
     if wanted:
         shown = _values(final)

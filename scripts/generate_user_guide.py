@@ -73,8 +73,8 @@ windows during this session, and your unsent draft stays in the composer.
 for **Reasoning desk**. Inspect the last answer's checks and observed learning priorities. Choose Automatic,
 Balanced or Deep review; fixed specialist, local and privacy modes stay in force. In **Decision brief**,
 enter your goal, constraints, supplied evidence/unknowns and success criteria, then **Prepare in chat**.
-This stages an unsent draft and preserves any existing chat draft. Review and send it yourself. Deep review
-adds bounded self-questioning and skeptical review; model agreement does not establish factual accuracy.
+This stages an unsent draft and preserves any existing chat draft. Review and send it yourself. Deep gives
+an answer more room to think; say **double-check that** and it is looked at again. Neither establishes factual accuracy.
 
 **Check figures and facts.** Supported whole requests use local calculation, for example **Net worth with
 assets $120000 and liabilities $45000**, **Compound interest on $1000 at 5% annually for 2 years**,

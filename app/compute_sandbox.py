@@ -15,9 +15,11 @@ Python from inside.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,6 +51,19 @@ EXPOSED: dict[str, list[str] | None] = {
     "calendar": ["Calendar", "day_abbr", "day_name", "isleap", "leapdays", "month_abbr", "month_name", "monthcalendar",
                  "monthrange", "weekday"],
     "sys": ["float_info", "maxsize", "setrecursionlimit"],
+    # Texts read apart, no files: csv takes lines, json takes a text.
+    # "csv.DictReader(io.StringIO(data))" is how most programs read a table they hold as a text; refused, it was written once more (exam, 29 December 2026). io.open and FileIO are not there.
+    "csv": ["DictReader", "reader"], "json": ["loads", "dumps"], "io": ["StringIO"],
+    # Calculation too, refused until 28 December 2026: each refusal cost the brain another round, and without time zones it went by offsets out of its head.
+    # From each only what calculates; random's SystemRandom, zoneinfo's search path and whatever else asks the system are left out.
+    "random": ["Random", "random", "randint", "randrange", "choice", "choices", "shuffle", "sample", "uniform", "seed", "gauss", "normalvariate", "expovariate", "triangular", "betavariate",
+               "binomialvariate", "lognormvariate"],
+    "zoneinfo": ["ZoneInfo", "ZoneInfoNotFoundError", "available_timezones"],
+    "hashlib": ["md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256", "sha3_384", "sha3_512", "blake2b", "blake2s"],
+    "unicodedata": ["lookup", "name", "category", "normalize", "is_normalized", "numeric", "decimal", "digit", "bidirectional", "combining", "decomposition", "east_asian_width", "mirrored"],
+    "textwrap": ["wrap", "fill", "shorten", "dedent", "indent"], "difflib": ["SequenceMatcher", "get_close_matches", "ndiff", "unified_diff"],
+    "graphlib": ["TopologicalSorter", "CycleError"], "cmath": None, "colorsys": None, "numbers": None, "struct": ["pack", "unpack", "calcsize"], "binascii": ["hexlify", "unhexlify", "crc32"],
+    "base64": ["b64encode", "b64decode", "b32encode", "b32decode", "b16encode", "b16decode", "urlsafe_b64encode", "urlsafe_b64decode"],
 }
 ALLOWED_MODULES = frozenset(name.split(".")[0] for name in EXPOSED)
 FORBIDDEN_NAMES = frozenset({
@@ -72,6 +87,21 @@ _FRAMES = frozenset({
     "f_generator", "f_trace"})
 #: What one calculation may use. A program that asks for more stops with a MemoryError.
 MEMORY_LIMIT = 1024 * 1024 * 1024
+
+
+#: Harmless ways of writing what is allowed anyway: __import__('datetime') for a module a program may import, exit() as a line of its own.
+_IMPORTED_IN_PLACE = re.compile(r"""\b__import__\(\s*(["'])([a-z_]+(?:\.[a-z_]+)?)\1\s*\)""")
+_ENDS_ITSELF = re.compile(r"(?m)^(?P<before>[ \t]*(?:(?:if|elif|for|while)\b[^\n#\"']*:[ \t]*|else:[ \t]*)?)(?:sys\.)?(?:exit|quit)\(\s*\d?\s*\)[ \t]*$")
+
+
+def in_plain_form(code: str) -> str:
+    """The program with these two written the usual way. "cutoff = start + __import__('datetime').timedelta(minutes=60)" was refused, and 2,000 characters were written
+    again for it (28 December 2026). Everything else stays as it is, and the check of the source comes after this."""
+    named = list(dict.fromkeys(found[2] for found in _IMPORTED_IN_PLACE.finditer(code) if found[2] in EXPOSED))
+    for name in named:
+        code = re.sub(rf"""\b__import__\(\s*(["']){re.escape(name)}\1\s*\)""", "imported_" + name.split(".")[0], code)
+    code = _ENDS_ITSELF.sub(lambda found: found["before"] + "raise SystemExit", code)
+    return "".join(f"import {name} as imported_{name.split('.')[0]}\n" for name in named if "." not in name) + code
 
 
 def _hidden(name: str | None) -> bool:
@@ -148,6 +178,8 @@ def _front(name):
         _real_import(name)
         module, kind = sys.modules[name], _real_type(sys)
         names = EXPOSED[name]
+        if name == "zoneinfo" and TIME_ZONES:
+            module.reset_tzpath([TIME_ZONES])       # -I starts without the packages: where the table of time zones lies is told from outside
         if names is None:
             names = list(getattr(module, "__all__", None) or [key for key in dir(module) if key[:1] != "_"])
         front = kind(name + " (calculation sandbox)")
@@ -181,8 +213,17 @@ def _type(thing):
 safe = {k: getattr(_b, k) for k in dir(_b) if k not in REMOVED}
 safe["__import__"], safe["type"] = _guarded_import, _type
 '''
+
+
+def _time_zones() -> str:
+    """The folder with the table of time zones (Windows has none of its own); "" when it is not installed."""
+    found = importlib.util.find_spec("tzdata")
+    place = next(iter(found.submodule_search_locations or []), "") if found is not None else ""
+    return str(Path(place) / "zoneinfo") if place and (Path(place) / "zoneinfo").is_dir() else ""
+
+
 _SETTINGS = ("REMOVED = " + repr(_REMOVED_BUILTINS) + "\nEXPOSED = " + repr(EXPOSED) + "\nFRAMES = "
-             + repr(sorted(_FRAMES)) + "\n")
+             + repr(sorted(_FRAMES)) + "\nTIME_ZONES = " + repr(_time_zones()) + "\n")
 
 #: Ready for a program HAYAT's brain writes. ``Round`` is walked along, so no date or place is turned into a number and back:
 #: in made-up calendars that conversion was off by one in every third program (field exam, 2026-12-23). ``_seen`` tells the
@@ -281,6 +322,8 @@ try:
         if os.path.exists(ready):
             exec(compile(open(ready, encoding="utf-8").read(), "<ready>", "exec"), space)
         exec(compile(code, "<tool>", "exec"), space)
+except SystemExit:
+    pass                                            # it ended itself, as programs do
 except BaseException as exc:
     line, step = None, exc.__traceback__
     while step is not None:
@@ -361,20 +404,21 @@ def _isolated(script: str, files: dict[str, str], timeout: float) -> subprocess.
                 pass
 
 
-def run_snippet(code: str, timeout: float = 20.0, data: dict[str, Any] | None = None, *, ready: bool = False) -> str:
+def run_snippet(code: str, timeout: float = 20.0, data: dict[str, Any] | None = None, *, ready: bool | str = False) -> str:
     """Run a model's calculation and return what it printed (or why it was refused or stopped). ``ready`` puts the classes
-    and functions of READY at its hand.
+    and functions of READY at its hand, or those of a source of HAYAT's own (app/solver_kit.py).
 
     ``data`` are values the program finds under their names (a file's text to count in): plain JSON, so nothing but
     text, numbers, lists and dictionaries ever crosses into the sandbox."""
     if any(not name.isidentifier() or name.startswith("_") for name in data or {}):
         raise ValueError("A name for the program's data is a plain word.")
+    code = in_plain_form(code)
     reason = check_source(code)
     if reason:
         _recorded(False, error=f"refused before running: {reason}")
         return f"Refused before running: {reason}. Only pure calculation with the standard library is allowed."
     files = {"code.py": code, "data.json": json.dumps(data or {}, ensure_ascii=False)}
-    done = _isolated(SNIPPET, {**files, "ready.py": READY} if ready else files, timeout)
+    done = _isolated(SNIPPET, {**files, "ready.py": ready if isinstance(ready, str) else READY} if ready else files, timeout)
     if done is None:
         _recorded(False, error=f"stopped after {timeout:.0f} seconds")
         return f"Stopped: the code ran longer than {timeout:.0f} seconds."

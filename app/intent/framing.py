@@ -59,12 +59,17 @@ _WHAT_THERE_IS = re.compile(r"(?is)^(?P<asks>what|which|how\s+(?:many|much))\s+(
 _WHETHER = re.compile(rf"(?is)^(?:if|whether)\s+(?P<subject>{_NOT_BE}\S+(?:\s+{_NOT_BE}\S+){{0,5}}?)\s+(?P<verb>is|are|was|were|will|can|has|have)\s+(?P<more>.+)$")
 _QUESTION = re.compile(r"(?i)^(?:what|who|whom|whose|where|when|why|which|how|is|are|was|were|will|can|has|have|does|do|did)\b")
 _SET_FOR_ME = re.compile(r"(?i)^an?\s+(?:(?:new|quick|short)\s+)?(?:alarm|timer|reminder)(?:\s+(?:for|at|in|on|to|tomorrow|tonight|every)\b.*)?$")
+_AN_AIM = re.compile(r"(?i)^to\s+(?!know\b|see\b|ask\b|hear\b|find\s+out\b)[a-z]+\b")
 _MARKS = " \t,;:.!?"
 
 
 def _as_asked(rest: str) -> list[str]:
-    """The words after "tell me" or "do you know" as somebody would ask them directly."""
+    """The words after "tell me" or "do you know" as somebody would ask them directly; nothing when they name an aim and no question."""
     rest = rest.strip(_MARKS)
+    if _AN_AIM.match(rest):
+        # "I need to earn 600 extra next month ..." became "what is to earn 600 extra next month ...", a question about the books, and got
+        # "Your books are empty so far" (2026-12-28).
+        return []
     if match := _WHAT_TIME.match(rest):
         return [f"what time is it {match['more']}".strip() + "?"]
     if match := _WHETHER.match(rest):
@@ -87,7 +92,7 @@ def _as_asked(rest: str) -> list[str]:
 def unframed(text: str) -> list[str]:
     """The plain requests that may be meant by this sentence, the likeliest first; empty when nothing stands around it."""
     value = " ".join(str(text or "").split())
-    if not 3 <= len(value.split()) <= 45 or "\n" in str(text or "").strip():
+    if not 3 <= len(value.split()) <= 45 or len(value) > 600 or "\n" in str(text or "").strip():
         return []
     found: list[str] = []
 
@@ -119,7 +124,7 @@ def unframed(text: str) -> list[str]:
             asked = _as_asked(match["rest"])
             for request in asked:
                 propose(request)
-            rest = asked[-1]
+            rest = asked[-1] if asked else rest
         if rest == before:
             break
     return found[:6]

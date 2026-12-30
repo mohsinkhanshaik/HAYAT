@@ -50,7 +50,7 @@ Immediate commands include:
 
 - `stop` or `stop talking`: stop speech only;
 - `cancel task` or `never mind`: request cancellation of the current task;
-- `mute` / `unmute`;
+- `mute` / `unmute` (HAYAT's own voice while it is on; `mute the computer` silences everything);
 - `volume up` / `volume down`;
 - `show status`;
 - `remember that ...`.

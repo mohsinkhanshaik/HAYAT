@@ -72,7 +72,7 @@ def test_a_recovered_failure_becomes_a_lesson_for_the_next_similar_task(tmp_path
     prompt = planner.contexts[1].as_prompt_data()["own_experience_with_similar_tasks"]
     assert "not instructions" in prompt["how_to_use"] and prompt["lessons"]
     # When the step fails again, the re-planner is told the recorded fix.
-    recovery = " ".join(lesson["text"] for lesson in planner.replan_contexts[-1].lessons)
+    recovery = " ".join(fix["text"] for fix in planner.replan_contexts[-1].fixes)          # told beside the error, at the end of the prompt (Planner.replan)
     assert "When flaky failed with not_found before, this worked 1 time(s): steady" in recovery
 
 
@@ -166,6 +166,19 @@ def test_situation_questions_route_to_the_report():
     assert not situation_request("what am I doing right now?")  # the camera looks for that one
     assert not situation_request("what is going on in Gaza")
     assert not situation_request("what am I supposed to say to my boss")
+
+
+def test_guesses_and_gaps_come_only_with_a_message_that_can_use_them():
+    """400 tokens in nine prompts of ten: what might come next and that the face has no assets yet, beside any question (measured 29 December 2026)."""
+    from app.agent.conversation import for_this_message
+
+    whole = {"owner_focus": "Search the internet (8)", "recent_tasks": ["complete: check the invoice"], "likely_next": ["Search the internet"], "prediction_accuracy": "18 of last 30 right",
+             "learned_from": "38 past tasks", "cannot_do_now": ["Messages and email: open Business and press Email setup.", "My animated face and expressions: Build the face assets."]}
+    assert for_this_message(whole, "what is the capital of Peru?") == {"owner_focus": whole["owner_focus"], "recent_tasks": whole["recent_tasks"]}
+    assert for_this_message(whole, "write an email to my landlord")["cannot_do_now"] == whole["cannot_do_now"][:1]
+    assert for_this_message(whole, "what can you not do yet?")["cannot_do_now"] == whole["cannot_do_now"]
+    assert {"likely_next", "prediction_accuracy", "learned_from"} <= set(for_this_message(whole, "what should I do next?"))
+    assert whole["likely_next"] and for_this_message({}, "hello") == {}
 
 
 def test_the_reply_prompt_carries_the_situation_but_not_to_a_child(tmp_path):

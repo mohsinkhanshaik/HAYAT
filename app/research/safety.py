@@ -5,6 +5,9 @@ import base64
 import hashlib
 import re
 import socket
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Iterator
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -16,6 +19,46 @@ class UnsafeUrlError(ValueError):
 FILE_ENDINGS = {"yaml", "yml", "txt", "json", "csv", "tsv", "pdf", "docx", "doc", "xlsx", "xls", "pptx", "log", "ini", "cfg", "toml",
                 "jpg", "jpeg", "png", "gif", "bmp", "webp", "mp4", "mov", "mkv", "wav", "mp3", "exe", "bat", "ps1", "zip", "rar",
                 "html", "htm", "xml", "jsonl", "db", "sqlite", "parquet", "ipynb", "gguf", "safetensors"}
+
+
+#: What the person typed in this turn: their own name leaves with a search only when it stands in there.
+_TYPED: ContextVar[str] = ContextVar("hayat_typed_this_turn", default="")
+
+
+@contextmanager
+def typed(text: str) -> Iterator[None]:
+    """For the length of one turn: the person's own message (AssistantService.handle)."""
+    token = _TYPED.set(str(text or ""))
+    try:
+        yield
+    finally:
+        _TYPED.reset(token)
+
+
+def without_the_owner(query: str) -> str:
+    """The words of a search without the owner's name, unless they typed it themselves.
+
+    "hey, how is it going?" was answered with a greeting by name, the reply was compared with the web, and the name went out behind the question (live, 29 December 2026).
+    A first name that belongs to somebody else (Ana Frank, for an owner called Ana) stays."""
+    from app.identity import IDENTITY
+
+    def bare(word: str) -> str:
+        return re.sub(r"['\u2019]s$", "", word.strip(".,;:!?\"'\u201c\u201d()").casefold())
+
+    names = {part.casefold() for part in re.findall(r"[^\W\d_][\w'\u2019-]+", f"{IDENTITY.owner} {IDENTITY.owner_short}")}
+    said, words = {bare(word) for word in _TYPED.get().split()}, str(query or "").split()
+    first = {part.casefold() for part in str(IDENTITY.owner_short).split()}
+    drop = set()
+    for place, word in enumerate(words):
+        if bare(word) not in names or bare(word) in said:
+            continue
+        beside = [words[at] for at in (place - 1, place + 1) if 0 <= at < len(words)]
+        anothers = any(other[:1].isupper() and bare(other) not in names for other in beside)
+        with_more = any(bare(other) in names for other in beside)
+        if with_more or bare(word) in first and not anothers:
+            drop.add(place)
+    kept = [word for place, word in enumerate(words) if place not in drop]
+    return " ".join(kept) if drop and kept else query
 
 
 def check_public_query(query: str) -> None:

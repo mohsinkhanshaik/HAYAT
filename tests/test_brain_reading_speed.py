@@ -87,6 +87,25 @@ def test_a_setting_belongs_to_the_computer_it_was_measured_on(folder, monkeypatc
     assert portable.environment(folder)[portable.COPY_FROM] == "100"
 
 
+def test_a_setting_belongs_to_the_brain_it_was_measured_with(folder, monkeypatch):
+    """The name stays when the weights behind it are exchanged: a smaller build reads fastest with the copy, today's without it (28 December 2026)."""
+    monkeypatch.delenv(portable.COPY_FROM, raising=False)
+
+    def install(digest: str) -> None:
+        place = portable.manifest_candidates(portable.models_dir(folder), "brain")[0]
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.params", "digest": "sha256:p"},
+                                                {"mediaType": "application/vnd.ollama.image.model", "digest": digest}]}), encoding="utf-8")
+
+    server, post, _asked = _servers({ALWAYS: COPYING, NEVER: IN_PLACE})
+    install("sha256:one")
+    assert measure("brain", folder, server=server, post=post, pause=0)["weights"] == "sha256:one" and portable.server_settings(folder)
+    install("sha256:two")
+    assert portable.server_settings(folder) == {} and "since it was exchanged" in standing_line(folder)
+    install("sha256:one")
+    assert portable.server_settings(folder) and "Fastest on this computer" in standing_line(folder)
+
+
 def test_a_measurement_that_was_disturbed_changes_nothing(folder):
     server, post, _asked = _servers({ALWAYS: COPYING, NEVER: IN_PLACE})
     with pytest.raises(RuntimeError, match="was used while I measured"):

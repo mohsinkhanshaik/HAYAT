@@ -380,10 +380,12 @@ CATALOG: tuple[Capability, ...] = (
         "tables", "Ask your spreadsheets", "🧮",
         "Answer questions about your own Excel, CSV or JSON tables with exact figures: totals, rankings, changes over time, differences and links.",
         "Name the file, or attach it, and ask as you would ask a colleague: \"which region sold most in sales.xlsx?\". Then go on: \"and by month?\", \"only for the North\", \"as a chart\". Every figure is counted on all rows "
-        "on this computer; \"show the calculation\" gives the query. \"Analyse sales.xlsx\" gives an overview with what stands out. The file is only read.",
-        ("Total sales by month in sales.xlsx", "Which product sold most in my sales spreadsheet?", "Analyse expenses.csv", "Is the difference between the two groups in trial.csv real?", "Chart average price by month from sales.xlsx"),
-        tools=("table_question",),
-        keywords=("spreadsheet", "spreadsheets", "excel", "csv", "tsv", "xlsx", "xlsm", "workbook", "rows", "columns", "by month", "average by", "total by", "correlation", "pivot table"),
+        "on this computer; \"show the calculation\" gives the query. \"Analyse sales.xlsx\" gives an overview with what stands out. I also look for the rule behind a table: \"find the rule behind readings.csv\", \"what do the returned orders in orders.csv have in common?\". "
+        "I try thousands of rules, keep only those that fit every row, and say so when the table does not decide. The file is only read.",
+        ("Total sales by month in sales.xlsx", "Which product sold most in my sales spreadsheet?", "Analyse expenses.csv", "Is the difference between the two groups in trial.csv real?", "Chart average price by month from sales.xlsx",
+         "What do the returned orders in orders.csv have in common?"),
+        tools=("table_question", "find_rule"),
+        keywords=("rule behind", "have in common", "spreadsheet", "spreadsheets", "excel", "csv", "tsv", "xlsx", "xlsm", "workbook", "rows", "columns", "by month", "average by", "total by", "correlation", "pivot table"),
         opens="_open_scientific_workbench", opens_label="Scientific Workbench",
     ),
     Capability(
@@ -485,6 +487,15 @@ CATALOG: tuple[Capability, ...] = (
         keywords=("open", "launch", "start the program", "app", "application", "program", "settings page", "click", "type", "mouse", "keyboard", "shortcut", "hotkey",
                   "notepad", "chrome", "clipboard", "close", "devices", "device", "usb", "bluetooth",
                   "plugged in", "location", "located", "loaction", "where am i", "where are we", "gps"),
+    ),
+    Capability(
+        "computer_basics", "Volume, lock and battery", "🔊",
+        "Turn the sound up, down or off, lock the computer, and read how full its battery is.",
+        "Say it as you would to a person. The answer says what Windows reports afterwards. The computer is locked only when you ask for it yourself, "
+        "here or from your phone; unlocking stays with you and Windows. \"Mute\" alone is HAYAT's own voice while that is on.",
+        ("Turn the volume up", "Volume 30", "Mute the computer", "How loud is it?", "Lock my computer", "How much battery is left?", "Is it charging?"),
+        tools=("volume_read", "volume_set", "lock_computer", "battery_status"),
+        keywords=("volume", "louder", "quieter", "loud", "mute", "unmute", "speakers", "lock", "lock screen", "battery", "charging", "charged"),
     ),
     Capability(
         "wifi_sensing", "Wi-Fi sensing (CSI)", "📶",
@@ -735,7 +746,7 @@ CATALOG: tuple[Capability, ...] = (
         "Ask for the app by name. HAYAT shows what it will install and waits for your yes.",
         ("Install VLC", "Is numpy installed?", "Find a smaller AI model for coding"),
         tools=("install_package", "uninstall_package", "check_package", "package_status", "find_software",
-               "install_software", "find_model", "find_models_for", "pull_model"),
+               "install_software", "find_model", "find_models_for", "model_news", "pull_model"),
         keywords=("install", "uninstall", "software", "package", "winget", "model", "models", "add-on", "update"),
     ),
     Capability(
@@ -803,7 +814,7 @@ BY_KEY = {capability.key: capability for capability in CATALOG}
 
 #: How the areas are shown to a person: what most people begin with comes first. CATALOG keeps its own order, which decides between equal matches.
 _SHOWN_FIRST = (
-    "chat", "research", "memory", "files", "tables", "charts", "calendar", "automation", "voice", "computer", "browser", "messages", "money", "jobs", "markets", "public_intelligence",
+    "chat", "research", "memory", "files", "tables", "charts", "calendar", "automation", "voice", "computer", "computer_basics", "browser", "messages", "money", "jobs", "markets", "public_intelligence",
     "media", "senses", "scam_check", "computer_safety", "avatar", "code", "text_analysis", "languages", "learning", "learning_atlas", "act_online", "accounts", "growth", "portfolio", "radio_connectivity",
     "image_files", "people_recognition", "owner_check", "location_privacy", "privacy_masks", "email_check", "home_network", "wifi_sensing", "networking", "web3", "invention", "research_lab", "reverse_engineer",
     "replica", "software", "connect", "health")

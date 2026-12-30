@@ -208,7 +208,7 @@ _ASKS_ABOUT = re.compile(r"(?i)^\W*(?:(?:and|so|ok(?:ay)?|now|then|also|please)[
                          r"(?:[^.?!:]{0,90}[:,]\s*)?(?:(?:just|please)\s+)?(?:tell\s+me\s+)?"
                          # "How does src/v2/parser.py treat empty lines?" was answered without opening it (2026-12-10).
                          r"(?:how\s+(?:many|much|long|big|large|old|do|does|did|is|are|to)|why|what|which|who|whose|where|when|is|are|does|do|did|"
-                         r"has|have|according\s+to)\b")
+                         r"has|have|according\s+to|(?<=tell\sme\s)(?:the|its|all|each|every|only))\b")
 _HYPOTHETICAL = re.compile(r"(?i)\b(?:would|should|could|might|what\s+(?:happens|would\s+happen)\s+if|what\s+if|is\s+it\s+"
                            r"safe|can\s+i|shall\s+i)\b")
 #: Lines asked for by number: "Show me lines 40 to 50 of rt/a.txt", "Print lines 3-7 of notes.txt", "Give me the first
@@ -279,9 +279,36 @@ def _instructs(words: str, verbs: re.Pattern) -> bool:
     return False
 
 
+#: "I have to replace the filter this week", "my landlord wants to change the lock", "we are going to replace two windows": what somebody will do themselves, up to the end of the clause.
+_OWN_DOING = re.compile(
+    r"(?i)\b(?:i|we|he|she|they|(?:my|our|his|her|their|the)\s+[\w-]+(?:\s+[\w-]+)?)(?:\s+|['\u2019](?:m|re|s|d|ve|ll)\s+)(?:(?:\w+ly|also|still|just|now|first|soon|next)\s+)?"
+    r"(?:(?:needs?|needed|ha(?:ve|s|d)|want(?:s|ed)?|wish(?:es)?|plan(?:s|ned)?|hopes?|intends?|decided|ought|likes?|"
+    r"(?:(?:am|are|is|was|were)\s+)?(?:going|planning|trying|about|supposed)|(?:would\s+)?(?:like|love))\s+to|must|should|will|shall|may|might|can|could|gonna|wanna)"
+    r"\s+(?:(?:\w+ly|also|still|just|now|first|soon)\s+)?[a-z]\w*\b[^.,;:!?]*")
+#: A question about something: not "Can you do that?", which gives the order, and not "ok?".
+_ASKS_SOMETHING = re.compile(r"(?i)\b(?:what|which|who|whose|when|where|why|how|is|are|am|was|were|does|do|did|has|have|can|may|must|should|will|would)\b(?!\s+you\b)[^.!?]*\?")
+
+
+def _without_own_doing(words: str) -> str:
+    """The words without what somebody tells about their own plans, when there is a question to answer.
+
+    "I have to replace the filter this week. What does docs/manual.txt say about the part number?" was read as an order to replace something in that file, and the right answer came back under "I couldn't
+    finish that: manual.txt was not changed": eleven of eleven such sentences (29 December 2026). A clause about the file itself ("I need to change the port in conf/app.json"), one that names whoever is
+    asked ("I want you to fix it") and a request without a question stay what they were."""
+    asked = _ASKS_SOMETHING.search(words)
+    if not asked:
+        return words
+    return _OWN_DOING.sub(lambda told: told[0] if re.search(r"(?i)\bFILE\b|\byou\b|\bplease\b", told[0]) or asked.start() <= told.start() < asked.end() else " ", words)
+
+
+def _orders(text: str) -> str:
+    """The words in which an order can stand: paths marked, without what is to be left alone and what somebody does themselves."""
+    return _LEAVE_ALONE.sub(" ", _without_own_doing(_marked(text)))
+
+
 def asks_for_change(text: str) -> bool:
     """Whether a request asks for something to be changed, written or run."""
-    return _instructs(_LEAVE_ALONE.sub(" ", _marked(text)), _CHANGES)
+    return _instructs(_orders(text), _CHANGES)
 
 
 #: Words that ask for a file to be different afterwards. A run, a copy, a new file or a sorted list leaves it as it was.
@@ -294,7 +321,7 @@ def asks_to_alter(text: str) -> bool:
 
     "Remove the duplicates from a.csv and tell me how many rows are left" may mean the count alone: only he can say, so
     it does not count as asked."""
-    left = _LEAVE_ALONE.sub(" ", _marked(text))
+    left = _orders(text)
     if not _instructs(left, _ALTERS):
         return False
     return not (re.search(r"(?i)\.(?:csv|tsv|jsonl?|xlsx?)\b", text) and not re.search(r"(?i)\b(?:save|in\s+place|the\s+file|in\s+FILE)\b", left)
@@ -305,7 +332,7 @@ def _told(text: str) -> bool:
     """An instruction about a file whose verb is none of _WORK's: "set the port in conf/app.json to 81", "explain notes.md".
 
     Such requests named a file and still went to conversation, or to web research for the word "price" (2026-12-10)."""
-    words = _LEAVE_ALONE.sub(" ", _marked(text))
+    words = _orders(text)
     if _CHANGES_TOLD.search(words):
         return True
     said = _TELL_TOLD.search(words)
@@ -321,17 +348,24 @@ def _told(text: str) -> bool:
 
 
 #: "Don't change anything", "without editing the files", "no need to fix it": said so that nothing is changed.
-_LEAVE_ALONE = re.compile(r"(?i)\b(?:do\s*n['’o]?t|do\s+not|never|without|no\s+need\s+to)\s+(?:actually\s+)?"
-                          r"(?:change|edit|modify|write|fix|update|delete|remove|touch|alter|move|rename|create|run|save)"
-                          r"(?:ing)?\b[^.,:;?!]*")
-_RELATIVE = re.compile(r"(?i)(?<![\w@:/\\.-])(?:\.{1,2}[\\/])?(?:[\w-]+[\\/])+[\w.-]*\w")
+_LEAVE_ALONE = re.compile(
+    r"(?i)\b(?:(?:do\s*n['’o]?t|do\s+not|never|no\s+need\s+to)\s+(?:actually\s+)?"
+    r"(?:change|edit|modify|write|fix|update|delete|remove|touch|alter|move|rename|create|run|save|make\s+(?:any\s+)?changes?)\b[^.,:;?!]*"
+    # "Without changing anything in a.csv write the total to b.txt": what is not to be done ends where the next order begins.
+    r"|without\s+(?:actually\s+)?(?:chang|edit|modify|writ|fix|updat|delet|remov|touch|alter|mov|renam|creat|runn|sav|making\s+(?:any\s+)?chang)(?:ing|es?)\b"
+    r"(?:(?!\b(?:create|write|make|save|store|put|rename|move|copy|append|add|fix|edit|run|execute|sort|convert|merge|split|export)\b)[^.,:;?!])*"
+    # "The trains are in trains.txt, and I need 7 minutes to change": whoever changes there changes trains. "I couldn't finish that: trains.txt was not changed", said the reply (exam, 29 December 2026).
+    r"|\b(?:minutes?|mins?|hours?|time|long|enough|least)\s+(?:(?:i|we)\s+(?:need|have|get|take)\s+)?(?:to|for)\s+change(?=\s*(?:[.,;:!?)]|$)|\s+(?:at|in|there|between|from|over|trains?|bus(?:es)?|planes?|flights?)\b)"
+    r"|\bchange\s+(?:trains?|buses|planes)\b|\b(?:where|when|how\s+often|how\s+many\s+times)\s+(?:do|does|must|should|can|will|would)\s+(?:i|we)\s+(?:have\s+to\s+|need\s+to\s+)?change\b)")
+#: A folder may begin with a dot: "What does .notes/papers/manual.txt say about how often that is due this week?" was looked up on the web (on the screen, 30 December 2026).
+_RELATIVE = re.compile(r"(?i)(?<![\w@:/\\.-])(?:\.{1,2}[\\/])?(?:\.?[\w-]+[\\/])+[\w.-]*\w")
 _CODE_FILE = re.compile(r"(?i)\.(?:py|pyi|ipynb|js|jsx|ts|tsx|java|kt|cpp|hpp|cs|go|rs|rb|php|sh|ps1|bat|sql)\b")
 _CODE_TERMS = re.compile(
     r"(?i)\b(?:function|method|class|bug|tests?|script|code|implement|refactor|debug|compile|stack ?trace|traceback|"
     # A call is code: "what does summary(days, needs) return?". "The file(s)" is only a plural.
     r"python)\b|\b[a-z_]\w*\((?!e?s\))(?:\w+(?:\s*,\s*\w+)*)?\)")
 #: A token with a path separator in it, or a name with a file extension: what a path is made of.
-_PATH_TOKEN = re.compile(r"(?i)[\"']?[^\s\"']*[\\/][^\s\"']*[\"']?|[\"']?\b[\w-]+\.[a-z]\w{0,4}\b[\"']?")
+_PATH_TOKEN = re.compile(r"(?i)[\"']?(?<![^\s\"'])[^\s\"']*[\\/][^\s\"']*[\"']?|[\"']?\b[\w-]+\.[a-z]\w{0,4}\b[\"']?")
 
 
 def request_words(text: str, *, clauses: bool = False) -> str:
@@ -623,8 +657,9 @@ def local_work_request(text: str) -> dict[str, Any] | None:
         return None
     coding = bool(_CODE_TERMS.search(words) or _CODE_FILE.search(value))
     work: dict[str, Any] = {"local_work": True, "paths": paths[:8], "coding": coding}
-    # Code work keeps the wider reading: "check whether it would pass its test" is offered a way to run the test.
-    if not (_CHANGES.search(_LEAVE_ALONE.sub(" ", words)) if coding else asks_for_change(value)):
+    # Code work keeps the wider reading: "check whether it would pass its test" is offered a way to run the test. Where it is said
+    # that nothing may change, "if I put 2 x ink in the cart" is no instruction to put anything anywhere.
+    if not (_CHANGES.search(words) if coding and not _LEAVE_ALONE.search(words) else asks_for_change(value)):
         work["read_only"] = True
     return work
 

@@ -160,10 +160,24 @@ def _item_count(goal: str) -> int | None:
     return int(match.group(1)) if match and int(match.group(1)) > 0 else None
 
 
+#: What stands behind a team that is spoken of: "a crew of 2 workers is building garden walls".
+_DOES_SOMETHING = re.compile(r"(?i)\s+(?:is|are|was|were|has|have|had|can|could|will|would|needs?|takes?|took|works?|worked|builds?|built|digs?|dug|paints?|painted|finish\w*|earns?|makes?|"
+                             r"made|does|did|gets?|got|lays?|laid|packs?|packed|plants?|planted|cleans?|cleaned)\b")
+
+
+def _spoken_of(value: str, found: re.Match) -> bool:
+    """Whether these words tell of a team instead of asking for one. "A crew of 3 workers is building garden walls ... how many days would 2 workers need?" got "I've put together
+    a temporary team of 3 workers for this" (practice, 28 December 2026)."""
+    if _DOES_SOMETHING.match(value, found.end()) and not re.match(r"(?i)\s+is\s+what\b", value[found.end():]):
+        return True
+    ordered = re.match(r"(?i)(?:use|create|spawn|build|assemble|make|start|run|deploy|launch|multi)", found[0]) is not None
+    return not ordered and "agent" not in found[0].casefold() and re.search(r"(?i)\bhow\s+(?:many|long|much)\b", value) is not None
+
+
 def wants_team(text: str) -> bool:
     """Whether a request is worth a team: asked for by name, or many items plus a second task about them."""
     value = " ".join(str(text or "").split())
-    if _EXPLICIT.search(value):
+    if any(not _spoken_of(value, found) for found in _EXPLICIT.finditer(value)):
         return True
     return bool(_MANY_ITEMS.search(value) and _SECOND_TASK.search(value))
 

@@ -107,6 +107,9 @@ REVIEWS: tuple[Review, ...] = (
            "exec loads only the exam's own small packages, written in the generator, and their one-token mutants, to work "
            "out the true answer while a task is made. What HAYAT writes for a task is never exec'd here: it is run by its "
            "tests in a separate Python process. Read 2026-12-10."),
+    Review("B310", ("scripts/brain_training/shorten_answers.py",), "safe by construction",
+           "The brain is asked on this computer: any address but http on 127.0.0.1 or localhost ends the script before "
+           "it is opened. Read 2026-12-28."),
     Review("B310", ("scripts/setup_kokoro_voice.py",), "safe by construction",
            "The address is a fixed https GitHub release URL joined with a file name from the script's own pinned "
            "table; nothing from outside reaches it, and a download is kept only when its SHA-256 matches the pin."),

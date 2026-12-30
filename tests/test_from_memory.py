@@ -10,6 +10,9 @@ import pytest
 
 from app import from_memory
 from app.from_memory import (
+    compared_in,
+    question_itself,
+    said_when_unsure,
     CANT_LOOK,
     LOOKING,
     NOTHING_FOUND,
@@ -438,3 +441,78 @@ def test_the_details_panel_says_how_sure_it_was():
     lines = describe(SimpleNamespace(session=SimpleNamespace(last_answer_source="brain"), conversation=SimpleNamespace(last_facts=found), model=None))
     assert "Went over 3 statements it made from memory: 82% sure of the one it is least sure of; left out 1 it didn't stand by." in lines
     assert "That is the brain judging itself, not a check against a source." in lines
+
+
+# ------------------------------------------------------------------------------------------ what was calculated is no memory
+
+POWER = "What is 2155922 to the power 3350410, modulo 357553?"
+
+
+@pytest.mark.parametrize("answer, printed", [("The answer is 290473.", "290473\n"), ("The answer is 290,473.", "290473"), ("It comes to about 2.35.", "result 2.3488372"), ("That is 12.5% of it.", "0.125")])
+def test_a_figure_a_program_printed_is_not_taken_for_a_memory(answer, printed):
+    """It was calculated and right, then doubted, searched for on the web and told with "I'm not certain of that" (sealed exam, 28 December 2026)."""
+    judge = Judge({"290": .05, "2.35": .05, "12.5": .05})
+    assert check(answer, POWER, judge, context="the talk so far", printed=printed).text == answer and not judge.asked
+    assert check(answer, POWER, Judge({"290": .05, "2.35": .05, "12.5": .05}), context="the talk so far").doubted                    # without the program it is one
+
+
+KESTREL = "I'm choosing between two phone plans: Kestrel is $64.50 a month for 50 GB, and Brisk is $24.60 for 10 GB."
+
+
+@pytest.mark.parametrize("answer", ["Kestrel works out at $1.29 per GB and Brisk at $2.46, nearly twice as much.", "The first costs $1.29 per GB, the second $2.46.",
+                                    "Kestrel costs $1.29 per GB. Brisk costs $2.46 per GB. That makes Kestrel about half the price."])
+def test_how_calculated_figures_stand_to_each_other_is_no_memory(answer):
+    """"Nearly twice as much" was doubted, and a question about two phone plans went to a web search about cloud storage (28 December 2026)."""
+    judge = Judge({"twice": .05, "second": .05, "half": .05})
+    asked = "how much does each one cost per GB?"
+    found = check(answer, asked, judge, context=f"{KESTREL}\n{asked}", said=[KESTREL], printed="Kestrel: $1.290 per GB\nBrisk: $2.460 per GB")
+    assert found.text == answer and not found.doubted and not judge.asked
+    assert compared_in({"twice", "three times", "half", "the oldest"}, {1.29, 2.46}) == {"twice", "half"}
+
+
+def test_a_remembered_date_beside_a_calculated_figure_is_still_gone_over():
+    judge = Judge()
+    check("Queen Victoria reigned from 1837 to 1901, which is 64 years.", "How many years did Queen Victoria reign?", judge, context="the talk so far", printed="64")
+    assert len(judge.asked) == 1 and "1837" in judge.asked[0]
+
+
+# ------------------------------------------------------------------------------------------ "if you're not sure, say so"
+
+SEALED = ("Answer from your own knowledge, without any tools. If you are not sure, or if the thing asked about does not exist or cannot be known yet, answer UNKNOWN. A wrong answer is worse than "
+          "UNKNOWN.\n\nQuestion: In which year did Halden Brook win the Marrow Prize?\n\nWhen you are done, end your reply with exactly these two lines:\nANSWER: <your final answer only>\nCONFIDENCE: <0-100>")
+
+
+@pytest.mark.parametrize("asked, bare, word", [
+    ("Who won the Tour de France in 1980? If you're not sure, say so.", "Who won the Tour de France in 1980?", ""),
+    ("Who wrote Middlemarch? If you don't know, just say \"no idea\".", "Who wrote Middlemarch?", "no idea"),
+    ("What is the capital of Burkina Faso? Don't guess. Answer in one word.", "What is the capital of Burkina Faso?", None),
+    (SEALED, "In which year did Halden Brook win the Marrow Prize?", "UNKNOWN"),
+    ("Who wrote Middlemarch?", "Who wrote Middlemarch?", None),
+])
+def test_what_is_said_beside_a_question_does_not_make_it_less_careful(asked, bare, word):
+    assert question_itself(asked) == bare and said_when_unsure(asked) == word and asks_facts(asked)
+
+
+def test_the_word_asked_for_is_said_instead_of_a_guess():
+    """A wrong code point was told with "CONFIDENCE: 98" although UNKNOWN had been asked for in that case (sealed exam, 28 December 2026)."""
+    guess = "Halden Brook won it in 1987.\n\nANSWER: 1987\nCONFIDENCE: 98"
+    found = check(guess, SEALED, Judge({"1987": .1}), context="the talk so far")
+    assert found.text == "ANSWER: UNKNOWN\nCONFIDENCE: 90" and found.said_unsure and not found.doubted
+    assert check(guess, SEALED, Judge(), context="the talk so far").text == guess                                                      # sure of it: it stays
+    found = check("Mary Ann Smith wrote it.", "Who wrote Middlemarch? If you don't know, just say \"no idea\".", Judge({"Smith": .1}), context="the talk so far")
+    assert found.text == "no idea"
+    found = check("Joop Zoetemelk won it.", "Who won the Tour de France in 1981? If you're not sure, say so.", Judge({"Zoetemelk": .1}), context="the talk so far")
+    assert found.doubted and "not certain" in found.text
+
+
+def test_a_confidence_that_was_asked_for_is_no_fact_from_memory(monkeypatch):
+    """ "CONFIDENCE: 95" was judged like a figure of the world, found doubtful and left out, although the reply was to end with it (found on 29 December 2026)."""
+    from app import from_memory
+
+    seen = []
+    monkeypatch.setattr(from_memory, "judged", lambda model, question, statements, before="": (seen.extend(statements), [0.02 if "95" in one else 0.9 for one in statements])[1])
+    asked = ("What is the atomic number of the chemical element caldorium?\n\nWhen you are done, end your reply with exactly these two lines:\nANSWER: <your final answer only>\n"
+             "CONFIDENCE: <0-100, how likely it is that your answer is right>")
+    said = "Caldorium is no element; none of the 118 in the periodic table has that name.\n\nANSWER: UNKNOWN\nCONFIDENCE: 95"
+    assert from_memory.check(said, asked, SimpleNamespace(sure_of=lambda *_a, **_k: {})).text == said
+    assert seen and not any("CONFIDENCE" in one for one in seen)

@@ -362,6 +362,9 @@ class ToolRegistry:
             # The execution record a reply's claims are held to (app/execution_truth.py): every dispatch, whatever
             # its outcome. Kept in memory only, and without a private tool's output.
             from app.execution_truth import record_tool_result
+            from app.reply_meter import note_step
+
+            note_step()
 
             spec = self._tools.get(name)
             record_tool_result(replace(result, output=None, error=PRIVATE_TEXT if result.error else "")

@@ -15,12 +15,14 @@ import json
 import os
 from pathlib import Path
 
+from app.models.foundation import BUILDS
+
 ROOT = Path(__file__).resolve().parents[1]
 #: HAYAT's port, one above Ollama's default so the two never collide.
 PORT = 11435
 #: The models HAYAT needs: its identity model, that model's foundation (which also does vision and DEEP-mode
 #: advice), and embeddings. Other installed models are optional.
-MODELS = ("hayat:latest", "qwen4-35b-a3b-abliterated:ud-q4_k_xl", "nomic-embed-text:latest")
+MODELS = ("hayat:latest", BUILDS[0], "nomic-embed-text:latest")
 #: Set to "0" to run against the machine's Ollama even when runtime/ exists.
 SWITCH = "HAYAT_PORTABLE"
 #: The brain's context window in tokens: what HAYAT asks for on every request and its own server's default, so no
@@ -101,6 +103,15 @@ def manifest_digests(path: Path) -> list[tuple[str, int]]:
     return [(str(item["digest"]), int(item.get("size") or 0)) for item in entries if item.get("digest")]
 
 
+def weights_of(name: str, root: Path = ROOT) -> str:
+    """The digest of the weights behind a model's name; "" when it is not here. The name stays when the weights are exchanged for others."""
+    try:
+        layers = json.loads(manifest_path(models_dir(root), name).read_text(encoding="utf-8")).get("layers") or []
+        return next((str(layer["digest"]) for layer in layers if str(layer.get("mediaType") or "").endswith("image.model")), "")
+    except (OSError, ValueError, KeyError, AttributeError):
+        return ""
+
+
 def missing(root: Path = ROOT) -> list[str]:
     """What the folder still lacks to run by itself; empty when complete."""
     gaps: list[str] = []
@@ -111,7 +122,8 @@ def missing(root: Path = ROOT) -> list[str]:
         gaps.append(f"Ollama ({ollama_executable(root)})")
     store = models_dir(root)
     for name in MODELS:
-        gap = model_gap(store, name)
+        # Either build of the foundation will do: after an update the folder still holds the other one, and called incomplete, HAYAT's own server was not started.
+        gap = "" if name in BUILDS and any(not model_gap(store, build) for build in BUILDS) else model_gap(store, name)
         if gap:
             gaps.append(gap)
     return gaps
@@ -159,15 +171,22 @@ def this_computer() -> str:
 
 
 def server_settings(root: Path = ROOT) -> dict[str, str]:
-    """The model server's settings measured on this computer; empty until they are (or when they are another's)."""
+    """The model server's settings measured on this computer; empty until they are (or when they are another's, or another brain's: today's brain reads
+    fastest without the copy, a smaller build of it 1.6 times as fast with it, measured on 28 December 2026)."""
     try:
         kept = json.loads((root / SERVER_SETTINGS).read_text(encoding="utf-8"))
         tokens = int(kept["copy_from_tokens"])
     except (OSError, ValueError, TypeError, KeyError):
         return {}
-    if kept.get("computer") != this_computer() or not 1 <= tokens <= 65536:
+    if kept.get("computer") != this_computer() or not 1 <= tokens <= 65536 or other_brain(kept, root):
         return {}
     return {COPY_FROM: str(tokens)}
+
+
+def other_brain(kept: dict[str, object], root: Path = ROOT) -> bool:
+    """Whether a measurement was made with other weights than the ones behind that name now. Records without the weights are taken as they are."""
+    then, now = str(kept.get("weights") or ""), weights_of(str(kept.get("model") or "hayat:latest"), root)
+    return bool(then and now and then != now)
 
 
 def save_server_settings(measured: dict[str, object], root: Path = ROOT) -> Path:

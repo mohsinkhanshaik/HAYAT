@@ -389,3 +389,16 @@ def test_a_new_program_written_with_its_tests_is_checked_and_fixed_when_they_fai
     assert agent._ran_and_failed(run, ran, "Write a Python function longest_common_substring(a, b) that returns a "
                                            "longest substring common to both strings, add tests and run them")
     assert not agent._ran_and_failed(run, ran, "Write a Python function that reverses a string"), "no tests asked for"
+
+
+@pytest.mark.parametrize("goal, runs", [
+    ("Without changing anything in demo/plan_1: what does summary(days, needs) return for days = {'order': 2} and needs = {'order': []}?", True),
+    ("Without changing anything in demo/shop_2: if I put 1 x pad at 2589 cents and 2 x ink at 1211 cents in the cart with the code CRATE, what is the total?", True),
+    ("Without changing anything in demo/plan_1: which file defines the function summary, and who wrote it?", False),
+    ("Fix demo/plan_1/report.py and run demo/plan_1/test_plan.py", False)])
+def test_what_existing_code_returns_is_found_by_running_it(tmp_path, goal, runs):
+    """Worked out by reading, the critical path came out as "design" alone (sealed exam, 28 December 2026)."""
+    rules, tools = _prompt_rules(_planner(tmp_path), goal)
+    assert (Planner._CALL_RULE in rules) is runs
+    if runs:
+        assert "python_execute_code" in tools and not tools & {"write_file", "edit_file"}

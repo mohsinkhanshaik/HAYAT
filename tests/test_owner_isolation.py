@@ -167,3 +167,15 @@ def test_the_report_fails_the_run_for_blocked_changes_and_changed_files(tmp_path
     folder_only("os.mkdir", (str(PROJECT / "data" / "a-folder-no-one-made"), 0o777, -1))
     summary, fail = isolation.report(folder_only, tmp_path)
     assert not fail and "new folder" in summary
+
+
+@pytest.mark.skipif(any(os.environ.get(name) == "1" for name in ("HAYAT_LIVE", "HAYAT_CERTIFY_LIVE")), reason="live checks may reach it")
+def test_no_test_reaches_the_model_service_of_this_computer():
+    """The memory modes unload every model they find; run beside a real HAYAT, a test cut its brain off in the middle of a word (2026-12-29)."""
+    import socket
+
+    for port in (11434, 11435):
+        with pytest.raises(ConnectionRefusedError, match="Tests may not reach"):
+            socket.create_connection(("127.0.0.1", port), timeout=2)
+    with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname(), timeout=2):
+        pass                                                         # a test's own server is reached as before

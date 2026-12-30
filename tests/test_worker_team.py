@@ -225,3 +225,13 @@ def test_cancellation_stops_new_tool_calls_and_marks_team_incomplete(tmp_path):
     assert done.wait(5)
     assert report.cancelled and report.finished and not report.complete
     assert not registry.calls
+
+
+def test_a_team_that_is_spoken_of_is_no_request_for_one():
+    """ "I've put together a temporary team of 3 workers for this" was the reply to a word problem (practice, 28 December 2026)."""
+    for told in ("A crew of 2 workers is building garden walls. How many days would 9 workers need to build 9 such walls?", "with 4 workers the job takes 6 days, how long with 3?",
+                 "a squad of 6 workers digs a trench in 4 days", "How long would a team of 3 specialists need for that?"):
+        assert not wants_team(told), told
+    for asked in ("I want a team of 4 workers for this research on heat pumps", "research batteries with a team of 3 specialists", "a team of 5 agents is what I want for this", "run 3 workers on this",
+                  "how much do heat pumps cost? use a team of 5 agents"):
+        assert wants_team(asked), asked

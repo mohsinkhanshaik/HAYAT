@@ -155,6 +155,46 @@ def test_what_is_asked(text, arguments):
     assert found and {key: value for key, value in found.items() if key != "question"} == arguments
 
 
+@pytest.fixture
+def towns(tmp_path, monkeypatch):
+    """The list of towns HAYAT's setup can bring, in small: real towns that are named like everyday words, and two that are not."""
+    from app.jobs.places import country_for
+
+    rows = [("Are", "Jaemtland", "SE"), ("Is", "Chuvashia", "RU"), ("Were", "East Nusa Tenggara", "ID"), ("Die", "Auvergne-Rhone-Alpes", "FR"), ("Per", "Pest", "HU"),
+            ("Berlin", "Land Berlin", "DE"), ("Chemnitz", "Saxony", "DE")]
+    listed = tmp_path / "places.csv"
+    listed.write_text("lat,lon,name,admin1,admin2,cc\n" + "".join(f"1.0,1.0,{name},{region},,{code}\n" for name, region, code in rows), encoding="utf-8")
+    monkeypatch.setattr("app.location_privacy.PLACES_FILE", listed)
+    country_for.cache_clear()
+    assert country_for("are") == "Sweden" and country_for("die") == "France", "the stand-in list is read"
+    yield
+    country_for.cache_clear()
+
+
+@pytest.mark.parametrize(("text", "arguments"), [
+    ("what percentage of deaths in Germany are from cancer?", {"places": ["DEU"]}),
+    ("what percentage of deaths in sweden are from cancer?", {"places": ["SWE"]}),
+    ("what percentage of deaths in Japan were from cancer in 1990?", {"places": ["JPN"], "year": 1990}),
+    ("what percentage of electricity in France is from nuclear?", {"places": ["FRA"]}),
+    ("how many people in India die each year?", {"places": ["IND"]}),
+    ("how many people in France die?", {"places": ["FRA"]}),
+    ("how many people in the world die every year?", {"places": ["group:world"]}),
+    ("life expectancy in usa", {"places": ["USA"]}),
+    ("suicide rate in uk since 1980", {"places": ["GBR"], "since": 1980}),
+])
+def test_a_country_is_not_the_town_the_next_word_names(towns, text, arguments):
+    """Are is a town in Sweden, and "in Germany are from cancer" was read as "in Are": 144 of 527 such questions were not answered from the charts (2026-12-25)."""
+    test_what_is_asked(text, arguments)
+
+
+@pytest.mark.parametrize("text", [
+    "what percentage of deaths in chemnitz are from cancer?", "cancer deaths in chemnitz germany", "cancer deaths in germany chemnitz", "cancer deaths in berlin germany since 1990",
+    "how many people die of cancer in Chemnitz, Germany?", "cancer deaths in chemnitz",
+])
+def test_a_town_stays_a_town(towns, text):
+    assert statistics_request(text, today=TODAY) is None
+
+
 @pytest.mark.parametrize("text", [
     "how many people died in World War 2?", "how many people died on the Titanic?", "how many people died in the battle of Stalingrad?", "what is the crime rate in Chicago?", "how many people live in poverty in London?", "suicide rate in Texas",
     "what is the exchange rate of the dollar?", "how many people are coming to my party?", "how much water should I drink a day?", "how much of this file is empty?", "what is the current unemployment rate in Spain?", "what is the latest inflation rate in the UK?",

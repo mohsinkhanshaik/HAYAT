@@ -47,6 +47,29 @@ def disk_space(drive: str = "") -> dict[str, Any]:
     return {"drives": drives, "measured": "now, by the operating system", "unit": "GiB (1024^3 bytes)"}
 
 
+def _hayats_own(processes: dict[int, Any]) -> dict[int, str]:
+    """Which of the running programs are HAYAT itself, by where they lie. "Restart llama-server if you're not using it, that frees 21 GB"
+    was its advice for a slow computer: that is the brain it was thinking with (2026-12-28)."""
+    import os
+
+    import psutil
+
+    from app.config import PROJECT_ROOT
+
+    root, own = str(PROJECT_ROOT).casefold(), {os.getpid(): "HAYAT, the program answering now"}
+    for pid, process in processes.items():
+        name = str((getattr(process, "info", None) or {}).get("name") or "").casefold()
+        if name not in {"llama-server.exe", "llama-server", "ollama.exe", "ollama", "ollama_llama_server.exe"}:
+            continue
+        try:
+            place = str(process.exe() or "").casefold()
+        except (psutil.Error, OSError):                            # another user's program does not say where it lies
+            continue
+        if place.startswith(root) or os.sep + "runtime" + os.sep + "ollama" in place:
+            own[pid] = "HAYAT's own brain: needed for every answer; it frees the memory by itself after some minutes without use"
+    return own
+
+
 def list_processes(name: str = "", match: str = "contains", sort: str = "memory", limit: int = 10) -> dict[str, Any]:
     """The programs running on this computer now, read from the operating system: those whose name matches ``name``
     (``match`` "starts" or "contains"), or the ``limit`` using the most memory or CPU. Names, ids, memory and CPU only:
@@ -88,8 +111,11 @@ def list_processes(name: str = "", match: str = "contains", sort: str = "memory"
                 item["cpu_percent"] = round(item["process"].cpu_percent(None) / cores, 1)
             except (psutil.Error, OSError):
                 item["cpu_percent"] = 0.0
+    own = _hayats_own({item["pid"]: item["process"] for item in processes})
     for item in processes:
         item.pop("process")
+        if what := own.get(item["pid"]):
+            item["part_of_hayat"] = what
 
     def stem(value: str) -> str:
         value = value.lower()

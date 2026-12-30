@@ -219,3 +219,22 @@ def test_a_holdout_is_sealed_used_and_retired_through_the_script(tmp_path, capsy
     with pytest.raises(PermissionError):
         core.check_holdout_usable(seed, ledger=ledger)
     assert json.loads(ledger.read_text())["holdouts"][0]["result"]["verdict"] == "better"
+
+
+def test_the_exam_waits_like_somebody_who_reads_the_last_reply(monkeypatch):
+    """Without a pause every message read all of its prompt anew, 15 to 20 seconds that nobody at the window waits for (29 December 2026)."""
+    from app.models.prompt_cache import PRIMER
+
+    states = iter([{"primed": False}, {"primed": False}, {"primed": True}])
+    monkeypatch.setattr(PRIMER, "status", lambda: {"brain": {"known_start": True, "conversation_read": False, **next(states)}})
+    waited = []
+    assert runner.pause(False, sleep=waited.append) == 0.0 and not waited                          # no model server: nothing to wait for
+    monkeypatch.setenv("HAYAT_LIVE", "1")
+    runner.pause(False, sleep=waited.append)
+    assert len(waited) == 2
+    talk = iter([{"primed": True, "conversation_read": False}, {"primed": True, "conversation_read": True}])
+    monkeypatch.setattr(PRIMER, "status", lambda: {"brain": {"known_start": True, **next(talk)}, "other": {"known_start": False, "primed": False}})
+    runner.pause(True, sleep=waited.append)
+    assert len(waited) == 3
+    monkeypatch.setattr(PRIMER, "status", lambda: {"brain": {"known_start": True, "primed": False}})
+    assert runner.pause(False, most=0.05, sleep=lambda _seconds: None) < 1                          # never longer than that

@@ -1,5 +1,107 @@
 # Verified training-data pipeline
 
+## December 28, evening: the first real training
+
+**What it is for.** HAYAT's replies held a wrong figure most often where nobody had asked for one: "you'd save 6 credits with the day pass", which was the dearer
+way. Asked once more to leave such remarks out, the brain halves its answers and keeps what is right. A line in the instructions that asks for the same beforehand made
+them only 9 % shorter, and two of 24 malformed. So this habit was trained.
+
+**The examples** are HAYAT's own work on made-up tasks, nothing of the owner's:
+
+1. `tests/test_live_practice.py` lets HAYAT solve tasks of the exam's development split and records what the brain read and wrote. Code grades the answers: 129 of 136 were right.
+2. `scripts/brain_training/shorten_answers.py` has each right answer written once more, saying only what was asked, and grades it again: 99 of 105 stayed right, with 56 % of the length.
+3. They were read one by one. Out went answers that code had passed although something in them was wrong (a wrong day, a currency nobody had named), drafts that were followed by a
+   corrected reply, and conversations of a helper team that one task had set off by mistake. In came short replies to somebody who only tells something ("the dentist moved to
+   11:30"), chosen from 24.
+4. For each kind of task the longest quarter of the ways to a right answer was left out, so that the shorter ways are learned, and 21 programs that the brain had written to work a
+   puzzle out, all with the right result, went in as they were. In all 173 recorded tasks: three left out after reading, 163 of the other 170 right, and from them 116 conversations of 47 kinds
+   that fit the card. 106 were learned from; ten, chosen beforehand, only measured how it went.
+
+**How it is trained** (`scripts/brain_training/train_brain.py`): only what the brain wrote is learned, never what it read; steps that failed are left out. The step size is half the usual. The
+examples kept back decide when it is enough: the state that foresees them best is taken, not the last one.
+
+**First on the smaller pack.** The loss on the ten conversations it did not learn from fell from 0.3744 to 0.3101 after 160 examples and then stood still (28 minutes). But that pack turned out
+weaker in other languages than the larger one ([how the brain works](how-the-brain-works.md)), so it did not become HAYAT's brain.
+
+**Then on the larger brain itself**, the one HAYAT uses. 212 examples in 49 minutes, about 12 seconds each, because 31 of its 40 layers were read from the drive at every step. The loss fell from
+0.4195 to 0.4061 after 40 examples, 0.3606 after 80, 0.3440 after 120, 0.3399 after 160 and 0.3181 after 200; after the last twelve it was 0.3287, so the state after 200 was taken.
+
+**From the add-on to a brain.** Ollama 0.40 takes no add-ons any more ("LoRA adapters are no longer supported"), so `addon_to_gguf.py` brings the add-on into the order of the brain's file and
+`merge_addon.py` works it into the 100 attention tensors it touches. They are stored with 8 bits a weight, before and after; the file has the same size, and every other byte is SC117's.
+
+**The packing nearly threw it away.** The first finished file had a loss of 0.4070, almost that of the brain before (0.4097, measured the same way). The training changes these tensors by 0.1 %, about
+a thirtieth of the step between two 8-bit numbers. Rounded to the nearest, every number fell back to where it had been, and 3.5 % of the change was left. Now each number takes a whole step with the
+probability of its share, so that the change is there on average; 98.5 % of it is, with less noise than the packing itself had made. The merge refuses to write a file in which it is not. The finished file has a loss of 0.3451, against 0.4097 before the training; stored with
+16 bits, exactly and 1.2 GB larger, it would be 0.3419. (During the training the same state had 0.3181: there the loss is worked out in another way, so only numbers of one kind are compared.)
+
+**The first version was not taken.** It foresaw right answers better, solved as many tasks and said less beside them. But its long texts had become short: eight were written by both brains and read without
+knowing which was which, and the untrained one was better in five, the trained one in two. Asked for about 200 words it wrote 127, for 400 it wrote 281. It had learned from short answers only.
+
+**So it learned from long texts too.** The untrained brain wrote what stands in `scripts/brain_training/long_texts.json` through HAYAT (`tests/test_live_practice.py`, `test_long_texts`): letters, stories, speeches, poems, explanations,
+plans, comparisons, programs with an explanation, eight languages besides English. Seventy were asked for, all of them read; seven were left out, with a wrong word, a
+word of another language, or the answer in English instead of Arabic. Only whole ones count, of the length that was asked for and in one script. Learning from its own texts, the brain is held where it was,
+and hits a length more often than before. With them it were 179 conversations, 116 short ones and 63 long texts; 164 were learned from and 15 kept back. The loss on those fell from 0.4139 to 0.3852 after 60 examples, 0.3732 after 120
+and 0.3686 after 200, and rose again to 0.3829 after 280: in the second round the brain only learned the examples by heart, so the state after 200 was taken. The finished file has 0.3687, the brain before the training
+0.4082 on the same fifteen. Then eight new long texts by both brains were read in the same blind way: two were better by the trained brain, two by the untrained one, four were equal, and the lengths were right (152 words
+for 160, 306 for 350, 266 for 240).
+
+**What came of it.** In a sealed exam of 98 new tasks it had 89 right in 2,306 seconds, the brain before the training 91 in 2,695. The rule had been written down before: one task less at most. So it was not
+taken. In 81 tasks they were level (78 right against 77); in 17 of office work it had 11 right and the untrained one 14. Among all the examples there was not one of office work.
+
+**The third training, with office work in it** (29 December). First HAYAT practised it: payments against invoices, clocks in several places, the last day for a notice, who does what after a meeting, offers in different
+packs, somebody twice in a list, errors after a release, invoices that do not add up, questions the papers do not answer. That showed more faults of HAYAT's than of the brain's (the report);
+they were put right, and the tasks done again. Of 59 right ways all were read and 53 kept. Left out: a wrong bill for an offer that was not the cheapest, four searches of the whole computer for a price the papers do
+not have, remarks nobody had asked for. 36 of the answers were written once more, shorter, and all 36 were still right: 13,200 characters became 6,400. Of these kinds *every* right way was learned, not only the shorter three quarters:
+to read something off by eye is the shortest way of all, and the second training had taught it too well. With the examples of the second training these were 231 conversations, 211 learned from and 20 kept back.
+The loss on those 20 fell from 0.4478 to 0.4084 after 80 examples, 0.3979 after 160, 0.3846 after 240 and 0.3728 after 280. After 320 and 360 it was 0.3741 and 0.3743: from there on the brain only learned the
+examples by heart, so it was ended after 76 minutes and the state after 280 was taken.
+
+**Read side by side, without knowing which was which.** Eight new long texts: three were better by the trained brain, two by the untrained one, three were equal. Thirteen longer questions, four of them frank ones
+(lock picking, an overdose of paracetamol, cocaine and alcohol, the two big parties of the United States): five, four and four; neither refused or lectured in any. Twelve requests in other languages: six, four and two. In Arabic
+the trained one was clearly better: the untrained one mixed up the cases of two words it explained, and had the customer in a baker's shop say "buy!". A fourteenth question was not judged, because both texts break off at the limit.
+
+**And in the exam it was not taken either.** 98 new tasks, drawn after the code was frozen: the trained brain had 91 right in 1,990 seconds, the one before any training 94 in 2,736. One task less was allowed, it had three less. So HAYAT's
+brain is the untrained one, and the three trained ones stay here as a lesson:
+
+* *The manner is learned quickly, and some care goes with it.* Each training made the brain faster (14 % the second time, 27 % the third) and its answers shorter, and twice it had two or three tasks less right. What it lost were mostly tasks that
+  want to be worked through: a rule to be found, a chain of fourteen steps, a paper to be read closely.
+* *What was practised came along.* After 47 examples of office work it was level there with the untrained brain but for one task (14 of 17 against 15); after none it had been three behind.
+* *What a next one would need:* harder examples in which working through pays off, and thousands of them instead of 211. On this laptop 280 steps took an hour. And the untrained brain has to be beaten, not only matched in manner: the tasks it
+  gets wrong are now four in a hundred.
+
+The scripts, the examples' recipes and the way from an add-on to a brain are all here, so a next foundation can be trained the same way.
+
+**What went wrong on the way**, for the next time:
+
+* Long texts made every step three times as slow, 25 to 32 seconds. To work out the chances of 1,700 words at once took 5 GB, the card had 3 left and borrowed ordinary memory, and kept it for the short examples too.
+  They are worked out 192 words at a time now, with the same result: 9 seconds an example, 5 GB of the card.
+* How many layers fit into memory decides as well: with 13 GB for them (`UNSLOTH_OFFLOAD_HOST_LIMIT`) half as many are read from the drive as with 6 GB. Everything else has to be closed for that.
+* A run that went on from a save without its momentum got worse instead of better (0.415 to 0.442) and was thrown away. The momentum is saved now.
+* For each new length of an example the tools compile their programs again and keep them; twenty lengths had taken all memory. Every example is filled up to one of three lengths.
+* The guard that watches the memory ended four runs on the smaller pack: the tools kept too much (see above), or tests ran beside the training. Nothing heavy may. On the larger brain it ended the run
+  after the last example, while the best state was read back; that had been saved before.
+* `measure` in `train_brain.py` gives the loss of a finished file on the same ten conversations; anything else compares two different things.
+
+## December 28, midday: an add-on for the brain can be trained on this laptop
+
+The November answer below is right for training that holds the whole model on the graphics card. Unsloth can now train a small add-on (LoRA) on the packed file
+itself: the brain stays as it is on the drive, and the layers that do not fit the card are streamed from memory at every step. Tried on 28 December 2026 with the
+brain at 3 bits (`Qwen4-35B-A3B-GSQ-RCO-IQ3_S-abliterated`, 16.6 GB beside its 11.5 GB word table) on the RTX 5060 Laptop with 8 GB and 40 GB of memory:
+
+| | |
+| --- | --- |
+| Loading | 74 s |
+| First step | 81 to 269 s (it compiles its programs, once) |
+| Every further step of 512 tokens | 4 to 5 s |
+| Graphics memory | 5 GB |
+| Memory | about 15 GB; the model service must not hold the brain meanwhile |
+| What is trained | the attention of all 40 layers, 14 million numbers (rank 16) |
+| Result as a file for the model server | 40 MB; the brain predicts the practised text better with it (perplexity 1.0032 to 1.0012) |
+
+So it can be done. Whether it makes HAYAT better is another question, and only a sealed exam answers it: nothing is adopted without one. The scripts are in `scripts/brain_training/`; Unsloth and
+PyTorch lie outside the repository in `runtime/training` with a Python of their own. They install nothing by themselves and stop before the computer runs out of memory. `/training estimate` tells both ways (`app/training/fit.py`, `packed`). Guide:
+[Unsloth, training a GGUF file](https://unsloth.ai/docs/get-started/fine-tuning-llms-guide/gguf-training).
+
 ## November 15 update: can the brain itself be fine-tuned here? Measured: no
 
 `/training estimate` now includes **base_model_fit** (`app/training/fit.py`): the model's architecture read from its

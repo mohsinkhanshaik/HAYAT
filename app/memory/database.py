@@ -1056,6 +1056,15 @@ class MemoryDatabase:
             )
             return int(cursor.lastrowid)
 
+    def take_back_reply(self, session_id: str) -> bool:
+        """Remove this session's newest message when it is a reply: a draft nobody has seen, about to be written once more."""
+        with self.connect() as db:
+            row = db.execute("SELECT id, role FROM conversations WHERE session_id=? ORDER BY id DESC LIMIT 1", (session_id,)).fetchone()
+            if row is None or row["role"] != "assistant":
+                return False
+            db.execute("DELETE FROM conversations WHERE id=?", (row["id"],))
+            return True
+
     def amend_recent_reply(self, session_id: str, edits: list[tuple[str, str]], *, since: str,
                            rewrite: Any, note: dict[str, Any] | None = None) -> bool:
         """Make the record show what was said: the latest assistant message of this session written at or after
@@ -1138,7 +1147,20 @@ class MemoryDatabase:
                 scored.append((hits + 5 * close.get(int(row["id"]), 0), int(row["id"]), {**dict(row), "hits": hits}))
         kept = sorted(scored, key=lambda item: (-item[0], -item[1]))[:max(1, min(limit, 50))]
         chosen = [row for _, _, row in sorted(kept, key=lambda item: item[1])]
-        from app.memory.statements import forget_orders
+        from app.memory.statements import forget_orders, puts_right
+
+        # What was put right one message later is told with it: "the flight leaves at 2:10 pm" came back in another conversation without
+        # "correction: the flight is at 4:40 pm" (read in the sealed exam, 28 December 2026).
+        with self.connect() as db:
+            for row in chosen:
+                after = db.execute("SELECT content FROM conversations WHERE session_id=? AND role='user' AND id>? ORDER BY id LIMIT 2", (row["session_id"], row["id"])).fetchall()
+                corrected = []
+                for later in after:
+                    if not puts_right(later["content"]):
+                        break
+                    corrected.append(" ".join(str(later["content"]).split()))
+                if corrected:
+                    row["corrected"] = " ".join(corrected)
 
         orders = [{"id": row["id"], "content": order} for row in forgets if (order := forget_orders(row["content"]))]
         return _without_forgotten(chosen, orders)

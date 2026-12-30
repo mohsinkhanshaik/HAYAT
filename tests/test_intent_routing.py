@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from app.agent.planner import Planner
 from app.agent.verifier import Verifier
 from app.intent.models import IntentKind, TaskComplexity
@@ -506,3 +508,16 @@ def test_creative_writing_is_answered_in_chat_not_written_to_a_file():
         assert intent.intent is IntentKind.QUESTION and intent.classification_source == "creative_writing", text
     assert router.route("write a haiku about rain and save it to a file").intent is not IntentKind.QUESTION
     assert router.route("Write a note in Notepad saying hello").intent is not IntentKind.QUESTION
+
+
+@pytest.mark.parametrize("said, kind, model", [
+    ("can you add these up for me:", "CONVERSATION", None), ("add up 3 and 4 for me", "CONVERSATION", None), ("add them together", "CONVERSATION", None), ("please add these numbers up: 3, 4, 5", "CONVERSATION", None),
+    ("can you add dolphin-mixtral:8x7b", "CONTROL", "dolphin-mixtral:8x7b"), ("add the model llama3:8b", "CONTROL", "llama3:8b"), ("download dolphin mixtral", "CONTROL", "dolphin mixtral"),
+    ("pull hf.co/user/repo:Q4_K_M", "CONTROL", "hf.co/user/repo:Q4_K_M"), ("add milk to my shopping list", "ACTION", None), ("add Ben and Ana together to the project list", "CODING", None)])
+def test_a_sum_in_words_is_no_model_and_no_task(said, kind, model):
+    """ "I couldn't find a model called 'these up for me:' in the Ollama library or on Hugging Face" (sealed exam, 28 December 2026)."""
+    from app.intent.router import IntentRouter
+    from app.session import SessionState
+
+    intent = IntentRouter(None).route(said, SessionState())
+    assert intent.intent.value == kind and (intent.entities or {}).get("model") == model

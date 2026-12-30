@@ -59,7 +59,14 @@ def reading(tmp_path):
 def test_the_next_page_starts_as_soon_as_one_has_come(reading):
     hits = _hits(6)
     manager, budget, metrics, errors = reading(hits, held=[hits[0].url])
-    threading.Timer(.4, manager.fetcher.free.set).start()
+
+    def let_go_when_the_others_are_there():                                          # not after a fixed time: on a busy computer the others took longer than that
+        until = time.perf_counter() + 20
+        while len(manager.fetcher.ended) < 5 and time.perf_counter() < until:
+            time.sleep(.01)
+        manager.fetcher.free.set()
+
+    threading.Thread(target=let_go_when_the_others_are_there, daemon=True).start()
     documents = manager._retrieve_bounded(hits, QUESTION, budget, time.perf_counter(), metrics, errors)
     # In groups of two the third page waited for the first: now all the others are read beside it.
     assert manager.fetcher.ended[-1] == hits[0].url and len(documents) == 6 and errors == []

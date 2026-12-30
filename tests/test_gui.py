@@ -3214,15 +3214,16 @@ def test_a_document_named_in_a_reply_gets_a_card_with_a_preview(gui, tmp_path):
 
 
 def test_everything_running_is_listed_in_plain_words(gui):
-    from app.activity import ACTIVITY
+    from app.activity import ActivityRegistry
 
-    click = ACTIVITY.start("tool", "computer_click", "Save button")
+    activity = ActivityRegistry()                      # its own: a check still running from another test stood in the shared list on a busy computer
+    click = activity.start("tool", "computer_click", "Save button")
     try:
-        gui._paint_running(ACTIVITY.summary())
+        gui._paint_running(activity.summary())
         assert "Clicking: Save button" in gui.running_text.get("1.0", "end")
     finally:
-        ACTIVITY.finish(click)
-    gui._paint_running(ACTIVITY.summary())
+        activity.finish(click)
+    gui._paint_running(activity.summary())
     assert "Nothing running in the foreground" in gui.running_text.get("1.0", "end")
 
 
@@ -3400,6 +3401,11 @@ def test_a_folded_panel_says_its_news_beside_its_title_and_folds_from_the_keyboa
     for worker in list(threading.enumerate()):
         if worker.name == "hayat-gui-health" and worker.is_alive():
             worker.join(timeout=5)
+    arrived = time.monotonic() + .5                      # its last reading may still wait for the window: painted now, not over the sample values
+    while time.monotonic() < arrived:
+        gui.root.update()
+        time.sleep(.02)
+    gui._next_health_check = time.monotonic() + 1e9
     try:
         folds = gui._folds
         folds.set("System Status", True)

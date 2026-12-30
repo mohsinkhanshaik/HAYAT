@@ -62,6 +62,9 @@ class AgentContext:
     #: What was said just before, when the goal refers back to it (refers_back). "Save that to rain.txt" was planned
     #: without the poem it meant, so another poem was written into the file (live, 2026-12-09).
     conversation: list[dict[str, str]] = field(default_factory=list)
+    #: After a failed step: what fixed this tool's failures before, and what the request was read as. Told at the end of the prompt (Planner.replan).
+    fixes: list[dict[str, Any]] = field(default_factory=list)
+    intent: Any = None
 
     def as_prompt_data(self) -> dict[str, Any]:
         """What stays the same through a task first, then the history, which only grows, and what is so right now last: the

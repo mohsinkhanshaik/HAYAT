@@ -126,9 +126,17 @@ def usefulness_report(runtime: Any, now: datetime | None = None) -> dict[str, An
                      "refused by policy before they started.")
     else:
         lines.append(f"- Tools: no call recorded in the last {TOOL_DAYS} days.")
+    speed: dict[str, Any] = {}
+    memory = getattr(runtime, "memory", None)
+    if hasattr(memory, "path"):
+        from app.reply_meter import ReplyMeter
+
+        meter = ReplyMeter.beside(memory)
+        speed = meter.report()
+        lines.append(meter.line())
     lines.append("Only what you judged or a check measured is counted; everything else is unmeasured, not good or bad.")
     return {"usefulness_report": True, "replies": replies, "forecasts": forecasts, "measured": measured,
-            "tools": tools, "text": "\n".join(lines)}
+            "tools": tools, "speed": speed, "text": "\n".join(lines)}
 
 
 def register_usefulness_tools(registry: Any, runtime: Callable[[], Any]) -> None:

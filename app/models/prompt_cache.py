@@ -12,6 +12,18 @@ keep that checkpoint (only checkpoints past the point where two prompts differ a
 part: 2,392 tokens reused and 2.0 s of reading instead of 0 and 5.1 s. A request with a different start (a review, a
 background job) erases it, so priming runs again after the brain has been idle for a second, never during a request.
 
+Reading ahead has its time (2026-12-28). In the owner's session of 26 December the server spent 41 minutes reading ahead beside
+70 minutes of answers: after every small job of the background learner all through the night, and between the steps of a
+running task, whose own prompt that pushed out, so the next step read 12,000 to 21,000 tokens again. Now it reads ahead only
+while HAYAT is in use (a message or its window in the last ten minutes) and nothing is being worked on; ``wake`` does what was
+put off as soon as somebody comes back to the window.
+
+Reading ahead needs a second of quiet, and one request after the other never leaves it: in the exam, and for somebody who writes on at
+once, every message read all of its 6,000 tokens again, 20 seconds, for 5 to 10 seconds of writing (measured 2026-12-29). So the first
+request after the brain was loaded has the shared start read by itself (`ready`). That is the same reading in two parts, and from then on
+a checkpoint lies where the start ends. Another prompt in between does not take it away: the server puts what it had read into ordinary
+memory (``LLAMA_ARG_CACHE_RAM``) and takes it out again.
+
 Since 2026-12-21 the conversation is kept read too. The prompt puts it before everything that belongs to one message
 alone, and after each reply `follow` has the server read it, that reply included, while the owner reads the reply: at
 the owner's Deep setting a turn read 2,500 to 7,000 tokens again, 5 to 15 seconds before the first word. Where the
@@ -25,6 +37,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +49,8 @@ from app import concurrency
 _log = logging.getLogger(__name__)
 
 IDLE_SECONDS = 1.0
+#: Reading ahead is worth the server's time for this long after the last message or the last look at HAYAT's window.
+IN_USE_SECONDS = 600.0
 #: Ollama's own batch size, used when the model's package sets none (or the server cannot say).
 DEFAULT_BATCH = 512
 
@@ -117,7 +132,11 @@ class _State:
     options: dict[str, Any] = field(default_factory=dict)
     keep_alive: Any = None
     think: Any = False
+    #: The functions offered with the conversation: the server puts them in front of everything else.
+    tools: list[dict[str, Any]] | None = None
     primed: bool = False
+    #: The start was read by itself since the brain was loaded. Unlike ``primed`` it stays when another prompt comes between.
+    alone: bool = False
     #: What the next message's prompt will begin with (the start and the conversation so far), and whether it is read.
     follow: Callable[[], list[dict[str, Any]]] | None = None
     followed: bool = False
@@ -128,8 +147,15 @@ class _State:
 
 
 class PromptPrimer:
-    def __init__(self, poster=None, batch_reader=None, renderer=None) -> None:
+    def __init__(self, poster=None, batch_reader=None, renderer=None, clock: Callable[[], float] = time.monotonic) -> None:
         self._lock = threading.Lock()
+        self._clock = clock
+        #: When HAYAT was last used: a message, or somebody at its window.
+        self._used = clock()
+        #: Set by the runtime: whether something is being worked on right now (app/nervous_system.py BODY.focused).
+        self.busy: Callable[[], bool] = lambda: False
+        #: How often reading ahead was put off, for the status.
+        self.put_off = 0
         self._states: dict[tuple[str, str], _State] = {}
         self._poster = poster
         #: How the model's batch size is found: the server's /api/show when HAYAT talks to the real server; a test
@@ -170,9 +196,11 @@ class PromptPrimer:
                 state.timer.cancel()
                 state.timer = None
             if start is not None:
-                if state.start != start:
-                    state.primed = False  # a new shared start (the abilities or rules changed): prime it once
-                state.start = start
+                self._used = self._clock()
+                tools = payload.get("tools") or None
+                if state.start != start or state.tools != tools:
+                    state.primed = state.alone = False  # a new shared start (the abilities, rules or functions changed): prime it once
+                state.start, state.tools = start, tools
                 state.options = {"num_ctx": (payload.get("options") or {}).get("num_ctx")}
                 state.keep_alive = payload.get("keep_alive")
                 state.think = payload.get("think", False)
@@ -181,6 +209,52 @@ class PromptPrimer:
             else:
                 state.primed = state.followed = False  # another prompt start erases every checkpoint past its first token
                 state.epoch += 1
+
+    def ready(self, base_url: str, payload: dict[str, Any], cancel: Any = None) -> bool:
+        """Between `before` and the request: have the shared start read by itself when that was not done since the brain was loaded. Once, whatever comes of it;
+        the request reads what is missing. It can be stopped like the request itself."""
+        from app.models.streaming import check_cancelled
+
+        key = (base_url, str(payload.get("model") or ""))
+        start = conversation_start(payload.get("messages") or [])
+        if start is None or not enabled():
+            return False
+        with self._lock:
+            state = self._state(key)
+            if state.primed or state.alone or state.start != start:
+                return False
+            state.alone, epoch, body = True, state.epoch, self._asking(key, state)
+        done, read, closes = threading.Event(), [False], []
+
+        def reading() -> None:
+            try:
+                read[0] = self._read(base_url, key, body, start, closes)
+            except Exception:
+                log_swallowed(_log, "reading the start of the prompt before the first request")
+            finally:
+                done.set()
+
+        concurrency.thread(reading, context=concurrency.CALLER, name="prompt-start", daemon=True).start()
+        try:
+            while not done.wait(0.05):
+                check_cancelled(cancel)
+        except BaseException:
+            for close in closes:
+                close()
+            raise
+        with self._lock:
+            state = self._state(key)
+            if read[0] and state.epoch == epoch and state.start == start:
+                state.primed = True
+                self.primes += 1
+        return read[0]
+
+    @staticmethod
+    def _asking(key: tuple[str, str], state: _State) -> dict[str, Any]:
+        """What a request says that only reads: one word is written, and thrown away."""
+        return {"model": key[1], "stream": False, "think": state.think, "keep_alive": state.keep_alive,
+                "options": {**{k: v for k, v in state.options.items() if v is not None}, "num_predict": 1, "temperature": 0},
+                **({"tools": state.tools} if state.tools else {})}
 
     def after(self, base_url: str, payload: dict[str, Any]) -> None:
         key = (base_url, str(payload.get("model") or ""))
@@ -204,13 +278,24 @@ class PromptPrimer:
             self._schedule(key[0], key, state)
         return True
 
+    def wake(self) -> int:
+        """Somebody is at HAYAT's window: read now what was put off. How many models something is read for."""
+        with self._lock:
+            self._used = self._clock()
+            for key, state in self._states.items():
+                self._schedule(key[0], key, state)
+            return sum(state.timer is not None for state in self._states.values())
+
+    def _in_use(self) -> bool:
+        return self._clock() - self._used < IN_USE_SECONDS
+
     def reloaded(self, base_url: str, model: str) -> None:
         """The server loaded the model anew (after a rest, or a restart): what it had read before is gone."""
         key = (base_url, model)
         with self._lock:
             state = self._states.get(key)
             if state is not None:
-                state.primed = False
+                state.primed = state.followed = state.alone = False
                 self._schedule(base_url, key, state)
 
     def _schedule(self, base_url: str, key: tuple[str, str], state: _State) -> None:
@@ -218,6 +303,9 @@ class PromptPrimer:
         waiting = not state.primed or (state.follow is not None and not state.followed)
         if state.start is None or state.in_flight or not waiting or not enabled():
             return
+        if not self._in_use():
+            self.put_off += 1
+            return                              # nobody is there: wake() reads it when somebody is back
         if state.timer is not None:
             state.timer.cancel()
         state.timer = concurrency.timer(IDLE_SECONDS, self._prime, args=(base_url, key), context=concurrency.FRESH)
@@ -227,9 +315,16 @@ class PromptPrimer:
     def _prime(self, base_url: str, key: tuple[str, str]) -> None:
         """Read the shared start, then the conversation so far, whichever is not read yet; stop when a request comes."""
         while True:
+            busy = self._is_busy()
             with self._lock:
                 state = self._state(key)
                 if state.in_flight or state.start is None:
+                    return
+                if busy:
+                    # A task between two of its steps: its next request needs what the server holds now.
+                    state.timer = None
+                    self.put_off += 1
+                    self._schedule(base_url, key, state)
                     return
                 build = None
                 if state.primed:
@@ -237,11 +332,7 @@ class PromptPrimer:
                         return
                     build = state.follow
                 state.in_flight += 1
-                epoch, start = state.epoch, state.start
-                payload = {
-                    "model": key[1], "stream": False, "think": state.think, "keep_alive": state.keep_alive,
-                    "options": {**{k: v for k, v in state.options.items() if v is not None}, "num_predict": 1,
-                                "temperature": 0}}
+                epoch, start, payload = state.epoch, state.start, self._asking(key, state)
             ok = False
             try:
                 messages = start if build is None else build()
@@ -259,13 +350,13 @@ class PromptPrimer:
                             state.followed = True          # read, or not readable: not tried again until something changes
                             self.follows += int(ok)
                     elif ok and undisturbed and state.start == start:
-                        state.primed = True
+                        state.primed = state.alone = True
                         self.primes += 1
             if not ok:
                 return
 
-    def _read(self, base_url: str, key: tuple[str, str], payload: dict[str, Any], messages: list[dict[str, Any]]) -> bool:
-        """Have the server read ``messages`` and keep a checkpoint where they end."""
+    def _read(self, base_url: str, key: tuple[str, str], payload: dict[str, Any], messages: list[dict[str, Any]], closes: list | None = None) -> bool:
+        """Have the server read ``messages`` and keep a checkpoint where they end. ``closes`` gets what ends the reading early."""
         post = self._poster
         if post is None:
             import httpx
@@ -273,7 +364,12 @@ class PromptPrimer:
             from app.policy.cost import require_local_endpoint
 
             require_local_endpoint(base_url)
-            post = lambda url, body: httpx.post(url, json=body, timeout=120, trust_env=False, verify=verify_for(url))  # noqa: E731
+            if closes is None:
+                post = lambda url, body: httpx.post(url, json=body, timeout=120, trust_env=False, verify=verify_for(url))  # noqa: E731
+            else:
+                client = httpx.Client(timeout=120, trust_env=False, verify=verify_for(base_url))
+                closes.append(client.close)
+                post = lambda url, body: client.post(url, json=body)  # noqa: E731
         text = ""
         if self._renderer is not None:
             try:
@@ -286,7 +382,7 @@ class PromptPrimer:
             except Exception:
                 log_swallowed(_log, "reading how the model server lays a prompt out")
         if text:
-            body = {name: value for name, value in payload.items() if name != "think"}
+            body = {name: value for name, value in payload.items() if name not in {"think", "tools"}}
             response = post(f"{base_url}/api/generate", {**body, "raw": True, "prompt": text})
         else:
             padding = padding_words(self.batch(base_url, key[1]))
@@ -295,8 +391,15 @@ class PromptPrimer:
                 {"role": "user", "content": " ".join(["ok"] * padding)}]})
         return int(getattr(response, "status_code", 200) or 200) < 400
 
+    def _is_busy(self) -> bool:
+        try:
+            return bool(self.busy())
+        except Exception:
+            log_swallowed(_log, "asking whether a task is running before reading ahead")
+            return False
+
     def prime_start(self, base_url: str, model: str, start: list[dict[str, Any]], *, num_ctx: int | None = None,
-                    keep_alive: Any = None) -> bool:
+                    keep_alive: Any = None, tools: list[dict[str, Any]] | None = None) -> bool:
         """Prime a conversation start before any conversation request has shown it (start-up, once the brain loads).
 
         The server's cache starts empty, so without this the first reply read its whole prompt. Skipped while a request
@@ -307,10 +410,11 @@ class PromptPrimer:
         key = (base_url, model)
         with self._lock:
             state = self._state(key)
-            if state.in_flight or (state.primed and state.start == start):
+            if state.in_flight or (state.primed and state.start == start and state.tools == (tools or None)):
                 return False
             state.primed = False
-            state.start = start
+            self._used = self._clock()
+            state.start, state.tools = start, tools or None
             state.options = {"num_ctx": num_ctx}
             state.keep_alive = keep_alive
         self._prime(base_url, key)

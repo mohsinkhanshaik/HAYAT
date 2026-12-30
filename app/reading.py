@@ -462,6 +462,9 @@ _RANKS = re.compile(
     r"latest|oldest|newest|top(?:\s+\w+)?|more\s+than|less\s+than|fewer\s+than|at\s+least|over|under|above|below|between|"
     r"rank\w*|sort\w*|per\s+(?:day|week|month|year|hour|person|region|customer)|total|sum|compare[ds]?|difference|trend|"
     r"duplicates?|missing|unique|distinct)\b")
+#: "At the earliest", with "at least 7 minutes" beside it: a choice under a condition is worked out, whatever kind of file it is about.
+_CHOICE = re.compile(r"(?i)\b(?:earliest|latest|soonest|first|last|cheapest|shortest|longest|fastest|quickest|nearest|best|most|least|largest|smallest|highest|lowest)\b")
+_LIMIT = re.compile(r"(?i)\b(?:at\s+least|at\s+most|no\s+(?:more|less|fewer|later|earlier)\s+than|not\s+(?:more\s+than|before|after|later\s+than)|minimum|maximum|within|up\s+to|enough)\b")
 _DATA = re.compile(r"(?i)\.(?:csv|tsv|jsonl?|log|xlsx|xlsm)$")
 #: "How many lines are in it?": counted already, above each text (_header).
 _SIZE = frozenset(one for word in ("line lines word words character characters letter letters long length many number total contain "
@@ -475,6 +478,17 @@ def to_work_out(request: str, texts: list[Text]) -> bool:
     if re.search(r"(?i)\b(?:lines?|words?|characters?|letters?)\b", words) and not set(terms(words)) - _SIZE - set(terms(named)):
         return False
     return bool(_COUNTS.search(words) or _RANKS.search(words) and any(_DATA.search(text.name) for text in texts))
+
+
+def asks_to_work_out(request: str) -> bool:
+    """Whether a request about files wants something worked out from them, judged before any of them is read."""
+    words = str(request or "")
+    named = re.findall(r"\S*\w\.\w{2,5}\b", words)
+    if re.search(r"(?i)\b(?:lines?|words?|characters?|letters?)\b", words) and not set(terms(words)) - _SIZE - set(terms(" ".join([*_ASKING, *named]))):
+        return False
+    limited = _LIMIT.search(words)
+    chosen = limited is not None and _CHOICE.search(words[:limited.start()] + " " + words[limited.end():]) is not None
+    return bool(_COUNTS.search(words) or chosen or _RANKS.search(words) and any(_DATA.search(name) for name in named))
 
 
 def tables(texts: list[Text]) -> dict[str, Any]:

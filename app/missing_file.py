@@ -31,7 +31,7 @@ _NEEDS_IT = re.compile(
     r"|\b(?:lines?|words?|rows?|characters?|entries|items|names|numbers|errors?)\s+(?:(?:are|is|does|do)\s+)?(?:there\s+)?(?:in|of)"
     r"(?:\s+(?:the|my))?(?:\s+file)?"
     r"|\bwhat(?:['’]s|s|\s+is|\s+does|\s+do)(?:\s+(?:in|inside))?(?:\s+(?:the|my))?(?:\s+file)?)\s+[\"'“‘]?$")
-_FILE = re.compile(rf"(?i)(?<![\w@])(?:[a-z]:[\\/])?[\w.\\/-]*\w\.(?:{FILE_EXTENSIONS})\b")
+_FILE = re.compile(rf"(?i)(?<![\w@.\\/-])(?:[a-z]:[\\/])?[\w.\\/-]{{0,260}}\w\.(?:{FILE_EXTENSIONS})\b")
 _FROM = re.compile(r"(?i)^[\"'”’]?\s+(?:from|in|inside|under|out\s+of)\s+(?:the\s+|my\s+)?(?:folder\s+|directory\s+)?[\"'“‘]?"
                    r"(?P<folder>(?:[a-z]:[\\/])?[\w.-]+(?:[\\/][\w.-]+)*)")
 #: Whether it exists is itself the question, or it is one he knows may be absent.
@@ -73,6 +73,18 @@ class Missing:
             return f"There's no {self.name} in {self.folder}: that folder has no files in it. Where should I look?"
         listed = ", ".join(self.there[:6]) + (f" and {len(self.there) - 6} more" if len(self.there) > 6 else "")
         return f"{here} It holds {listed}. Which one do you mean?"
+
+
+    def look_around(self) -> str:
+        """What the brain is told so that it looks for the file before anyone is asked; "" when asking is right: a name close by, or something to be changed.
+
+        "There's no costs.csv in that folder. It holds README.txt. Which one do you mean?" was the whole answer, while the README said where the
+        figures had moved (discovery exam, 28 December 2026)."""
+        if self.near or not self.read_only:
+            return ""
+        holds = f"it holds {', '.join(self.there[:12])}" if self.there else "it has no files in it"
+        return (f"There is no {self.name} in {self.folder}; {holds}. Look for it before you ask: what lies in that folder may say where it went, and it may be in a folder beside it. "
+                "Say which file you used instead. Only when that leads nowhere, say what you found and ask")
 
 
 def _renamed(request: str, old: str, new: str) -> str:

@@ -152,9 +152,10 @@ def test_a_refused_reply_is_marked_and_its_copies_are_caught(tmp_path):
     refused = state.reject("s", {"repeated"}, CAN_CHANGE, now=START + timedelta(minutes=6))
     assert refused["source"] == "tool:business_ideas"
     assert state.first_request(refused) == "look better ideas to make money and become billionaire by 2030"
-    assert state.refused_copy(canned + " ") is not None
-    assert state.refused_copy(canned.replace("Graphic", "Logo")) is not None  # reworded slightly: still a copy
-    assert state.refused_copy("A different answer about company value and revenue growth.") is None
+    soon = START + timedelta(minutes=7)                      # refusals are remembered for some weeks: without a date the test failed from Christmas on
+    assert state.refused_copy(canned + " ", now=soon) is not None
+    assert state.refused_copy(canned.replace("Graphic", "Logo"), now=soon) is not None  # reworded slightly: still a copy
+    assert state.refused_copy("A different answer about company value and revenue growth.", now=soon) is None
     measured = state.measures(now=START + timedelta(minutes=7))
     assert measured["repeats_of_an_earlier_reply"] == 1 and measured["refused"] == 2
 

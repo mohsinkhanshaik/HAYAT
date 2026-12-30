@@ -197,7 +197,7 @@ class ReasoningDesk(tk.Toplevel):
             button.configure(style='HayatChosen.TButton' if active == key else 'Hayat.TButton')
         lines = ['REASONING PROFILE · ' + ' + '.join(configured), '', 'LAST ANSWER', *value['answer'], '', 'LOCAL READINESS']
         lines += [f"{item['name']} · {item['state']} — {item['detail']}" for item in report['checks']]
-        lines += ['', 'Deep review adds bounded self-questioning and a skeptical pass. It is not a guarantee of accuracy.']
+        lines += ['', 'Deep gives an answer more room to think. Self-questioning and a skeptical pass run when you ask for a second look; they are not a guarantee of accuracy.']
         self.checks.configure(state='normal')
         self.checks.delete('1.0', 'end')
         self.checks.insert('1.0', '\n'.join(lines))

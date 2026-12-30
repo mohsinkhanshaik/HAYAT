@@ -149,6 +149,7 @@ I'm new here
 | 🔐 **Confirm it's really you** | Ask Windows Hello to check your fingerprint, face or PIN before a sensitive step. Windows answers only yes or no; HAYAT never sees the biometric, and only you are enrolled. | "Confirm it's me with Windows Hello" |
 | 🧑 **Recognise people you enrol** | Recognise only people you enrol with their consent, in your own photos, and flag faces you haven't enrolled. Stored locally, kept until you clear it; nobody is looked up. | "Enroll Sam's face for recognition" |
 | 🖱 **Use apps and the computer** | Open and close programs, type, click and use the clipboard, while you watch. | "Open Notepad and write a shopping list" |
+| 🔊 **Volume, lock and battery** | Turn the sound up, down or off, lock the computer, and read how full its battery is. | "Turn the volume up" |
 | 📶 **Wi-Fi sensing (CSI)** | Connect a Wi-Fi channel state information (CSI) device, check it is live, record it, and sense movement. | "Connect CSI" |
 | 📡 **Home network & router** | See the Wi-Fi router you are connected to, its signal and health, nearby Wi-Fi networks, and the devices on your network. | "Check my router" |
 | 🌐 **Browse websites for you** | Open web pages in its own browser, read them, click through, fill in fields, and take screenshots. | "Go to wikipedia.org and read the main page" |

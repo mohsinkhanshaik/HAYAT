@@ -140,3 +140,19 @@ def test_text_in_any_script_comes_back_as_it_was_put_there():
     if "CreateWindowStation" in done.stderr:
         pytest.skip("this account may not make a window station")
     assert done.stdout.strip().endswith("fine"), done.stderr[-600:]
+
+
+def test_no_test_touches_what_somebody_has_copied(shared_tk):
+    """Full runs used to leave "unchanged clipboard" in the person's own clipboard (28 December 2026); tests/conftest.py gives windows one of their own."""
+    import tkinter as tk
+
+    from PIL import ImageGrab
+
+    shared_tk.clipboard_clear()
+    shared_tk.clipboard_append("only here")
+    assert tk.Frame(shared_tk).clipboard_get() == "only here"
+    with pytest.raises(RuntimeError, match="may not touch"):
+        ImageGrab.grabclipboard()
+    win32clipboard = pytest.importorskip("win32clipboard")
+    with pytest.raises(RuntimeError, match="may not touch"):
+        win32clipboard.OpenClipboard()

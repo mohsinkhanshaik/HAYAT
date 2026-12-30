@@ -65,8 +65,10 @@ def observe(service: Any, text: str) -> None:
         return
     try:
         from app.agent.conversation import owner_words
+        from app.pasted import own_words
 
-        state.observe(service.runtime.session.session_id, owner_words(text))
+        if said := own_words(owner_words(text)):                                 # "I live in Leeds" in a pasted mail is no fact about the person
+            state.observe(service.runtime.session.session_id, said)
     except Exception:
         log_swallowed(_log, "reading a message for goals and facts", level=logging.WARNING)
 
@@ -79,8 +81,10 @@ def intercept(service: Any, text: str, intent: RequestIntent) -> Any | None:
     if intent.control or intent.classification_source in _PROTECTED_SOURCES:
         return None
     from app.agent.conversation import owner_words
+    from app.pasted import own_words
 
-    words = owner_words(text)
+    if not (words := own_words(owner_words(text))):
+        return None
     try:
         return (_feedback_turn(service, words, intent) or _frustration_turn(service, words, intent)
                 or _unclear_action_turn(service, words, intent) or _investigation_turn(service, words, intent)
@@ -116,6 +120,11 @@ def _record_verdict(service: Any, text: str, feedback: Any, refused: dict[str, A
         session_id = service.runtime.session.session_id
         OwnerFeedback.beside(memory).record(-1, kind, feedback.restated or text[:1500], str(refused.get("request", "")),
                                             str(refused.get("reply", "")), session_id)
+        if kind in {"off_topic", "generic"}:
+            # Not a wrong fact but the wrong tool: a message like that one goes elsewhere from now on.
+            source = str(refused.get("source", ""))
+            used = [source.partition("tool:")[2]] if source.startswith("tool:") else [str(event.get("tool")) for event in getattr(getattr(service.runtime.session, "last_task", None), "history", None) or []][:1]
+            service.remember_tools(str(refused.get("request", "")), [name for name in used if name], False)
         from app.self_review import SelfReviewLog
 
         SelfReviewLog.beside(memory).judge(session_id, str(refused.get("reply", "")), -1)

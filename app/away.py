@@ -91,6 +91,15 @@ def happenings(runtime: Any, since: datetime) -> list[str]:
         what = str(latest.get("user_request") or latest.get("stage") or "something").strip()[:60]
         found.append(f"{len(failed)} thing{'s' if len(failed) != 1 else ''} failed, the latest while working on "
                      f"“{what}” (say “what failed?” and I'll show you the record)")
+    watch = getattr(runtime, "model_watch", None)
+    try:
+        news = watch.last() if watch is not None else None
+        fresh = len(news["for_my_brain"]) + len(news["new_models"]) if news and (_when(news["at"]) or since) > since else 0
+    except Exception:
+        log_swallowed(_log, "reading the monthly look for new models for the away note")
+        fresh = 0
+    if fresh:
+        found.append(f"I made my monthly look for new AI models and found {fresh} worth knowing (say “what new AI models are there?”)")
     triggers = getattr(runtime, "event_triggers", None)
     try:
         fired = [rule for rule in (triggers.list() if triggers is not None else [])

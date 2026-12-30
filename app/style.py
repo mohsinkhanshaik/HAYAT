@@ -13,7 +13,9 @@ import re
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 _STAR_BULLET = re.compile(r"^(\s*)[*+]\s+")
 _BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
-_UNDERLINE = re.compile(r"__(?=\S)(.+?)(?<=\S)__")
+#: Not the names of Python: "the __init__ method" lost its underscores, and `__lt__` in an explanation became `lt` (2026-12-29).
+_UNDERLINE = re.compile(r"(?<!\w)__(?![a-z][a-z0-9_]*__(?!\w))(?=\S)(.+?)(?<=\S)__(?!\w)")
+_CODE_WORD = re.compile(r"`[^`\n]+`")
 _ITALIC = re.compile(r"(?<!\*)\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\*)")
 
 
@@ -28,11 +30,14 @@ def naturalize(text: str) -> str:
             lines.append(line)
             continue
         if not fenced:
+            code: list[str] = []
+            line = _CODE_WORD.sub(lambda match: (code.append(match.group(0)), f"\ue000{len(code) - 1}\ue001")[1], line)       # nothing in it is an ornament
             line = _HEADING.sub("", line)
             line = _STAR_BULLET.sub(r"\1- ", line)
             line = _BOLD.sub(r"\1", line)
             line = _UNDERLINE.sub(r"\1", line)
             line = _ITALIC.sub(r"\1", line)
+            line = re.sub("\ue000(\\d+)\ue001", lambda match: code[int(match.group(1))], line)
         lines.append(line.rstrip())
     result = "\n".join(lines).strip()
     return re.sub(r"\n{3,}", "\n\n", result)

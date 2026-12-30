@@ -11,7 +11,7 @@ from app.evaluation.topic_cases import CASES, HOLDOUT_CASES, run_benchmark
 from app.intent.models import IntentKind, RequestIntent
 from app.memory.database import MemoryDatabase
 from app.models.base import ModelProvider, ModelResponse
-from app.topics import ConversationTopics, anchor, expand, leans_on_topic, resolve_relative_years, topics_request
+from app.topics import ConversationTopics, anchor, expand, leans_on_topic, resolve_relative_years, rests_on_this_talk, topics_request
 
 TODAY = date(2026, 11, 9)
 START = datetime(2026, 11, 9, 9, 0, tzinfo=UTC)
@@ -434,3 +434,62 @@ def test_the_word_after_a_person_is_a_name_only_when_it_is_written_like_one():
     for text, name in (("Can you call my mum and tell her I'll be late?", None), ("tell my wife that I am late", None), ("my friend who lives in Rome", None), ("message my son when he lands", None), ("My brother Omar likes tea", "Omar"),
                        ("my cousin Lena and I", "Lena")):
         assert _PERSON.search(text)["name"] == name, text
+
+
+# ------------------------------------------------------------------ two talks about the same thing
+
+def _plans(kestrel, brisk, lower):
+    return [f"I'm choosing between two phone plans: Kestrel is ${kestrel} a month for 50 GB, and Brisk is ${brisk} for 10 GB.", "how much does each one cost per GB?",
+            f"ok and if Brisk drops to ${lower}, what's the difference per GB between them then?"]
+
+
+def test_a_second_talk_about_the_same_thing_stays_with_itself(tmp_path):
+    """The third message went back to the first talk, because "drops" and "difference" had been said there, and was worked out with its price (28 December 2026)."""
+    store = ConversationTopics(tmp_path / "t.db")
+    old = _talk(store, _plans("97.00", "9.70", "9.20"), session="first")
+    new = _talk(store, _plans("64.50", "24.60", "16.70"), session="second", start=START + timedelta(minutes=20))
+    assert len({one.topic_id for one in new}) == 1 and new[0].topic_id != old[0].topic_id
+    assert [one.relation for one in new[1:]] == ["continue", "continue"]
+
+
+def test_what_only_the_earlier_talk_is_about_still_leads_back(tmp_path):
+    store = ConversationTopics(tmp_path / "t.db")
+    old = _talk(store, ["How do I kill a stuck Python process on Windows?"], session="first")[0]
+    here, back = _talk(store, ["How do I sort a list of names in Python?", "how do I kill that stuck Python process again?"], session="second", start=START + timedelta(minutes=10))
+    assert here.topic_id != old.topic_id and back.topic_id == old.topic_id and back.relation == "return"
+
+
+@pytest.mark.parametrize("before, text, rests", [
+    ("Lucia, the locksmith, said she could come round.", "Can you write a short text to her confirming Friday at 9:00 am?", True),
+    ("I'm flying to Lisbon on Thursday. The flight is at 19:35.", "oh wait, I misread the ticket, it's 20:45, not 19:35.", True),
+    ("I'm flying to Lisbon on Thursday. The flight is at 19:35.", "sorry, scratch that: departure is actually 5:00 pm.", True),
+    ("The flight is at 5 pm.", "I want to be at the airport two hours before it leaves, and the drive takes 55 minutes. What time should I leave?", True),
+    ("ok so for the trip budget I have", "1601 pounds in total and I already spent 620 on flights and 900 on", True),
+    ("1601 pounds in total and I already spent 620 on flights and 900 on", "the hotel. how much is left for food per day if the trip is 3 days?", True),
+    ("can you add these up for me:", "18.28 for cheese, 15.35 for bread", True),
+    ("Marta a 12 pommes et en mange 3.", "Et si j'en donne 22 ensuite ?", True),
+    ("How do I sort a list?", "What did Frida Kahlo say about her painting?", False), ("How do I sort a list?", "Should I call my sister and ask her to come?", False),
+    ("How do I sort a list?", "What is the tallest mountain in Peru?", False), ("How do I sort a list?", "Should I water the garden before it rains?", False),
+    ("How do I sort a list?", "And you, how are you?", False), ("How do I sort a list?", "Wait times at Heathrow today?", False),
+])
+def test_only_the_talk_going_on_says_what_some_messages_mean(before, text, rests):
+    assert rests_on_this_talk(text, before) is rests
+
+
+def test_no_message_of_a_conversation_goes_to_another_one_with_the_same_words(tmp_path):
+    """Conversations of one kind, one after the other: 41 of 159 messages went back to an earlier one, with its person, its time or its price (28 December 2026)."""
+    from app.evaluation.exam import core
+
+    core._registered()
+    moment = START
+    for family in [name for name, (area, _, _) in core.FAMILIES.items() if area == "conversation"]:
+        store = ConversationTopics(tmp_path / f"{family}.db")
+        for task in core.generate("dev", 2, seed=777, families=[family]):
+            mine = set()
+            for text in task.turns:
+                decision = store.decide(task.id, text, now=moment, today=TODAY)
+                store.observe_reply(decision, "Understood.", session_id=task.id, now=moment + timedelta(seconds=30))
+                assert decision.relation != "return" or decision.topic_id in mine, (task.id, text, decision.title)
+                mine.add(decision.topic_id)
+                moment += timedelta(minutes=1)
+            moment += timedelta(minutes=2)

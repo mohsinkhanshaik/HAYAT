@@ -31,15 +31,16 @@ def test_discovery_words_do_not_establish_an_unsupported_target(runtime, questio
     'Can you connect us with Alien?',
     'Can you please call Jadu from Rohit Sharma film Krish?',
 ])
-def test_reported_contact_requests_get_a_truthful_boundary_without_a_model(runtime, monkeypatch, question):
+def test_reported_contact_requests_are_answered_by_the_brain_and_touch_no_tool(runtime, monkeypatch, question):
+    """The two answers stood in the code word for word until 2026-12-28."""
     monkeypatch.setattr(runtime, 'model', object())
-    reply = Mock(side_effect=AssertionError('The verified contact boundary needs no generation'))
+    reply = Mock(return_value="That is a character of a film, so there is nobody to call.")
     monkeypatch.setattr(runtime.assistant, '_conversation_reply', reply)
+    monkeypatch.setattr(runtime.registry, 'execute', Mock(side_effect=AssertionError('no tool can reach them')))
     result = runtime.assistant.handle(question)
-    reply.assert_not_called()
-    assert result.intent.classification_source == 'contact_boundary'
-    assert any(term in result.display_response.lower() for term in ("can't", "don't"))
-    assert 'account' not in result.display_response and 'recall_memory' not in result.display_response
+    reply.assert_called_once()
+    assert result.intent.classification_source == 'nobody_to_reach'
+    assert result.display_response == "That is a character of a film, so there is nobody to call."
 
 
 def test_unknown_ability_context_does_not_dump_the_whole_toolbox(runtime):
@@ -54,8 +55,8 @@ def test_unknown_ability_context_does_not_dump_the_whole_toolbox(runtime):
     'Can you call Jaadoo from the film in a pretend scene?',
 ])
 def test_real_contacts_software_and_roleplay_are_not_claimed_impossible(question):
-    from app.reality import contact_boundary
-    assert contact_boundary(question) is None
+    from app.reality import nobody_to_reach
+    assert not nobody_to_reach(question)
 
 
 def test_unknown_general_ability_uses_semantic_reply_without_recording_it_twice(runtime, monkeypatch):
@@ -224,9 +225,9 @@ def test_two_denials_in_a_row_end_in_the_guides_words_and_not_in_a_list_of_tools
     from app.tools import introspection
 
     asked = []
-    monkeypatch.setattr(runtime.conversation, "reply", lambda text, *_args, **_more: asked.append(text) or "I can't look that up online.")
+    monkeypatch.setattr(runtime.conversation, "reply", lambda text, *_args, brief=None, **_more: asked.append((text, brief.notes[0])) or "I can't look that up online.")
     said = runtime.assistant._correct_capability_denial("who won the match yesterday?", "I don't have internet access.", capability="conversation")
     assert said.startswith("Yes") and "Search the internet" in said and "registered tools" not in said and "Registration" not in said
-    assert len(asked) == 1 and "Search the internet" in asked[0]
+    assert len(asked) == 1 and asked[0][0] == "who won the match yesterday?" and "Search the internet" in asked[0][1]      # told beside the owner's words, not in them
     from app import capabilities
     assert set(introspection.AREA_OF_ABILITY) == {ability for ability, *_rest in introspection._DENIED_ABILITIES} and set(introspection.AREA_OF_ABILITY.values()) <= set(capabilities.BY_KEY)

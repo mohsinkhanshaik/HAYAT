@@ -322,6 +322,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         # test suite, which must never load a real model.
         if autostart and not os.environ.get("PYTEST_CURRENT_TEST"):
             self._schedule(1500, self._preload_brain)
+        # Whatever the background settings say: somebody who types a message wants the brain (_someone_is_here).
+        self._brain_may_load = not os.environ.get("PYTEST_CURRENT_TEST")
         self._health_check_running = False
         # Last sensor reading, painted by the tick and refreshed off-thread.
         self._sensor_reading: dict[str, tuple[str, bool]] = {}
@@ -1576,6 +1578,8 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
                 self._input_placeholder.place(x=12, y=9)
         for sequence in ('<FocusIn>', '<FocusOut>', '<KeyRelease>', '<Configure>', '<<Modified>>'):
             self.input.bind(sequence, refresh_placeholder, add='+')
+        for sequence in ('<FocusIn>', '<KeyPress>'):
+            self.input.bind(sequence, self._someone_is_here, add='+')
         refresh_placeholder()
         media_tools = FlowRow(compose_surface.body, self.PANEL, gap=5, height=32)
         self._composer_actions = media_tools
@@ -3084,7 +3088,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
         ('auto', 'Auto: HAYAT decides for each message'),
         ('fast', 'Fast: quick replies; proofs and plans get medium'),
         ('medium', 'Medium: balanced; chat stays quick'),
-        ('deep', 'Deep: careful, with a skeptical check; chat stays quick'),
+        ('deep', 'Deep: careful, with room to think; chat stays quick'),
     )
 
     def _open_speed_menu(self) -> None:
@@ -3125,6 +3129,18 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
             self._generation_cancel.set()
         self.runtime.agent.cancel_current()
         self._paint_reply_controls()
+
+    _brain_may_load = False
+    _seen_here = float("-inf")
+
+    def _someone_is_here(self, _event: Any = None) -> None:
+        """The message box is being used: the brain gets ready while they type (ResourceController.ready)."""
+        now = time.monotonic()
+        if not self._brain_may_load or now - self._seen_here < 20:
+            return
+        self._seen_here = now
+        concurrency.thread(target=self._resource_controller.ready, name="hayat-gui-ready", daemon=True,
+                           context=concurrency.FRESH).start()
 
     def _preload_brain(self) -> None:
         # Admission scans model inventory and hardware before starting the
@@ -3387,7 +3403,7 @@ class HayatGUI(Palette, BrainOperatorMixin, RemoteAccessMixin, ExecutionControls
 
             speed = manager.snapshot().get('speed', 'auto')
             return (f'Reply speed: {LABELS.get(speed, speed)}. '
-                    + {'deep': 'Careful replies with a skeptical check; casual talk stays quick.',
+                    + {'deep': 'Careful replies with room to think; casual talk stays quick. Say "double-check that" for a second look.',
                        'fast': 'Quick replies; proofs, plans and code still get a medium level of thought.',
                        'medium': 'Balanced replies; casual talk stays quick, hard problems get deep thought.',
                        'auto': 'I judge each message: quick when we are talking, deeper when it is needed.'}.get(speed, ''))

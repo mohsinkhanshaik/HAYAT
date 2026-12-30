@@ -30,6 +30,11 @@ _REALLY_WANTED = re.compile(
 #: "Why does f(3) return 5?", "f(3) gives 5, not 6", "f(3) currently returns 5": what it does now, not what it should.
 _REPORTED = re.compile(r"(?i)\b(?:why|does|do|did|when|if|currently|now|still|keeps?|wrongly)\b[^.!?\n]{0,40}$")
 _NOT_WANTED = re.compile(r"(?i)`?\s*,?\s*(?:which\s+is\s+wrong|and\s+not|not|but\s+not|\(wrong\))\b")
+#: How a failing test is reported: the call, and below it "expected: ..." and "got: ...", in either order. Until 2026-12-28 no such report was read as an
+#: example, so a correction of exactly the code it is about was never run on it.
+_EXPECTED = re.compile(r"`?\s*(?:[,(#]\s*)*(?:expected|expects?|wanted?|should\s+be)(?:\s+(?:result|output|value|return\s+value))?\s*[:=]\s*`?\s*", re.I)
+_GOT = re.compile(r"`?\s*(?:[,(#]\s*)*(?:got|actual(?:ly)?|returned|received|result|output)(?:\s+(?:result|output|value))?\s*[:=]\s*`?\s*", re.I)
+_ERROR = re.compile(r"([A-Z]\w*(?:Error|Exception))\b")
 _DOCTEST = re.compile(r"(?m)^\s*>>>\s*(.+?)\s*\n\s*(?!>>>)(\S.*?)\s*$")
 _PLAIN = re.compile(r"-?\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.]*\w)|True\b|False\b|None\b")
 _PYTHON_BLOCK = re.compile(r"```[ \t]*(?:python3?|py)?[ \t]*\r?\n(.*?)\r?\n?[ \t]*```", re.S | re.I)
@@ -138,6 +143,21 @@ def _plain_call(source: str) -> str:
         return ""
 
 
+def _expected_below(text: str, end: int) -> tuple[Any, str] | None:
+    """(the value, "") or (None, the error) a test report names as expected after the call that ends here; None when there is no such report."""
+    if (got := _GOT.match(text, end)) is not None:
+        known, _value, after = _value_at(text, got.end())
+        error = None if known else _ERROR.match(text, got.end())
+        end = after if known else text.find("\n", error.end()) if error else end
+    if end < 0 or (expected := _EXPECTED.match(text, end)) is None:
+        return None
+    known, value, _after = _value_at(text, expected.end())
+    if known:
+        return value, ""
+    raised = _ERROR.match(text, expected.end())
+    return (None, raised[1]) if raised else None
+
+
 def examples_in(request: str) -> list[Example]:
     """The examples a request gives: "chain_length(9117064) == 7", "f('ab') -> 'ba'", ">>> f(2)" and the line below."""
     text = str(request or "")
@@ -150,6 +170,9 @@ def examples_in(request: str) -> list[Example]:
         raised = _RAISES.match(text, end)
         if raised:
             found.append(Example(call, raises=raised.group(1)))
+            continue
+        if (reported := _expected_below(text, end)) is not None:
+            found.append(Example(call, *reported))
             continue
         relation = _RELATION.match(text, end)
         if relation is None:
@@ -318,6 +341,24 @@ def repair_request(checked: Checked) -> str:
             "failing example through your code by hand, then write the whole reply once more, in the same form, with code "
             "that computes the right values for every input. Never test for an example's own input. Do not mention this "
             "check and do not apologise.")
+
+
+def rule_by_rule(checked: Checked) -> str:
+    """What it is told when its correction fails too. Asked the same once more, it wrote the same program word for word: "'B' moves 4 cells backward" stood there as one cell, three
+    times (29 December 2026). The rules set beside the lines that do them show where a number was read over. What it writes for that is not part of the reply (``with_code``)."""
+    return (f"Your code was run on the examples in the request: {checked.described()}. Do not send the same program again. First write out every rule of the task, one line each, with every number "
+            "and every condition that stands in it, and behind it the line of your code that does it: \"right\", or what the line does instead. Then follow the shortest failing example step by step. "
+            "Then write the whole program once more in one ```python block, corrected, so that it computes the right values for every input. Never test for an example's own input.")
+
+
+def with_code(reply: str, code: str, examples: list[Example]) -> str:
+    """The reply with another program in the place of its own; its form and its last lines stay as they are."""
+    names = {example.call.split("(", 1)[0] for example in examples}
+    blocks = [match for match in _PYTHON_BLOCK.finditer(str(reply or "")) if names & _defined(match.group(1).strip("\n"))]
+    if not blocks:
+        return f"```python\n{code}\n```"
+    start, end = blocks[-1].span(1)
+    return reply[:start] + code + ("" if reply[end:end + 1] in "\r\n" else "\n") + reply[end:]
 
 
 def note(checked: Checked, request: str) -> str:

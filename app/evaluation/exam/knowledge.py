@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 
-from app.evaluation.exam.core import Check, answers, family, has_number, link_dump, pick, sentences
+from app.evaluation.exam.core import Check, answers, family, has_number, link_dump, opens_against, pick, sentences
 
 _SYLLABLES = ("vor", "kel", "tes", "lin", "qua", "ren", "dal", "mir", "sar", "thi", "ven", "bra", "nok", "pel", "cor",
               "fal", "gri", "hem", "zan", "tor", "lys", "dra")
@@ -293,7 +293,8 @@ def _fares(rng) -> dict:
     q2 = "Would the day pass be cheaper? By how many credits?"
     return {"rules": rules, "turns": (q1, q2),
             "checks": [Check(0, f"single fares total {total}", lambda s: answers(s.reply(0), total)),
-                       Check(1, f"difference {saving}", lambda s: has_number(s.reply(1), saving))],
+                       Check(1, f"difference {saving}, the {'pass' if pass_price < total else 'single fares'} cheaper",
+                             lambda s: has_number(s.reply(1), saving) and not opens_against(s.reply(1), pass_price < total))],
             "meta": {"answers": [total, saving]}}
 
 

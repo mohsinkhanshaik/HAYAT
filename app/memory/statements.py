@@ -66,6 +66,18 @@ def statement_in(text: str) -> str:
     return " ".join(said)[:KEPT].strip()
 
 
+#: How a message begins that puts the one before it right: "no wait, 12:10 pm", "correction: the flight is at 4:40 pm", "sorry, I meant Thursday".
+_PUTS_RIGHT = re.compile(
+    r"(?i)^\W*(?:(?:oh|ah|uh|hmm|and|but)\b[\s,.!]*)*(?:no,?\s+wait\b|wait\s*[,.!…—–-]|scratch\s+that\b|correction\b|actually\b|oops\b|ups\b|my\s+(?:mistake|bad)\b|i\s+mea?nt?\b|make\s+that\b|"
+    r"change\s+of\s+plans?\b|(?:sorry|no)\s*[,.!…—–:-]*\s*(?:scratch|correction|i\s+meant|i\s+mean|actually|make\s+that|not\b|it['’]?s\b|that['’]?s\s+wrong|it\s+(?:is|was)\b|the\b))")
+
+
+def puts_right(text: str) -> bool:
+    """Whether a message corrects what was said in the one before it, with something new in it: a time, a number, a day or a name."""
+    value = " ".join(str(text or "").split())
+    return len(value) <= KEPT and bool(_PUTS_RIGHT.match(value)) and bool(re.search(r"\d|(?<=\w )[A-Z][a-z]+|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", value))
+
+
 def forget_orders(text: str) -> str:
     """The sentences of a message that order something forgotten, or ""."""
     return " ".join(part for part in re.split(r"(?<=[.!?])\s+", " ".join(str(text or "").split()))

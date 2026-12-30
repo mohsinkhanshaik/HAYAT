@@ -7,6 +7,8 @@ import bootstrap
 def test_an_installed_full_brain_is_kept_whatever_the_memory():
     key, reason = bootstrap.choose_brain(16, {bootstrap.BRAINS["35b"]["base"]})
     assert key == "35b" and "already installed" in reason
+    # One with the smaller pack goes on with it, also where the full one would fit (no surprise 37 GB download).
+    assert bootstrap.choose_brain(64, {bootstrap.BRAINS["35b-small"]["base"]}, "", (0, 40, 21))[0] == "35b-small"
     # An install made before the Qwen4 package keeps its Qwen3.6 brain (no surprise 37 GB download) and is told how
     # to move.
     key, reason = bootstrap.choose_brain(64, {bootstrap.BRAINS["35b-qwen3.6"]["base"]}, "", (0, 40, 21))
@@ -20,6 +22,8 @@ def test_an_ollama_too_old_for_qwen4_gets_the_qwen36_brain():
     assert bootstrap.choose_brain(39.7, set(), "", (1, 0, 0))[0] == "35b"
     assert bootstrap.choose_brain(39.7, set(), "", None)[0] == "35b"  # unknown version: no limit assumed
     assert bootstrap.choose_brain(15.8, set(), "", (0, 35, 0))[0] == "4b"  # memory still comes first
+    key, reason = bootstrap.choose_brain(24.8, set(), "", (0, 35, 0))      # too little for Qwen3.6, enough for Qwen4's smaller pack after an update of Ollama
+    assert key == "4b" and "0.40.21" in reason and "HAYAT_BRAIN=35b-small" in reason
 
 
 def test_ollama_version_is_read_from_either_line(monkeypatch):
@@ -75,11 +79,13 @@ def _modelfile(path) -> dict:
 
 def test_the_public_foundation_runs_the_published_package_with_the_owners_settings():
     root = bootstrap.ROOT / "models" / "foundations"
-    public = _modelfile(root / "qwen4-35b-a3b-abliterated.public.Modelfile")
-    owners = _modelfile(root / "qwen4-35b-a3b-abliterated.Modelfile")
-    assert public["from"] == [f"FROM {bootstrap.BRAINS['35b']['pull']}"]
-    assert public["settings"] == owners["settings"]
-    assert bootstrap.ROOT / bootstrap.BRAINS["35b"]["foundation"] == root / "qwen4-35b-a3b-abliterated.public.Modelfile"
+    names = {"35b": "qwen4-35b-a3b-abliterated", "35b-small": "qwen4-35b-a3b-abliterated-iq3s"}
+    for key, name in names.items():
+        public, owners = _modelfile(root / f"{name}.public.Modelfile"), _modelfile(root / f"{name}.Modelfile")
+        assert public["from"] == [f"FROM {bootstrap.BRAINS[key]['pull']}"]
+        assert public["settings"] == owners["settings"]
+        assert bootstrap.ROOT / bootstrap.BRAINS[key]["foundation"] == root / f"{name}.public.Modelfile"
+    assert len({tuple(_modelfile(root / f"{name}.Modelfile")["settings"]) for name in names.values()}) == 1
 
 
 def test_the_published_qwen4_package_is_hayat_as_it_runs_here():
@@ -120,6 +126,8 @@ def test_memory_decides_for_a_new_install():
     assert bootstrap.choose_brain(39.7, set())[0] == "35b"
     key, reason = bootstrap.choose_brain(15.8, set())
     assert key == "4b" and "16 GB" in reason and "HAYAT_BRAIN=35b" in reason
+    key, reason = bootstrap.choose_brain(24.8, set())                      # got the 4B brain until 1.6.0
+    assert key == "35b-small" and "25 GB" in reason and "HAYAT_BRAIN=35b" in reason
     assert bootstrap.choose_brain(None, set())[0] == "4b"  # unknown memory: the safe start
 
 
@@ -134,12 +142,24 @@ def test_the_small_brain_keeps_hayats_identity_and_changes_only_the_foundation(t
     source = tmp_path / "models/hayat/Modelfile"
     source.parent.mkdir(parents=True)
     source.write_text("# identity\nFROM qwen3.6-35b-a3b-uncensored:q4_k_m\nFROM projector.gguf\n"
-                      'SYSTEM """You are HAYAT."""\nPARAMETER repeat_penalty 1.1\n', encoding="utf-8")
+                      'SYSTEM """You are HAYAT."""\nPARAMETER repeat_penalty 1.0\nPARAMETER min_p 0.05\nPARAMETER use_mmap true\n', encoding="utf-8")
     monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
     assert bootstrap.brain_modelfile("35b-qwen3.6") == source
     small = bootstrap.brain_modelfile("4b").read_text(encoding="utf-8")
     assert small.count("FROM ") == 1 and "FROM hf.co/Mohsinkhanshaik/HAYAT-Open-4B:Q4_K_M" in small
-    assert 'SYSTEM """You are HAYAT."""' in small and "repeat_penalty 1.1" in small
+    assert 'SYSTEM """You are HAYAT."""' in small and "PARAMETER use_mmap true" in small
+    # how the full brain chooses its words was measured on it alone: the small one keeps what it had
+    assert "repeat_penalty 1.1" in small and "repeat_penalty 1.0" not in small and "min_p" not in small
+
+
+def test_the_full_brain_writes_without_a_repetition_penalty_in_every_recipe():
+    """1.1 put letters of neighbouring scripts into Telugu words and slowed the writing down (2026-12-29); without a value Ollama takes 1.1 by itself."""
+    recipes = [bootstrap.ROOT / "models/hayat/Modelfile", bootstrap.ROOT / "models/huggingface/hayat-qwen4-35b-a3b-abliterated/Modelfile",
+               *(bootstrap.ROOT / "models/foundations").glob("qwen4-35b-a3b-abliterated*.Modelfile")]
+    assert len(recipes) >= 6
+    for recipe in recipes:
+        chosen = [line for line in recipe.read_text(encoding="utf-8").splitlines() if line.startswith(("PARAMETER repeat_penalty", "PARAMETER min_p"))]
+        assert sorted(chosen) == ["PARAMETER min_p 0.05", "PARAMETER repeat_penalty 1.0"], recipe
 
 
 def test_the_real_modelfile_builds_on_the_configured_foundation():

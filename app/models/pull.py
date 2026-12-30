@@ -57,8 +57,12 @@ _NAME = re.compile(r"(?i)(?:hf\.co/[\w.-]+/[\w.-]+(?::[\w.-]+)?|[a-z][\w.-]*(?::
 
 
 def looks_like_model(name: str) -> bool:
+    """Whether a name is one of a model: "llama3:8b", "user/repo", "dolphin mixtral".
+
+    A colon or slash counts inside one word only. "Can you add these up for me:" was answered with "I couldn't find a model called 'these up for me:'"
+    (sealed exam, 28 December 2026)."""
     value = str(name or "").strip()
-    return bool(value) and ("/" in value or ":" in value or bool(_FAMILY.search(value)))
+    return bool(value) and (re.fullmatch(r"\S*\w[/:]\w\S*", value) is not None or bool(_FAMILY.search(value)))
 
 
 def model_name_in(text: str) -> str | None:

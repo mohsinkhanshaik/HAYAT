@@ -206,18 +206,27 @@ def ollama_install_hint() -> str:
 
 #: The brains HAYAT can be built on. ``hayat:latest`` is always the name the app uses; only its FROM differs.
 #: ``foundation`` is a Modelfile that turns the pulled package into ``base`` with the renderer, parser and settings it
-#: is run with on the owner's computer; ``min_ollama`` is the first Ollama release that can run the brain.
+#: is run with on the owner's computer; ``min_ollama`` is the first Ollama release that can run the brain. ``choice`` is how
+#: an older brain goes on choosing its words: the full brain writes better without the repetition penalty (models/hayat/Modelfile,
+#: 2026-12-29), and nobody has measured that for these two.
 BRAINS = {
     "35b": {"label": "HAYAT 35B-A3B on Qwen4 (abliterated, vision; the full brain)",
             "pull": "hf.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF:UD-Q4_K_XL",
             "base": "qwen4-35b-a3b-abliterated:ud-q4_k_xl", "download": "37 GB", "min_ram_gib": 30,
             "min_ollama": (0, 40, 21), "foundation": "models/foundations/qwen4-35b-a3b-abliterated.public.Modelfile"},
+    # The same model in a smaller pack, for computers with 23 to 30 GB of memory: as right in English, weaker in Arabic, Urdu or Telugu.
+    "35b-small": {"label": "HAYAT 35B-A3B on Qwen4 (abliterated, vision; the full brain in a smaller pack)",
+                  "pull": "hf.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF:IQ3_S",
+                  "base": "qwen4-35b-a3b-abliterated:iq3_s", "download": "29 GB", "min_ram_gib": 23,
+                  "min_ollama": (0, 40, 21), "foundation": "models/foundations/qwen4-35b-a3b-abliterated-iq3s.public.Modelfile"},
     "35b-qwen3.6": {"label": "HAYAT 35B-A3B on Qwen3.6 (uncensored, vision; the full brain until 2026-12-05)",
                     "pull": "hf.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF:Q4_K_M",
-                    "base": "qwen3.6-35b-a3b-uncensored:q4_k_m", "download": "22 GB", "min_ram_gib": 30},
+                    "base": "qwen3.6-35b-a3b-uncensored:q4_k_m", "download": "22 GB", "min_ram_gib": 30,
+                    "choice": ("repeat_penalty 1.1", "repeat_last_n 64")},
     "4b": {"label": "HAYAT Open 4B (small and fast; text only)",
            "pull": "hf.co/Mohsinkhanshaik/HAYAT-Open-4B:Q4_K_M",
-           "base": "hf.co/Mohsinkhanshaik/HAYAT-Open-4B:Q4_K_M", "download": "2.5 GB", "min_ram_gib": 0},
+           "base": "hf.co/Mohsinkhanshaik/HAYAT-Open-4B:Q4_K_M", "download": "2.5 GB", "min_ram_gib": 0,
+           "choice": ("repeat_penalty 1.1", "repeat_last_n 64")},
 }
 
 
@@ -285,7 +294,7 @@ def choose_brain(ram_gib: float | None, installed: set[str], wanted: str = "",
     """Which brain to build, and why: a brain already installed wins; otherwise the machine's memory decides, and an
     Ollama too old for the Qwen4 brain gets the Qwen3.6 one.
 
-    HAYAT_BRAIN=35b, HAYAT_BRAIN=35b-qwen3.6 or HAYAT_BRAIN=4b overrides the choice. ``ollama`` is the installed
+    HAYAT_BRAIN=35b, 35b-small, 35b-qwen3.6 or 4b overrides the choice. ``ollama`` is the installed
     Ollama's version (None when it could not be read: no limit is assumed).
     """
     wanted = (wanted or "").strip().lower()
@@ -293,19 +302,27 @@ def choose_brain(ram_gib: float | None, installed: set[str], wanted: str = "",
         return wanted, f"you chose it (HAYAT_BRAIN={wanted})"
     if BRAINS["35b"]["base"] in installed:
         return "35b", "its model is already installed"
+    if BRAINS["35b-small"]["base"] in installed:
+        return "35b-small", "its model is already installed"
     if BRAINS["35b-qwen3.6"]["base"] in installed:
         return "35b-qwen3.6", ("its model is already installed (set HAYAT_BRAIN=35b to download the newer Qwen4 "
                                "brain instead)")
     if ram_gib is None:
         return "4b", "this computer's memory could not be read, so the small brain is the safe start"
-    if ram_gib < BRAINS["35b"]["min_ram_gib"]:
-        return "4b", (f"this computer has {ram_gib:.0f} GB of memory; the full brain needs about 30, so the small "
-                      "one runs well instead (set HAYAT_BRAIN=35b to try the full one anyway)")
+    if ram_gib < BRAINS["35b-small"]["min_ram_gib"]:
+        return "4b", (f"this computer has {ram_gib:.0f} GB of memory; the full brain needs about 24, so the small "
+                      "one runs well instead (set HAYAT_BRAIN=35b-small to try the full one anyway)")
     needed = BRAINS["35b"]["min_ollama"]
     if ollama is not None and tuple(ollama) < needed:
+        if ram_gib < BRAINS["35b-qwen3.6"]["min_ram_gib"]:
+            return "4b", (f"this computer has {ram_gib:.0f} GB of memory, enough for the full brain in its smaller pack, but its Ollama {dotted(ollama)} is "
+                          f"older than {dotted(needed)}, the first that runs it (update Ollama and rerun setup with HAYAT_BRAIN=35b-small to move to it)")
         return "35b-qwen3.6", (f"this computer has {ram_gib:.0f} GB of memory, but its Ollama {dotted(ollama)} is "
                                f"older than {dotted(needed)}, the first that runs the Qwen4 brain (update Ollama and "
                                "rerun setup with HAYAT_BRAIN=35b to move to it)")
+    if ram_gib < BRAINS["35b"]["min_ram_gib"]:
+        return "35b-small", (f"this computer has {ram_gib:.0f} GB of memory, enough for the full brain in its smaller pack (the "
+                             "larger one needs about 30: HAYAT_BRAIN=35b)")
     return "35b", f"this computer has {ram_gib:.0f} GB of memory (the full brain needs about 30)"
 
 
@@ -323,6 +340,8 @@ def brain_modelfile(key: str) -> Path:
     # The full brain's vision projector has no counterpart on the small model: keep one FROM line only.
     first = next(index for index, line in enumerate(swapped) if line.startswith("FROM "))
     swapped = [line for index, line in enumerate(swapped) if not line.startswith("FROM ") or index == first]
+    if kept := BRAINS[key].get("choice"):
+        swapped = [line for line in swapped if not line.startswith(("PARAMETER repeat_penalty", "PARAMETER repeat_last_n", "PARAMETER min_p"))] + [f"PARAMETER {value}" for value in kept]
     target = ROOT / "data" / "models" / f"hayat-{key}.Modelfile"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(swapped) + "\n", encoding="utf-8")

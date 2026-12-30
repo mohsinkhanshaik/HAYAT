@@ -599,9 +599,13 @@ def test_the_prompt_does_not_repeat_his_message_in_notes_that_add_nothing(tmp_pa
     assert seen[-1][-2].content == ExecutiveCortex.RULES and "do not recognise" in ExecutiveCortex.RULES
     assert "Internal planning note" not in STANDING_GUIDANCE
     assert chat.executive.status()["last_goal"]["goal"] == question  # the frame still runs the answer's budget
-    chat.situation_supplier = lambda: {"latest_request": "an earlier, different request"}
+    # A request of another conversation is told only to someone who asks about earlier talk: told on every first message as his latest request, it was answered
+    # too, beside the question he had asked (sealed exam, 28 December 2026).
+    chat.situation_supplier = lambda: {"latest_request": "how many cells for 990 watt-hours?"}
     chat.reply("And how many eyes?", modes=["BALANCED"])
-    assert "an earlier, different request" in "\n".join(message.content for message in seen[-1])
+    assert "990 watt-hours" not in "\n".join(message.content for message in seen[-1])
+    chat.reply("What did I ask you last time?", modes=["BALANCED"])
+    assert '"last_request_of_another_conversation_answered_there": "how many cells for 990 watt-hours?"' in "\n".join(message.content for message in seen[-1])
 
 
 def test_links_written_from_memory_are_marked_unchecked():
@@ -865,10 +869,10 @@ def test_a_request_for_recommendations_is_answered_with_picks_not_a_question_bac
     chat = ConversationService(AsksBackFirst(), memory, "chat")
     answer = chat.reply("lol same. any good songs 2 listen 2?", modes=["FAST"])
     assert "Holocene" in answer and len(seen) == 2
-    assert any("He is asking for songs. Name two or three specific songs" in item.content for item in seen[0])
+    assert any("The user is asking for songs. Name two or three specific songs" in item.content for item in seen[0])
     assert seen[1][-1].content.startswith("That reply named no songs.")
     seen.clear()
     assert "Holocene" in chat.reply("any good songs for a long drive?", modes=["FAST"]) and len(seen) == 1
     seen.clear()
     chat.reply("I'm so tired today", modes=["FAST"])
-    assert not any("He is asking for" in item.content for item in seen[0])
+    assert not any("Name two or three specific" in item.content for item in seen[0])

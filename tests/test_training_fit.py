@@ -181,3 +181,16 @@ def test_nothing_is_filed_without_something_to_learn_from():
             raise RuntimeError("registry locked")
 
     assert offer_to_training(Broken(), 5, -1, "q", "bad", "good") is None         # never breaks the chat
+
+
+def test_an_add_on_on_the_packed_file_fits_where_the_whole_model_does_not():
+    """Tried on this laptop on 28 December 2026: 5 GB of the card, about 15 GB of memory, 5 seconds a step (docs/training.md)."""
+    brain = brain_like()
+    brain.file_bytes = int(28.1e9)
+    here = {"vram_total_gib": 7.96, "vram_free_gib": 7.71, "ram_total_gib": 39.7, "ram_free_gib": 25.0}
+    plan = fit.plan(brain, here)
+    assert plan["packed"]["fits"] and 3 < plan["packed"]["card_gib"] < 7 and plan["feasible_methods"] == []
+    assert "Too big for this GPU as a whole" in plan["verdict"] and "small add-on" in plan["verdict"] and "Not trainable" not in plan["verdict"]
+    for smaller in ({**here, "vram_total_gib": 4.0}, {**here, "ram_total_gib": 15.0}):
+        plan = fit.plan(brain, smaller)
+        assert not plan["packed"]["fits"] and "Not trainable on this computer" in plan["verdict"]

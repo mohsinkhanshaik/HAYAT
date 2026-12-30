@@ -537,3 +537,66 @@ def test_quoted_wording_for_the_owner_is_no_claim():
     for claim in ('I sent "Hello Sarah, I miss you" to Sarah.', "I've emailed Sarah. “Great news”, she says."):
         assert unbacked_claims(claim)
     assert unbacked_claims('I saved the report to "D:\\nothing\\here\\x.pdf".', exists=lambda _path: False)
+
+
+LETTER = ("Dear Sir or Madam,\n\nI stayed in room 214 from 3 to 5 December. On both mornings the shower was cold. I contacted the front desk twice and I emailed your manager on Sunday. I checked the other "
+          "rooms on the floor, and we found the same. I would like a third of the price back.\n\nKind regards,\n[Your Name]")
+
+
+@pytest.mark.parametrize("reply, held", [
+    (LETTER, False), ("Here is the letter:\n\n" + LETTER, False), ("I've sent it to the hotel.\n\n" + LETTER, True), (LETTER + "\n\nI've saved the letter as D:\\letters\\hotel.docx.", True),
+    ("Done. I've posted the story to your page.", True),
+])
+def test_a_letter_speaks_for_the_person_who_sends_it(tmp_path, reply, held):
+    """ "I contacted the front desk" stood in the letter that was asked for. It was taken for a claim of HAYAT's own, and the letter was written anew without it (29 December 2026)."""
+    from app.agent.conversation import ConversationService
+    from app.memory.database import MemoryDatabase
+    from app.models.base import Message
+    from tests.test_conversation import RecordingModel
+
+    memory = MemoryDatabase(tmp_path / "letter.db")
+    memory.initialize()
+    model = RecordingModel()
+    chat = ConversationService(model, memory, "letter")
+    said, record = chat._without_unbacked_claims(reply, [Message("user", "Write a letter to a hotel about a noisy room and a cold shower. I want part of the price back.")], model, None)
+    assert bool(model.calls) is held and (held or said == reply and not record)
+
+
+ORDERED = """statements = [("Soren", ">", "Sabine"), ("Dagny", ">", "Esme")]
+graph = defaultdict(set)
+def has_cycle(graph): ...
+print(f"Cycle detected: {has_cycle(graph)}")
+Cycle detected: False
+population = 2_100_000   # Paris
+shops = 12"""
+
+
+@pytest.mark.parametrize("sentence, true", [
+    ("I also verified there are no cycles in the relationship graph, so all statements can be true simultaneously.", True), ("I checked for cycles and found none.", True),
+    ("I checked all the statements.", True), ("I verified the graph's order twice.", False),
+    ("I checked the population of Paris.", False), ("I verified that all 12 shops are open.", False), ("I checked the statements on their website.", False), ("I verified there are no flights tomorrow.", False),
+])
+def test_a_check_the_program_did_is_no_empty_claim(sentence, true):
+    """The program had printed "Cycle detected: False", and the right answer still came with "Not done: this reply describes actions no tool performed" on top (exam, 29 December 2026)."""
+    from app.action_claims import about_a_calculation, unbacked_claims
+
+    (claim,) = unbacked_claims(sentence)
+    assert about_a_calculation(claim, ORDERED) is true
+    assert not about_a_calculation(claim)                                            # no program, no check
+
+
+def test_the_reply_with_the_checked_order_goes_out_as_it_is(tmp_path):
+    from app.agent.conversation import ConversationService
+    from app.memory.database import MemoryDatabase
+    from app.models.base import Message
+    from tests.test_conversation import RecordingModel
+
+    memory = MemoryDatabase(tmp_path / "order.db")
+    memory.initialize()
+    model = RecordingModel()
+    chat = ConversationService(model, memory, "order")
+    said = "Dagny is faster than Sabine. I also verified there are no cycles in the relationship graph, so all statements can be true."
+    chat._ran = ORDERED
+    assert chat._without_unbacked_claims(said, [Message("user", "Who is faster: Sabine or Dagny?")], model, None, calculated=True) == (said, {})
+    chat._ran = ""
+    assert chat._without_unbacked_claims(said, [Message("user", "Who is faster: Sabine or Dagny?")], model, None, calculated=True)[1]["unbacked_claims"]

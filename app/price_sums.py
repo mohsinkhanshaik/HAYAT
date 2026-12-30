@@ -16,7 +16,8 @@ from app.rate_sums import _BY, _DOUBLES, _FOLLOWS, WEEKS_PER_MONTH, _amount_of
 from app.table_questions import shown
 
 _PERIOD = r"(?:an?|per|each|every)\s+(?P<{0}>day|week|month|year)\b"
-_MEASURE = r"(?:hours?|hrs?|h|days?|weeks?|months?|years?|minutes?|mins?|seconds?|percent|per\s?cent|pm|am|km|kms|miles?|met(?:re|er)s?|m|cm|mm|kg|g|kilos?|grams?|lbs?|pounds?|lit(?:re|er)s?|ml|degrees?|euros?|dollars?|rupees?|quid|bucks|usd|eur|gbp|times)\b"
+#: "50 GB at $64.50 a month" is one plan, not fifty of something: it came to $41,652 a year (found 2026-12-29).
+_MEASURE = r"(?:[kmgt]i?b|gigs?(?!\s+(?:at|for)\s+\S+(?:\s+\w+)?\s+each)|(?:kilo|mega|giga|tera)(?:bytes?|bits?)|[kmg]bps|[kmg]bits?|k?wh?|kilowatts?|watts?|volts?|amps?|hours?|hrs?|h|days?|weeks?|months?|years?|minutes?|mins?|seconds?|percent|per\s?cent|pm|am|km|kms|miles?|met(?:re|er)s?|m|cm|mm|kg|g|kilos?|grams?|lbs?|pounds?|lit(?:re|er)s?|ml|degrees?|euros?|dollars?|rupees?|quid|bucks|usd|eur|gbp|times)\b"
 _NO_PIECE = rf"(?:{_MEASURE}|(?:of|or|to|and|at|for|is|are|do|does|did|would|must|will|should|can|could|an?|the|per|each|every|in|with|on|if|that|this|these|those|what|how|i|you|we|my|our|left|more|less)\b)"
 _THING = rf"(?!{_NO_PIECE})[a-z][a-z'-]*(?:\s+(?!(?:at|for|an?|per|each|every|and|or|in|with|on|if|would|do|to|of|from|that|which|is|are|costs?|sold|selling|what|how|my|i|must|will|should|can|could|does|did)\b)[a-z][a-z'-]*){{0,2}}"
 _ONE = r"(?!(?:hour|hr|day|week|month|year|minute|percent|cent|kilo|kg|gram|mile|km|litre|liter|metre|meter|square|time)\b)[a-z][a-z'-]+"

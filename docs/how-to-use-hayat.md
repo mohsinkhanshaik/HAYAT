@@ -54,8 +54,8 @@ windows during this session, and your unsent draft stays in the composer.
 for **Reasoning desk**. Inspect the last answer's checks and observed learning priorities. Choose Automatic,
 Balanced or Deep review; fixed specialist, local and privacy modes stay in force. In **Decision brief**,
 enter your goal, constraints, supplied evidence/unknowns and success criteria, then **Prepare in chat**.
-This stages an unsent draft and preserves any existing chat draft. Review and send it yourself. Deep review
-adds bounded self-questioning and skeptical review; model agreement does not establish factual accuracy.
+This stages an unsent draft and preserves any existing chat draft. Review and send it yourself. Deep gives
+an answer more room to think; say **double-check that** and it is looked at again. Neither establishes factual accuracy.
 
 **Check figures and facts.** Supported whole requests use local calculation, for example **Net worth with
 assets $120000 and liabilities $45000**, **Compound interest on $1000 at 5% annually for 2 years**,
@@ -88,6 +88,7 @@ scrolls horizontally where content supports it. Reduced motion settles active gl
 | [Automate and remind](#automation) | Countdown timers, alarms and reminders that go off when due, once or again and again, rules that react to events, and jobs that run later or every day. |
 | [Talk out loud](#voice) | Speak to HAYAT and hear it answer, with push-to-talk, hands-free listening, or wake words: it answers to "Hayat" and "Jarvis", in English, Hindi, Urdu, Arabic and Telugu. |
 | [Use apps and the computer](#computer) | Open programs, Windows' settings pages and HAYAT's own windows by name, press buttons and menus, type into boxes, read a window, use the clipboard, list devices, and find where the computer is. |
+| [Volume, lock and battery](#computer-basics) | Turn the sound up, down or off, lock the computer, and read how full its battery is. |
 | [Browse websites for you](#browser) | Open web pages in its own browser, read them, click through, fill in fields and take screenshots, or open a site in your browser. |
 | [Messages and email](#messages) | Keep contacts, and send email or WhatsApp messages from your own accounts. |
 | [Earn and manage money](#money) | Start a business or service, price it, get a website and marketing kit, find clients, invoice them, prepare digital products for sale, and track actual income and withdrawal records. |
@@ -214,7 +215,7 @@ Find your own files by name, kind, date or the words inside them, open them, rea
 
 Answer questions about your own Excel, CSV or JSON tables with exact figures: totals, rankings, changes over time, differences and links.
 
-**How it works:** Name the file, or attach it, and ask as you would ask a colleague: "which region sold most in sales.xlsx?". Then go on: "and by month?", "only for the North", "as a chart". Every figure is counted on all rows on this computer; "show the calculation" gives the query. "Analyse sales.xlsx" gives an overview with what stands out. The file is only read.
+**How it works:** Name the file, or attach it, and ask as you would ask a colleague: "which region sold most in sales.xlsx?". Then go on: "and by month?", "only for the North", "as a chart". Every figure is counted on all rows on this computer; "show the calculation" gives the query. "Analyse sales.xlsx" gives an overview with what stands out. I also look for the rule behind a table: "find the rule behind readings.csv", "what do the returned orders in orders.csv have in common?". I try thousands of rules, keep only those that fit every row, and say so when the table does not decide. The file is only read.
 
 **Try saying:**
 
@@ -223,6 +224,7 @@ Answer questions about your own Excel, CSV or JSON tables with exact figures: to
 - “Analyse expenses.csv”
 - “Is the difference between the two groups in trial.csv real?”
 - “Chart average price by month from sales.xlsx”
+- “What do the returned orders in orders.csv have in common?”
 
 **Window:** Scientific Workbench
 
@@ -321,6 +323,24 @@ Open programs, Windows' settings pages and HAYAT's own windows by name, press bu
 - “Copy 'see you at 5' to the clipboard”
 - “List my devices”
 - “Where am I right now?”
+
+<a id="computer-basics"></a>
+
+### Volume, lock and battery
+
+Turn the sound up, down or off, lock the computer, and read how full its battery is.
+
+**How it works:** Say it as you would to a person. The answer says what Windows reports afterwards. The computer is locked only when you ask for it yourself, here or from your phone; unlocking stays with you and Windows. "Mute" alone is HAYAT's own voice while that is on.
+
+**Try saying:**
+
+- “Turn the volume up”
+- “Volume 30”
+- “Mute the computer”
+- “How loud is it?”
+- “Lock my computer”
+- “How much battery is left?”
+- “Is it charging?”
 
 <a id="browser"></a>
 

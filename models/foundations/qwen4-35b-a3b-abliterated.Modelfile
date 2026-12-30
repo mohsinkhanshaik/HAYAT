@@ -20,7 +20,8 @@ PARSER qwen4
 PARAMETER temperature 1
 PARAMETER top_k 20
 PARAMETER top_p 0.95
-PARAMETER min_p 0
+PARAMETER min_p 0.05
+PARAMETER repeat_penalty 1.0
 PARAMETER presence_penalty 0
 # Draft one token ahead with Qwen4's multi-token-prediction head, not Ollama's 4. Measured on this laptop
 # (2026-12-05, Ollama 0.40.21, medians of three 200-token answers): 4 drafts 25.4 tok/s (text) / 30.6 (code), 2 drafts

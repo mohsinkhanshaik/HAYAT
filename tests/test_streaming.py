@@ -66,6 +66,35 @@ def test_stream_without_completion_marker_is_not_a_success(monkeypatch):
         OllamaProvider("http://localhost:11434", "local").generate_stream([], on_chunk=Mock())
 
 
+def _packets(parts, taken):
+    for number, part in enumerate(parts, start=1):
+        taken.append(part)
+        yield json.dumps({"model": "local", "message": {"content": part}, **({"done": True, "done_reason": "length"} if number == len(parts) else {})})
+
+
+def test_a_reply_that_goes_round_in_a_circle_is_ended_while_it_is_written(monkeypatch):
+    """It ran to its last of 4,096 word parts, nearly two minutes, for a text that the guard then cut."""
+    taken = []
+    closed = transport(monkeypatch, _packets(["The museum opens at ten and closes at six. "] + ["You can buy the tickets at the entrance or on the website of the museum. "] * 400, taken))
+    result = OllamaProvider("http://localhost:11434", "local").generate_stream([], on_chunk=Mock())
+    assert len(taken) < 60 and closed.called and result.finish_reason == "stop" and not result.truncated
+    from app.answers import stop_at_first_repeat
+
+    assert stop_at_first_repeat(result.content).count("You can buy the tickets") == 1
+
+
+@pytest.mark.parametrize("parts", [
+    [f"| {n} | Harbour Street {n} | paid | yes |\n" for n in range(200)],
+    ["```python\n", *(f"row_{n} = [0, 0, 0, 0, 0, 0, 0, 0]\n" for n in range(120)), "```\n"],
+    [f"Step {n}: do {n} push-ups with a straight back and count them aloud. Rest 20 seconds.\n" for n in range(1, 90)],
+])
+def test_tables_code_and_steps_are_written_to_their_end(monkeypatch, parts):
+    taken = []
+    transport(monkeypatch, _packets(parts, taken))
+    result = OllamaProvider("http://localhost:11434", "local").generate_stream([], on_chunk=Mock())
+    assert len(taken) == len(parts) and result.content == "".join(parts)
+
+
 def test_cancellation_closes_stream_and_never_attempts_fallback(monkeypatch):
     closed = transport(monkeypatch, ['{"message":{"content":"partial"}}', '{"done":true}'])
     cancel = threading.Event()

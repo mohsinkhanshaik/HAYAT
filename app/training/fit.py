@@ -15,6 +15,9 @@ method needs:
 Activations assume gradient checkpointing, batch 1, and full-vocabulary logits (bf16 and fp32 for the loss), which
 is what scripts/train_hayat_adapter.py does. The numbers are estimates to decide feasibility, rounded up on purpose;
 every input is reported with them so the reasoning can be checked.
+
+Those methods hold the whole model on the card. Since December 2026 there is another way, for an add-on only: the model stays packed as in its GGUF file and the
+layers that do not fit the card are streamed from memory at every step (``packed``; measured on HAYAT's own brain, docs/training.md).
 """
 from __future__ import annotations
 
@@ -222,6 +225,19 @@ def largest_qlora_model(free_gib: float, seq_len: int = 1024) -> float:
     return best
 
 
+def packed(shape: ModelShape, hardware: dict[str, float], seq_len: int = 1024) -> dict[str, Any]:
+    """Whether a small add-on can be trained on the packed file itself, layer after layer streamed from memory.
+
+    The card holds two layers, the add-on, the activations and the libraries; the rest waits in memory, or on the drive where that is not enough. On 28 December
+    2026 the brain at 3 bits took 5 GB of the card and about 15 GB of memory, and 5 seconds a step of 512 tokens."""
+    need = requirements(shape, "QLORA", seq_len)["parts_gib"]
+    layers = 2 * shape.file_bytes / max(1, shape.blocks) / GIB
+    card = round(layers + need["trainable_and_optimizer"] + need["activations"] + need["overhead"], 2)
+    memory = round(min(shape.file_bytes / GIB, 16.0) + 4, 1)
+    fits = bool(shape.file_bytes) and card <= .95 * float(hardware.get("vram_total_gib") or 0) and memory <= float(hardware.get("ram_total_gib") or 0)
+    return {"method": "add-on on the packed file", "card_gib": card, "memory_gib": memory, "fits": fits}
+
+
 def plan(shape: ModelShape, hardware: dict[str, float], seq_len: int = 1024) -> dict[str, Any]:
     """Which methods could fine-tune this model here, and why not where they cannot."""
     usable = 0.95 * float(hardware.get("vram_total_gib") or 0)
@@ -234,15 +250,19 @@ def plan(shape: ModelShape, hardware: dict[str, float], seq_len: int = 1024) -> 
                      "short_by_gib": round(max(0.0, need["total_gib"] - usable), 2)})
     feasible = [row["method"] for row in rows if row["fits_gpu"]]
     checkpoint_gib = shape.parameters * 2 / GIB
+    streamed = packed(shape, hardware, seq_len)
     if feasible:
         verdict = f"Fits this GPU with: {', '.join(feasible)}."
     else:
         smallest = min(rows, key=lambda row: row["total_gib"])
-        verdict = (f"Not trainable on this computer: the lightest method ({smallest['method']}) needs "
+        verdict = (f"{'Too big for this GPU as a whole' if streamed['fits'] else 'Not trainable on this computer'}: the lightest method ({smallest['method']}) needs "
                    f"{smallest['total_gib']} GiB of GPU memory and the GPU has {hardware.get('vram_total_gib', 0)} GiB. "
                    f"A {shape.parameters / 1e9:.1f}B-parameter model holds all its weights in memory while training, "
                    "even the experts a token does not use.")
-    return {"model": shape.to_dict(), "hardware": hardware, "methods": rows, "feasible_methods": feasible,
+        if streamed["fits"]:
+            verdict += (f" What does fit is a small add-on trained on the packed file, its layers streamed from memory: about {streamed['card_gib']} GiB of the GPU and "
+                        f"{streamed['memory_gib']} GiB of memory (docs/training.md).")
+    return {"model": shape.to_dict(), "hardware": hardware, "methods": rows, "feasible_methods": feasible, "packed": streamed,
             "verdict": verdict, "hf_checkpoint_gib": round(checkpoint_gib, 1),
             "largest_qlora_model_billions": largest_qlora_model(usable, seq_len),
             "assumptions": f"batch 1, sequence {seq_len}, LoRA rank 16 on attention and dense MLP, gradient "

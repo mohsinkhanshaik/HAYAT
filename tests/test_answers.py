@@ -633,3 +633,43 @@ def test_a_spelling_question_wants_the_letters():
         assert detect_depth(question) == Depth.NORMAL and detect_depth(question, {"DEEP"}) == Depth.NORMAL
     assert detect_depth("How do I spell out the terms of a contract?") == Depth.DETAILED
     assert detect_depth("How do I spell it, and why is it spelled that way? Explain.") == Depth.DETAILED
+
+
+def test_what_was_worked_out_or_asked_for_in_two_lines_may_be_short():
+    """A right name found by a program was sent back as "15 words for a deep answer" and the whole table typed once more, 56 seconds (sealed exam, 28 December 2026)."""
+    question = "Below is a staff register. ... What is the name of the manager of Zuzana's manager?"
+    reply = "Zuzana's manager is Rafe Everly, and Rafe reports to Wren Bellamy. So it is Wren Bellamy."
+    assert not assess(reply, question="What is a transistor?", modes={"DEEP"}).complete                              # explained in one line where an explanation was wanted
+    assert assess(reply, question=question, modes={"DEEP"}, worked_out=True).complete
+    lines = question + "\n\nWhen you are done, end your reply with exactly these two lines:\nANSWER: <the name>\nCONFIDENCE: <0-100>"
+    assert assess(reply + "\n\nANSWER: Wren Bellamy\nCONFIDENCE: 97", question=lines, modes={"DEEP"}).complete
+    assert not assess("Zuzana's manager is", question=question, modes={"DEEP"}, worked_out=True).complete            # cut off is cut off
+
+
+def test_one_line_for_each_is_one_line_for_each():
+    from app.answers import own_lines
+
+    asked = "Who does what by when now? Only how it stands at the end, one line for each job: job, name, day."
+    reply = "Photos \u2014 Dario, Thursday. Offer \u2014 Yusuf, Tuesday. Invitations \u2014 Milo, Wednesday."
+    assert own_lines(reply, asked) == "Photos \u2014 Dario, Thursday.\nOffer \u2014 Yusuf, Tuesday.\nInvitations \u2014 Milo, Wednesday."
+    assert own_lines("Anna: rent; Ben: food; Cleo: trains", "list who pays what, each on its own line") == "Anna: rent\nBen: food\nCleo: trains"
+    assert own_lines("Flyers: Ines, Wednesday. Photos: Kofi, Tuesday.", "work/minutes.txt is what was said. Who does what by when now? One line for each job.") == "Flyers: Ines, Wednesday.\nPhotos: Kofi, Tuesday."
+    assert own_lines(reply, "Who does what by when?") == reply                                                     # nobody asked for lines
+    already = "Here it is:\nPhotos, Dario. Offer, Yusuf."
+    assert own_lines(already, asked) == already and own_lines("Only the offer is left: Dr. Yusuf, Tuesday.", asked) == "Only the offer is left: Dr. Yusuf, Tuesday."
+    for words in ("one per line please", "give me the names, one name per line", "on separate lines", "one line each", "write them line by line", "a line for every town"):
+        assert "\n" in own_lines("Lisbon is first. Porto is second.", words), words
+    assert own_lines("Lisbon is first. Porto is second.", "which bus line goes to each of them?") == "Lisbon is first. Porto is second."
+
+
+def test_a_second_case_worked_out_in_the_form_of_the_first_keeps_its_steps():
+    """The step with the red cards was cut out: the hand before had the same sentence with other figures (found on 29 December 2026)."""
+    from app.answers import drop_repeated_paragraphs
+
+    first = ("30 points.\n\nBase values: 6 + 6 + 2 + 2 + 6 = 22\n\nRed cards count double: The two red cards (6 and 2) add another 8, bringing the total to 30.\n\n"
+             "9-and-1 penalty: The hand has a 9 but no 1, so there is no penalty of 4 points for it.")
+    second = ("66 points.\n\nBase values: 6 + 6 + 5 + 8 + 9 + 4 = 38\n\nRed cards count double: The two red cards (9 and 4) add another 13, bringing the total to 51.\n\n"
+              "9-and-1 penalty: The hand has a 9 but no 1, so there is no penalty of 4 points for it.")
+    assert drop_repeated_paragraphs(second, first, "And this one? green 6, blue 6, green 5, green 8, red 9, red 4") == second
+    pasted = "Tomorrow is fine.\n\nI hear you clearly now, and I will keep that in mind for everything we plan together from here on."
+    assert drop_repeated_paragraphs(pasted, "Hello.\n\nI hear you clearly now, and I will keep that in mind for everything we plan together from here on.", "is tomorrow fine?") == "Tomorrow is fine."

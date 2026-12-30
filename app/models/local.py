@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import re
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -68,6 +69,8 @@ def _refused(exc: BaseException | None) -> bool:
 
 class OllamaProvider(ModelProvider):
     name = "ollama"
+    #: Functions may be offered with any request, streamed ones included (app/agent/hands.py).
+    takes_tools = True
     #: Seconds before the single retry of a server error (5xx).
     SERVER_ERROR_PAUSE = 1.5
 
@@ -79,6 +82,18 @@ class OllamaProvider(ModelProvider):
     #: after it starts generating immediately. "30m" survives normal gaps
     #: between turns without pinning VRAM forever when HAYAT is idle overnight.
     KEEP_ALIVE = "30m"
+    #: A call of the background learner keeps the brain until the learner's next round. Its rounds came about 11.5 minutes apart and the
+    #: brain was kept for 10, so it was loaded anew 30 times in one night (engine record of 27 December 2026).
+    LEARNER_MINUTES = 20
+
+    def _kept_for(self) -> Any:
+        """How long the server keeps the model after this call."""
+        from app.execution import current_context
+
+        minutes = re.fullmatch(r"(\d+)m", str(self.keep_alive))
+        if current_context().principal == "BACKGROUND_LEARNER" and minutes and 5 <= int(minutes[1]) < self.LEARNER_MINUTES:
+            return f"{self.LEARNER_MINUTES}m"
+        return self.keep_alive
 
     def __init__(self, base_url: str, model: str = "", timeout: float = 120.0) -> None:
         self.base_url = base_url.rstrip("/")
@@ -206,7 +221,7 @@ class OllamaProvider(ModelProvider):
             "think": think_value(getattr(self, "think", False)),
             # Keep the model in VRAM between calls so only the first turn of a
             # session pays the load cost, not every turn after a short pause.
-            "keep_alive": self.keep_alive,
+            "keep_alive": self._kept_for(),
             "options": {
                 "temperature": 0.2 if temperature is None else temperature,
                 # 16384, held constant across every call so Ollama never has to
@@ -248,6 +263,7 @@ class OllamaProvider(ModelProvider):
 
         PRIMER.before(self.base_url, payload)
         try:
+            PRIMER.ready(self.base_url, payload)
             # A server-side failure (5xx) is retried once after a short pause: a live evaluation
             # lost a whole conversation to one "Ollama answered 500" a second after a normal
             # reply. A client error, or a second failure, is reported as before.
@@ -302,7 +318,7 @@ class OllamaProvider(ModelProvider):
             finish_reason=str(data.get("done_reason") or ("stop" if data.get("done") else "")),
         )
 
-    def generate_stream(self, messages, *, on_chunk, cancel=None, temperature=None, max_tokens=None):
+    def generate_stream(self, messages, *, on_chunk, cancel=None, temperature=None, max_tokens=None, tools=None):
         require_local_endpoint(self.base_url)
         if self.model.lower().endswith("cloud"):
             raise PermissionError("ZERO-COST: Ollama cloud models are blocked.")
@@ -311,13 +327,16 @@ class OllamaProvider(ModelProvider):
         if not model:
             raise ModelError("No local model is available for streaming")
         payload = {"model": model, "messages": normalize_messages(messages), "think": think_value(getattr(self, "think", False)),
-                   "keep_alive": self.keep_alive, "options": {
+                   "keep_alive": self._kept_for(), "options": {
                        "temperature": .2 if temperature is None else temperature,
                        "num_ctx": self.num_ctx, "num_predict": max_tokens if max_tokens is not None else 4096}}
+        if tools:
+            payload["tools"] = tools
         from app.models.prompt_cache import PRIMER
 
         PRIMER.before(self.base_url, payload)
         try:
+            PRIMER.ready(self.base_url, payload, cancel)
             return stream_local(self, payload, on_chunk=on_chunk, cancel=cancel)
         except Exception as exc:
             # Refused before any text arrived, so a second attempt cannot repeat words already shown.
@@ -435,6 +454,9 @@ LOADED_ANEW_NS = 2_000_000_000
 def _note_generation(data: dict[str, Any], model: str, base_url: str = "") -> None:
     """Keep the server's own count and timing (eval_count / eval_duration); nothing is estimated."""
     try:
+        from app.reply_meter import note_generation
+
+        note_generation(data)
         if base_url and int(data.get("load_duration") or 0) > LOADED_ANEW_NS:
             from app.models.prompt_cache import PRIMER
 

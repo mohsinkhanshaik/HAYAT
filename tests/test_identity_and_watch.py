@@ -376,8 +376,8 @@ def test_a_leaked_identity_is_replaced_rather_than_shown():
             self.replies = list(replies)
             self.seen = []
 
-        def reply(self, text, *args, **kwargs):
-            self.seen.append(text)
+        def reply(self, text, *args, brief=None, **kwargs):
+            self.seen.append((text, brief))
             return self.replies.pop(0)
 
     def _assistant(replies):
@@ -393,7 +393,8 @@ def test_a_leaked_identity_is_replaced_rather_than_shown():
     service = _assistant(["I'm doing well, thanks for asking."])
     assert service._correct_identity_leak("how are you", leak, capability="conversation") == (
         "I'm doing well, thanks for asking.")
-    assert "Correction" in service.runtime.conversation.seen[0]
+    text, brief = service.runtime.conversation.seen[0]
+    assert text == "how are you" and "claimed another identity" in brief.notes[0] and brief.again
 
     # A retry that leaks again falls back to the identity HAYAT knows.
     service = _assistant(["I am Gemma, made by Google."])

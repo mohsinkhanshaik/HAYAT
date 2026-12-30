@@ -647,10 +647,16 @@ class FilesystemTools:
     def search_files(self, path: str = ".", pattern: str = "*", contains: str | None = None, max_matches: int = MAX_SEARCH_MATCHES) -> dict[str, Any]:
         folder = self._path(path)
         limit = min(max(1, int(max_matches)), 10_000)
-        matches = []
+        matches: list[str] = []
+        folders: list[str] = []
         truncated = False
         for item in folder.rglob(pattern):
-            if not item.is_file() or self._ignored(item):
+            if self._ignored(item):
+                continue
+            if not item.is_file():
+                # "*d08*" found nothing, because the only thing of that name was the folder (discovery exam, 28 December 2026).
+                if contains is None and item.is_dir() and len(folders) < 50:
+                    folders.append(self._display_path(item))
                 continue
             if contains is not None:
                 try:
@@ -665,7 +671,7 @@ class FilesystemTools:
                 truncated = True
                 break
         matches.sort()
-        return {"path": str(folder), "pattern": pattern, "matches": matches, "count": len(matches), "truncated": truncated}
+        return {"path": str(folder), "pattern": pattern, "matches": matches, "count": len(matches), "truncated": truncated, **({"folders": sorted(folders)} if folders else {})}
 
     def file_exists(self, path: str) -> dict[str, Any]:
         candidate = self._path(path)

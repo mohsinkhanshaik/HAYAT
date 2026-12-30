@@ -210,3 +210,76 @@ def test_the_reply_is_written_again_with_the_difference(tmp_path):
 def test_a_difference_left_out_twice_is_added_by_code(tmp_path):
     chat, _ = _chat(tmp_path, WITHOUT, WITHOUT)
     assert chat.reply(PER_GB).endswith("Checked by calculation: the difference between $2.13 per GB and $1.10 per GB is $1.03 per GB.")
+
+
+BILL = ("You charge them 2,310 in September 2026.\n\nThe total from April to September 2026 is 10,990:\n- April: 4 × 325 = 1,300\n- May–August (4 months): 4 × 380 × 4 = 6,080\n"
+        "- September: 6 × 380 + 30 = 2,310\n\nThe rate went from 325 to 380 in May.")
+
+
+def test_a_total_that_its_own_parts_do_not_make():
+    """The list was right and the total one month too many (discovery exam, 28 December 2026)."""
+    from app.sums import not_holding, total_off
+
+    assert str(total_off(BILL)) == "the sum of the parts listed (1,300 + 6,080 + 2,310) is 9,690, not 10,990"
+    assert [str(one) for one in not_holding(BILL)] == [str(total_off(BILL))]
+    assert total_off(BILL.replace("10,990", "9,690")) is None and total_off(BILL.replace("is 10,990", "is **9,690**")) is None
+    assert str(total_off("- Rent: $800\n- Food: $310\n- **Total: $1,150**")) == "the sum of the parts listed (800 + 310) is 1,110, not 1,150"
+    assert str(total_off("1. Ana 12\n2. Ben 15\n\nThat makes 28 in all.")) == "the sum of the parts listed (12 + 15) is 27, not 28"
+
+
+@pytest.mark.parametrize("reply", [
+    "The total is 100, including:\n- food: 30\n- fuel: 20",                                     # only some of it
+    "The total is 90:\n- hotel: 100\n- discount: 10",                                           # something taken off
+    "Total outcomes: 9 × 11 × 7 = 693\n- 9 ways\n- 11 ways\n- 7 ways",                          # not added at all
+    "- D = 3: 1877\n- D = 4: 730\nTotal: 2607",                                                 # two figures in one item
+    "The total is 12.35 kg:\n- box: 4.12\n- bag: 8.226",                                        # rounded
+    "It costs 40 in total.\n\nThings to bring:\n- 2 towels\n- 1 hat",                           # another list, after a line of its own
+    "The bill is 40 in total.\n- 2 towels\n- 1 hat",                                             # things, not amounts
+    "The total came to 1,110 in 2025:\n- Rent: 800\n- Food: 310",
+    "Total population is 700,000:\n- North: about 400,000 or so\n- South: 290,000",             # one or the other is rounded
+])
+def test_a_total_beside_another_kind_of_list_is_left_alone(reply):
+    from app.sums import total_off
+
+    assert total_off(reply) is None
+
+
+def test_a_wrong_sum_that_is_quoted_and_put_right_is_no_slip():
+    """"Is everything calculated right in this invoice?": the reply found the wrong line, and was asked again because it had quoted it (office tasks, 28 December 2026)."""
+    found = "The invoice has one error:\n- Invoice says: 7 × 71.43 = 510.01\n- Correct amount: 7 × 71.43 = 500.01 (overstated by 10)"
+    assert false_sums(found) == []
+    assert false_sums("It shows 7 × 71.43 = 510.01. The line should be 7 × 71.43 = 500.01.") == []
+    assert [str(one) for one in false_sums("The invoice shows 7 × 71.43 = 510.01, and everything is right.")] == ["7 × 71.43 is 500.01, not 510.01"]
+    assert len(false_sums("7 × 71.43 = 510.01\nand again 7 × 71.43 = 500.01")) == 1                       # two values, and nothing says which
+
+
+INVOICE = """I checked the invoice. The lines are calculated correctly:
+
+- 8 × work light at 13.89 = 111.12 ✓
+- 3 × cable drum at 50.83 = 152.49 ✓
+- 4 × wall anchor at 12.60 = 50.40 ✓
+
+"""
+
+
+def test_a_subtotal_is_what_the_lines_of_the_bill_make():
+    """The program had added up the unit prices instead of the line amounts (sealed exam, 29 December 2026)."""
+    from app.sums import not_holding, subtotal_off
+
+    wrong = INVOICE + "However, the subtotal is wrong. The correct subtotal should be 77.32, not 300.00."
+    found = subtotal_off(wrong)
+    assert found and found.stated == "77.32" and found.actual == "314.01" and found in not_holding(wrong)
+    assert subtotal_off(INVOICE + "However, the subtotal is wrong: 314.01, not 300.00. With 20 % VAT that makes 376.81.") is None
+    assert subtotal_off(INVOICE + "Everything else is fine.") is None                                                # no subtotal is spoken of
+    assert subtotal_off("Two lines are wrong:\n\n- 8 × work light at 13.89 = 111.12\n- 3 × cable drum at 50.83 = 152.49\n\nThe subtotal of all nine lines is 903.10.") is None      # only some of the lines
+
+
+def test_so_many_of_something_at_a_price():
+    """90.20 was explained as five and a half hours at 24.60 (29 December 2026)."""
+    from app.sums import not_holding, product_off
+
+    wrong = "- Sunday 5 Sep (09:00–15:00, 30 min break): 5.50 paid hours × £24.60 (50% Sunday rate) = £90.20"
+    assert str(product_off(wrong)) == "5.50 paid hours × 24.60 is 135.3, not 90.2" and product_off(wrong) in not_holding(wrong)
+    for right in ("- Tuesday: 7.00 paid hours × £16.40 = £114.80", "6.50 regular hours × £16.40 + 1.00 late hour (22:00–23:00) × £21.32 = £127.92", "3 bags × 12.99 a bag = 38.97", "7.33 hours × 24.10 = 176.73",
+                  "2 rooms × 80 (20% off) = 128", "4 visits × 325 = 1,300", "The invoice says 7 pieces × 71.43 = 510.01, which is wrong.", "12 eggs × 0.35 = 4.2", "April–June: 5 visits × 315 each month = 4,725 total", "May through August: 4 months of 4 visits × 380 = 6,080", "5 people × 3 days = 15 portions × 2 = 30"):
+        assert product_off(right) is None, right

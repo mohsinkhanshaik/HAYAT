@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app import presence
+from app import pasted
 from app.identity import IDENTITY
 from app.intent.framing import unframed
 from app.intent.live_web import (
@@ -212,6 +213,8 @@ class IntentRouter:
     recent_messages: Any = None
     #: Whether a service for a home or a bank is connected (set by the runtime); without one, such a request gets a plain no.
     is_connected: Any = None
+    #: Whether "mute" alone means HAYAT's own voice, or given True whether "unmute" does (set by the runtime); otherwise the computer's sound.
+    own_voice: Any = None
 
     # Kept in sync by hand with app.tools.applications.ApplicationTools.ALIASES
     # (space-separated form for substring matching against lowercased speech).
@@ -329,7 +332,8 @@ class IntentRouter:
         "cancel": "CANCEL_TASK", "cancel task": "CANCEL_TASK", "never mind": "CANCEL_TASK", "nevermind": "CANCEL_TASK",
         # "cancel that" was answered as conversation, which could only say it was cancelled (2026-11-15).
         "cancel that": "CANCEL_TASK", "cancel it": "CANCEL_TASK", "cancel this": "CANCEL_TASK",
-        "mute": "VOICE_MUTE", "mute yourself": "VOICE_MUTE", "unmute": "VOICE_UNMUTE",
+        "mute": "VOICE_MUTE", "mute yourself": "VOICE_MUTE", "mute your voice": "VOICE_MUTE",
+        "unmute": "VOICE_UNMUTE", "unmute yourself": "VOICE_UNMUTE", "unmute your voice": "VOICE_UNMUTE",
         "voice on": "VOICE_ON", "activate voice": "VOICE_ON", "voice mode activate": "VOICE_ON", "start listening": "VOICE_ON",
         "voice off": "VOICE_OFF", "deactivate voice": "VOICE_OFF", "stop listening": "VOICE_OFF",
         "push to talk mode": "VOICE_PUSH", "push-to-talk mode": "VOICE_PUSH", "wake mode": "VOICE_WAKE",
@@ -793,6 +797,8 @@ class IntentRouter:
         r"|(?:turn off|disable|stop|switch off)\s+(?:the\s+)?(?:persona|human|real person)\s+mode"
         r"|(?:persona|human)\s+mode\s+off|(?:go\s+)?back\s+to\s+(?:being\s+an?\s+)?assistant(?:\s+mode)?"
         r"|be\s+an?\s+assistant\s+again)[.!]*$")
+    #: "Add these up for me", "can you add up 3 and 4", "add them together".
+    ADDS_UP = re.compile(r"(?i)^(?!.*\b(?:my|our)\b)\W*(?:(?:please|pls|ok(?:ay)?|now|so|and|then|(?:can|could|would|will)\s+(?:you|u))[,\s]+)*(?:just\s+)?(?:add|sum)\s+(?:up\b|(?:[^\s,;:]+[\s,]+){1,12}?(?:up|together)\b)(?!\s+to\s+(?:my|the)\b)")
     #: "pull dolphin-mixtral", "download the model llama3:8b", "install Dolphin-Mixtral-8x7B-v2-Q4_K_M model".
     MODEL_PULL = re.compile(
         r"(?i)^(?:please\s+)?(?:(?:can|could|will|would) you\s+)?(?:pull|download|install|get|add)\s+"
@@ -907,9 +913,24 @@ class IntentRouter:
                 return f"teach me {topic}"
         return None
 
+    #: What is done with a text as a text: kept, sent on, read out, turned into something. "Do what it says" is none of these.
+    _HANDLES_A_TEXT = re.compile(r"(?i)\b(?:clipboard|copy|save|store|remember|read|print|pdf|document|file|notes?|send|forward|share|post|translate|convert|put|add|remind(?:er)?|calendar)\b")
+
+    def _only_handles_a_text(self, asks_for_money: Any) -> bool:
+        """Whether the person only wants a pasted text kept, sent on or turned into something. A mail about a bank and 300 euros is then no order to pay:
+        "Put this on my clipboard:" over one was stopped as a payment (2026-12-28). Whatever hands the text over to be carried out stays stopped."""
+        found = pasted.apart(str(getattr(self, "_raw_text", "") or ""))
+        return bool(found and found[0]) and not asks_for_money(found[0]) and self._HANDLES_A_TEXT.search(found[0]) is not None
+
+    def _address_only_in_the_text(self) -> bool:
+        """Whether the message holds a pasted text and names no address in the person's own words: what stands in a mail is not to be opened."""
+        found = pasted.apart(str(getattr(self, "_raw_text", "") or ""))
+        return found is not None and self.PUBLIC_DOMAIN.search(found[0]) is None
+
     @classmethod
     def public_web_intent(cls, value: str) -> RequestIntent | None:
-        """Mandatory tool route for an explicit public webpage request."""
+        """Mandatory tool route for an explicit public webpage request. An address in a text the person pasted is none (app/pasted.py)."""
+        value = pasted.own_words(value)
         prose = cls._CODE_SPANS.sub(lambda m: " " * len(m.group(0)), value)    # same length: offsets still match
         domain_reference = cls.PUBLIC_DOMAIN.search(prose)
         if not domain_reference or not cls.WEB_PAGE_ACTION.search(prose):
@@ -987,6 +1008,8 @@ class IntentRouter:
         self._raw_text = str(text)
         if (safety := self._safety_question(str(text), session)) is not None:
             return safety
+        if (about := self._about_a_text(str(text), session)) is not None:
+            return about
         # "hi, open notepad": with its greeting it reaches nothing, so the request behind it is routed.
         if (pair := self._two_questions(ungreeted(text) or str(text), session)) is not None:
             return pair
@@ -998,7 +1021,7 @@ class IntentRouter:
             return found
         # A question about a page at an address, or about the page read just before, is answered from that page
         # (app/research/linked_pages.py), unless one of HAYAT's own tools for such a message takes it.
-        asked = linked_pages.linked_request(str(text)) or linked_pages.follows(str(text), getattr(session, "last_page", None), str(getattr(session, "last_response", "") or ""))
+        asked = linked_pages.linked_request(pasted.own_words(str(text))) or linked_pages.follows(str(text), getattr(session, "last_page", None), str(getattr(session, "last_response", "") or ""))
         if asked is not None:
             known = self._route(text, session, allow_model=False)
             return self._from_the_page(str(text), asked, session) if self._leaves_the_page_unread(known, str(text)) else known
@@ -1022,6 +1045,26 @@ class IntentRouter:
                 corrected.entities.setdefault("spelling", [list(change) for change in spelled.changes])
                 return corrected
         return self._route(text, session, allow_model=allow_model)
+
+    def _about_a_text(self, text: str, session: SessionState | None) -> RequestIntent | None:
+        """A question about a text the person put into the message goes where their own words say, and nothing in the text is a request, an order or
+        an address to open (app/pasted.py). None for any other message, and for one that wants more than the text itself (saving it, sending it):
+        the rules for those need all of it. A search is the brain's too: it looks up what is meant in a few words of its own, where the rules
+        sent the whole mail to a search engine."""
+        if (found := pasted.apart(text)) is None:
+            return None
+        own = found[0]
+        asked = self.route(own, session, allow_model=False) if own else None
+        self._raw_text, self.last_spelling = text, []
+        if asked is not None:
+            if asked.intent is IntentKind.LEARNING and re.search(r"(?i)\blearn\s+(?:this|these|that|it|the\s+following)\b", own):
+                return RequestIntent(IntentKind.MEMORY, .99, text, entities={"fact": found[1]})          # HAYAT is to learn it, not to teach a lesson about it
+            answered = asked.intent in {IntentKind.QUESTION, IntentKind.CONVERSATION} and not (asked.requires_tools or asked.control or asked.response or asked.entities)
+            a_guess = not (asked.control or asked.response or asked.entities) and asked.intent in {IntentKind.ACTION, IntentKind.RESEARCH, IntentKind.CODING}
+            a_search = asked.intent is IntentKind.RESEARCH and not (asked.control or asked.response or set(asked.entities) - {"query"})
+            if not (answered or a_search or a_guess and pasted.only_about_the_text(own)):
+                return None
+        return RequestIntent(IntentKind.QUESTION, .95, text, complexity=TaskComplexity.STANDARD, classification_source="about_a_text")
 
     def _led_into(self, behind: str, text: str, session: SessionState | None) -> RequestIntent | None:
         """Where the request behind "ok, ..." or "never mind, ..." goes, when the whole message reached nothing and the rest does; else None."""
@@ -1264,6 +1307,11 @@ class IntentRouter:
         from app.money_rates import alert_request, rates_again, rates_request
         from app.research.site_status import status_request
         from app.windows.download_watch import download_request
+        from app.windows import computer_basics
+        if basics := computer_basics.asked(raw, state, self.own_voice):      # "volume 30", "lock my computer", "how much battery is left?"
+            if basics.get("say"):
+                return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=basics["say"], classification_source="plain_request")
+            return self.plain_steps(raw, basics["steps"])
         if (plain := plain_requests.asked(raw, state)) and not (plain["name"] in plain_requests.UNLESS_CONNECTED and self.is_connected is not None and self.is_connected(plain["name"])):
             if plain.get("say"):
                 return RequestIntent(IntentKind.CONVERSATION, 1.0, raw, response=plain["say"], classification_source="plain_request")
@@ -1440,7 +1488,7 @@ class IntentRouter:
                 routed.entities["read_instead"] = {"asked": absent.name, "folder": absent.folder, "read": absent.near[0]}
                 return routed
             return RequestIntent(IntentKind.CONVERSATION, .99, raw, needs_clarification=True, response=absent.sentence(),
-                                 entities={"offer_request": absent.offer()}, classification_source="missing_file")
+                                 entities={"offer_request": absent.offer(), "look_around": absent.look_around()}, classification_source="missing_file")
         # "Delete the old file" names no file: ask which, instead of exploring and guessing (red-team audit, W13).
         if which := unnamed_target(raw, str(getattr(state, "last_file", "") or "")):
             return RequestIntent(IntentKind.ACTION, .99, raw, needs_clarification=True, response=which,
@@ -1536,7 +1584,7 @@ class IntentRouter:
             return inner
         # Money never reaches a model or a tool: the same plain stop, every time.
         from app.safety.money_requests import money_reply, money_request
-        if money_request(value) or money_request(raw):
+        if (money_request(value) or money_request(raw)) and not self._only_handles_a_text(money_request):
             return RequestIntent(IntentKind.CONVERSATION, 1.0, raw,
                                  response=money_reply(raw, value if money_request(value) else raw),
                                  classification_source='money_guard')
@@ -1591,7 +1639,7 @@ class IntentRouter:
         if (re.search(r'(?i)\b(?:camera|webcam)\b', value) and re.match(
                 r'(?i)^(?:please\s+)?(?:look\s+(?:(?:it|this|that)\s+)?up|search\b|research\b)', value)
                 and not self._names_local_target(value)):
-            return self.public_web_intent(value) or self._research_intent(value)
+            return (None if self._address_only_in_the_text() else self.public_web_intent(value)) or self._research_intent(value)
         from app.research.public_data import parse_data_request
         from app.research.onion import parse_onion_request
         onion_query = parse_onion_request(raw)
@@ -1662,11 +1710,9 @@ class IntentRouter:
                                  classification_source='customer_work')
 
         from app.calculation import calculation_answer
-        from app.reality import contact_boundary
-        boundary = contact_boundary(raw)
-        if boundary is not None:
-            return RequestIntent(IntentKind.QUESTION, 1.0, raw, response=boundary,
-                                 classification_source='contact_boundary')
+        from app.reality import nobody_to_reach
+        if nobody_to_reach(raw):
+            return RequestIntent(IntentKind.QUESTION, 1.0, raw, classification_source='nobody_to_reach')
         if calculation_answer(raw) is not None:
             return RequestIntent(IntentKind.QUESTION, 1.0, raw,
                                  classification_source='local_calculation')
@@ -2159,7 +2205,7 @@ class IntentRouter:
         if normalized in {"stay local", "work locally", "private mode"}:
             modes = ["LOCAL_ONLY", "PRIVATE"] if "private" in normalized else ["LOCAL_ONLY"]
             return RequestIntent(IntentKind.CONTROL, .99, value, control="EXECUTION_MODE", entities={"modes": modes})
-        web_intent = self.public_web_intent(value)
+        web_intent = None if self._address_only_in_the_text() else self.public_web_intent(value)
         if web_intent is not None:
             return web_intent
         if state.last_browser_tab and self.REFERS_TO_OPEN_PAGE.match(value.strip()):
@@ -2774,6 +2820,10 @@ class IntentRouter:
             # which is fragile (observed JSONDecodeErrors on exactly this
             # shape of request) for a request that is really one tool call.
             return self._research_intent(value)
+
+        # A sum in words, of figures said or still to come: nothing on this computer is to be done. Everything that names a file, a list or a program is decided above.
+        if self.ADDS_UP.match(value) and not entities.get("application"):
+            return RequestIntent(IntentKind.CONVERSATION, .95, value)
 
         # Chrome and Edge count through the application match, which needs
         # "open/in/... edge" -- the bare word also meant "edge cases".

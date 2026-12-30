@@ -10,14 +10,16 @@ Added 22 December 2026. Code: [app/from_memory.py](../app/from_memory.py),
 
 1. **HAYAT picks out the statements.** Sentences that state a name, a figure or a date count, unless you said it
    yourself or HAYAT read it for this answer. A figure that follows from yours by one or two steps of arithmetic ("$2.13
-   per GB", from your $10.65 for 5 GB) counts as said by you. Talk, code, advice, stories and answers from tools, files or
-   pages are left alone and cost no time.
+   per GB", from your $10.65 for 5 GB) counts as said by you, and one that a program printed for this answer is a result
+   and no memory. Talk, code, advice, stories and answers from tools, files or pages are left alone and cost no time.
+   What you say beside the question ("If you're not sure, say so", "Answer in one word") does not switch the check off.
 2. **The brain is asked about its own sentences.** One short question asks whether every name, number, date and place in
    each of them is right. HAYAT uses how likely the brain finds "true", not only what it answers. This takes 1 to 2 seconds.
 3. **What follows depends on your question:**
 
 | You asked for | What HAYAT does when it isn't sure |
 | --- | --- |
+| Anything, with a word for "don't know" ("If you are not sure, answer UNKNOWN") | It says that word, without a guess and without a search. |
 | One fact ("Who won the FA Cup in 1966?") | It looks the question up instead ([quick facts](quick-facts.md)). A doubtful side detail beside a sure answer is left out. |
 | An account ("Tell me about Gotland") | It compares the opening and the least sure sentences with three or four pages, corrects them and names the sources. |
 | Either, offline or in private mode | It leaves the doubtful detail out. When the answer itself is in doubt, it says so and asks you to check it. |

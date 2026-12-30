@@ -399,7 +399,9 @@ def told(history: list[dict[str, Any]]) -> str:
     from app import calendar_facts, charts, country_figures, function_plot, looked_up_chart, market_hours, money_rates, own_books, own_documents, plan_in_words, table_questions, world_data
     from app.models import model_search
     from app.research import site_status
-    from app.windows import download_watch
+    from app.windows import computer_basics, download_watch
+    if tool in computer_basics.TOOL_NAMES:
+        return computer_basics.told(done)
     if tool in model_search.TOOL_NAMES and isinstance(value, dict):
         return model_search.report_lines(value)
     if tool in download_watch.TOOL_NAMES and isinstance(value, dict):

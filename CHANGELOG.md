@@ -4,6 +4,163 @@ What changed in each HAYAT release, newest first. Every entry is in plain words;
 reports have the detail. Versions follow [semantic versioning](https://semver.org): a minor version adds
 capabilities without removing any.
 
+## v1.6.1 — 30 December 2026
+
+### New: the full brain on smaller computers
+
+- **The full brain for computers with 23 to 30 GB of memory.** They got the 4B model until now. The same 35B brain in a smaller pack fits them: as right in English,
+  weaker in Arabic, Urdu or Telugu. Setup chooses it by itself; `HAYAT_BRAIN` names another one.
+- **The brain was trained, and the untrained one stays.** HAYAT's brain learned from its own right answers to made-up tasks, on the laptop it runs on, three times and for free. In a sealed exam of 98 new tasks the trained one
+  answered in three quarters of the time and had 91 right, the one you know 94. One task less was the most the rule allowed, and it had been written down before
+  ([how it was done, and what went wrong on the way](docs/training.md)).
+
+### New: a brain that works things out itself
+
+- **It finds and uses HAYAT's tools on its own.** A request no rule knew used to go to a language model that could only talk: "compare the two
+  quotes in my folder" got "I wasn't able to locate any quote files", without a look. Now it looks, reads what comes back and goes on, step by
+  step in one conversation, and finds another way when a step fails. On its own it only reads and looks things up; whatever changes, sends or
+  opens something waits for your request or your yes, and your camera, screen and clipboard are used only when your words name them
+  ([how it works and what was measured](docs/how-the-brain-works.md)).
+- **A tool chooser trained on this kind of computer.** A small classifier (1 MB) says which of HAYAT's tools a message needs, or that it needs
+  none. It gives fixed rules a second thought, and it learns from requests that worked or that you turned down, on your computer only. Training
+  it again takes half a minute (`scripts/train_tool_chooser.py`).
+- **The rule behind a table.** "Find the rule behind readings.csv", "what do the returned orders have in common?": `find_rule` tries thousands of
+  rules, keeps only those that fit every row, says what other settings would give, and names the reading that would decide between two rules.
+- **Calculations with your files.** HAYAT's own small programs now open the files it has read, tables and sheets included, instead of having the
+  figures typed in by hand; schedules and puzzles are solved by stating their conditions; prices and rates that change on the way are looked up
+  month by month.
+- **What you name is opened at once.** A file or small folder named in a request is read before the language model says its first word. A file that
+  is not where you say is looked for before you are asked.
+- **Paste a mail, a table or a log, and ask.** What counts is what you say about it. An address in a pasted mail is no longer opened, a request in it
+  is no request of yours and no permission, and a table of names is not taken for a foreign language. Long lists no longer hold HAYAT up.
+- **A function is written twice.** When you give examples, HAYAT runs its function on them, then writes a second version the plainest way and compares the two on
+  200 made-up inputs. Where they differ it works the case out and corrects itself, or tells you which case to look at.
+- **A repair changes only what was broken.** HAYAT runs your failing test on the corrected code, then undoes each single change by itself: one the
+  test passes without is taken back, or shown to be needed.
+- **Figures are compared before you read them.** A total has to be what its parts make, and every figure of an answer has to stand in a result.
+- **A monthly look for better models.** Once a month HAYAT looks whether there is a better free model for this computer, or something new for the
+  one it has, and tells you (`model_news`). It never downloads one by itself.
+- **Switching something off needs your words for it.** Inside a request HAYAT may take many small steps by itself, but never one that removes
+  something, switches a protection such as Tor off, keeps somebody's face or downloads something, unless you asked for exactly that. Once it has
+  read a file or a page, the same goes for every entry in your books, reminders and lists: a sentence in a file is not your order.
+- **The ending you ask for is there.** "End your reply with these two lines: ..." and one is missing: HAYAT adds it.
+- **What you say now counts before what you said last week.** You tell HAYAT a new time for the swim meet, and an older conversation no longer
+  answers for it. A time you put right one message later ("no wait, 4:40 pm") is remembered with its correction.
+- **Clock times are calculated.** "I want to be there two hours before it leaves and the drive takes 55 minutes. When do I leave?" is worked out by a
+  small program, not in the head.
+- **"If you're not sure, say so"** makes HAYAT more careful. Name a word for it ("answer UNKNOWN"), and you get that word instead of a guess.
+- **How long do your replies take?** "How useful are you?" now says it, from a meter that keeps numbers only.
+- **Values are compared after a conversion.** 2.310,70 and 2,310.70 are the same amount. When a program turns one into 2.31 on the way from one table to
+  another, HAYAT notices, has it written again, and never calls it done as it is. And you are told what was made: "clean.csv: 8 rows (date, client, amount)".
+- **Days and times in a reply are held against the calendar.** "Monday, January 12th" is a Tuesday, and "the coming Monday" is the 4th: HAYAT notices and
+  writes the reply again. "It leaves at 2:50, not 3:55" is no longer answered with "that gives you an extra hour".
+- **No made-up currency, and no wrong period.** When your papers say "220 a visit", the answer does not say $220, also when HAYAT's own program had put the sign there. The difference of two monthly prices is told by the month, not "per year".
+- **Doubles in a list.** "Who is in contacts.csv twice?": telephone numbers, addresses and company names are brought into one form by a function made for it, so
+  +44 7..., 0044 7... and 07... are one number, and what nearly agrees is looked at too.
+- **Clocks in several places.** "I'm in Berlin, she's in Lisbon and he's in Singapore, all of us at work from 9 to 5. When can we talk?" and "what is 3 pm in Berlin in Tokyo?" are worked
+  out with the real time zones, summer time included. In the head it had set the call for the middle of somebody's night.
+- **Payments find their invoices.** "Which invoices are still open?" with a list of invoices and one of payments: two numbers in one transfer, a half, or only "thank you" are matched, and
+  HAYAT says which ones it matched by the amount alone.
+- **What was agreed in the end.** "Who does what by when now?" about the minutes of a meeting or a chat: every change is followed line by line, a swap of two jobs too.
+- **A price belongs to what you asked about.** Your papers name the price of the machine and none for a filter: HAYAT says so, instead of giving the machine's price for the filter.
+- **"One line for each job"** gets one line for each, also after a file was read.
+- **A way through a timetable.** "I need 7 minutes to change. When am I there at the earliest, and with which train do I start?" is searched by a function of HAYAT's own, which also knows the last train that still gets
+  there in time. Read off by eye, three of four such connections had been wrong.
+- **What has to be ordered today.** What you have now is used up until the delivery comes: HAYAT says what runs out before, and how many whole packs are enough for the weeks after it.
+- **Pay by the hour.** "My shifts and the rules for the pay are in the folder. How much do I get for the week?": night hours, Sundays and breaks are counted to the minute by a function of HAYAT's own, also past midnight.
+- **A condition has to stand in your papers.** "Do I get my money back?": the shop's rule for sale goods counts only when your order says that it was one. HAYAT looks it up instead of taking it for granted.
+- **The last day of a notice** and "always to the end of a quarter" are counted by functions of HAYAT's own, held against a plain search in 4,000 cases.
+- **A subtotal is what the lines of the bill make.** One that had been added up from the prices of single pieces is noticed, and so is "5.50 paid hours × 24.60 = 90.20".
+- **Dates by months, chance and checksums** are part of what HAYAT's own calculations can do.
+
+### Changed
+
+- **What was calculated is told without a doubt.** A result from a program was now and then taken for a memory and told with "I'm not certain of that".
+- **An answer that corrects itself in the middle** ("wait, let me correct that") is written once more, with the right answer first. A program that failed is
+  not sent again word for word; the message about its fault shows the line as it has to be.
+- **No waiting when you write on at once.** HAYAT's brain read all of its instructions again, 15 seconds, whenever one message followed the other without a pause. Now it reads them once
+  after it was loaded: the same questions take 16 to 19 seconds instead of 31 to 46.
+- **"Remember what I told you about the car?" works in quick mode again.** In 1.6.0 a pattern had been overwritten by another one of the same name, and such a question got no memories.
+- **What you do yourself is no order.** "I have to replace the filter this week. What does the manual say about the part number?" was taken for a wish to change that file, and so was "I need 7 minutes to change" at a
+  railway station. The right answer came back under "I couldn't finish that".
+- **Other papers stay out.** When you ask about one invoice, HAYAT's brain no longer sees lines of the last three beside it.
+- **Nothing is worked out twice without a reason.** A proven rule is not looked for again, two programs with one result end the search, and a program is
+  corrected by the line that was wrong instead of being written anew. Tasks that took one to two minutes for this reason take 10 to 30 seconds.
+- **A new conversation begins with your question.** The last request of the conversation before was now and then answered along with it.
+- **HAYAT waits for the rest of a sentence** that stops halfway ("I already spent 680 on flights and 260 on"), also after a colon ("can you add these up for me:").
+- **A yes or a no is worked out with the figure.** "Would the day pass be cheaper, and by how much?" got the right 6 and the wrong yes.
+- **A figure from your file is told once.** Under a total that was calculated stood a second one, added up in the head, and it was wrong.
+- **A repair is told as it was.** When a small program of HAYAT's corrects a line in your file, the answer names the line, before and after.
+- **"Is this invoice right?"** The wrong line that the answer quotes is no longer taken for a mistake of the answer.
+- **Hard calculations take fewer steps.** Two programs that come to the same number are recognised even when they word it differently, and a settled result is not
+  worked out again while the reply is written.
+- **What you ask for is in the answer, said before or not.** "How much does each one cost per GB?" lost the sentence with both prices, because the reply before
+  had told them unasked.
+- **The conversation you are in comes first.** "Write a short text to her", "it's 20:45, not 19:35" or the third question about two phone plans could bring back an older
+  conversation with similar words, and with it another person, time or price. Older talks come back when you say so, or name what only they are about.
+- **"Nearly twice as much" after two calculated prices is no memory.** It was doubted, and a question about your own figures became a web search.
+- **A greeting stays between the two of you.** "Hey, how is it going?" was compared with the web like a question of fact, and your first name went out behind it. Your name
+  leaves with a search only when you type it.
+- **"If 2 gives 7, 5 gives 16 and 9 gives 28, what does 12 give?"** is settled by trying thousands of rules in a tenth of a second, also when the examples stand in one sentence.
+- **A right answer no longer argues with itself**, and the dearer of two offers is no longer praised for what it saves.
+- **A search for one fact names its source**, also when the brain wanted to search by itself, and after any other search of its own the answer names the pages it rests on.
+- **50 GB for $64.50 a month is one plan**, not fifty times $64.50.
+- **"Explain it for a school magazine, in about 200 words"** was taken for three topics: HAYAT went back for more and set the versions one below the other. How something is to be told is told apart from
+  what is to be told.
+- **"Answer in Arabic only" is held.** Now and then the answer came in English all the same; it is written once more then.
+- **`__init__` stays `__init__`** in an explanation of code; its underscores were taken for the marks of bold print.
+- **A letter speaks for you.** "I reported it at the desk", in a letter you asked for, was taken for something HAYAT claims to have done, and the letter was written anew without it.
+- **Figures of a table you paste come from a program**, not from the head: "what is the total of all orders by customers from A to M?"
+- **A program that fails your examples twice** is gone through rule by rule before the last try.
+- **"The rules contradict each other"** is said only after a second program: most often one rule had been turned round in the first.
+- **A text has the length you ask for.** "About 250 words" is counted when the text is written; one that is far off is written once more with its count, and the nearer one is
+  kept. A limit ("300 words max") holds for letters and longer texts too: until now every shortened version of them was cut off and thrown away.
+- **Cleaner writing in other scripts, and a little faster.** HAYAT's brain was held back from repeating itself, a setting made for an earlier model. It put letters of neighbouring
+  scripts into words (in 5 of 15 Telugu texts; now in 1 of 15) and cost 6 to 8 % of the speed. A letter that still slips is brought back into the script of its word.
+- **A misread amount is put right at the first try.** HAYAT now shows its program how 5,556.02 and 2.310,70 are both read, instead of saying only that it was wrong.
+- **What code returns is found by running it**, when you ask without wanting anything changed. "Without changing anything ..." is understood in every
+  wording.
+- **One careful answer instead of several looks.** In Deep every hard question was questioned, answered, reviewed and often written again. On the
+  same questions one answer was right as often, in about a third of the time, and the review never changed a word. Say "double-check that" when
+  you want a second look.
+- **Lessons take one step, not five.** A step of a lesson took 40 to 100 seconds and takes about 10. The teacher works the right answer out before
+  it judges yours.
+- **What was learned contradicts itself less.** HAYAT's brain goes through contradictions in its store of facts and says whether both can be true;
+  otherwise the better or later source decides. Only facts an answer was written from are kept fresh.
+- **The language model stays ready while you are there** and rests when nobody is; between two steps of a task nothing else is read.
+
+### New: everyday things by a sentence
+
+- **Volume, lock and battery by a sentence.** "Turn it down a bit", "volume 30", "mute the computer", "lock my computer", "how much battery is
+  left?" and "is it charging?" are done or read at once, without the language model, and the reply says what Windows reports afterwards. The
+  computer is locked only for your own sentence or click, at the computer or from your phone. "Mute" alone stays HAYAT's own voice while that is
+  on. Four tools: `volume_read`, `volume_set`, `lock_computer` and `battery_status` ([how it works](docs/devices.md)).
+
+### Fixed
+
+- **The text in a picture, asked for twice at once.** Windows' text recognition takes one picture at a time: a second reading beside it ended with
+  "Operation aborted", or the two deleted each other's helper pictures. They now wait for each other.
+- **Figures of a country, with the list of towns installed.** "What percentage of electricity in France is from nuclear?" and "how many people in
+  Germany die each year?" were taken for questions about a town and not answered from their source: Is, Are, Were and Die are towns too. "usa", "uk"
+  and "uae" are read as countries in small letters as well.
+
+### Checked
+
+- **A sealed exam:** 98 new tasks, drawn after the code was finished: 94 right, v1.6.0 had 73. Sixteen more of everyday kinds that HAYAT had never practised: 12, v1.6.0 had 1. Half of the answers came within 20 seconds,
+  31 before ([everything that was measured](docs/how-the-brain-works.md)).
+- **The certificate for v1.6.1:** all 736 tools checked for who may run them and for approvals, and the prohibited tier
+  asked directly; the 168 that read the network also with the network cut (840 calls, none crashed, none slow) and 162 of
+  them once on the real network through Tor (none crashed): **729 certified for what was checked, 7 for review, 0 failing**.
+  Six of the seven answer from your own computer, which the check cannot tell from an invented answer; the search for
+  freelance jobs had not finished after a minute.
+- **The public build ran the whole offline suite** before it was published: 20,278 tests, **20,057 passed,
+  221 skipped, 0 failed**. The skipped ones are opt-in live checks and checks that need models or files a fresh copy
+  does not have.
+- **More tools tested for real:** in that run, 356 of the 736 tools have a test in which their own code ran and
+  succeeded (351 of 730 in v1.6.0).
+- **Questions typed into the real window** before the release, twice: the first time four of eleven answers were wrong. What caused
+  it is mended, and the second time all were right.
+
 ## v1.6.0 — 25 December 2026
 
 Everything since v1.5.2. HAYAT was used the way people use an assistant, with short questions, follow-ups, their own

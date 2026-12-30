@@ -6,11 +6,17 @@ slip stays, the characters are taken out.
 
 A word that belongs there is left alone: one in quotation marks or brackets, one in a request or a sentence about a
 language or a name, and one that the request or the page HAYAT read holds itself.
+
+Inside one word it needs no brain. The scripts of India lie in Unicode in parallel blocks, the same sound at the same
+place in each, and HAYAT's brain now and then takes a letter of a Telugu word from the Bengali or the Hindi block (in 7
+of 20 texts, 29 December 2026): ``put_right`` brings it back into the script of its word.
 """
 from __future__ import annotations
 
 import logging
 import re
+import unicodedata
+from collections import Counter
 from typing import Any
 
 from app.languages import _SCRIPT_PATTERNS
@@ -30,6 +36,36 @@ _ABOUT_WORDS = re.compile(
 _HELD = re.compile(r"[\"“«„‹'‘`(\[（「『《【][^\"”»“›'’`)\]）」』》】\n]{0,60}[\"”»“›'’`)\]）」』》】]")
 #: At most this share of a reply's letters is a slip; more is a reply that uses both.
 MOST = 0.05
+#: "Answer in Telugu, please": how the reply is to be written, no request about words. Without this such a request kept every slip in its reply.
+_WRITTEN_IN = re.compile(
+    r"(?i)\b(?:in|into|to)\s+(?:simple\s+|easy\s+|plain\s+|good\s+|proper\s+|clear\s+|my\s+language,?\s+)?(?:the\s+)?"
+    r"(?:chinese|mandarin|cantonese|japanese|korean|arabic|persian|farsi|urdu|hindi|hebrew|russian|ukrainian|bulgarian|serbian|kazakh|thai|bengali|bangla|telugu|tamil|kannada|gujarati|punjabi|malayalam|marathi|nepali|"
+    r"georgian|armenian|greek)(?:\s+(?:language|script|letters?|only|alone))*\b")
+#: The first place of each of India's parallel blocks: Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam.
+_PARALLEL = tuple(range(0x0900, 0x0D80, 0x80))
+#: The full stops (danda) and digits, which are used across them.
+_COMMON = range(0x64, 0x70)
+_INDIAN_WORD = re.compile(r"[\u0900-\u0d7f\u200c\u200d]+")
+
+
+def put_right(text: str) -> str:
+    """The text with every letter that a word took from a neighbouring Indian script brought into the script of that word."""
+    def block(char: str) -> int | None:
+        start = ord(char) & ~0x7F
+        return start if start in _PARALLEL and ord(char) - start not in _COMMON else None
+
+    def one(match: re.Match) -> str:
+        word = match.group(0)
+        counted = Counter(start for char in word if (start := block(char)) is not None).most_common(2)
+        if len(counted) < 2:
+            return word
+        (own, many), (_other, few) = counted
+        if many == few:                                             # as many of each: the script of the whole text decides
+            own = Counter(start for char in str(text) if (start := block(char)) is not None).most_common(1)[0][0]
+        right = "".join(chr(ord(char) - start + own) if (start := block(char)) not in (None, own) else char for char in word)
+        return right if all(unicodedata.name(char, "") for char in right) else word            # a sound the other script has no letter for
+
+    return _INDIAN_WORD.sub(one, str(text or ""))
 
 
 def _own(text: str) -> str:
@@ -55,7 +91,7 @@ def slips(reply: str, request: str, material: str = "") -> list[tuple[int, int]]
         if not runs or sum(end - start for start, end in runs) > MOST * letters:
             continue
         found.extend(runs)
-    if not found or _ABOUT_WORDS.search(request):
+    if not found or _ABOUT_WORDS.search(request if own == "latin" else _WRITTEN_IN.sub(" ", request)):
         return []
     held = [match.span() for match in _HELD.finditer(text)]
     return sorted((start, end) for start, end in found if not any(left <= start and end <= right for left, right in held))
@@ -80,7 +116,7 @@ def repaired(reply: str, request: str, model: Any = None, *, material: str = "",
     text = str(reply or "")
     if not any(pattern.search(text) for _name, pattern in _ALPHABETS):
         return text
-    blocks = text.split("```")
+    blocks = [block if index % 2 else put_right(block) for index, block in enumerate(text.split("```"))]
     for index in range(0, len(blocks), 2):
         block = blocks[index]
         spans = slips(block, request, material)

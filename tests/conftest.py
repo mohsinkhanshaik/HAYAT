@@ -442,6 +442,23 @@ def owner_files_stay_untouched():
     for module, names in ((open_by_name, ("_start_program", "_open_settings", "_start_browser")), (find_files, ("_open_document", "_show_in_explorer")), (webbrowser, ("open",))):
         for name in names:
             patch.setattr(module, name, on_the_real_computer)
+    # Nor may a test change the owner's volume or lock their computer, and what it reads of either is made up (tests/test_computer_basics.py
+    # gives its own stand-ins).
+    from app.windows import computer_basics
+
+    def sample_sound(level=None, muted=None):
+        if level is not None or muted is not None:
+            raise AssertionError("A test tried to change the real volume: give app.windows.computer_basics._sound a stand-in.")
+        return {"level": 40, "muted": False, "device": "Speakers (sample)"}
+
+    def real_lock():
+        raise AssertionError("A test tried to lock the real computer: give app.windows.computer_basics._lock a stand-in.")
+
+    patch.setattr(computer_basics, "_sound", sample_sound)
+    patch.setattr(computer_basics, "_lock", real_lock)
+    patch.setattr(computer_basics, "_locked", lambda: False)
+    patch.setattr(computer_basics, "_wear", lambda: {"holds_wh": 45.0, "held_when_new_wh": 50.0})
+    patch.setattr(computer_basics, "_power", lambda: {"battery": True, "percent": 80, "plugged_in": True, "charging": False, "saver": False, "minutes_left": None})
     try:
         from app import projects
 
@@ -571,6 +588,95 @@ def owner_files_stay_untouched():
             pass
     yield
     patch.undo()
+
+
+def _keep_the_real_camera_off() -> None:
+    """No test opens a camera of this computer. A request about a folder switched it on during a live run (2026-12-27).
+
+    Video files still open. A camera test brings its own stand-in, which replaces this one."""
+    import cv2
+
+    if getattr(cv2.VideoCapture, "_refuses_devices", False):
+        return
+    genuine = cv2.VideoCapture
+
+    def video_capture(source=0, *args, **kwargs):
+        if isinstance(source, int):
+            raise RuntimeError("Tests may not open this computer's camera")
+        return genuine(source, *args, **kwargs)
+
+    video_capture._refuses_devices = True
+    cv2.VideoCapture = video_capture
+
+
+_keep_the_real_camera_off()
+
+
+def _keep_off_the_real_model_service() -> None:
+    """No test reaches the model service of a HAYAT (or an Ollama) that runs on this computer: a test of the memory modes would unload its brain in the middle of a sentence, others would
+    get answers here and none elsewhere (2026-12-29, a poem broke off at "In mornin" while tests ran beside it). Live checks, which are asked for, still do."""
+    import socket
+
+    if any(os.environ.get(name) == "1" for name in ("HAYAT_LIVE", "HAYAT_CERTIFY_LIVE")) or getattr(socket.socket.connect, "_of_the_tests", False):
+        return
+    genuine, genuine_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def is_the_service(address) -> bool:
+        return isinstance(address, tuple) and len(address) >= 2 and address[1] in (11434, 11435) and str(address[0]) in ("127.0.0.1", "::1", "localhost", "0.0.0.0")
+
+    def connect(self, address):
+        if is_the_service(address):
+            raise ConnectionRefusedError(10061, "Tests may not reach the model service of this computer")
+        return genuine(self, address)
+
+    def connect_ex(self, address):
+        return 10061 if is_the_service(address) else genuine_ex(self, address)
+
+    connect._of_the_tests = True
+    socket.socket.connect, socket.socket.connect_ex = connect, connect_ex
+
+
+_keep_off_the_real_model_service()
+
+
+def _keep_off_the_real_clipboard() -> None:
+    """What somebody has copied stays theirs while tests run. Window tests wrote "unchanged clipboard" over it on every full run, and a practice run put its
+    sample text there (2026-12-28). Windows and their tests share a clipboard of their own here; the functions of Windows refuse. A test of those brings
+    its own stand-in, or runs in a window station of its own (tests/test_clipboard_request.py)."""
+    import tkinter as tk
+
+    if getattr(tk.Misc.clipboard_get, "_of_the_tests", False):
+        return
+    held: list[str] = []
+
+    def clipboard_clear(self, **_options):
+        held.clear()
+
+    def clipboard_append(self, string, **_options):
+        held.append(str(string))
+
+    def clipboard_get(self, **_options):
+        if not held:
+            raise tk.TclError('CLIPBOARD selection doesn\'t exist or form "STRING" not defined')
+        return "".join(held)
+
+    clipboard_get._of_the_tests = True
+    tk.Misc.clipboard_clear, tk.Misc.clipboard_append, tk.Misc.clipboard_get = clipboard_clear, clipboard_append, clipboard_get
+
+    def closed(*_arguments, **_options):
+        raise RuntimeError("Tests may not touch this computer's clipboard")
+
+    from PIL import ImageGrab
+
+    ImageGrab.grabclipboard = closed
+    try:
+        import win32clipboard
+    except ImportError:                                 # not on Windows
+        return
+    win32clipboard.OpenClipboard = closed
+
+
+_keep_off_the_real_clipboard()
 
 
 def _keep_tcl_off_the_test_run_s_files() -> None:

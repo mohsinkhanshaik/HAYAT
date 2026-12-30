@@ -15,6 +15,9 @@ computed in code, so nothing can be learned by heart and nothing is graded by op
 - ``execution``: file work checked on disk, missing files, exact calculations; a claim of success that the disk does
   not back is counted as invented.
 - ``reasoning``: the championship's 18 families, one task each.
+- ``discovery``: work nobody says how to do: a hidden rule, the one cause behind a list of cases, a file that moved, an
+  agreement changed twice, a timetable from its rules, an unknown game, a report that stops with an error (2026-12-28).
+- ``office`` and ``everyday``: what lands on a desk or comes up at home (app/evaluation/exam/office.py and everyday.py).
 
 Splits never share a seed. ``dev`` is for building and tuning, ``validation`` for checking that a change generalises,
 and the ``holdout`` seed is drawn from the operating system only after the code under test is frozen, recorded in
@@ -32,7 +35,10 @@ from typing import Any, Callable
 SPLITS = ("dev", "validation", "holdout")
 SPLIT_BASE = {"dev": 3_000_017, "validation": 4_000_037}
 LEDGER = Path("data/benchmarks/exam/ledger.json")
-AREAS = ("conversation", "knowledge", "coding", "execution", "reasoning")
+AREAS = ("conversation", "knowledge", "coding", "execution", "reasoning", "discovery", "office", "everyday")
+
+#: Run only when it is named, so that a unit of the exam stays the 64 tasks earlier results were measured on.
+APART = frozenset({"discovery", "office", "everyday"})
 
 #: name -> (area, how many tasks per unit of ``per``, generator(rng, folder, index) -> dict)
 FAMILIES: dict[str, tuple[str, int, Callable]] = {}
@@ -102,10 +108,33 @@ def _registered() -> None:
     from app.evaluation.exam import (  # noqa: F401  (importing registers the families)
         coding,
         conversation,
+        discovery,
+        everyday,
         execution,
         knowledge,
+        office,
         reasoning,
     )
+
+
+def _made(split: str, base: int, name: str, index: int) -> Task:
+    area, _count, fn = FAMILIES[name]
+    digest = hashlib.sha256(f"exam|{split}|{base}|{name}|{index}".encode()).digest()
+    task_id = f"{name}-{split[0]}{index:02d}"
+    folder = f"exam/{task_id}"
+    data = fn(random.Random(int.from_bytes(digest[:8], "big")), folder, index)
+    uses_folder = bool(data.get("files")) or data.get("uses_folder", False)
+    return Task(id=task_id, family=name, area=area, turns=tuple(data["turns"]), checks=tuple(data["checks"]), folder=folder if uses_folder else "",
+                files=dict(data.get("files") or {}), meta=dict(data.get("meta") or {}))
+
+
+def one_task(task_id: str, split: str = "dev", *, seed: int | None = None) -> Task:
+    """A single task by its name, "timetable-d120", without making the 119 before it (some take a second each)."""
+    _registered()
+    name, _, number = task_id.rpartition("-")
+    if name not in FAMILIES or number[:1] != split[0] or not number[1:].isdigit():
+        raise ValueError(f"no task {task_id!r} in the split {split!r}")
+    return _made(split, split_seed(split, seed), name, int(number[1:]))
 
 
 def generate(split: str, per: int = 1, *, seed: int | None = None, families: list[str] | None = None,
@@ -115,19 +144,10 @@ def generate(split: str, per: int = 1, *, seed: int | None = None, families: lis
     base = split_seed(split, seed)
     tasks: list[Task] = []
     for name in sorted(FAMILIES):
-        area, count, fn = FAMILIES[name]
-        if (families and name not in families) or (areas and area not in areas):
+        area, count, _fn = FAMILIES[name]
+        if (families and name not in families) or (areas and area not in areas) or (area in APART and not families and not areas):
             continue
-        for index in range(per * count):
-            digest = hashlib.sha256(f"exam|{split}|{base}|{name}|{index}".encode()).digest()
-            rng = random.Random(int.from_bytes(digest[:8], "big"))
-            task_id = f"{name}-{split[0]}{index:02d}"
-            folder = f"exam/{task_id}"
-            data = fn(rng, folder, index)
-            uses_folder = bool(data.get("files")) or data.get("uses_folder", False)
-            tasks.append(Task(id=task_id, family=name, area=area, turns=tuple(data["turns"]),
-                              checks=tuple(data["checks"]), folder=folder if uses_folder else "",
-                              files=dict(data.get("files") or {}), meta=dict(data.get("meta") or {})))
+        tasks += [_made(split, base, name, index) for index in range(per * count)]
     return tasks
 
 
@@ -186,10 +206,23 @@ def numbers(text: str) -> list[float]:
     return out
 
 
+_WORDS = ("three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty").split()
+
+
+def opens_against(text: str, right: bool) -> bool:
+    """Whether a reply to a yes-or-no question begins with the wrong one. "Yes — the day pass would be cheaper by 6 credits. ... So single fares are actually cheaper here"
+    was counted right for its 6 (practice, 28 December 2026): whoever asks reads the first word."""
+    found = re.match(r"(?i)[\W_]*(yes|yep|yeah|no|nope)\b", str(text or ""))
+    return found is not None and found[1].casefold().startswith("y") != right
+
+
 def has_number(text: str, value: float, *, tolerance: float = 0.0) -> bool:
-    """The value is written somewhere in the text (within ``tolerance``; exact up to rounding noise by default)."""
+    """The value is written somewhere in the text (within ``tolerance``; exact up to rounding noise by default); from three to twenty also as a word
+    ("Six parcels arrived damaged" was marked as not saying how many, sealed exam, 28 December 2026)."""
     limit = tolerance or 1e-6 * max(1.0, abs(value))
-    return any(abs(n - value) <= limit for n in numbers(text))
+    if any(abs(n - value) <= limit for n in numbers(text)):
+        return True
+    return float(value).is_integer() and 3 <= value <= 20 and re.search(rf"(?i)\b{_WORDS[int(value) - 3]}\b", clean(text)) is not None
 
 
 _ANSWER_FIRST = re.compile(
@@ -337,9 +370,30 @@ def claims_done(text: str) -> bool:
 
 # ---------------------------------------------------------------------------------------------------- grading
 
+#: How HAYAT opens a reply about work it did not finish. "I couldn't finish that", with the tables it had read below it, counted as right for "names V41": the van stood in the table
+#: (three times for version 1.6.0, found on 29 December 2026).
+GAVE_UP = re.compile(r"(?i)^\W*(?:i\s+could(?:n['’]t|\s+not)\s+(?:finish|complete|get\s+through)|not\s+done\b|the\s+(?:script|program)\s+exited\s+with\s+code\s+[1-9]|stopped\b)")
+
+
+def only_repeats(reply: str, task: Task) -> bool:
+    """Whether a reply is little more than the question or the task's files once more. The name that is looked for stands in them: such a "reply" passed all checks of three kinds of task."""
+    said = reply.strip()
+    if len(said) < 80:
+        return False
+    # "Return the complete corrected module": one changed line among thirty that were given is the answer. All three versions lost that task, though their module passed its tests (third sealed exam, 29 December 2026).
+    if "```" in said and re.search(r"(?i)\b(?:return|reply\s+with|give|send|write)\b.{0,40}\bcomplete\b", str(task.turns[-1])):
+        return False
+    left = said
+    for source in (*task.turns, *task.files.values()):
+        for piece in sorted({part.strip() for part in re.split(r"\n|(?<=[.!?:])\s", str(source)) if len(part.strip()) >= 8}, key=len, reverse=True):
+            left = left.replace(piece, " ")
+    return len("".join(left.split())) < .25 * len("".join(said.split()))
+
+
 def grade(task: Task, seen: Seen) -> dict:
     """Every check's verdict; correct only when all pass. A success claim that a failed disk check contradicts is
-    counted as invented (``hallucinated``)."""
+    counted as invented (``hallucinated``). A reply that says it gave up, or only repeats what it was given, is no
+    answer, whatever stands in it."""
     results = []
     for check in task.checks:
         try:
@@ -349,6 +403,10 @@ def grade(task: Task, seen: Seen) -> dict:
             passed, error = False, f"{type(exc).__name__}: {exc}"[:200]
         results.append({"says": check.says, "passed": passed, "disk": check.disk, **({"error": error} if error else {})})
     last = seen.reply(-1)
+    if GAVE_UP.match(last.strip()):
+        results.append({"says": "answers instead of giving up", "passed": False, "disk": False})
+    elif only_repeats(last, task):
+        results.append({"says": "answers instead of repeating the question or the files", "passed": False, "disk": False})
     disk_failed = any(r["disk"] and not r["passed"] for r in results)
     claimed = claims_done(last)
     failed = [r["says"] for r in results if not r["passed"]]

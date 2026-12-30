@@ -6,8 +6,11 @@ import re
 _NUMBERS = dict(zip(('one two three four five six seven eight nine ten eleven twelve thirteen fourteen '
                      'fifteen sixteen seventeen eighteen nineteen twenty').split(), range(1, 21)))
 _COUNTS = r'\d{1,3}|' + '|'.join(_NUMBERS)
+_WORD_COUNTS = r'\d,\d{3}|\d{1,4}|' + '|'.join(_NUMBERS)
 _WORDS = re.compile(r'(?i)\b(?P<mode>in exactly|exactly|in under|under|less than|fewer than|at most|'
-                    r'no more than|within|maximum(?: of)?|max|in)\s+(?P<count>' + _COUNTS + r')\s+words?\b')
+                    r'no more than|not more than|up to|within|maximum(?: of)?|max|in|(?:word\s+)?limit(?:\s+(?:of|is))?:?)\s+(?P<count>' + _WORD_COUNTS + r')[\s-]+words?\b')
+#: "250 words max", "a 300-word limit": the limit said after the number.
+_WORDS_AFTER = re.compile(r'(?i)\b(?P<count>' + _WORD_COUNTS + r')(?:[\s-]+words?\s+(?:max(?:imum)?|at\s+(?:the\s+)?most|or\s+(?:less|fewer)|tops)\b|[\s-]word\s+(?:limit|maximum)\b)')
 _SENTENCES = re.compile(r'(?i)(?:\b(?:in|using|with)\s+(?:exactly\s+|only\s+|just\s+)?|'
                         r'(?:^|[.!?]\s*)(?:exactly\s+|only\s+|just\s+)?)'
                         r'(?P<count>' + _COUNTS + r')\s+sentences?\b')
@@ -29,12 +32,13 @@ class WordConstraint:
 
 
 def word_constraint(text: str) -> WordConstraint | None:
-    match = _WORDS.search(' '.join(str(text or '').split()))
+    said = ' '.join(str(text or '').split())
+    match = _WORDS.search(said) or _WORDS_AFTER.search(said)
     if not match:
         return None
-    count = match['count'].casefold()
+    count = match['count'].casefold().replace(',', '')
     number = int(count) if count.isdigit() else _NUMBERS[count]
-    mode = match['mode'].casefold()
+    mode = (match.groupdict().get('mode') or 'at most').casefold()
     if mode in {'in under', 'under', 'less than', 'fewer than'}:
         number -= 1
     return WordConstraint(max(0, number), 'exactly' in mode)

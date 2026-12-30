@@ -27,6 +27,10 @@ _OTHER_RULES = re.compile(
 _SAID_TO_BE_WRONG = re.compile(
     r"(?i)\b(?:wrong|incorrect|false|mistake\w*|error\w*|not|isn['’]t|never|instead|tempting|trap|naive(?:ly)?|misread\w*|"
     r"claims?|claimed|would\s+(?:give|get|be)|if\s+you|misleading|fallacy|joke|supposedly)\b|≠|n['’]t\b")
+#: A line that quotes a paper, and one that puts the quoted sum right: "Invoice says: 7 × 71.43 = 510.01", "Correct amount: 7 × 71.43 = 500.01". The reply had found the mistake; it was
+#: asked again, and "Checked by calculation: 7 × 71.43 is 500.01, not 510" stood below it (office tasks, 28 December 2026).
+_QUOTES = re.compile(r"(?i)\b(?:says|states?|stated|shows?|shown|lists?|listed|charge[sd]?|billed|writes?|written|printed|invoice|bill|receipt|quote|sheet|document|file|statement)\b")
+_PUTS_RIGHT = re.compile(r"(?i)\b(?:correct(?:ed|ly)?|should|actual(?:ly)?|really|right|true|in\s+fact|properly|recalculated)\b")
 _SCALE = re.compile(r"(?i)^\s*(?:thousand|million|billion|trillion|hundred|dozen|lakh|crore|k|mn?|bn|e[+-]?\d)\b")
 _SUPERSCRIPT = str.maketrans({"²": "^2 ", "³": "^3 "})
 
@@ -339,7 +343,8 @@ def false_sums(reply: str, question: str = "") -> list[FalseSum]:
         return []
     text = re.sub(r"\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?!\d)", r"\1", text).replace("`", "").translate(_SUPERSCRIPT)
     asked = " ".join(str(question or "").split())
-    found: list[FalseSum] = []
+    found: list[tuple[FalseSum, str]] = []
+    holds: dict[str, str] = {}                                                       # left sides whose right value stands in the reply too, and the line it stands in
     for line in text.split("\n"):
         if line.count("=") > 12:
             continue
@@ -349,6 +354,14 @@ def false_sums(reply: str, question: str = "") -> list[FalseSum]:
                 continue
             for first, second in zip(pieces, pieces[1:], strict=False):
                 left, right = _left(first), _right(second)
+                if left and not right and _operators(left) and (bare := _right(re.split(r"\s\((?=[^\W\d])", second)[0])):
+                    # "= 500.01 (overstated by 10)": a remark in brackets may say "rounded up", so it is never held against the sum, only counted for it.
+                    try:
+                        if _close(_value(left), _value(bare), _text(left), _text(bare)):
+                            holds[_text(left)] = holds.get(_text(left), "") + " " + line
+                    except (ValueError, ZeroDivisionError, IndexError):
+                        pass
+                    continue
                 if not left or not right or not (_operators(left) or _operators(right)):
                     continue
                 # "Divisible by 11 or 6 = 1705 + 3126 - 284": the words are the left side, not the 6.
@@ -362,6 +375,7 @@ def false_sums(reply: str, question: str = "") -> list[FalseSum]:
                     continue
                 # "5 + 3 = 8 - 2 = 6": a run of equals signs as people write it.
                 if _close(actual, claimed, written, stated) or _close(actual, leading, written, right[0][1]):
+                    holds[written] = holds.get(written, "") + " " + line
                     continue
                 if re.fullmatch(r"\d+[-–−]\d+", written) or f"{written} = {stated}" in asked:
                     continue
@@ -369,10 +383,11 @@ def false_sums(reply: str, question: str = "") -> list[FalseSum]:
                         _value(_thousands(left)) == _value(_thousands(right)):
                     continue
                 if _operators(left):
-                    found.append(FalseSum(written, stated, _written(actual)))
+                    found.append((FalseSum(written, stated, _written(actual)), line))
                 else:
-                    found.append(FalseSum(stated, written, _written(claimed)))
-    return list(dict.fromkeys(found))[:5]
+                    found.append((FalseSum(stated, written, _written(claimed)), line))
+    kept = [one for one, line in found if not (one.written in holds and (_QUOTES.search(line) or _PUTS_RIGHT.search(holds[one.written])))]
+    return list(dict.fromkeys(kept))[:5]
 
 
 # ----------------------------------------------------------------------------------------- two amounts side by side
@@ -481,8 +496,134 @@ def difference_left_out(reply: str, question: str) -> SaidOfTwo | None:
     return SaidOfTwo(f"the difference between {high} and {low} is {amounts[0].sign}{float(apart):,.2f}{unit}")
 
 
+_ITEM = re.compile(r"^\s*(?:[-*•–]|\d{1,2}[.)])\s+(?P<said>.+?)\s*$")
+#: "The total from April to September is 10,990:", "That makes 1,160 in all.", "Total: 54".
+_SAYS_TOTAL = re.compile(r"(?i)\b(?:grand\s+total|sub\s?total|total(?:s|ling|led)?|in\s+all|altogether|(?:adds?|comes?)\s+(?:up\s+)?to|sum)\b")
+#: Items that are not simply added: a part of another item, something taken off, a choice between them, or only some of them.
+_NOT_ADDED = re.compile(r"(?i)\b(?:minus|less|discount\w*|refund\w*|deduct\w*|off|saves?|saving\w*|credit\w*|paid|includ\w+|incl|of\s+which|or|either|instead|per|each|average|mean|such\s+as|for\s+example|e\.g|"
+                        r"among|mostly|mainly|largest|biggest|top|remaining|left|before|after|ago|since|until|vat|tax\w*|percent\w*|share)\b|%|[<>≈~]")
+#: "2 towels": a number of things, not an amount; "1,300 for April" is one.
+_THINGS = re.compile(r"(?i)\d[\d,.]*\s+(?!(?:for|in|from|on|at|to|by)\b)[a-z]")
+_AMOUNT = re.compile(r"(?<![\w.,/:-])(?P<sign>US\$|[$€£₹¥])?\s?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d|[.,:/-]\d|\s?%)")
+
+
+def _amount_of(line: str) -> tuple[str, Fraction] | None:
+    """The one amount a line stands for: what follows its last "=", or the only figure in it. A year beside another figure is a year."""
+    side = line.rsplit("=", 1)[-1] if "=" in line else line
+    found = [(match["sign"] or "", match["number"]) for match in _AMOUNT.finditer(side)]
+    if len(found) > 1:
+        found = [(sign, number) for sign, number in found if sign or not re.fullmatch(r"(?:19|20)\d\d", number)]
+    return (found[0][0], Fraction(found[0][1].replace(",", ""))) if len(found) == 1 else None
+
+
+def total_off(reply: str) -> FalseSum | None:
+    """A total beside the parts it was made of, when the parts add up to something else.
+
+    "The total is 10,990: April 4 × 325 = 1,300, May to August 4 × 380 × 4 = 6,080, September 2,310" (discovery exam, 28 December 2026): the program
+    had taken a month too many, the list was right. Only a list whose every item has one plain amount is added up, right under the line that
+    names the total or right above it, and nothing is said when an item is taken off, is part of another one, or is one choice of several."""
+    lines = [line for line in re.sub(r"[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}", "", _FENCED.sub("", str(reply or ""))).split("\n") if line.strip()]
+    for at, line in enumerate(lines):
+        item = _ITEM.match(line)
+        said = item["said"] if item else line
+        if not _SAYS_TOTAL.search(said) or _NOT_ADDED.search(said) or re.search(r"(?i)\bsub\s?total\b", said):
+            continue
+        sentence = re.split(r"(?<=[.!?])\s+(?=\S)", said.strip())[-1] if not item and at + 1 < len(lines) and _ITEM.match(lines[at + 1]) else said
+        if not _SAYS_TOTAL.search(sentence) or re.search(r"[=×*÷]|\d\s*[+x/]\s*\d", sentence):        # it shows its own working: judged by false_sums
+            continue
+        stated = _amount_of(sentence)
+        if stated is None:
+            continue
+        under, above = [], []
+        for one in lines[at + 1:]:
+            if not (listed := _ITEM.match(one)):
+                break
+            under.append(listed["said"])
+        for one in reversed(lines[:at]):
+            if not (listed := _ITEM.match(one)):
+                break
+            above.insert(0, listed["said"])
+        parts = above if item or not under else under
+        if not 2 <= len(parts) <= 40 or any(_NOT_ADDED.search(part) or _SAYS_TOTAL.search(part) or _THINGS.match(part) for part in parts):
+            continue
+        amounts = [_amount_of(part) for part in parts]
+        if any(amount is None for amount in amounts) or len({sign for sign, _value in amounts if sign} | {stated[0]} - {""}) > 1:
+            continue
+        added = sum((value for _sign, value in amounts), Fraction(0))
+        slack = Fraction(len(parts), 2) if all(value.denominator == 1 for _sign, value in amounts) and stated[1].denominator != 1 else Fraction(len(parts), 200)
+        if abs(added - stated[1]) <= slack or stated[1] in {value for _sign, value in amounts} or _close(added, stated[1], "", _written(stated[1])):
+            continue
+        return FalseSum("the sum of the parts listed (" + " + ".join(_written(value) for _sign, value in amounts) + ")", _written(stated[1]), _written(added))
+    return None
+
+
+_SAYS_SUBTOTAL = re.compile(r"(?i)\b(?:sub-?\s?total|sum\s+of\s+(?:the|all|these)\s+(?:\w+\s+)?(?:lines?|items?|positions?|amounts?)|net\s+(?:amount|total|sum))\b")
+#: "8 x work light at 13.89 = 111.12", "3 × 50.83 = 152.49": a line of a bill.
+_BILL_LINE = re.compile(r"(?i)\d\s*[×x*]\s*\D.{0,80}=\s*[$€£₹]?\s*\d|[×x*]\s*[$€£₹]?\d[\d.,]*\s*=\s*[$€£₹]?\s*\d")
+
+
+def subtotal_off(reply: str) -> FalseSum | None:
+    """A subtotal under the lines of a bill, when what the lines make stands nowhere in the reply.
+
+    Five lines were shown with the right amounts, 111.12 to 529.02, and below them "the correct subtotal should be 177.53": the program had added up the unit prices (sealed exam, 29 December 2026). At least
+    three lines, each with its own working. In 2,277 recorded replies it speaks up at that one and no other."""
+    lines = [line for line in re.sub(r"[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}", "", _FENCED.sub("", str(reply or ""))).split("\n") if line.strip()]
+    values = lambda text: [Fraction(found["number"].replace(",", "")) for found in _AMOUNT.finditer(text)]  # noqa: E731
+    at = 0
+    while at < len(lines):
+        bill = []
+        while at < len(lines) and (item := _ITEM.match(lines[at])) and _BILL_LINE.search(item["said"]) and not _NOT_ADDED.search(item["said"].split("=")[0]):
+            bill.append(item["said"])
+            at += 1
+        if len(bill) < 3:
+            at += not bill
+            continue
+        after = "\n".join(lines[at:at + 8])
+        amounts = [values(line.split("=", 1)[1])[:1] for line in bill]
+        named = _SAYS_SUBTOTAL.search(after)
+        if not named or not all(amounts):
+            continue
+        added = sum((amount for amount, in amounts), Fraction(0))
+        stated = values(after[named.end():])
+        if stated and not any(abs(value - added) <= Fraction(3, 100) for value in values("\n".join(lines))):
+            return FalseSum("the sum of the lines listed (" + " + ".join(_written(amount) for amount, in amounts) + ")", _written(stated[0]), _written(added))
+    return None
+
+
+_PLAIN_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+#: "5.50 paid hours × £24.60 (50% Sunday rate) = £90.20": so many of something at a price, with words between the figures.
+_PRODUCT = re.compile(
+    rf"(?<![\w.,])(?P<count>{_PLAIN_NUMBER})\s+(?P<thing>(?!(?:and|plus|minus|or|to|of|x|times|by)\b)[A-Za-z][A-Za-z '-]{{0,40}}?)\s*[×x*]\s*[$€£₹]?\s?(?P<price>{_PLAIN_NUMBER})(?![\d%])"
+    rf"(?:\s*(?:/\s?|(?:per|an?|each)\b\s?)[A-Za-z]*)?\s*(?P<note>\([^()\n=]{{0,80}}\))?\s*=\s*[$€£₹]?\s?(?P<made>{_PLAIN_NUMBER})(?![\d%]|[.,]\d|\s*[×x*+/−–-]\s*[$€£₹]?\d)")
+
+
+def product_off(reply: str) -> FalseSum | None:
+    """So many of something at a price, when the amount beside it is another one.
+
+    A program had not seen that the day was a Sunday, and the reply explained its 90.20 as "5.50 paid hours × £24.60 (50% Sunday rate)", which is 135.30 (29 December 2026). In 2,325 recorded replies, 37 with such a
+    product, it speaks up at that one and no other."""
+    text = re.sub(r"[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}(?!\s*\d)", "", _FENCED.sub("", str(reply or "")))
+    if _OTHER_RULES.search(text):
+        return None
+    for line in text.split("\n"):
+        if _SAID_TO_BE_WRONG.search(line) or _QUOTES.search(line):
+            continue
+        for found in _PRODUCT.finditer(line):
+            if re.search(r"[-+×x*/÷−–(=]\s*[$€£₹]?\s*$", line[:found.start()]):
+                continue
+            count, price, made = (Fraction(found[name].replace(",", "")) for name in ("count", "price", "made"))
+            if count * price and (made / (count * price)).denominator == 1 and 2 <= made / (count * price) <= 60:
+                continue                                                             # "April to June: 5 visits × 315 each month = 4,725": a factor that stands elsewhere
+            unsure = sum(other * Fraction(1, 2 * 10 ** len(found[name].partition(".")[2])) for name, other in (("count", price), ("price", count)) if "." in found[name])
+            rates = [Fraction(rate) for rate in re.findall(r"(\d+(?:\.\d+)?)\s?%", found["note"] or "")]
+            if any(abs(count * price * scale - made) <= unsure or _close(count * price * scale, made, "", found["made"]) for scale in (Fraction(1), *(1 + way * rate / 100 for rate in rates for way in (1, -1)))):
+                continue
+            return FalseSum(f"{found['count']} {found['thing']} × {found['price']}", _written(made), _written(count * price))
+    return None
+
+
 def not_holding(reply: str, question: str = "") -> list[FalseSum | SaidOfTwo]:
     """Everything in a reply that its own arithmetic does not bear out, and a difference it was asked for and leaves out."""
     contradiction, difference = disagrees_with_itself(reply), difference_left_out(reply, question)
     return [*false_sums(reply, question), *false_roundings(reply, question), *turned_round(reply),
-            *(one for one in (contradiction, difference) if one)]
+            *(one for one in (contradiction or total_off(reply) or subtotal_off(reply) or product_off(reply), difference) if one)]

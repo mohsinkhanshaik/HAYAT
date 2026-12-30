@@ -31,6 +31,7 @@ folder, such as the public clone, without building: ``python scripts/make_public
 from __future__ import annotations
 
 import argparse
+import gzip
 import io
 import os
 import re
@@ -38,6 +39,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -199,11 +202,24 @@ def private_terms(path: Path | None = None) -> list[tuple[str, str]]:
     return terms
 
 
+def unpacked(content: bytes) -> bytes:
+    """What a gzip or zip file holds (names and contents), nothing for any other file: packed text cannot be searched as it is. At most ``LARGEST_FILE`` of it."""
+    try:
+        if content[:2] == b"\x1f\x8b":
+            return gzip.GzipFile(fileobj=io.BytesIO(content)).read(LARGEST_FILE)
+        if content[:4] == b"PK\x03\x04":
+            with zipfile.ZipFile(io.BytesIO(content)) as packed:
+                return b"\n".join(part for item in packed.infolist() if item.file_size <= LARGEST_FILE for part in (item.filename.encode(), packed.read(item)))
+    except (OSError, EOFError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error):
+        return b""
+    return b""
+
+
 def privacy_findings(target: Path, terms: list[tuple[str, str]]) -> list[str]:
     """'<file>: <label>' for every private term found in the folder, and every model weight or very large file.
 
-    Every file is read, binary ones included (as text with undecodable bytes dropped), and compared
-    case-insensitively; git's own folder is skipped."""
+    Every file is read, binary ones included (as text with undecodable bytes dropped) and packed ones unpacked,
+    and compared case-insensitively; git's own folder is skipped."""
     lowered = [(label, term.casefold()) for label, term in terms if term.strip()]
     found = []
     for path in sorted(target.rglob("*")):
@@ -215,7 +231,8 @@ def privacy_findings(target: Path, terms: list[tuple[str, str]]) -> list[str]:
             found.append(f"{name}: model weights")
         if path.stat().st_size > LARGEST_FILE:
             found.append(f"{name}: {path.stat().st_size:,} bytes, over the {LARGEST_FILE:,}-byte limit")
-        text = path.read_bytes().decode("utf-8", errors="ignore").casefold()
+        content = path.read_bytes()
+        text = (content + b"\n" + unpacked(content)).decode("utf-8", errors="ignore").casefold()
         found += [f"{name}: {label}" for label, term in lowered if term in text]
     return found
 
@@ -257,6 +274,8 @@ def sync_into(build: Path, repo: Path, message: str) -> str:
               if path.is_file() and ".git" not in path.relative_to(build).parts}
     tracked = set(git("ls-files").splitlines())
     gone = sorted(tracked - wanted)
+    if gone:                                          # somebody may have added a file on GitHub (CITATION.cff, 27 December 2026): it belongs in release/public/ then
+        print(f"Leaves the public repository ({len(gone)}): {', '.join(gone[:20])}{' ...' if len(gone) > 20 else ''}")
     for start in range(0, len(gone), 100):
         git("rm", "-q", "--", *gone[start:start + 100])
     for name in sorted(wanted):

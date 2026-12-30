@@ -65,12 +65,10 @@ class AdaptiveControlPlane:
                         "JOIN claims a ON a.id=cc.claim_id JOIN claims b ON b.id=cc.conflicting_claim_id "
                         "WHERE cc.resolution_status='unresolved' ORDER BY cc.confidence DESC LIMIT 5"
                     ).fetchall()
-                    stale = db.execute(
-                        "SELECT query FROM knowledge WHERE status='active' AND valid_until IS NOT NULL "
-                        "AND (julianday(valid_until) IS NULL OR julianday(valid_until)<=julianday(?)) "
-                        "ORDER BY confidence DESC LIMIT 5",
-                        (datetime.now(UTC).isoformat(),),
-                    ).fetchall()
+                # Only what an answer was written from is kept fresh; the rest is read again when somebody asks for it.
+                stale = [(entry["query"],) for entry in knowledge.stale_entries(limit=5, used_only=True)]
+                if getattr(self.runtime, "model", None) is not None and hasattr(knowledge, "unsettled"):
+                    conflicts = []              # the brain settles them first (app/research/settling.py) and asks what is left as a plain question
                 for left, right in conflicts:
                     topic = f"Resolve conflicting evidence: {left} Alternative claim: {right}"[:500]
                     priorities.append(LearningPriority(

@@ -7,6 +7,7 @@ part of the file as text and added up in its head.
 """
 from __future__ import annotations
 
+import csv
 import difflib
 import json
 import logging
@@ -24,7 +25,7 @@ from app.models.base import HELPER, Message
 from app.tables import KINDS, NoTable, Query, Refused, Result, Table, Workbook, read
 
 _log = logging.getLogger(__name__)
-TOOL_NAMES = ("table_question",)
+TOOL_NAMES = ("table_question", "find_rule")
 #: The name under which the owner's own books are asked like a table (app/own_books.py).
 OWN_BOOKS = "your books"
 #: Rows of a result shown in the chat, and different words of a column the brain is told.
@@ -33,7 +34,7 @@ FINDINGS = 4
 
 # ------------------------------------------------------------------------------------------------ what is asked
 _ENDING = r"\.(?:xlsx|xlsm|csv|tsv|jsonl|ndjson)"
-_FILE = re.compile(rf"(?:\"(?P<quoted>[^\"]+{_ENDING})\"|“(?P<curly>[^”]+{_ENDING})”|(?P<full>[a-z]:[\\/][^\"<>|*?\n]*?{_ENDING})|(?P<plain>[^\s\"“”<>|*?()\[\]]+{_ENDING}))(?![\w.])", re.I)
+_FILE = re.compile(rf"(?:\"(?P<quoted>[^\"]+{_ENDING})\"|“(?P<curly>[^”]+{_ENDING})”|(?P<full>[a-z]:[\\/][^\"<>|*?\n]*?{_ENDING})|(?<![^\s\"“”<>|*?()\[\]])(?P<plain>[^\s\"“”<>|*?()\[\]]{{1,260}}{_ENDING}))(?![\w.])", re.I)
 _SHEET = r"(?:spread\s?sheets?|excel(?:\s+(?:file|sheet|table|workbook|document))?|work\s?books?|(?:csv|xlsx)(?:\s+file)?)"
 _NAMED = re.compile(rf"\b(?:in|from|of|with|using|at|on|for|to|about|analy[sz]e|summari[sz]e|describe|explore)\s+(?P<whose>my|the|our|this|that|these|attached|his|her|their)?\s*(?:attached\s+|latest\s+|newest\s+)?"
                     rf"(?P<words>(?:[\w&'’-]+\s+){{0,4}}?)(?:{_SHEET})\b(?:\s+(?:called|named)\s+[\"“]?(?P<called>[\w &'’-]{{2,60}}?)[\"”]?(?=\s*[?.!,]|\s*$))?", re.I)
@@ -718,6 +719,159 @@ class TableQuestions:
         return {**made, "text": f"{made['text']} {chosen}".strip()}
 
 
+    def _rows_of(self, path: str) -> tuple[list[str], list[dict[str, Any]]]:
+        file, _chosen = self._file(path, "")
+        with self._lock:
+            book = read(file, day_first=day_first_here())
+        held = book.together or book.tables[0]
+        names = [column.name for column in held.columns]
+        return names, [dict(zip(names, row, strict=False)) for row in held.rows]
+
+    def rule(self, path: str = "", table: str = "", target: str = "", ask: list[dict[str, Any]] | None = None, also: list[str] | None = None,
+             marked: list[Any] | None = None) -> dict[str, Any]:
+        """``find_rule``: how one column follows from the others, in a file or in rows given as text (app/table_rules.py).
+
+        ``also``: tables that say more about the rows, joined by the column they share. ``marked``: the rows in question when no column says which."""
+        from app.table_rules import NoRule, search
+
+        used = ""
+        place = Path(path).expanduser() if path else None
+        if place is not None and not place.suffix and self.permissions is not None:
+            # "exam/parcels", as the request names it, lies in one of the owner's folders and not beside HAYAT. Looked for there it was no folder, so the search for
+            # what the damaged parcels share failed every time, and the brain did it by hand (sealed exam, 28 December 2026).
+            place = Path(self.permissions.validate_project_path(str(place), write=False))
+        if place is not None and place.is_dir():
+            path, found_also, found_marked, used = self._belonging_together(str(place))
+            also, marked = also or found_also, marked or found_marked
+        if path:
+            names, rows = self._rows_of(path)
+        elif table.strip():
+            names, rows = _rows_in(table)
+        else:
+            raise NoTable("Which table? Give me its path, or the rows themselves.")
+        for other in also or []:
+            names, rows = _with_more(names, rows, *self._rows_of(str(other)), Path(str(other)).name)
+        if marked:
+            said = [str(one) for one in marked]
+            if len(said) == 1 and re.search(r"\.\w{2,5}$", said[0]) and (listed := self._file(said[0], "")[0]).is_file():
+                said = [listed.read_text(encoding="utf-8", errors="replace")[:400_000]]
+            names, rows = _with_marks(names, rows, "\n".join(said))
+            target = MARKED
+        if len(names) < 2 or not rows:
+            raise NoTable("A rule needs rows with at least two columns: what was set, and what came out.")
+        chosen = next((name for name in names if name.casefold() == target.strip().casefold()), "") if target.strip() else names[-1]
+        if not chosen:
+            raise NoTable(f"The table has no column “{target.strip()}”. It has {_joined(names)}.")
+        try:
+            found = search(rows, chosen, [dict(one) for one in ask or [] if isinstance(one, dict)])
+        except NoRule as exc:
+            raise NoTable(str(exc)) from exc
+        if marked:
+            count = sum(row[MARKED] == "yes" for row in rows)
+            shared = re.fullmatch(rf"{re.escape(MARKED)} = yes when (.+); no otherwise", str(found.get("rule") or ""))
+            if shared and found.get("found") and found.get("fits") == len(rows):
+                # "in question = yes when ...; no otherwise" was passed over by the brain, which then looked for a rule of its own and found a wrong one.
+                found.update(marked=count, text=f"There are {count} rows in question. What all {count} have in common, and none of the other {len(rows) - count} rows has: {shared[1]}. "
+                                                f"This was checked on every one of the {len(rows)} rows.{found['text'].partition('It gives every one of the ' + str(len(rows)) + ' rows.')[2]}")
+            else:
+                found.update(marked=count, text=f"{count} of the {len(rows)} rows are the ones in question. {found['text']}")
+        if used:
+            found.update(text=f"{used} {found['text']}")
+        return found
+
+    def _belonging_together(self, folder: str) -> tuple[str, list[str], list[str], str]:
+        """Of a folder: the table to explain, the tables that say more about its rows, the list of the rows in question, and a line that says so."""
+        place = Path(folder).expanduser()
+        if self.permissions is not None:
+            place = Path(self.permissions.validate_project_path(str(place), write=False))
+        inside = sorted((item for item in place.iterdir() if item.is_file()), key=lambda item: item.name.casefold())
+        tables = [item for item in inside if item.suffix.casefold() in KINDS and item.stat().st_size <= 5_000_000][:8]
+        lists = [item for item in inside if item.suffix.casefold() in {".txt", ".md"} and item.stat().st_size <= 200_000][:6]
+        if not tables:
+            raise NoTable(f"There is no table in {place.name}. It holds {_joined([item.name for item in inside[:12]]) or 'no files'}.")
+        read_in = {}
+        for item in tables:
+            try:
+                read_in[item] = self._rows_of(str(item))
+            except (NoTable, Refused, OSError):
+                continue
+        best, listed, hits = None, None, 1                                       # the table whose names stand in a list, at least two of them and not all
+        for item, (names, rows) in read_in.items():
+            for paper in lists:
+                try:
+                    marks = sum(row[MARKED] == "yes" for row in _with_marks(names, rows, paper.read_text(encoding="utf-8", errors="replace"))[1])
+                except (NoTable, OSError):
+                    continue
+                if marks > hits:
+                    best, listed, hits = item, paper, marks
+        if best is None:
+            best = max(read_in, key=lambda item: len(read_in[item][1]), default=None)
+        if best is None:
+            raise NoTable(f"I can't read the tables in {place.name}.")
+        names, rows = read_in[best]
+        also = []
+        for item, (more_names, more) in read_in.items():
+            if item is best:
+                continue
+            try:
+                names, rows = _with_more(names, rows, more_names, more, item.name)
+                also.append(str(item))
+            except NoTable:
+                continue
+        used = f"Taken together: {best.name}" + (f" with {_joined([Path(item).name for item in also])}" if also else "") + (f"; the rows in question are those listed in {listed.name}" if listed else "") + "."
+        return str(best), also, [str(listed)] if listed else [], used
+
+
+#: The column that says which rows the question is about, when no column of the table does.
+MARKED = "in question"
+
+
+def _with_more(names: list[str], rows: list[dict[str, Any]], more_names: list[str], more: list[dict[str, Any]], called: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """The rows with what another table says about each of them, found by the column the two share."""
+    for key in more_names:
+        mine = next((name for name in names if name.casefold() == key.casefold()), "")
+        by_key = {_plain_key(row.get(key)): row for row in more}
+        if mine and len(by_key) == len(more) and sum(_plain_key(row.get(mine)) in by_key for row in rows) >= len(rows) * .9:
+            new = {name: (name if name not in names else f"{name} ({called})") for name in more_names if name != key}
+            return [*names, *new.values()], [{**row, **{shown: by_key.get(_plain_key(row.get(mine)), {}).get(name) for name, shown in new.items()}} for row in rows]
+    raise NoTable(f"{called} shares no column with the first table that names each of its rows once, so I can't tell which row belongs to which.")
+
+
+def _plain_key(value: Any) -> str:
+    return f"{value:g}" if isinstance(value, float) else str(value).strip().casefold()
+
+
+def _with_marks(names: list[str], rows: list[dict[str, Any]], said: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """Each row marked yes or no: whether its name or number stands in what was said."""
+    words = set(re.findall(r"[^\s,;|\"“”]+", said.casefold())) | {line.strip().casefold() for line in said.splitlines()}
+    words |= {word.strip(".:()[]'") for word in words}
+    best, hits = "", 0
+    for name in names:
+        values = [_plain_key(row.get(name)) for row in rows]
+        found = sum(value in words for value in values)
+        if len(set(values)) == len(values) and found > hits:
+            best, hits = name, found
+    if not best or hits == len(rows):
+        raise NoTable("I find none of those names in a column that names each row once, so I can't tell which rows you mean." if not best else "That is every row of the table, so there is nothing to compare them with.")
+    return [*[name for name in names if name != best], MARKED], [{**{name: value for name, value in row.items() if name != best}, MARKED: "yes" if _plain_key(row.get(best)) in words else "no"} for row in rows]
+
+
+def _rows_in(text: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """The columns and rows of a table written out as text: commas, semicolons, tabs or upright lines between the cells."""
+    lines = [line.strip().strip("|") for line in text.strip().splitlines() if line.strip() and not re.fullmatch(r"[\s|:+-]+", line)]
+    mark = max(",;\t|", key=lambda sign: lines[0].count(sign)) if lines else ","
+    cells = [[cell.strip() for cell in next(csv.reader([line], delimiter=mark))] for line in lines]
+    names = cells[0] if cells else []
+
+    def value(cell: str) -> Any:
+        try:
+            return float(cell)
+        except ValueError:
+            return cell
+
+    return names, [dict(zip(names, map(value, row), strict=False)) for row in cells[1:] if len(row) == len(names)]
+
+
 def remember(session: Any, path: str | Path) -> str:
     """A table the owner attached: the next questions may be about it without naming it. Gives a line with what could be asked, "" for other files."""
     if Path(path).suffix.casefold() not in KINDS or not hasattr(session, "last_table"):
@@ -743,4 +897,13 @@ def register_table_tools(registry: Any, model: Callable[[], Any], permissions: A
                       {"type": "object", "properties": {"path": {"type": "string", "maxLength": 400}, "words": {"type": "string", "maxLength": 120}, "question": text, "overview": {"type": "boolean"}, "chart": {"type": "boolean"},
                                                         "before": {"type": "object", "properties": {"question": text, "sql": {"type": "string", "maxLength": 2000}}}}},
                       "low", "filesystem_write_project", asks.ask)
+    registry.register("find_rule", "Find the exact rule behind a table: how one column (target) follows from the others, or what some rows (marked: their names, or a file that lists them) have in common. also: further tables, joined by a shared "
+                      "column. ask: settings to work out, each as {column: value}. For a machine's readings, a price list, marks, orders that fail, goods that arrive damaged. path is a CSV, Excel or JSON file, or a folder with such tables and a list; or give the rows as "
+                      "CSV text in `table`. Without a target the last column is explained. Tries thousands of rules (sums, products, powers, the larger of two, even and odd, limits and steps, a rule per group, two or three "
+                      "conditions together), keeps only those that fit every row, and names a reading that would decide when two rules fit.",
+                      {"type": "object", "properties": {"path": {"type": "string", "maxLength": 400}, "table": {"type": "string", "maxLength": 20000}, "target": {"type": "string", "maxLength": 120},
+                                                        "also": {"type": "array", "items": {"type": "string", "maxLength": 400}, "maxItems": 5},
+                                                        "marked": {"type": "array", "items": {"type": "string", "maxLength": 400}, "maxItems": 2000},
+                                                        "ask": {"type": "array", "items": {"type": "object"}, "maxItems": 20}}},
+                      "low", "filesystem_read", asks.rule)
     return asks

@@ -461,6 +461,8 @@ class SelfImprovement:
                         knowledge.retire(int(entry["id"]), reason)
                         retired += 1
                     continue
+                if not entry.get("used", True):
+                    continue                    # no answer was ever written from it: read again when somebody asks
                 seen.add(topic.lower())
                 try:
                     if learner.enqueue(topic, source="stale_refresh", priority=60, relearn=True):
@@ -484,6 +486,11 @@ class SelfImprovement:
             learner = getattr(self.runtime, "learner", None)
             if knowledge is None or learner is None or not hasattr(learner, "enqueue"):
                 return {"applied": False, "reason": "conflict resolution is unavailable"}
+            if hasattr(learner, "settle_contradictions") and getattr(self.runtime, "model", None) is not None:
+                settled = learner.settle_contradictions(limit=12)
+                return {"applied": True, "queued": settled.get("to_look_up", 0),
+                        "detail": (f"looked at {settled.get('looked_at', 0)} contradictions: both can be true in {settled.get('both_true', 0)}, "
+                                   f"the better source decided {settled.get('decided', 0)}, {settled.get('to_look_up', 0)} to look up")}
             queued = 0
             for conflict in knowledge.conflicts(unresolved_only=True, limit=50):
                 topic = conflict_resolution_topic(conflict)

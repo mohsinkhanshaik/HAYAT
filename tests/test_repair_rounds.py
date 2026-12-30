@@ -14,6 +14,7 @@ import pytest
 
 from app import work_report
 from app.agent import repair
+from app.agent.context import AgentContext
 from app.agent.planner import PlanStep, uncompilable_code
 
 
@@ -246,3 +247,63 @@ def test_a_yes_runs_the_same_request_again(tmp_path, answer, goes_on):
     rt.session.pending_offer = {"kind": "again", "asked": GOAL}
     rt.assistant.handle(answer)
     assert ([goal for goal, _ in rt.manager.calls] == [GOAL]) is goes_on and rt.session.pending_offer is None
+
+
+def test_after_a_failed_step_the_brain_reads_only_what_is_new(tmp_path):
+    """A failed step was told as another goal: other tools, another beginning, and 7,000 to 11,000 tokens read again each time (sealed exam, 28 December 2026)."""
+    import json
+    import os
+
+    from app.agent.core import Agent
+    from app.agent.executor import Executor
+    from app.agent.planner import Planner
+    from app.agent.verifier import Verifier
+    from app.memory.database import MemoryDatabase
+    from app.models.base import ModelProvider, ModelResponse
+    from app.safety.permissions import PermissionManager
+    from app.tools.registry import ToolRegistry
+
+    class Brain(ModelProvider):
+        name = model = "stand-in"
+
+        def __init__(self):
+            self.prompts = []
+            test = {"description": "Run the test.", "tool": "python_execute_file", "arguments": {"path": "swe/t/test_x.py"}, "expected": {"type": "exit_code_zero"}, "max_retries": 0}
+            look = {"description": "Read x.py.", "tool": "read_file", "arguments": {"path": "swe/t/x.py"}, "expected": {"type": "tool_success"}, "max_retries": 0}
+            edit = {"description": "Correct it.", "tool": "edit_file", "arguments": {"path": "swe/t/x.py"}, "expected": {"type": "tool_success"}, "max_retries": 0}
+            self.plans = [{"steps": [look], "continue_after": True}, {"steps": [edit, test], "continue_after": False}, {"steps": [{**edit, "arguments": {"path": "swe/t/x.py", "old_text": "return 0"}}], "continue_after": False}]
+
+        def list_models(self):
+            return [self.model]
+
+        def generate(self, messages, **_more):
+            self.prompts.append(str(messages[-1].content))
+            return ModelResponse(json.dumps(self.plans.pop(0) if self.plans else {"steps": []}), self.model, self.name)
+
+    (tmp_path / "swe" / "t").mkdir(parents=True)
+    for name in ("x.py", "test_x.py"):
+        (tmp_path / "swe" / "t" / name).write_text("# the project's own file\n", encoding="utf-8")
+    registry, codes = ToolRegistry(PermissionManager({"default": "ALLOW", "permissions": {}}, tmp_path)), iter([0, 0])
+
+    def edit_file(path, old_text=""):
+        if not old_text:
+            raise ValueError("old_text occurs 0 times in x.py, not 1: copy old_text exactly as the file reads; no changes made.")
+        return {"path": path}
+
+    anything = {"type": "object", "properties": {"path": {"type": "string"}}, "additionalProperties": True}
+    for name, handler in (("read_file", lambda path: {"path": path, "content": "def total(rows): return 0  # " + "x" * 900}), ("edit_file", edit_file),
+                          ("python_execute_file", lambda path: {"exit_code": next(codes), "stdout": "ok", "stderr": ""})):
+        registry.register(name, name, anything, "low", "python_project", handler)
+    memory = MemoryDatabase(tmp_path / "agent.db")
+    memory.initialize()
+    brain = Brain()
+    outcome = Agent(Planner(registry, brain), Executor(registry), Verifier(), memory).run("The test swe/t/test_x.py is failing. Fix swe/t/x.py and run the test again.")
+    assert outcome.complete and [event["tool"] for event in outcome.history] == ["read_file", "edit_file", "edit_file", "python_execute_file"]
+    second, third = brain.prompts[1:3]
+    assert '"after_a_failed_step"' in third and "old_text occurs 0 times" in third.split('"after_a_failed_step"')[1] and '"after_a_failed_step"' not in second
+    context = AgentContext("Fix swe/t/x.py", {}, fixes=[{"text": "When edit_file failed before, this worked: read_editable_file"}])
+    brain.plans = [{"steps": [{"description": "Read x.py.", "tool": "read_file", "arguments": {"path": "swe/t/x.py"}, "expected": {"type": "tool_success"}, "max_retries": 0}]}]
+    Planner(registry, brain).replan("Fix swe/t/x.py", PlanStep("Correct it.", "edit_file", {"path": "swe/t/x.py"}, {}, 0), "old_text occurs 0 times", context)
+    assert "this worked: read_editable_file" in brain.prompts[-1].split('"after_a_failed_step"')[1]                     # what helped before stands beside the error
+    kept = os.path.commonprefix([second, third])
+    assert '"available_tools"' in kept and '"task_history_untrusted"' in kept and "def total(rows)" in kept                # up to the steps that had run before

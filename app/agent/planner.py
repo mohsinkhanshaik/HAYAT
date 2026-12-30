@@ -37,6 +37,10 @@ class Planner:
         self.last_direct_response: str | None = None
         self.last_candidate_tools: list[str] = []
 
+    def direct_plan(self, goal: str, intent: Any | None = None, session: Any | None = None) -> list[PlanStep] | None:
+        """The steps a rule plans exactly for a request, without the brain; None when none does."""
+        return self._deterministic_plan(goal, intent, session)
+
     def create_plan(self, goal: str, context: AgentContext | None = None, intent: Any | None = None, session: Any | None = None) -> list[PlanStep]:
         self.last_knowledge_ids = []
         self.last_direct_response = None
@@ -51,6 +55,21 @@ class Planner:
             raise ValueError("I need the local planning model to turn that task into a shell command. "
                              "You can also give me an exact command after 'Run CMD:' or 'Run PowerShell:'.")
         return self._safe_fallback(goal)
+
+    #: "Look through the camera". "Look through my folder and tell me what to deal with first" switched the camera on and took a picture,
+    #: because the two words "look through" were enough (found by a real-use test, 2026-12-27).
+    _THROUGH_THE_CAMERA = re.compile(r"\b(?:look(?:ing)?|see(?:ing)?|watch(?:ing)?)\b[^.?!]{0,30}\b(?:through|with|on|in)\s+(?:the|my|your)\s+(?:web\s*)?(?:cam(?:era)?|lens)\b|\bthrough\s+the\s+camera\b")
+    _CAMERA_WORDS = re.compile(r"\b(?:web\s*)?cam(?:era)?s?\b")
+    #: What somebody holds in front of it, said without naming the camera.
+    _SHOWN_TO_IT = ("what am i showing", "read this label")
+
+    @classmethod
+    def _about_the_camera(cls, normalized: str) -> bool:
+        """Whether a request is one to the camera itself. It opens a sensor in somebody's room, so a word that merely occurs in a longer
+        request ("compare these two cameras ...", "look through my notes ...") is not enough."""
+        if any(phrase in normalized for phrase in cls._SHOWN_TO_IT) or cls._THROUGH_THE_CAMERA.search(normalized):
+            return True
+        return bool(cls._CAMERA_WORDS.search(normalized)) and len(normalized.split()) <= 14
 
     def _deterministic_plan(self, goal: str, intent: Any | None = None, session: Any | None = None) -> list[PlanStep] | None:
         normalized = " ".join(goal.lower().split())
@@ -400,7 +419,7 @@ class Planner:
             r"(?<![@\w/\\.])(?:(?:https?://)?(?:www\.)?)"
             r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
             r"(?:\.[a-z]{2,})+(?:/[^\s<>\]\[\)\(]*)?",
-            goal, re.IGNORECASE,
+            str(entities.get("own_words", goal)), re.IGNORECASE,                         # not an address in a text the person pasted (app/pasted.py)
         )
         # "items.csv" and "wf/w04/note.txt" are files, not hosts: "Create the file wf/w01/items.csv ..." was planned as
         # a download of https://items.csv, and "write ... into wf/w04/note.txt" as a capture of a web page (benchmark,
@@ -523,7 +542,7 @@ class Planner:
             if question is not None:
                 return [PlanStep("Look at the screen" + (" and answer the question about it." if question else " and say what it shows."), "describe_screen", {"prompt": question} if question else {}, {"type": "vision_interpretation"})]
         camera_requested = bool(getattr(intent, "entities", {}).get("modality") == "camera") if intent is not None else False
-        if "camera_status" in self.registry.names() and (camera_requested or any(word in normalized for word in ("camera", "webcam", "look through", "what am i showing", "read this label"))):
+        if "camera_status" in self.registry.names() and (camera_requested or self._about_the_camera(normalized)):
             # "Is the camera on?" switched it on, and "how do I turn on the camera?" too (22 December 2026): asking is not telling.
             asks = bool(re.match(r"\W*(?:(?:so|hey|hi|ok|okay|hayat|and|but)\b[\s,]*)*(?:is|are|was|were|does|did|do\s+(?:i|you|we)|have|has|why|how|what|which|when|where|who|whether|if)\b", normalized))
             if not asks and any(phrase in normalized for phrase in ("turn off", "camera off", "stop camera")):
@@ -538,7 +557,7 @@ class Planner:
             # none of these phrases and silently fell through to camera_status,
             # which never opens the device or captures anything.
             observation = bool(getattr(intent, "entities", {}).get("observation")) if intent is not None else False
-            if observation or any(phrase in normalized for phrase in ("look through", "what am i showing", "what is this object", "read this label", "camera see", "through the camera", "look at me", "see me", "what do you see", "what can you see")):
+            if observation or self._THROUGH_THE_CAMERA.search(normalized) or any(phrase in normalized for phrase in ("what am i showing", "what is this object", "read this label", "camera see", "look at me", "see me", "what do you see", "what can you see")):
                 return [PlanStep("Capture several temporary camera frames, compare them, analyze the clearest observations locally, and delete them.", "camera_observe",
                                  {"shots": 4, "interval_ms": 350} | ({"prompt": str(intent.entities["question"])} if intent is not None and getattr(intent, "entities", {}).get("question") else {}), {"type": "camera_observation"}, 0)]
             return [PlanStep("Read explicit camera status without opening it.", "camera_status", {}, {"type": "tool_success"}, 0)]
@@ -753,6 +772,13 @@ class Planner:
     #: One figure from a file's numbers ("work out the total, save it in total.txt"): calculate does these well after
     #: a read (benchmark, 2026-11-21), and Python is offered beside it.
     _AGGREGATES = re.compile(r"(?i)\b(?:sum|total|average|mean|median|count|tally)\b")
+    #: "What does summary(days, needs) return for days = {...}?", "if I put 2 x ink in the cart, what is the total?": what existing code gives for inputs of the request.
+    _ASKS_OF_CODE = re.compile(r"(?is)\bwhat\s+(?:does|do|will|would|is|are)\b.{0,120}?\b(?:returns?|prints?|outputs?|gives?|shows?|results?|totals?)\b|\bif\s+(?:i|you|we)\s+(?:put|call|run|pass|enter|add|give)\b.{0,400}?\bwhat\b")
+    #: Read, the critical path came out as "design" alone; run, it is right in a second (sealed exam, 28 December 2026).
+    _CALL_RULE = ("What existing code returns or prints for given inputs is found by running it, not by reading: worked out in the head it goes wrong. Read the files first (continue_after). Then, unless "
+                  "that code writes files, sends something or opens the network, plan one python_execute_code step whose program is: import sys; sys.dont_write_bytecode = True; "
+                  "sys.path.insert(0, 'the/folder/of/the/code'), the import of what is asked about, the call with exactly the inputs of the request, and print(repr(...)) of what it returns. "
+                  "That changes no file. Answer from what it printed.")
     _DERIVE_RULE = ("Content derived from a file's data -- records sorted, filtered or reformatted, numbers kept, summed, "
                     "counted or changed -- is made by one python_execute_code step whose program reads the input "
                     "file(s), computes it, writes every requested output file itself and prints what it wrote. Read "
@@ -760,7 +786,8 @@ class Planner:
                     "write_file yourself: values copied by hand get dropped, reordered or guessed. Order by the values "
                     "as the words say: 'highest first', 'largest first' or 'descending' puts the biggest value first, "
                     "so 'highest priority first' with a numeric priority puts the largest priority number first; "
-                    "'lowest first' or 'ascending' the smallest. If you assume anything else about what a value "
+                    "'lowest first' or 'ascending' the smallest. An amount comes in either writing: 1.234,50 and 1,234.50 "
+                    "are both 1234.50, the last of the two signs is the decimal one. If you assume anything else about what a value "
                     "means, the program prints that assumption.")
 
     @classmethod
@@ -868,7 +895,7 @@ class Planner:
         return told
 
     def _model_plan(self, goal: str, context: AgentContext | None, intent: Any | None = None, retry_empty: bool = True,
-                    continuing: bool = False) -> list[PlanStep]:
+                    continuing: bool = False, failure: dict[str, Any] | None = None) -> list[PlanStep]:
         candidates = set(self._candidate_tools(goal))
         preferred_shell = getattr(intent, "entities", {}).get("preferred_shell")
         required_shell_tool = "powershell" if preferred_shell == "powershell" else "terminal" if preferred_shell == "cmd" else None
@@ -900,6 +927,8 @@ class Planner:
         from app.code_completion import code_task
         from app.intent.local_files import local_work_request
 
+        if "python_execute_code" in candidates and (work := local_work_request(goal)) and work.get("read_only") and self._ASKS_OF_CODE.search(goal):
+            prompt["rules"].append(self._CALL_RULE)
         if "write_file" in candidates and code_task(goal) and not local_work_request(goal):
             # "... fix it, write tests, run them" wrote median_fix.py into HAYAT's own top folder (live, 2026-12-16),
             # where a program named like a module ("random.py") would be imported in place of the real one.
@@ -939,6 +968,17 @@ class Planner:
                 # Live probes, 2026-12-16: tests the brain had just written expected "bcdf" from "abcdef", and the
                 # continuation returned no steps because the tests had run; right code was reported as failing.
                 later.append(self._FAILED_TEST_RULE)
+        if failure is not None:
+            # At the very end, with everything before it word for word as in the round before. Told as another goal it brought another choice of tools and another
+            # beginning: after every failed test the server read 7,000 to 11,000 tokens again, 16 to 25 seconds (sealed exam, 28 December 2026).
+            more = set(self._candidate_tools(failure["words"])) - candidates
+            fixes = [fix.get("text") for fix in getattr(context, "fixes", None) or [] if fix.get("text")]
+            prompt["after_a_failed_step"] = {
+                "failed_step": failure["step"], "error": failure["error"], **({"what_fixed_such_a_failure_before": fixes} if fixes else {}),
+                **({"more_tools": self._tools_told(more)} if more else {}),
+                "what_now": "Recover the goal from here. Find out from the error and the history why the step failed, then plan only what is still needed: the failed step put right or "
+                            "replaced, and what comes after it. Do not plan again what ran well, unless something has changed since, and never the failed call with the same arguments."}
+            candidates |= more
         if any(name.startswith('computer_') for name in candidates):
             prompt['rules'].extend([
                 'Prefer named application or browser operations with readback over coordinate guesses. Observe the target before desktop input and observe the application after it.',
@@ -1582,7 +1622,7 @@ class Planner:
         if not self.model:
             return []
         recovery_goal = f"Recover the original goal after this failed step. Original goal: {goal}. Failed step: {failed_step.to_dict()}. Error: {error}"
-        return self._model_plan(recovery_goal, context)
+        return self._model_plan(goal, context, getattr(context, "intent", None), failure={"step": failed_step.to_dict(), "error": error, "words": recovery_goal})
 
 
 #: Quality tiers a video request can ask for, best first; ultra is the default and the richest finish.

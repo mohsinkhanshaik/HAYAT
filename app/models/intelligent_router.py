@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import PROJECT_ROOT, load_settings
+from app.models.foundation import BUILDS
 from app.models.base import ModelError, ModelProvider
 from app.supervisor import CircuitBreaker
 from app.logging import log_swallowed
@@ -73,6 +74,10 @@ class BoundedFallbackProvider(ModelProvider):
 
     def list_models(self) -> list[str]:
         return [str(provider.model) for provider in self.providers]
+
+    @property
+    def takes_tools(self) -> bool:
+        return bool(self.providers) and all(getattr(provider, "takes_tools", False) for provider in self.providers)
 
     @property
     def context_length(self):
@@ -172,7 +177,7 @@ class IntelligentModelRouter:
         )
         identity = model_router.config.get("identity_model", {}) if hasattr(model_router, "config") else {}
         self.identity_model = str(identity.get("model") or "hayat:latest")
-        self.identity_base_model = str(identity.get("base_model") or "qwen4-35b-a3b-abliterated:ud-q4_k_xl")
+        self.identity_base_model = str(identity.get("base_model") or BUILDS[0])
         self.prefer_identity_within_score = max(
             0.0, min(float(routing.get("prefer_identity_within_score", 0.02)), 0.10)
         )
@@ -406,11 +411,13 @@ class IntelligentModelRouter:
         if self._inventory_cache and now - self._inventory_cache[0] < 30:
             return self._inventory_cache[1]
         rows = [dict(row) for row in self.storage.model_inventory().get("models", [])]
-        base = next((row for row in rows if row.get("model") == self.identity_base_model), None)
+        # A build of the same foundation counts for the others until it has been measured itself (app/models/foundation.py).
+        names = (self.identity_base_model, *(BUILDS if self.identity_base_model in BUILDS else ()))
+        base = next((row for name in names for row in rows if row.get("model") == name and row.get("benchmark_score")), None)
         identity = next((row for row in rows if row.get("model") == self.identity_model), None)
-        if identity is not None and not identity.get("benchmark_score") and base and base.get("benchmark_score"):
+        if identity is not None and not identity.get("benchmark_score") and base:
             identity["benchmark_score"] = dict(base["benchmark_score"]) | {
-                "inherited_from": self.identity_base_model,
+                "inherited_from": base["model"],
                 "evidence_kind": "foundation_inheritance_until_direct_benchmark",
             }
         self._inventory_cache = (now, rows)

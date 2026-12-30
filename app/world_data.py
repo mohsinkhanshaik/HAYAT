@@ -202,6 +202,10 @@ def _as_a_country_figure(asked: str, places: Sequence[str], today: date) -> dict
     return {"question": asked, "places": ["TWN" if place == "MNG" else place for place in like["countries"]], **{key: like[key] for key in ("year", "since", "until") if like.get(key)}}
 
 
+#: Countries by their letters that no other word is written like, also typed small; "us" is a word of its own.
+_LETTERS = frozenset({"uae", "uk", "usa"})
+
+
 def places_in(text: str) -> list[str]:
     """The countries and regions named in a sentence, as codes: "German" and "in Germany" are DEU, "the EU" is group:eu."""
     words = [(match[0], match.start()) for match in re.finditer(r"[^\W\d_][\w.'’-]*", text)]
@@ -216,7 +220,7 @@ def places_in(text: str) -> list[str]:
             after = words[first + length][0].casefold() if first + length < len(words) else ""
             if name.casefold() == "world" and after in {"war", "wars", "cup", "cups", "bank", "record", "records", "series", "championship", "championships", "health", "trade", "economic", "heritage"}:
                 continue
-            if len(name) <= 3 and not name.isupper() or name.casefold() in {"asian", "gulf"} or not (place := place_named(name) or place_named(re.sub(r"(?i)(?<=[a-z])s$", "", name)) if length == 1 else place_named(name)):
+            if len(name) <= 3 and not name.isupper() and name.casefold() not in _LETTERS or name.casefold() in {"asian", "gulf"} or not (place := place_named(name) or place_named(re.sub(r"(?i)(?<=[a-z])s$", "", name)) if length == 1 else place_named(name)):
                 continue
             taken |= set(part)
             if place not in [known for _at, known in found]:
@@ -233,17 +237,20 @@ def _elsewhere(asked: str) -> bool:
 
     words = re.findall(r"[^\W\d_][\w.'’-]*", asked)
     titled = sum(word[0].isupper() for word in words) > .6 * len(words)                       # "How Many People Die Of Malaria": capitals say nothing
-    left = [place_words for length in (4, 3, 2, 1) for at in range(len(words) - length + 1) if place_named(place_words := re.sub(r"['’]s?$", "", " ".join(words[at:at + length]))) and (len(place_words) > 3 or place_words.isupper())]
+    left = [place_words for length in (4, 3, 2, 1) for at in range(len(words) - length + 1) if place_named(place_words := re.sub(r"['’]s?$", "", " ".join(words[at:at + length]))) and (len(place_words) > 3 or place_words.isupper() or place_words.casefold() in _LETTERS)]
     rest = asked
     for known in left:
-        rest = re.sub(rf"(?<!\w){re.escape(known)}(?!\w)", " ", rest)
+        # The gap stays visible: "in Germany are from cancer" says nothing of Are, a town in Sweden. With the list of towns on the
+        # computer, 144 of 527 everyday questions about a country were taken for one about Are, Is, Were or Die (2026-12-25).
+        rest = re.sub(rf"(?<!\w){re.escape(known)}(?!\w)", " · ", rest)
     if not titled and any(word[0].isupper() and not word.isupper() and not _NAMES.match(re.sub(r"['’]s?$", "", word)) and word.casefold() not in _GROUP_ADJECTIVE and not place_named(re.sub(r"s$", "", word)) for word in re.findall(r"[^\W\d_][\w.'’-]*", rest)[1:]):
         return True
-    ordinary = re.compile(rf"(?i)(?:the\s+|an?\s+)?(?:{_CAUSE}|{_THING}|{_STUFF}|{_PEOPLE}|\w+(?:ing|tion|ment|ness|ture|ties)|(?:the\s+)?(?:world|oceans?|sea|air|atmosphere|past|future|womb|womb|total|general|history|schools?|colleges?|university|hospitals?|prisons?|jail|work|jobs?|bed|cars?|planes?|trains?|ships?|households?|homes?|families|cities|towns|villages|countries|terms|need|debt|care|time|years?|decades?|century))\b")
-    for match in re.finditer(r"(?i)\b(?:in|at|near|around)\s+(?!(?:the\s+)?(?:1[5-9]|20)\d\d)((?:[^\W\d_][\w.'’-]*)(?:\s+[^\W\d_][\w.'’-]*)?)(?=\s*(?:[?.!,]|$|\s(?:in|since|from|per|each|every|by|over|between|last|is|are|was|were|has|have|do|does|did)\b))", rest):
+    ordinary = re.compile(rf"(?i)(?:the\s+|an?\s+)?(?:die|{_CAUSE}|{_THING}|{_STUFF}|{_PEOPLE}|\w+(?:ing|tion|ment|ness|ture|ties)|(?:the\s+)?(?:world|oceans?|sea|air|atmosphere|past|future|womb|womb|total|general|history|schools?|colleges?|university|hospitals?|prisons?|jail|work|jobs?|bed|cars?|planes?|trains?|ships?|households?|homes?|families|cities|towns|villages|countries|terms|need|debt|care|time|years?|decades?|century))\b")
+    for match in re.finditer(r"(?i)\b(?:in|at|near|around)\s+(?!(?:the\s+)?(?:1[5-9]|20)\d\d)((?:[^\W\d_][\w.'’-]*)(?:\s+[^\W\d_][\w.'’-]*)?)(?=[\s·]*(?:[?.!,]|$|\s(?:in|since|from|per|each|every|by|over|between|last|is|are|was|were|has|have|do|does|did)\b))", rest):
         if not ordinary.match(match[1]) and (country_for(match[1]) or country_for(match[1].split()[0]) if " " not in match[1] else country_for(match[1])):
             return True
-    return False
+    behind = re.search(r"·\s*([^\W\d_][\w.'’-]*(?:\s+[^\W\d_][\w.'’-]*)?)\s*(?:[?.!,]|$)", rest)             # "in germany berlin"
+    return bool(behind and not ordinary.match(behind[1]) and (country := country_for(behind[1])) and country in map(country_for, left))
 
 
 def statistics_request(text: str, session: Any = None, messages: Sequence[dict[str, Any]] | None = None, *, today: date | None = None) -> dict[str, Any] | None:

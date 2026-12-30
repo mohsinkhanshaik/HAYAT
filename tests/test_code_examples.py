@@ -10,7 +10,7 @@ import pytest
 
 from app.agent.conversation import ConversationService
 from app.code_completion import unfinished_program
-from app.code_examples import Checked, Example, code_in, examples_in, hard_coded, note, run
+from app.code_examples import Checked, Example, code_in, examples_in, hard_coded, note, run, with_code
 from app.exact_working import before_closing_lines
 from app.memory.database import MemoryDatabase
 from app.models.base import ModelProvider, ModelResponse
@@ -155,6 +155,24 @@ def test_code_no_version_of_which_passes_is_not_called_finished(tmp_path):
     answer = chat.reply(ASKED)
     assert "it isn't right yet: double(5) gives 8 instead of 10 (1 of 2 come out right)." in answer
     assert len(model.calls) == 3                                 # the reply and two corrections, no more
+
+
+def test_the_second_correction_goes_rule_by_rule_and_keeps_the_form_of_the_reply(tmp_path):
+    """Asked the same twice, the brain wrote the same wrong program three times (29 December 2026)."""
+    working = "1. double(n) gives twice the number: `return n + 3` adds 3 instead.\n\n```python\ndef double(n):\n    return 2 * n\n```\nNow it is right."
+    chat, model, memory = _chat(tmp_path, WRONG_REPLY + "\n\nCONFIDENCE: 90", WRONG_REPLY + "\n\nCONFIDENCE: 90", working)
+    answer = chat.reply(ASKED + " End with the line: CONFIDENCE: <0-100>")
+    assert answer.startswith("Here it is:") and "return 2 * n" in answer and answer.endswith("CONFIDENCE: 90")
+    assert "adds 3 instead" not in answer and answer.count("```python") == 1
+    first, second = model.calls[1][-1].content, model.calls[2][-1].content
+    assert "every rule of the task" in second and "every rule of the task" not in first and "double(5) gives 8 instead of 10" in second
+
+
+def test_another_program_takes_the_place_of_the_one_in_the_reply():
+    examples = [Example("double(3)", 6)]
+    said = "First:\n\n```python\nimport math\n```\n\nThen:\n\n```python\ndef double(n):\n    return n + 3\n```\n\nThat is all."
+    assert with_code(said, "def double(n):\n    return 2 * n", examples) == said.replace("n + 3", "2 * n")
+    assert with_code("no program here", "def double(n):\n    return 2 * n", examples).startswith("```python\ndef double")
 
 
 def test_code_that_is_right_the_first_time_costs_no_further_call(tmp_path):

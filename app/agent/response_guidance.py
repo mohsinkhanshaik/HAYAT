@@ -7,6 +7,10 @@ from app.context_budget import ContextBudget
 from app.response_constraints import binary_only, sentence_constraint, word_constraint, word_count
 
 
+#: Up to here a limit of words means a short answer ("in under ten words"); above it, a text that must not get too long ("a letter, 200 words max"): that one keeps its form.
+LONG_LIMIT = 60
+
+
 def word_limit(text: str) -> int | None:
     """The word count the user set ("answer in under 10 words"), or None."""
     constraint = word_constraint(text)
@@ -25,6 +29,8 @@ def brief_guidance(text: str) -> str:
     limit = word_limit(text)
     if limit is not None:
         exact = word_constraint(text).exact
+        if limit > LONG_LIMIT and not exact:
+            return f"The user set a limit: at most {limit} words for the whole reply. Aim for about {round(limit * 0.85)}, and leave out what matters least instead of breaking off."
         return (f"The user set a hard limit: {'exactly' if exact else 'at most'} {limit} words. Count them. "
                 "Keep the actual answer, including its defining name or value; do not replace it with a generic "
                 "restatement of the question. Contractions count as one word; use uncontracted wording. "
@@ -140,14 +146,6 @@ def turn_guidance(text: str, modes: set[str]) -> str:
     """
     social = ContextBudget.classify(text) == "greeting"
     parts: list[str] = []
-    if (re.search(r'(?i)\bja(?:a)?d(?:oo?|u)\b', text)
-            and re.search(r'(?i)\b(?:film|movie|krish|krrish|rohit sharma)\b', text)):
-        parts.append(
-            'Reference for the mistaken film premise: Jaadoo is the fictional alien associated with Koi... Mil Gaya, '
-            'which stars Hrithik Roshan. Correct the film/actor mix-up gently and answer the actual call request. '
-            'The official Zee Music Company Jaadoo Jaadoo release identifies that movie and cast '
-            '(https://www.youtube.com/watch?v=ID7oIDuXtf4). This supplied reference is not a search performed this turn. '
-        )
     if re.search(r'(?i)\b(?:finance|wealth|net worth|asset|liabilit\w*|invest\w*|interest|inflation|econom\w*|return|profit|stock)\b', text):
         parts.append(
             "For finance/economics, separate wealth from income, price levels from rates of change, and nominal from "

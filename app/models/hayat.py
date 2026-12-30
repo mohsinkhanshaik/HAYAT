@@ -14,6 +14,7 @@ from uuid import uuid4
 import httpx
 
 from app.http_trust import verify_for
+from app.models.foundation import BUILDS, standing_in
 from app.config import PROJECT_ROOT
 
 
@@ -40,7 +41,7 @@ class HayatModelManager:
         # after the identity package is rebuilt on a new foundation.
         self.base_model = (
             str(base_model).strip() if base_model else
-            self._modelfile_base() or str(manifest.get("base_model") or "qwen4-35b-a3b-abliterated:ud-q4_k_xl")
+            self._modelfile_base() or str(manifest.get("base_model") or BUILDS[0])
         )
         self.state_root = self.project_root / "data" / "models" / "hayat"
         self.build_record = self.state_root / "build.json"
@@ -72,7 +73,7 @@ class HayatModelManager:
             "name": self.name,
             "installed": self.name in installed,
             "base_model": self.base_model,
-            "base_installed": self.base_model in installed,
+            "base_installed": standing_in(self.base_model, installed) in installed,
             "kind": manifest.get("kind", "ollama_custom_identity_model"),
             "weights": manifest.get("weights", "inherited_foundation_weights"),
             "modelfile": str(self.modelfile),

@@ -42,6 +42,13 @@ model_routing:
   # task beats HAYAT's by at least this much (0..1).
   consult_specialist_margin: 0.05
 executive_brain:
+  # When further brain calls look at an answer (a second opinion before it, questions to itself, a review after it):
+  # asked = only when the message asks for that ("double-check it", "are you sure?") or Adversarial is chosen by itself;
+  # always = on every hard question, as until 2026-12-28; never. Measured both ways in docs/core-brain-2026-12-28.md.
+  second_look: asked
+  # A question to be worked out from a file ("work out the timetable in rules.txt", "which month was best in sales.csv") is the brain's from the
+  # start: it reads and calculates in one conversation. false = a rule reads the file and a program is written apart, as until 2026-12-28.
+  figures_by_hand: true
   # Deep/adversarial substantive turns get a bounded skeptical review.
   # Both roles can use the same admitted local model, sequentially.
   dual_review_enabled: true

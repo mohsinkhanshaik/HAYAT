@@ -45,6 +45,8 @@ def _found(patterns: tuple[re.Pattern[str], ...], text: str) -> list[re.Match[st
 def _read(text: str) -> dict[str, Any] | None:
     """{"rate", "per", "wanted", "of", "time", "unit", "in", "currency"}, whichever are said; None when there is a figure or a word more."""
     plain = " ".join(str(text or "").replace("’", "'").split())
+    if len(plain) > 500:
+        return None                                                              # one short question is read here; a list of 2,000 numbers took 15 seconds
     rates, wanted, times = _found(_RATE, plain), _found(_WANTED, plain), list(_TIME.finditer(plain))
     if rates and not wanted and not times:
         wanted = [match for match in _ONCE.finditer(plain) if not any(match.start() < rate.end() and rate.start() < match.end() for rate in rates)]

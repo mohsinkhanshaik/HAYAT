@@ -31,6 +31,13 @@ WAYS_OUT = {
     "datetime's helper": "import _strptime~print(_strptime)",
     "the loaded modules": "import sys~print(sys.modules)",
     "the folder it runs in": "from . import runner~print(runner)",
+    "random's own import": "import random~print(random._os.getcwd())",
+    "the system's random numbers": "import random~print(random.SystemRandom())",
+    "the search path of time zones": "import zoneinfo~zoneinfo.reset_tzpath(['C:/Windows'])",
+    "a time zone from a file": "from zoneinfo import ZoneInfo~print(ZoneInfo.from_file)~print(open)",
+    "a checksum of a file": "import hashlib~print(hashlib.file_digest)",
+    "a module by __import__": "print(__import__('os').getcwd())",
+    "a part of a module by __import__": "print(__import__('collections')._sys)",
 }
 
 
@@ -123,7 +130,7 @@ def test_a_function_is_run_on_tests():
 
 
 def test_the_source_check_reads_every_place_a_name_can_stand():
-    assert check_source("import json") and "subprocess" not in ALLOWED_MODULES
+    assert check_source("import socket") and check_source("import csv, os") and "subprocess" not in ALLOWED_MODULES
     for code in ("def f(__globals__): ...", "f(__class__=3)", "global __builtins__", "x.__dict__", "def __getattr__(s, n): ...",
                  "__import__('os')", "x = (", "print(f'{x.__globals__}')", "del x.__dict__", "@x.__self__\ndef f(): ..."):
         assert check_source(code), code
@@ -131,3 +138,22 @@ def test_the_source_check_reads_every_place_a_name_can_stand():
                  "for __ in range(3): print(__name__)", "super().__init__()"):
         assert check_source(code) is None, code
     assert "EXPOSED" in SNIPPET
+
+
+@pytest.mark.parametrize("code, printed", [
+    ("from zoneinfo import ZoneInfo\nfrom datetime import datetime\nprint(datetime(2027, 7, 1, 9, tzinfo=ZoneInfo('Europe/Lisbon')).astimezone(ZoneInfo('Asia/Kolkata')).hour)", "13"),
+    ("import random\nrandom.seed(3)\nprint(len({random.randint(1, 6) for _ in range(200)}))", "6"),
+    ("import hashlib, unicodedata\nprint(hashlib.md5(b'a').hexdigest()[:6], unicodedata.name('\u00e9'))", "0cc175 LATIN SMALL LETTER E WITH ACUTE"),
+    ("start = 5\nprint(start + __import__('math').isqrt(16))", "9"),
+    ("print('first')\nif True: exit()\nprint('second')", "first"), ("import sys\nprint('first')\nsys.exit(0)", "first")])
+def test_calculation_modules_and_harmless_ways_of_writing(code, printed):
+    """Each of these was refused, and the brain wrote its whole program again; without time zones it went by offsets out of its head (28 December 2026)."""
+    assert run_snippet(code).strip() == printed
+
+
+def test_the_plain_form_changes_nothing_else():
+    from app.compute_sandbox import in_plain_form
+
+    for code in ("print('exit()')", "exit_code = 3\nprint(exit_code)", "def quit_all(): return 1\nprint(quit_all())", "x = '__import__(os)'", "if x: exit_now()"):
+        assert in_plain_form(code) == code
+    assert in_plain_form("total = __import__('os')") == "total = __import__('os')"

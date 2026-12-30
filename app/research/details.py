@@ -75,7 +75,9 @@ def subject_of(question: str) -> str:
 
 def _searches(subject: str, statements: Sequence[str]) -> list[str]:
     """The subject alone, and with the words the sentences in doubt are about, without their figures: these may be wrong."""
-    known = _stems(subject)
+    from app.identity import IDENTITY
+
+    known = _stems(subject) | _stems(f"{IDENTITY.owner} {IDENTITY.owner_short}")                  # a reply that says somebody's name is not about them
     counted: Counter[str] = Counter()
     for statement in statements:
         for word in dict.fromkeys(re.findall(r"[^\W\d_][\w'’-]{3,}", statement)):

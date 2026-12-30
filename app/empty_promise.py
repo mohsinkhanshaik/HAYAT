@@ -33,6 +33,40 @@ _SOMEONE_ELSES_WORDS = re.compile(
     r"(?i)\b(?:write|draft|compose|word|phrase|rewrite|rephrase|translate|role-?\s?play|pretend|act\s+as|imagine|continue\s+the|finish\s+the)\b|\b(?:story|poem|song|lyrics|dialogue|dialog|script|scene|joke|e-?mail|message|reply\s+to|caption|quote)\b")
 
 
+#: Said to the brain when its reply only offers what was asked for.
+DO_IT = ("You were asked to do this, and your reply only offers to. Do it now, completely, in this reply, from what stands above and from what you know. "
+         "Ask nothing and offer nothing back.")
+_OFFERS = re.compile(r"(?i)\b(?:want\s+me\s+to|(?:shall|should|can|may)\s+i|would\s+you\s+like\s+(?:me\s+to|an?\b|the\b|that|this)|do\s+you\s+want\s+(?:me\s+to|an?\b|that|this)|say\s+(?:yes|the\s+word))\b")
+_COULD = re.compile(r"(?i)\bi(?:\s+can|\s+could|'d|\s+would|'ll|\s+will)\b")
+#: What words can do at once. "Send it" or "install it" may well need a question first.
+_WORDS_DO_IT = re.compile(r"(?i)\b(?:prepare|write|plan|draft|design|compare|explain|summari[sz]e|list|teach|calculate|work\s+out|translate|advise|suggest|recommend|"
+                          r"help\s+me|tell\s+me|give\s+me|show\s+me\s+how|make\s+(?:me\s+)?(?:an?\s+)?(?:\w+\s+){0,2}(?:list|plan|schedule|table|menu|summary))\b")
+
+
+def only_offered(text: str, request: str) -> bool:
+    """Whether a reply hands the request back as an offer: "prepare me for the interview" got "I can build you a full interview pack ... Want me to
+    build that pack now?" (2026-12-28). A long reply that ends with a further offer has done its work."""
+    said = _sentences(text)
+    if len(said) < 2 or len(str(text).split()) > 110 or not _WORDS_DO_IT.search(str(request or "")):
+        return False
+    return said[-1].endswith("?") and bool(_OFFERS.search(said[-1])) and any(_COULD.search(sentence) for sentence in said[:-1])
+
+
+#: Said to the brain when its reply to a piece of work is a thought on the way.
+GO_ON = ("That was a thought on the way, not an answer, and nobody sees anything else. Go on now: if something in the program looked wrong, correct it and run it. "
+         "Then write the whole reply, with the result first and without a word about the way there.")
+_ON_THE_WAY = re.compile(
+    r"(?i)^\W*(?:(?:okay|ok|so|now|first|wait|hmm|actually|but|then)\W+)*(?:let\s+me|let's|i(?:'ll|\s+will|\s+(?:just\s+)?need\s+to|\s+should|\s+have\s+to))\s+(?:(?:just|now|quickly|first|manually|also|go\s+ahead\s+and)\s+)*"
+    r"(?:trace|re-?trace|check|verify|look|re-?check|recalculate|re-?calculate|re-?run|re-?do|run|fix|correct|debug|try|go\s+(?:through|back|over)|walk|work|compute|calculate|count|see|think|investigate|step|figure)\b")
+
+
+def on_the_way(text: str) -> bool:
+    """Whether a reply stops in the middle of its own work: "The late hours are 0 for all shifts, which seems wrong. Let me trace through the first shift manually: 15:00 to 23:00 should have 1 hour of late time."
+    stood there as the answer to how much somebody is paid for the week (on the screen, 30 December 2026)."""
+    said = _sentences(text)
+    return bool(said) and not said[-1].endswith("?") and len(str(text).split()) < 160 and _ON_THE_WAY.search(said[-1]) is not None
+
+
 def _sentences(text: str) -> list[str]:
     """The sentences outside code blocks, quotes and lists, in their order."""
     plain = re.sub(r"```.*?(?:```|$)", "\n¤\n", str(text or "").replace("’", "'"), flags=re.S)

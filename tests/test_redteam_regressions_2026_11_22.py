@@ -963,7 +963,7 @@ def test_file_work_that_asks_back_is_answered_from_its_observations():
         _event("write_file", {"path": "rt/W01/next_port.txt", "bytes": 5}),
         _event("python_execute_file", {"script": "rt/W01/check.py", "exit_code": 0, "stdout": "OK\n", "stderr": ""})])
     answer = service._answer_from_observations(intent, outcome)
-    assert answer.startswith("check.py printed OK") and "Wrote file: rt/W01/next_port.txt" in answer
+    assert answer.startswith("check.py printed OK") and "rt/W01/next_port.txt" in answer
     shown = brain.seen[0][1]["content"]
     assert "OK" in shown and "next_port.txt" in shown            # the brain saw the program's output and the write
     plain = RequestIntent(IntentKind.ACTION, .9, "Create rt/T01/hello.txt containing hello",

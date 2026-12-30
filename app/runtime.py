@@ -34,6 +34,7 @@ from app.video import VideoAnalyzer, register_video_tools
 from app.memory.compaction import MemoryCompactor
 from app.context_budget import ContextBudget
 from app.models.council import Council
+from app.models.foundation import BUILDS
 from app.models.escalation import Escalation, load_escalation
 from app.recovery import CrashRecovery
 from app.selfimprove import SelfImprovement
@@ -570,6 +571,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     from app.windows.download_watch import DownloadWatch, register_download_watch_tools
     download_watch = DownloadWatch(lambda: own_files.home_folder("downloads"))
     register_download_watch_tools(registry, download_watch)
+    # "Volume 30", "lock my computer", "how much battery is left?" (app/windows/computer_basics.py).
+    from app.windows.computer_basics import register_computer_basics_tools
+    register_computer_basics_tools(registry)
     from app.tools.business import BusinessLedger, register_business_tools
     from app.tools.products import ProductStore, register_product_tools
     products = ProductStore(
@@ -1081,6 +1085,14 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
                                        classification_model or model, reasoning_model or model,
                                        retrieve_context, select_conversation_model)
     conversation.answer_model_name = intelligent_router.identity_model
+    from app.agent.hands import Hands
+    from app.models.prompt_cache import PRIMER
+    from app.nervous_system import BODY as body
+
+    # The brain finds and uses HAYAT's tools itself (app/agent/hands.py); the model server reads ahead only while nothing is worked on.
+    conversation.hands = Hands(agent, session=lambda: conversation.session_id)
+    agent.hand_over = conversation.offered_functions() is not None
+    PRIMER.busy = lambda: body.focused
     # An ordinary reply carries only a summary of the runtime state; read just that, not the whole machine.
     conversation.state_summary_supplier = lambda: {**state.summary(), "helper_roles": manager.roles()}
     conversation.tool_reference = lambda text: tool_reference(registry, tool_understanding, text)
@@ -1138,6 +1150,10 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     # held-out tool recall 90% -> 95%. Their vectors are prepared in the background so no request waits for it.
     from app.tools.relevance import use_embeddings
     semantic_tools = use_embeddings(embeddings.active, memory.path.parent.parent / "embeddings" / "tool-vectors.json")
+    # And by what people say when they need each one, learned from examples (app/tools/chooser.py), with what came of the owner's own requests.
+    from app.tools.chooser import use_chooser
+
+    use_chooser(embeddings.active, memory.path.with_name("tool_examples.db"))
     if start_background_services:
         def warm_tools() -> None:
             if semantic_tools is not None:
@@ -1199,6 +1215,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
                                    deep_turns=bool(brain_settings.get('review_deep_turns', True)))
     runtime.inquiry = SelfInquiry(runtime.executive, scope=str(brain_settings.get('self_inquiry', 'deep_turns')))
     conversation.executive, conversation.dual_brain = runtime.executive, runtime.dual_brain
+    conversation.second_look = str(brain_settings.get('second_look', 'asked')).lower()
+    conversation.code_by_hand = bool(brain_settings.get('code_by_hand', False))
+    conversation.figures_by_hand = bool(brain_settings.get('figures_by_hand', True))
     conversation.inquiry = runtime.inquiry
     agent.executive = runtime.executive
 
@@ -1230,6 +1249,11 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     from app.models.model_search import ModelSearch, register_model_search_tools
     from app.research.site_status import SiteStatus, register_site_status_tools
     register_model_search_tools(registry, ModelSearch(lambda url: research.fetcher.get_json(url)))
+    # Once a month, while idle: new models that fit this computer, and anything new for the brain HAYAT has (app/models/model_watch.py).
+    from app.models.model_watch import ModelWatch, register_model_news
+    runtime.model_watch = ModelWatch(lambda url: research.fetcher.get_json(url), memory.path.with_name("model_watch.db"),
+                                     lambda: str((router.config.get("identity_model") or {}).get("base_model") or getattr(runtime.model, "model", "")))
+    register_model_news(registry, runtime.model_watch)
     register_site_status_tools(registry, SiteStatus(lambda: research.fetcher))
     # "What is India's GDP?", "which countries have the most people?": the World Bank's figures (app/country_figures.py).
     from app.country_figures import CountryFigures, register_country_figures_tools
@@ -1265,7 +1289,7 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     ollama_settings = router.config.get("providers", {}).get("ollama", {})
     runtime.hayat_model = HayatModelManager(
         name=str((router.config.get("identity_model") or {}).get("model") or "hayat:latest"),
-        base_model=str((router.config.get("identity_model") or {}).get("base_model") or "qwen4-35b-a3b-abliterated:ud-q4_k_xl"),
+        base_model=str((router.config.get("identity_model") or {}).get("base_model") or BUILDS[0]),
         base_url=str(ollama_settings.get("base_url", "http://localhost:11434")),
     )
     runtime.training_lifecycle = PrivateFineTuneLifecycle(training)
@@ -1557,6 +1581,9 @@ def build_runtime(interactive_approvals: bool = False, use_model: bool = True,
     runtime.portfolio, runtime.money_desk = portfolio, money_desk
     runtime.voice = VoiceManager(runtime, settings.get("voice", {}))
     runtime.state.voice = runtime.voice
+    # "Mute" alone is HAYAT's own voice while that is on or speaking, "unmute" also when it was muted; otherwise the computer's sound.
+    intent_router.own_voice = lambda undo=False: bool(runtime.voice.status().get("enabled") or getattr(runtime.voice.tts, "is_speaking", False)
+                                                      or undo and runtime.voice.muted)
     runtime.brain_mesh = BrainMesh(runtime)
     register_brain_mesh_tools(registry, runtime.brain_mesh)
     runtime.metacognition = AdaptiveControlPlane(runtime)

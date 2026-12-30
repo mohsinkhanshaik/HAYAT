@@ -52,6 +52,10 @@ def changes(history: Sequence[dict[str, Any]]) -> list[Change]:
     found: dict[str, Change] = {}
     for event in history:
         tool, arguments, output, passed = _record(event)
+        for one in event.get("changed") or []:                          # by a program, in a file that was read before (app/agent/core.py)
+            place = one["path"].replace("\\", "/").casefold()
+            earlier = found.get(place)
+            found[place] = Change(Path(one["path"]).name, "\n".join(filter(None, [earlier.before if earlier else "", one["before"]])), "\n".join(filter(None, [earlier.after if earlier else "", one["after"]])))
         told = str(output.get("path") or arguments.get("path") or "")
         place = told.replace("\\", "/").casefold()
         if not passed or not place:

@@ -1,12 +1,39 @@
-# Devices and location
+# This computer: devices, volume, lock, battery and location
 
-HAYAT reads both of these from the computer. It does not recall or estimate them.
+HAYAT reads all of these from the computer. It does not recall or estimate them.
 
 ## What is plugged in
 
 Say "list my devices", "what devices are connected to this computer" or "show bluetooth devices".
 
 `list_devices` reads Windows Plug and Play, the same list Device Manager shows. It groups devices into cameras, microphones and speakers, Bluetooth, USB, displays and graphics, printers and scanners, network adapters, keyboards and mice, drives, battery and ports. It hides Windows plumbing such as enumerators, WAN miniports and Bluetooth service stubs, names any device that reports a problem, and shows the battery level. Listing a device opens nothing, so the camera light stays off. Permission: `system_read`.
+
+## Volume, lock and battery
+
+Added 25 December 2026. Code: [app/windows/computer_basics.py](../app/windows/computer_basics.py).
+
+```text
+Turn the volume up          Turn it down a bit       A bit more                  Volume 30
+Mute the computer           Unmute the computer      How loud is it?             There's no sound
+Lock my computer            Is my computer locked?   Lock the computer and mute the sound
+How much battery is left?   Is it charging?          How long will my battery last?   How's my battery health?
+```
+
+A rule reads these sentences, so the answer comes in a fraction of a second and the language model has no part in it. What the reply says is
+read back from Windows afterwards.
+
+- **Volume** (`volume_read`, `volume_set`). "A bit" is 5 points of 100, a plain "up" or "down" 10, "a lot" 25. It is the volume of the
+  speakers or headphones that play now. Louder switches a muted sound on again, as the volume keys do. "Mute" alone is HAYAT's own voice while
+  that is on, and the computer's sound otherwise; the reply says which.
+- **Lock** (`lock_computer`). It locks only for your own sentence or click, at the computer or from your phone. A plan of the language model, a
+  page that was read or work in the background that asks for it is refused. The reply says "locked" only once Windows shows the lock screen.
+  HAYAT can't unlock the computer, and it can't lock it at a later time: it says so and offers a reminder. "Lock it" works right after a request about the computer.
+- **Battery** (`battery_status`). How full it is, whether it is plugged in and charging, the time left when Windows has an estimate, and the time
+  until it is full at the present speed. A computer without a battery is told so. "Battery health" compares what the battery holds with what it
+  held when new, from Windows' own battery report; the report is deleted as soon as it is read.
+
+"Turn it down" right after a question about an offer or the heating is about that, and "what's the volume?" after a share price is about the
+shares. Permissions: reading is `system_read`, changing the volume `media_control`, locking `computer_input`.
 
 ## Where this computer is
 

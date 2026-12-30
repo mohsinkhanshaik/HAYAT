@@ -145,6 +145,19 @@ def test_a_paragraph_copied_from_the_last_reply_is_dropped():
     assert drop_repeated_paragraphs(answer, previous) == "Understood, Mohsin. English only from now on."
     assert drop_repeated_paragraphs(copied, previous) == copied          # never leaves nothing
     assert drop_repeated_paragraphs("New answer.", previous) == "New answer."
+    assert drop_repeated_paragraphs(answer, previous, "speak English please") == "Understood, Mohsin. English only from now on."
+
+
+def test_what_was_asked_for_stays_when_the_last_reply_had_told_it_already():
+    """The sentence with both prices was cut from the answer to the question for them (28 December 2026)."""
+    prices = "Kestrel costs you about $1.94 per GB, while Brisk costs about $0.97 per GB."
+    advice = "Kestrel only makes sense if you actually need all 50 GB every month and would otherwise run out on Brisk's 10 GB."
+    previous = f"{prices}\n\nSo Brisk gives you more data for your money. {advice}"
+    asked = "how much does each one cost per GB?"
+    assert drop_repeated_paragraphs(f"{prices}\n\n{advice}", previous, asked) == f"{prices}\n\n{advice}"
+    # What answers it stands there anew: the copy above it goes, as before.
+    anew = "20 GB on Brisk would cost $19.40, at the same price per GB."
+    assert drop_repeated_paragraphs(f"{prices}\n\n{anew}", previous, "how much would 20 GB cost on Brisk?") == anew
 
 
 # ------------------------------------------------------------------ the whole turn

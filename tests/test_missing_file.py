@@ -101,3 +101,18 @@ def test_reading_goes_on_with_the_closest_name_and_says_so(files, tmp_path):
     reply = rt.assistant.handle("Read docs/q3-summary.txt")
     assert reply.display_response.startswith("There's no q3-summary.txt in docs, so I used q3_summary.txt, the closest name there.")
     assert "a\nb" in reply.display_response and reply.intent.intent is not IntentKind.CONVERSATION
+
+
+def test_a_file_that_moved_is_looked_for_before_anyone_is_asked(tmp_path):
+    """The folder's README said where the figures had gone, and HAYAT asked "Which one do you mean?" (discovery exam, 28 December 2026)."""
+    from types import SimpleNamespace
+
+    (tmp_path / "april").mkdir()
+    (tmp_path / "april" / "README.txt").write_text("The figures moved to ../archive.", encoding="utf-8")
+    (tmp_path / "april" / "costs_2025.csv").write_text("a,b\n", encoding="utf-8")
+    permissions = SimpleNamespace(project_root=tmp_path, allowed_roots=lambda: [tmp_path], validate_project_path=lambda path: path)
+    files = SimpleNamespace(permissions=permissions, find=lambda name: [])
+    gone = check("Open april/figures.csv and tell me what we spent in total", files)
+    assert gone is not None and "README.txt" in gone.look_around() and gone.look_around().startswith("There is no figures.csv in april")
+    assert check("Open april/cost_2025.csv and tell me the total", files).look_around() == ""                  # a name close by: asked, or read right away
+    assert check("Delete april/figures.csv", files).look_around() == ""                                        # something is to be changed: asked first

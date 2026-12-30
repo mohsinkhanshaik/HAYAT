@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import load_settings, load_yaml
+from app.models.foundation import standing_in
 from app.models.base import ModelProvider
 from app.models.cloud import AnthropicProvider, GeminiProvider, OpenAIProvider
 from app.models.local import OllamaProvider, OpenAICompatibleProvider
@@ -132,9 +133,9 @@ class ModelRouter:
             if provider and not self.cost_policy.provider_allowed(requested, getattr(provider, "base_url", None)):
                 return None
             selected = copy(provider) if provider else None
-            if selected and selection.get("model"):
-                selected.model = selection["model"]
             names = self.available().get(requested, [])
+            if selected and selection.get("model"):
+                selected.model = standing_in(selection["model"], names)
             return selected if selected and self._model_present(requested, getattr(selected, 'model', ''), names) else None
         for name in ("ollama", "lm_studio", "colibri", "openai", "anthropic", "gemini"):
             if name not in self.providers:
@@ -145,11 +146,11 @@ class ModelRouter:
             if name in {"openai", "anthropic", "gemini"} and not getattr(provider, "api_key", ""):
                 continue
             names = self.available().get(name, [])
-            desired = selection.get('model') or getattr(provider, 'model', '')
+            desired = standing_in(selection.get('model') or getattr(provider, 'model', ''), names)
             if self._model_present(name, desired, names):
                 selected = copy(provider)
                 if selection.get("model"):
-                    selected.model = selection["model"]
+                    selected.model = desired
                 return selected
         return None
 

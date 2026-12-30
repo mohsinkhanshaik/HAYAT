@@ -66,3 +66,17 @@ def test_dividing_by_zero_and_giants_are_said_plainly():
     with pytest.raises(ValueError, match="within 1e100"):
         evaluate("10**101")
     assert evaluate("factorial(52) / factorial(50)") == 2652
+
+
+@pytest.mark.parametrize("expression, value", [
+    ("sum(range(5, 111, 5))", 1265), ("sum(n * n for n in range(1, 11))", 385), ("sum(n for n in range(1, 101) if n % 7 == 0)", 735), ("sum([1.1, 2.2])", 3.3),
+    ("max(2 * n - 1 for n in [3, 9, 2])", 17), ("mean(range(1, 10))", 5)])
+def test_a_row_of_numbers_may_be_given_as_a_range(expression, value):
+    """"sum(range(5, 111, 5))" was refused, and the brain wrote the twenty-two numbers out by hand (sealed exam, 28 December 2026)."""
+    assert evaluate(expression) == value
+
+
+@pytest.mark.parametrize("expression", ["sum(range(10 ** 9))", "sum(x for x in y)", "range(3)", "sum(range(1, 5, 0))", "sum(range(0.5, 3))", "sum(n for n in range(3) if n)", "sum(open(n) for n in range(3))"])
+def test_a_range_stays_arithmetic(expression):
+    with pytest.raises(ValueError):
+        evaluate(expression)

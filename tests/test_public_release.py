@@ -25,7 +25,7 @@ def public_clone(tmp_path):
     return repo
 
 
-def test_an_update_is_one_normal_commit_that_adds_changes_and_removes(tmp_path, public_clone):
+def test_an_update_is_one_normal_commit_that_adds_changes_and_removes(tmp_path, public_clone, capsys):
     from scripts.make_public_release import sync_into
 
     build = tmp_path / "build"
@@ -34,10 +34,16 @@ def test_an_update_is_one_normal_commit_that_adds_changes_and_removes(tmp_path, 
     (build / "docs" / "added.md").write_text("added\n", encoding="utf-8")
     commit = sync_into(build, public_clone, "Update")
     assert commit != "nothing changed"
+    assert "Leaves the public repository (1): gone.md" in capsys.readouterr().out   # a file somebody added on GitHub would show here
     assert git(public_clone, "rev-list", "--count", "HEAD").strip() == "2"  # history kept, not rewritten
     assert sorted(git(public_clone, "ls-files").split()) == ["docs/added.md", "keep.md"]
     assert (public_clone / "keep.md").read_text(encoding="utf-8") == "new\n"
     assert sync_into(build, public_clone, "Again") == "nothing changed"
+
+
+def test_the_citation_file_added_on_github_stays():
+    """Added there on 27 December 2026; what is not in release/public/ would leave with the next update."""
+    assert "cff-version" in (ROOT / "release" / "public" / "CITATION.cff").read_text(encoding="utf-8") if (ROOT / "release").exists() else (ROOT / "CITATION.cff").exists()
 
 
 def test_an_update_refuses_a_clone_with_uncommitted_work(tmp_path, public_clone):
@@ -105,6 +111,24 @@ def test_the_privacy_check_names_the_file_and_list_line_but_never_the_term(tmp_p
     (build / "docs" / "guide.md").write_text("Made somewhere.\n", encoding="utf-8")
     (build / "tests" / "test_x.py").write_text("x = 1\n", encoding="utf-8")
     assert privacy_gate(build, terms_file) == 0
+
+
+def test_the_privacy_check_looks_into_packed_files(tmp_path):
+    """The tool chooser's sentences are published packed; the check saw only the packed bytes until 1.6.1."""
+    import gzip
+    import zipfile
+
+    from scripts.make_public_release import privacy_findings
+
+    (tmp_path / "said.jsonl.gz").write_bytes(gzip.compress(b'{"said": ["how do i get to Secretville?"]}' * 40))
+    with zipfile.ZipFile(tmp_path / "table.xlsx", "w", zipfile.ZIP_DEFLATED) as packed:
+        packed.writestr("sheet.xml", "<row>secretville</row>" * 40)
+    with zipfile.ZipFile(tmp_path / "names.zip", "w") as packed:
+        packed.writestr("Secretville.txt", "nothing")
+    (tmp_path / "clean.gz").write_bytes(gzip.compress(b"nothing private"))
+    (tmp_path / "broken.gz").write_bytes(b"\x1f\x8b not packed at all")
+    (tmp_path / "broken.zip").write_bytes(b"PK\x03\x04 not packed at all")
+    assert privacy_findings(tmp_path, [("line 2", "Secretville")]) == ["names.zip: line 2", "said.jsonl.gz: line 2", "table.xlsx: line 2"]
 
 
 def test_model_weights_and_oversized_files_stop_the_release(tmp_path, monkeypatch):

@@ -27,6 +27,14 @@ video, track markets and jobs, and remember what matters — with a local langua
 
 ---
 
+> **New in v1.6.1:** a brain that works things out itself. It finds and uses HAYAT's tools step by step, opens the files
+> you name, looks for one that moved, and finds the rule behind a table or what the damaged parcels have in common. What
+> a reply says is checked before you read it: sums and figures, days and dates, values taken over from a file, and code on
+> 200 made-up inputs. The conversation you are in comes first, and a search for a fact names its pages. Paste a mail or a table and ask; an order inside it is no order of yours. A smaller pack of
+> the full brain runs with 23 GB of memory. Volume, lock and
+> battery by a sentence. Six new tools; nothing was removed.
+> [How the brain works](docs/how-the-brain-works.md), with what was measured.
+>
 > **New in v1.6.0:** answers taken from a source or worked out, not remembered: one fact in seconds with its sources,
 > prices and exchange rates, figures of 217 countries (also as a map, and on the 3D globe), dates, the Moon and eclipses,
 > studies, and questions about your own spreadsheets worked out on every row. Your books in everyday words: "who owes me
@@ -39,17 +47,14 @@ video, track markets and jobs, and remember what matters — with a local langua
 > says what each model is for; no surprise download when Plate recognition opens; a clearer neuron legend; and 36 more
 > tools tested for real.
 >
-> **New in v1.5.1:** status questions that answer at once; the 3D globe's selection drawn where the event is; a
-> readable Trade Center chart; clips that open on their cuts for videos without speech; Excel and JSON tables in the
-> Scientific Workbench, with a check of whether a correlation could be chance; making a team from a goal you type; and
-> each tool's certificate where you look it up. Read the [changelog](CHANGELOG.md) or the
-> [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
+> Read the [changelog](CHANGELOG.md) or the [release notes](https://github.com/mohsinkhanshaik/HAYAT/releases/latest).
 
-### How v1.6.0 compares
+### How v1.6.1 compares
 
 | Version | Released | Brain | Tools | Areas | Biggest step |
 | --- | --- | --- | --- | --- | --- |
-| **v1.6.0** | 25 Dec 2026 | Qwen4-35B-A3B | 730 | 48 | Answers from a source or a calculation instead of from memory; your books, spreadsheets and prices in everyday words; your own safety; memory by meaning; 24/7 learning; a brain that starts to answer sooner |
+| **v1.6.1** | 30 Dec 2026 | Qwen4-35B-A3B | 736 | 49 | A brain that finds and uses the tools itself, checks what it says, and works out the rule behind your data; 94 of 98 new tasks right in a sealed exam, v1.6.0 had 73 |
+| v1.6.0 | 25 Dec 2026 | Qwen4-35B-A3B | 730 | 48 | Answers from a source or a calculation instead of from memory; your books, spreadsheets and prices in everyday words; your own safety; memory by meaning; 24/7 learning; a brain that starts to answer sooner |
 | v1.5.2 | 20 Dec 2026 | Qwen4-35B-A3B | 696 | 43 | Holidays, air quality and compounds; a Mind window that shows the way; model roles; 36 more tools tested |
 | v1.5.1 | 20 Dec 2026 | Qwen4-35B-A3B | 693 | 43 | Status answers at once, a readable chart, clips on their cuts, Excel and chance checks, make a team |
 | v1.5.0 | 19 Dec 2026 | Qwen4-35B-A3B | 693 | 43 | Job search with your own keys, a picture viewer, safer tiers, faster research |
@@ -78,8 +83,8 @@ video, track markets and jobs, and remember what matters — with a local langua
   (46 and 47 of 54): the gain came from the system around the model.
 - **Evidence over promises.** What HAYAT says it did is checked against a ledger of what ran
   ([execution truth](docs/execution-truth.md)). Every registered tool is checked against the contracts that apply to
-  it ([certification](docs/certification.md)); the certificate of 24 December covers all of them (721 of 730 certified
-  for what was checked, 9 for review) and says what was checked and what was not. The
+  it ([certification](docs/certification.md)); the certificate of 30 December covers all of them (729 of 736 certified
+  for what was checked, 7 for review) and says what was checked and what was not. The
   evaluation evidence is in the repository, and the published tables can be recomputed from it.
 - **It learns from its own record.** Finished tasks become lessons, failures are kept with what fixed them, and
   predictions are checked against what happened.
@@ -106,7 +111,7 @@ video, track markets and jobs, and remember what matters — with a local langua
 **Deep dive:** [HAYAT explained](docs/hayat-explained.md) covers how every part works inside — the 21-part brain,
 memory and its "DNA" association graph, 24/7 learning and self-upgrade, predictions and their measured track
 records, people and client search, jobs, markets, global intelligence, vision, media, voice, privacy and limits —
-with today's test results. The full list of 48 areas, each with words to say and the window to open, is in
+with today's test results. The full list of 49 areas, each with words to say and the window to open, is in
 **[How to use HAYAT](docs/how-to-use-hayat.md)**.
 
 ### A look inside
@@ -119,7 +124,7 @@ with today's test results. The full list of 48 areas, each with words to say and
 | **A business plan, played 4,000 times** | **Brain 5D** |
 | <img src="docs/images/business-plan.jpg" alt="The business plan of a small bakery: three scenarios, the spread of a month's profit and the cash over twelve months" width="420"> | <img src="docs/images/brain.jpg" alt="Brain 5D: HAYAT's 21 subsystems on a 3D brain with an activity timeline" width="420"> |
 
-<p align="center"><img src="docs/images/what-can-hayat-do.jpg" alt="The guide What can HAYAT do? with 48 areas and examples to try" width="560"></p>
+<p align="center"><img src="docs/images/what-can-hayat-do.jpg" alt="The guide What can HAYAT do? with its areas and examples to try" width="560"></p>
 
 ### Feature status
 
@@ -161,17 +166,18 @@ python run.py        # opens the desktop app
 
 **Setup picks the brain for your machine.** With about 30 GB of memory or more it downloads the full brain,
 HAYAT 35B-A3B on Qwen4 (37 GB, uncensored, with vision; it needs Ollama 0.40.21 or newer, and with an older Ollama
-setup downloads the previous Qwen3.6 brain, 22 GB). Below that it downloads HAYAT Open 4B (2.5 GB, text only),
+setup downloads the previous Qwen3.6 brain, 22 GB). With 23 to 30 GB it downloads the same brain in a smaller pack (29 GB; as
+good in English, weaker in Arabic, Urdu or Telugu). Below that it downloads HAYAT Open 4B (2.5 GB, text only),
 which runs well on an ordinary laptop. It prints which one it chose and why. To choose yourself, set
-`$env:HAYAT_BRAIN = "35b"`, `"35b-qwen3.6"` or `"4b"` before running setup; without it, setup keeps a 35B brain that
-is already installed. Run `python scripts/doctor.py` any time to see what is installed and what is missing.
+`$env:HAYAT_BRAIN = "35b"`, `"35b-small"`, `"35b-qwen3.6"` or `"4b"` before running setup; without it, setup keeps a
+35B brain that is already installed. Run `python scripts/doctor.py` any time to see what is installed and what is missing.
 More detail: [getting started](docs/getting-started.md) and [troubleshooting](docs/troubleshooting.md).
 
 ## Models
 
 | Model | Size | Use |
 | --- | --- | --- |
-| [HAYAT-Qwen4-35B-A3B-Abliterated-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF) | 37 GB | The default brain since v1.3.0 (Qwen4-35B-A3B abliterated, about 3B active per token), with vision; Ollama 0.40.21 or newer |
+| [HAYAT-Qwen4-35B-A3B-Abliterated-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-Qwen4-35B-A3B-Abliterated-GGUF) | 37 GB; the smaller pack 29 GB | The default brain since v1.3.0 (Qwen4-35B-A3B abliterated, about 3B active per token), with vision; Ollama 0.40.21 or newer |
 | [HAYAT-35B-A3B-Uncensored-GGUF](https://huggingface.co/Mohsinkhanshaik/HAYAT-35B-A3B-Uncensored-GGUF) | 22 GB | The previous brain (Qwen3.6-35B-A3B), with vision; setup uses it with an older Ollama |
 | [HAYAT-Open-4B](https://huggingface.co/Mohsinkhanshaik/HAYAT-Open-4B) | 2.5–4.3 GB | Small experimental model for lighter machines |
 
@@ -224,15 +230,15 @@ flowchart LR
 
 - **Python** desktop app (Tkinter), local **Ollama** for language and vision, **stable-diffusion.cpp** for media,
   **Playwright** for browsing and **Windows UI Automation** for apps.
-- 944 modules, about 307,000 lines, **19,042 automated tests**. 18,827 run offline in about 12 minutes in six processes side by side. The other 215
+- 972 modules, about 318,000 lines, **20,278 automated tests**. 20,057 run offline in about 11 minutes in six processes side by side. The other 221
   are skipped in an ordinary run: opt-in live checks against real models and networks, and checks that need models or
   files a fresh copy does not have.
 - Every tool is registered with a permission class and [certified](docs/certification.md) against the contracts
-  that apply to it. All 730 are checked for who may run them and for approvals, and the prohibited tier is asked
-  directly. The 167 that read the network are also run with the network cut (835 calls, none crashed), and 161 of
+  that apply to it. All 736 are checked for who may run them and for approvals, and the prohibited tier is asked
+  directly. The 168 that read the network are also run with the network cut (840 calls, none crashed), and 162 of
   them once on the real network through the route HAYAT uses (none crashed; the other 6 save what they fetch, so they
-  are not run live). In this release 721 are certified for what was checked, 9 are for review with the reason for
-  each, and none is failing. Certified is not a claim that a tool works: only those 161 calls read the real network, and writes, sign-ins, conflicting data
+  are not run live). In this release 729 are certified for what was checked, 7 are for review with the reason for
+  each, and none is failing. Certified is not a claim that a tool works: only those 162 calls read the real network, and writes, sign-ins, conflicting data
   and long-running work are not exercised. What HAYAT says it did is held to the record of what ran
   ([execution truth](docs/execution-truth.md)). Trusted skills carry their [provenance](docs/skills.md) and can be
   rolled back.

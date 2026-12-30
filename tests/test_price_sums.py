@@ -71,3 +71,13 @@ def test_in_the_chat_before_the_books():
     state.last_rate_sum = {**first.entities["keeps"]["last_rate_sum"], "asked": state.last_user_input}
     assert router.route("and with 10?", state).response.startswith("10 walks a day at €12 each bring €120 a day.")
     assert "£45 an hour" in router.route("Is 45 pounds an hour enough if I want 2500 a month?", state).response                       # the other sums are as they were
+
+
+@pytest.mark.parametrize("text", ["What do 50 GB at $64.50 a month and 10 GB at $24.60 a month cost over a year?", "What do 200 kWh at 40 euros a month cost over a year?", "What would 100 Mbps at 35 pounds a month cost in a year?"])
+def test_a_plan_with_so_much_of_something_is_no_number_of_pieces(text):
+    """Fifty gigabytes for $64.50 a month became fifty times $64.50: $41,652 a year (found 2026-12-29)."""
+    assert not price_sums.asked(text)
+
+
+def test_three_gigs_of_a_band_are_three():
+    assert price_sums.asked("What do 3 gigs at 200 euros each bring?")

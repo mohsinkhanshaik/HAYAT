@@ -67,6 +67,45 @@ _CONSTANTS = {"pi": math.pi, "e": math.e, "tau": math.tau}
 _BITS = 200_000
 
 
+#: How many numbers a range may give.
+_ITEMS = 100_000
+_COMPARED = {ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.Lt: lambda a, b: a < b, ast.LtE: lambda a, b: a <= b, ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b}
+
+
+def _several(node: ast.AST, visit: Callable[..., Number], names: dict[str, float]) -> list[Number] | None:
+    """The numbers of a list, of range(5, 111, 5), or of "n * n for n in range(1, 11) if n % 2 == 0"; None for a single value.
+
+    "sum(range(5, 111, 5))", the plain way to say it, was refused, and the brain wrote the twenty-two numbers out by hand (sealed exam, 28 December 2026)."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return [visit(item, names) for item in node.elts]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "range" and not node.keywords and 1 <= len(node.args) <= 3:
+        ends = [visit(item, names) for item in node.args]
+        if any(end != int(end) for end in ends) or len(ends) == 3 and not ends[2]:
+            raise ValueError("range takes whole numbers, and a step other than 0.")
+        numbers = range(*map(int, ends))
+        if len(numbers) > _ITEMS:
+            raise ValueError(f"That range has more than {_ITEMS:,} numbers.")
+        return list(numbers)
+    if isinstance(node, (ast.GeneratorExp, ast.ListComp)) and len(node.generators) == 1 and isinstance(node.generators[0].target, ast.Name):
+        part = node.generators[0]
+        items = _several(part.iter, visit, names)
+        if items is None:
+            return None
+
+        def holds(test: ast.AST, inside: dict[str, float]) -> bool:
+            if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and type(test.ops[0]) in _COMPARED):
+                raise ValueError("Only one comparison can stand after if, for example n % 2 == 0.")
+            return _COMPARED[type(test.ops[0])](visit(test.left, inside), visit(test.comparators[0], inside))
+
+        found = []
+        for item in items:
+            inside = {**names, part.target.id: item}
+            if all(holds(test, inside) for test in part.ifs):
+                found.append(visit(node.elt, inside))
+        return found
+    return None
+
+
 def _power(a: Number, b: Number) -> Number:
     if abs(b) > 1000 or (abs(a) > 1e6 and b > 50):
         raise ValueError("That power is too large.")
@@ -91,7 +130,7 @@ def work_out(expression: str, names: dict[str, float] | None = None) -> Number:
     if len(list(ast.walk(root))) > 300:
         raise ValueError("The expression is too long to work out.")
 
-    def visit(node: ast.AST) -> Number:
+    def visit(node: ast.AST, names: dict[str, float] | None = names) -> Number:
         if isinstance(node, ast.Constant) and type(node.value) is int:
             return node.value
         if isinstance(node, ast.Constant) and type(node.value) is float and math.isfinite(node.value):
@@ -103,10 +142,10 @@ def work_out(expression: str, names: dict[str, float] | None = None) -> Number:
         if isinstance(node, ast.Name) and node.id in _CONSTANTS:
             return _CONSTANTS[node.id]
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-            value = visit(node.operand)
+            value = visit(node.operand, names)
             return -value if isinstance(node.op, ast.USub) else value
         if isinstance(node, ast.BinOp) and type(node.op) in _OPERATIONS:
-            value = _OPERATIONS[type(node.op)](visit(node.left), visit(node.right))
+            value = _OPERATIONS[type(node.op)](visit(node.left, names), visit(node.right, names))
             if isinstance(value, complex):
                 raise ValueError("The result must be a real number.")
             if not isinstance(value, float) and Fraction(value).numerator.bit_length() > _BITS:
@@ -118,13 +157,14 @@ def work_out(expression: str, names: dict[str, float] | None = None) -> Number:
                 named = ast.Name(named.attr)               # math.sqrt(2), as a program writes it
             if isinstance(named, ast.Name) and named.id in _FUNCTIONS:
                 run, takes = _FUNCTIONS[named.id]
-                given = node.args[0].elts if (len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple))) else node.args
-                values = [visit(argument) for argument in given]
+                values = _several(node.args[0], visit, dict(names or {})) if len(node.args) == 1 else None
+                if values is None:
+                    values = [visit(argument, names) for argument in node.args]
                 if not values or takes is not None and len(values) not in takes:
                     raise ValueError(f"{named.id} takes {' or '.join(map(str, takes or ('at least one',)))} number"
                                      f"{'s' if takes and max(takes) > 1 else ''}.")
                 return run(*values)
-        raise ValueError("Only numbers, + - * / // % **, parentheses and " + ", ".join(sorted(_FUNCTIONS))
+        raise ValueError("Only numbers, + - * / // % **, parentheses, range(...) inside a function and " + ", ".join(sorted(_FUNCTIONS))
                          + " can be worked out.")
 
     try:
@@ -212,7 +252,7 @@ def register_arithmetic_tools(registry: Any) -> None:
     registry.register(
         "calculate",
         "Work out an arithmetic expression exactly: numbers, + - * / // % ** and parentheses, and max, min, sum, mean, "
-        "median, round, int, abs, sqrt, log, floor, ceil, factorial, comb (e.g. max(88, 92, 75) or (88 + 92 + 75) / 3). Use it for any total, "
+        "median, round, int, abs, sqrt, log, floor, ceil, factorial, comb (e.g. max(88, 92, 75), (88 + 92 + 75) / 3 or sum(range(5, 111, 5))). Use it for any total, "
         "average, highest, lowest, conversion or percentage instead of working it out yourself. Several at once: pass "
         "them as a list in expressions (e.g. one per row of a table). Optional decimals rounds every result, e.g. 2 "
         "for money. Runs no code.",

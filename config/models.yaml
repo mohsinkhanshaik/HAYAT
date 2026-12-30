@@ -15,6 +15,10 @@
 # rules, and bounded action policy, and is the default for conversation,
 # reasoning, research synthesis, and coding.
 #
+# An installation that has the smaller pack of it (for computers with less memory) goes on with that one
+# (app/models/foundation.py). Three trainings on HAYAT's own right answers were tried in December 2026 and
+# not taken: none was better in the sealed exam (docs/training.md).
+#
 # The same foundation also does vision and DEEP-mode advice. Ollama keeps one
 # copy of shared weights loaded, so nothing is swapped in and out of the 8 GB
 # GPU between chat, images and DEEP turns.

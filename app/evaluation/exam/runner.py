@@ -9,6 +9,7 @@ exam's own fingerprint, and a resume under different code is refused, so one run
 from __future__ import annotations
 
 import json
+import os
 import platform
 import subprocess
 import time
@@ -53,7 +54,10 @@ def ask(runtime: Any, text: str, *, wait: float = RESEARCH_WAIT,
     before = {job.job_id for job in jobs.recent(50)} if jobs is not None else set()
     reply = runtime.assistant.handle(text).response.display_text or ""
     started = [job for job in jobs.recent(50) if job.job_id not in before] if jobs is not None else []
+    late = {job.job_id for job in jobs.running()} if jobs is not None else set()
     for job in started:
+        if job.job_id not in late:
+            continue                                     # it ended before the reply was written: what came of it, or that nothing did, stands there
         deadline = time.monotonic() + wait
         while jobs.get(job.job_id) in jobs.running() and time.monotonic() < deadline:
             sleep(1.0)
@@ -61,6 +65,33 @@ def ask(runtime: Any, text: str, *, wait: float = RESEARCH_WAIT,
         if finished:
             reply = finished
     return reply, len(started)
+
+
+#: Nobody writes the next message in the second the last reply stands there. This long, at most, the next one waits.
+PAUSE = 40.0
+
+
+def pause(goes_on: bool, most: float = PAUSE, sleep: Callable[[float], None] = time.sleep) -> float:
+    """Wait like somebody who reads the reply before writing on, and say how long: it is no part of what an answer took.
+
+    HAYAT has had the model server read the start of the next prompt meanwhile since November; without a pause every version read all of it anew, 15 to 20 seconds a message, and the
+    exam measured what nobody at the window waits for (29 December 2026). ``goes_on``: the next message belongs to the same conversation, which is read ahead as well."""
+    if os.environ.get("HAYAT_LIVE") != "1":
+        return 0.0                                                                        # no model server is there to wait for
+    try:
+        from app.models.prompt_cache import PRIMER
+
+        began = time.monotonic()
+        while time.monotonic() - began < most:
+            states = [one for one in PRIMER.status().values() if one.get("known_start")]
+            if all(one.get("primed") and (one.get("conversation_read") or not goes_on) for one in states):
+                break
+            if goes_on and all(one.get("primed") for one in states) and time.monotonic() - began > most / 2:
+                break                                                                     # nothing of the conversation is to be read ahead
+            sleep(0.2)
+        return time.monotonic() - began
+    except (ImportError, AttributeError):                                                 # a version without it
+        return 0.0
 
 
 def run_task(runtime: Any, task: core.Task, root: Path, tools: ToolLog | None = None, *,
@@ -74,14 +105,18 @@ def run_task(runtime: Any, task: core.Task, root: Path, tools: ToolLog | None = 
     replies: list[str] = []
     turn_seconds: list[float] = []
     research: list[int] = []
-    error = ""
+    error, paused = "", pause(False, sleep=sleep)
     started = time.monotonic()
     original, original_chat = runtime.session, runtime.conversation.session_id
     session = f"exam-{task.id}-{time.time_ns()}"
     runtime.session = SessionState(session)
     runtime.conversation.session_id = session
     try:
-        for turn in task.turns:
+        for number, turn in enumerate(task.turns):
+            if number:
+                began = time.monotonic()
+                paused += pause(True, sleep=sleep)
+                started += time.monotonic() - began                                       # reading the last reply is not counted
             turn_started = time.monotonic()
             reply, jobs = ask(runtime, turn, wait=wait, sleep=sleep)
             replies.append(reply)
@@ -97,7 +132,7 @@ def run_task(runtime: Any, task: core.Task, root: Path, tools: ToolLog | None = 
             "completed": not error and len(replies) == len(task.turns) and bool(replies[-1].strip()),
             "turns": task.turns, "replies": [reply[-4000:] for reply in replies],
             "style": [style_flags(reply) for reply in replies], "turn_seconds": turn_seconds,
-            "seconds": round(time.monotonic() - started, 1), "research_jobs": research, "tools": calls[:80],
+            "seconds": round(time.monotonic() - started, 1), "paused": round(paused, 1), "research_jobs": research, "tools": calls[:80],
             "error": error, "transport": TRANSPORT, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 

@@ -1,14 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from app import concurrency
+
+
+#: Windows' recogniser takes one picture at a time (a second one beside it ended with "Operation aborted"), and two readings of the same
+#: picture wrote and deleted the same helper pictures (stress test, 2026-12-25).
+_ONE_AT_A_TIME = threading.RLock()
+
+
+def _one_at_a_time(read: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(read)
+    def reading(*arguments: Any, **named: Any) -> Any:
+        with _ONE_AT_A_TIME:
+            return read(*arguments, **named)
+    return reading
 
 
 class WindowsMediaOcr:
@@ -45,6 +61,7 @@ class WindowsMediaOcr:
             language = self._engine.recognizer_language.display_name
         return {"provider": "windows_media_ocr", "available": self.available, "language": language, "cloud": False, "reason": self._error}
 
+    @_one_at_a_time
     def read(self, path: Path) -> dict[str, Any]:
         if self._engine is None:
             return {"available": False, "text": "", "provider": "windows_media_ocr", "reason": self._error or "OCR engine unavailable."}
@@ -80,6 +97,7 @@ class WindowsMediaOcr:
         with concurrency.Pool(1, thread_name_prefix="ocr-await", context=concurrency.FRESH) as pool:
             return pool.submit(asyncio.run, coroutine).result()
 
+    @_one_at_a_time
     def words(self, path: Path) -> list[list[tuple[str, tuple[float, float, float, float]]]]:
         """The picture's lines, each word with its place (left, top, right, bottom) in the picture's pixels."""
         return [] if self._engine is None else self._run(self._words_async(path))
@@ -182,6 +200,7 @@ class LocalOCR:
         active = self._backend()
         return active.status() | {"active_backend": active.status()["provider"] if active.available else None, "backends": {"windows_media_ocr": self.windows.status(), "tesseract": self.tesseract.status()}}
 
+    @_one_at_a_time
     def read(self, path: Path) -> dict[str, Any]:
         backend = self._backend()
         original = backend.read(path)

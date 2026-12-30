@@ -37,23 +37,23 @@
 # prompt and parameters; the previous package is kept as a rollback tag and
 # Qwen3.6 stays installed. Needs Ollama 0.40.21 (runtime/ollama).
 #
+# 2026-12-29: three trainings of this foundation on HAYAT's own right answers, done on this laptop, were not taken: none
+# was better in the sealed exam (docs/training.md). What changed is how the next word part is chosen, see below.
+#
 # This is still a custom identity package, not a claim that a foundation was
 # trained from scratch on this laptop; the weights, chat template, and
 # tool-calling format are inherited from the foundation. HAYAT is the agent,
 # not the weights.
 FROM qwen4-35b-a3b-abliterated:ud-q4_k_xl
 
-# Repetition control tuned to SANE values. An earlier attempt set this to 1.15
-# over a 256-token window to kill the "I miss you" loop -- but that penalty was
-# so heavy over so wide a window that on any long answer the model, forced to
-# avoid every recent token, hunted for never-used rare vocabulary and diverged
-# into word salad (endless lists of minerals, elements, instruments). That is
-# the opposite failure and just as broken. The loop is actually cured by leaving
-# the incoherent merge behind; 1.1 over 64 tokens is the mild, standard setting
-# that suppresses ordinary repetition without pushing the model off a cliff.
-# The text-side collapse in app/answers.py remains the final safety net.
-PARAMETER repeat_penalty 1.1
-PARAMETER repeat_last_n 64
+# How the next word part is chosen (2026-12-29). No penalty for what was just said: 1.1 over the last 64 parts dated
+# from an earlier, incoherent merge that said "I miss you" 300 times, and it punishes whatever has to repeat. Every
+# Telugu letter begins with the same part, so letters of neighbouring scripts slipped into the words: in 5 of 15 texts,
+# with these two lines in 1 of 15, and the brain writes 8 % faster. Qwen advises 1.0 too, and warns that penalties mix
+# languages. min_p leaves out what is less than a twentieth as likely as the best choice. A loop is still caught in the
+# text (app/answers.py). bootstrap.py keeps the old values for the older brains, which were not measured.
+PARAMETER repeat_penalty 1.0
+PARAMETER min_p 0.05
 
 # Memory-mapped weights (2026-12-05): copied into RAM, the 37 GB Qwen4 foundation left 0.9 GB of the laptop's
 # 39.7 GB free and paged to disk; mapped, 9.1 GB private and ~4 GB free. Same value as the foundation's Modelfile, so

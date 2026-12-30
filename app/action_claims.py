@@ -229,13 +229,48 @@ _SOURCES = re.compile(r"(?i)\b(?:web|online|internet|sites?|websites?|pages?|art
                       r"accounts?|databases?|phone|calls?|maps?)\b")
 
 
-def about_a_calculation(claim: str) -> bool:
-    """Whether a claim says only that something was calculated or checked by a program, not looked up or done.
+#: What a program can check of a task itself: that there is none of something, that all of it fits together, that the order holds.
+_OF_THE_TASK = re.compile(
+    r"(?i)\b(?:checked|verified|confirmed|validated)\s+(?:that\s+)?(?:there\s+(?:is|are|was|were)\b|(?:all|every|each|both|none|no|neither|nothing|it|they|this|these)\b|"
+    r"(?:for|against)\s+(?:\w+\s+){0,3}(?:contradictions?|conflicts?|cycles?|loops?|duplicates?|overlaps?|gaps?|ties|errors?|mistakes?|exceptions?|consistency)\b|"
+    r"(?:the|my|its|your)?\s*(?:\w+\s+){0,2}(?:results?|answers?|solutions?|sums?|totals?|counts?|orders?|ordering|sequences?|arithmetic|maths?|logic|working|"
+    r"constraints?|conditions?|clues?|statements?|rules?|consistency)\b)")
+_FILLING = frozenset("also then there that this these those they them with from were have been both each every none only exactly again twice before after while against into onto over than "
+                     "checked verified confirmed validated nothing neither about which when where found any".split())
+
+
+def _what_it_ran(claim: str, ran: str) -> bool:
+    """Whether a claimed check is what the programs of this reply did: most of its telling words stand in their code or in what they printed.
+
+    "I also verified there are no cycles in the relationship graph" stood under a program that had printed "Cycle detected: False", and the right answer came with "Not done" on top
+    (exam, 29 December 2026). "I checked the population of Paris" is no check of the task, whatever the program reckoned with."""
+    said = re.split(r"[,;:(]|\b(?:so|because|which)\b", claim.partition("\u201c")[2])[0].casefold()
+    words = [word for word in re.findall(r"[a-z]{4,}", said) if word not in _FILLING]
+    there = sum(1 for word in words if re.sub(r"(?:ies|es|s|ed|ing)$", "", word) in ran)
+    return bool(_OF_THE_TASK.search(said)) and bool(words) and there * 2 > len(words)
+
+
+def about_a_calculation(claim: str, ran: str = "") -> bool:
+    """Whether a claim says only that something was calculated or checked by a program, not looked up or done. ``ran``: the code of the programs that ran for this reply, and what they printed.
 
     True of a reply written from a program HAYAT just ran: "I checked every case with a program" read as a claimed
     lookup, and the right answer was written again without its working (live, 2026-12-09)."""
-    return (claim.startswith("looked something up") and bool(_CALCULATION.search(claim))
+    return (claim.startswith("looked something up") and (bool(_CALCULATION.search(claim)) or _what_it_ran(claim, ran.casefold()))
             and not _SOURCES.search(claim.partition(":")[2]))
+
+
+#: What HAYAT may only say of a text it wrote when a tool did it: "I've sent the letter", "saved it as ...".
+_DONE_WITH_THE_TEXT = re.compile(
+    r"(?i)\b(?:sent|send|sending|e-?mailed|e-?mailing|posted|posting|saved|saving|uploaded|submitted|delivered|printed|scheduled|published|stored|filed)\s+(?:it|this|that|them|"
+    r"a\s+copy|(?:the|your|this|that)\s+(?:\w+\s+){0,2}(?:letters?|e-?mails?|messages?|texts?|posts?|stor(?:y|ies)|poems?|speech|drafts?|notes?|files?|documents?|reference|articles?|piece|minutes|recipe|plan))\b")
+#: "Write ...", "Continue this story": the reply is a text, whatever kind of text it is.
+WRITES_FOR_THEM = re.compile(r"(?i)^\W*(?:(?:please|now|and|then|can\s+you|could\s+you|would\s+you|hayat)[\s,]+)*(?:write|draft|compose|continue|rewrite|reword|finish|polish|proofread|translate)\b")
+
+
+def claims_of_the_writer(claims: list[str]) -> list[str]:
+    """Of the claims found in a letter, a story or a speech that was asked for, those HAYAT makes itself. The text speaks for the person: "I reported the cold shower at the desk" in a letter
+    to a hotel was held against HAYAT, and the letter was written anew without it (29 December 2026)."""
+    return [claim for claim in claims if claim.startswith("a file that does not exist") or _DONE_WITH_THE_TEXT.search(claim.partition("\u201c")[2])]
 
 
 def unbacked_claims(text: str, *, exists: Callable[[str], bool] = os.path.exists) -> list[str]:

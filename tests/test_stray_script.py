@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.stray_script import repaired, slips
+from app.stray_script import put_right, repaired, slips
 
 FRENCH = ("Une étude menée au sein des ménages pendant les saisons de grippe 2017-2023 a révélé que 8 pour cent des personnes测试结果 positives à la grippe n'avaient pas de symptômes. "
           "Les vaccins sont mis à jour chaque année.")
@@ -62,3 +62,33 @@ def test_a_name_that_stands_on_the_page_stays():
     said = "La tienda se llama 猫 y vende café, según la página que me has enviado, que es bastante corta por cierto."
     assert repaired(said, "¿qué dice la página?", None, material="猫 · café · Madrid") == said
     assert "猫" not in repaired(said, "¿qué dice la página?", None, material="café · Madrid")
+
+
+@pytest.mark.parametrize("written, right", [
+    ("చిన్న చర్మం కాలినప్పుడు ఇంట్లోనే సులభంగా \u099aికిత్సించడానికి మూడు దశలు", "చిన్న చర్మం కాలినప్పుడు ఇంట్లోనే సులభంగా చికిత్సించడానికి మూడు దశలు"),      # a Bengali cha
+    ("సూర్యకాంతి చంద్రుని ఒక వైపు మాత్రమే ప్ర\u0915\u093eశిస్తుంది.", "సూర్యకాంతి చంద్రుని ఒక వైపు మాత్రమే ప్రకాశిస్తుంది."),                                 # ka and its vowel from Hindi
+    ("రికార్డులు మరియు కాగ\u09c1ళ్ళు, సం\u0927్యా", "రికార్డులు మరియు కాగుళ్ళు, సంధ్యా"),
+    ("यह \u0995िताब बहुत अच्छी है।", "यह किताब बहुत अच्छी है।"),                                                                                     # the other way: a Bengali ka in a Hindi word
+])
+def test_a_letter_from_a_neighbouring_indian_script_is_brought_back_without_the_brain(written, right):
+    assert put_right(written) == right
+    assert repaired(written + " " + right, "tell me", None).startswith(right)
+
+
+@pytest.mark.parametrize("said", [
+    "హిందీలో 'नमस्ते' అంటారు, తెలుగులో 'నమస్కారం' అంటారు.", "पानी, পানি, నీరు, ನೀರು", "The word is नमस्ते.", "ధర 100 रुपये. చాలు।", "தமிழ் \u0916",
+])
+def test_words_of_two_scripts_side_by_side_stay(said):
+    assert put_right(said) == said
+
+
+def test_a_sound_the_other_script_has_no_letter_for_stays_for_the_brain():
+    assert put_right("தமிழ\u0916ம்") == "தமிழ\u0916ம்"                        # Tamil has no kha
+
+
+def test_a_request_that_only_names_the_language_of_the_reply_does_not_protect_a_slip():
+    said = "گاڑی کی مارکیٹ ویلیو معلوم کرنے کے لیے مختلف ذرائع سے قیمتوں کا موازنہ کریں اور اسی حالت والی دیگر گاڑیوں سے对比 کریں۔"
+    better = "گاڑی کی مارکیٹ ویلیو معلوم کرنے کے لیے مختلف ذرائع سے قیمتوں کا موازنہ کریں اور اسی حالت والی دیگر گاڑیوں سے مقابلہ کریں۔"
+    assert repaired(said, "What should I look at before I buy a used car? Answer in Urdu only.", Brain(better)) == better
+    lesson = "In Telugu, water is నీరు, and people say it with a long first vowel, a little like the English word near without its last letter."
+    assert repaired(lesson, "how do you say water in Telugu?", Brain()) == lesson

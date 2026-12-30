@@ -2,6 +2,9 @@
 # (a CRLF shebang line yields "bad interpreter"). Authored on Windows, so pin
 # it explicitly rather than trusting each machine's autocrlf.
 *.sh text eol=lf
+# Ollama takes the text of a recipe as it stands: with CRLF HAYAT's instructions are 110 characters longer than the ones that were measured (30 December 2026).
+Modelfile text eol=lf
+*.Modelfile text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
 

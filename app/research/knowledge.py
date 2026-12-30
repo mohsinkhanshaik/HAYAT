@@ -1115,6 +1115,61 @@ class KnowledgeStore:
                 ).fetchall()]
         return results[:max(1, min(limit, 200))]
 
+    #: How a contradiction HAYAT looked at and could not settle is noted in ``resolution``: "looked at 1x on 2026-12-28: ...".
+    _LOOKED_AT = re.compile(r"^looked at (\d+)x on (\d{4}-\d{2}-\d{2})")
+
+    def unsettled(self, limit: int = 6, *, rest_days: int = 21) -> list[dict[str, Any]]:
+        """Open contradictions with both sides' evidence: those nobody has looked at first, the others again after ``rest_days``."""
+        rest = (datetime.now(UTC) - timedelta(days=rest_days)).date().isoformat()
+        new, again = [], []
+        for item in self.conflicts(unresolved_only=True, limit=200):
+            looked = self._LOOKED_AT.match(str(item.get("resolution") or ""))
+            if looked is None:
+                new.append(item)
+            elif looked[2] <= rest and int(looked[1]) < 4:
+                again.append(item)
+        return [*new, *again][:max(1, limit)]
+
+    def looked_at(self, conflict_id: int, why: str) -> int:
+        """Note that a contradiction was looked at and stays open; how often it has been."""
+        with self.connect() as db:
+            row = db.execute("SELECT resolution FROM claim_conflicts WHERE id=?", (conflict_id,)).fetchone()
+            before = self._LOOKED_AT.match(str(row["resolution"] or "")) if row else None
+            times = int(before[1]) + 1 if before else 1
+            db.execute("UPDATE claim_conflicts SET resolution=? WHERE id=?", (f"looked at {times}x on {now_iso()[:10]}: {why}"[:300], conflict_id))
+        return times
+
+    def settle_conflict(self, conflict_id: int, winner: str | None, why: str) -> bool:
+        """Close a contradiction: with a winner the other statement is superseded; without one both stand. A statement that no open
+        contradiction touches any more may be told again. Nothing is deleted, and each change stands in the claims' history."""
+        changed = now_iso()
+        with self.connect() as db:
+            row = db.execute("SELECT claim_id,conflicting_claim_id,resolution_status FROM claim_conflicts WHERE id=?", (conflict_id,)).fetchone()
+            if row is None or row["resolution_status"] != "unresolved":
+                return False
+            both = [str(row["claim_id"]), str(row["conflicting_claim_id"])]
+            db.execute("UPDATE claim_conflicts SET resolution_status='resolved',resolved_at=?,winning_claim_id=?,resolution=? WHERE id=?",
+                       (changed, winner, why[:300], conflict_id))
+            for identifier in both:
+                claim = db.execute("SELECT status,confidence,run_id FROM claims WHERE id=?", (identifier,)).fetchone()
+                if claim is None:
+                    continue
+                if winner is not None and identifier != winner:
+                    status = "SUPERSEDED"
+                elif str(claim["status"]) == "DISPUTED" and db.execute(
+                        "SELECT 1 FROM claim_conflicts WHERE resolution_status='unresolved' AND (claim_id=? OR conflicting_claim_id=?) LIMIT 1",
+                        (identifier, identifier)).fetchone() is None:
+                    status = "SUPPORTED" if db.execute("SELECT 1 FROM evidence WHERE claim_id=? AND support_type='DIRECT' LIMIT 1", (identifier,)).fetchone() else "PARTIALLY_SUPPORTED"
+                else:
+                    continue
+                db.execute("INSERT INTO claim_history(claim_id,changed_at,old_status,new_status,old_confidence,new_confidence,reason,run_id) VALUES(?,?,?,?,?,?,?,?)",
+                           (identifier, changed, str(claim["status"]), status, float(claim["confidence"]), float(claim["confidence"]), f"Contradiction settled: {why}"[:300], str(claim["run_id"])))
+                db.execute("UPDATE claims SET status=?,updated_at=? WHERE id=?", (status, changed, identifier))
+                if status != "SUPERSEDED":
+                    db.execute("UPDATE knowledge SET status='active',updated_at=?,resolution=? WHERE run_id=? AND status='disputed'",
+                               (changed, "Contradiction settled", str(claim["run_id"])))
+        return True
+
     def annotate_stored_conflicts(self, claims: list[Claim]) -> list[dict[str, Any]]:
         """Attach opposing evidence learned in earlier runs before synthesis.
 
@@ -1225,12 +1280,17 @@ class KnowledgeStore:
             claims = db.execute("SELECT * FROM claims WHERE run_id=? ORDER BY confidence DESC", (run_id,)).fetchall()
         return dict(row) | {"sources": [dict(item) for item in sources], "claims": [dict(item) for item in claims]}
 
-    def stale_entries(self, limit: int = 20) -> list[dict[str, Any]]:
+    def stale_entries(self, limit: int = 20, *, used_only: bool = False) -> list[dict[str, Any]]:
+        """Entries past their date. ``used_only``: those an answer was ever written from, the last used first. The learner refreshes only
+        these: 53 of the 81 topics of one night were old facts read again, and of 9,234 stored facts 326 had been used (27 December 2026)."""
+        used = ("(successful_uses+failed_uses>0 OR EXISTS(SELECT 1 FROM claims c WHERE c.run_id=knowledge.run_id "
+                "AND c.successful_uses+c.failed_uses>0))")
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM knowledge WHERE status='active' AND valid_until IS NOT NULL "
+            rows = db.execute(f"SELECT *,{used} AS used FROM knowledge WHERE status='active' AND valid_until IS NOT NULL "
                               "AND (julianday(valid_until) IS NULL OR julianday(valid_until)<=julianday(?)) "
-                              "ORDER BY julianday(valid_until) LIMIT ?", (now_iso(), limit)).fetchall()
-        return [dict(row) | {"stale": True} for row in rows]
+                              + (f"AND {used} ORDER BY COALESCE(last_used,updated_at) DESC" if used_only else "ORDER BY julianday(valid_until)")
+                              + " LIMIT ?", (now_iso(), limit)).fetchall()
+        return [dict(row) | {"stale": True, "used": bool(row["used"])} for row in rows]
 
     def retire(self, knowledge_id: int, reason: str) -> None:
         """Stop refreshing an entry whose query was never a real topic.

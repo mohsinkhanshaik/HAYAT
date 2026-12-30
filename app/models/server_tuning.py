@@ -189,7 +189,7 @@ def measure(model: str, root: Path = portable.ROOT, *, server: Any = server_with
                                "was; ask again when you don't need me for two minutes.")
     best = cut_off(found[ALWAYS], found[NEVER])
     kept = portable.server_settings(root)
-    result = {"model": model, "copy_from_tokens": best, "measured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    result = {"model": model, "weights": portable.weights_of(model, root), "copy_from_tokens": best, "measured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
               "computer": portable.this_computer(),
               "readings": [{"tokens": tokens, "copied_seconds": copied, "in_place_seconds": stayed}
                            for (tokens, copied), (_, stayed) in zip(found[ALWAYS], found[NEVER])]}
@@ -215,11 +215,18 @@ def report_lines(result: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _exchanged(root: Path) -> bool:
+    try:
+        return portable.other_brain(json.loads((root / portable.SERVER_SETTINGS).read_text(encoding="utf-8")), root)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def standing_line(root: Path = portable.ROOT) -> str:
     """The setting in use and when it was measured, for the Studio."""
     kept = portable.server_settings(root)
     if not kept:
-        return ("How fast the brain reads has not been measured on this computer yet; its model server uses its own "
+        return (f"How fast the brain reads has not been measured {'since it was exchanged' if _exchanged(root) else 'on this computer yet'}; its model server uses its own "
                 "default. Measuring takes about two minutes, and the brain is not available meanwhile.")
     tokens = int(kept[portable.COPY_FROM])
     try:

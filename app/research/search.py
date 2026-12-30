@@ -392,6 +392,9 @@ class SearchProviderChain(WebSearchProvider):
         return [replace(item, rank=index + 1) for index, item in enumerate((chosen + deferred)[:limit])]
 
     def search(self, query: str, limit: int = 10, recency: str | None = None, domains: list[str] | None = None) -> list[SearchResult]:
+        from app.research.safety import without_the_owner
+
+        query = without_the_owner(query) if isinstance(query, str) else query
         results = self._search(query, limit, recency, domains)
         if isinstance(query, str) and query.strip():
             try:

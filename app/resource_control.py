@@ -12,6 +12,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from enum import StrEnum
 from typing import Any, Iterable
 
@@ -54,6 +55,7 @@ class ResourceController:
         self._mode = ResourceMode(str(mode))
         self._lock = threading.RLock()
         self._last_release: dict[str, Any] | None = None
+        self._looked = float("-inf")
         self.set_mode(self._mode)
 
     @property
@@ -120,7 +122,38 @@ class ResourceController:
             self._last_release = report
             return report
 
-    def preload_brain(self, *, poster: Any = None, wait: bool = False) -> dict[str, Any]:
+    #: Seconds between two looks at whether the brain is ready while somebody is at HAYAT's window.
+    LOOK_AGAIN_SECONDS = 20.0
+
+    def ready(self) -> dict[str, Any]:
+        """Somebody is at HAYAT's window: have the brain loaded and the conversation read before they have finished typing.
+
+        After ten quiet minutes the model server gives the memory back, and the next message then waited for the load and
+        for 4,000 to 8,000 tokens to be read: 46, 52 and 80 seconds in the owner's session of 26 December."""
+        now = time.monotonic()
+        with self._lock:
+            if now - self._looked < self.LOOK_AGAIN_SECONDS:
+                return {"preloading": False, "reason": "looked a moment ago"}
+            self._looked = now
+        from app.models.prompt_cache import PRIMER
+
+        PRIMER.wake()
+        return self.preload_brain(verify=False)
+
+    @staticmethod
+    def _note_load(answered: Any, base_url: str, model: str) -> None:
+        """Tell the reading ahead that the server has just loaded the model: what it had read before is gone."""
+        from app.models.local import LOADED_ANEW_NS
+        from app.models.prompt_cache import PRIMER
+
+        try:
+            took = int((answered.json() or {}).get("load_duration") or 0)
+        except (AttributeError, TypeError, ValueError):
+            return
+        if took > LOADED_ANEW_NS:
+            PRIMER.reloaded(base_url, model)
+
+    def preload_brain(self, *, poster: Any = None, wait: bool = False, verify: bool = True) -> dict[str, Any]:
         """Load HAYAT's answer model now, in the background, so the first reply does not pay the load.
 
         HAYAT's 35B foundation takes about 23 s to load from cold. Loading it
@@ -156,14 +189,16 @@ class ResourceController:
 
         def load() -> None:
             try:
-                post(f"{base_url}/api/generate", json=payload, timeout=180)
+                answered = post(f"{base_url}/api/generate", json=payload, timeout=180)
+                self._note_load(answered, base_url, model)
             except Exception as exc:
                 log_swallowed(_log, "preloading HAYAT's answer model")
                 # Nothing listening (HAYAT's service did not start, or stopped): bring it back now rather than when the
                 # owner's first question finds it down. The restart's own check loads the brain at this window.
                 if not self._restore_service(exc):
                     return
-            self._verify_brain()
+            if verify:
+                self._verify_brain()
             self._prime_conversation(provider)
 
         worker = concurrency.thread(target=load, name="brain-preload", daemon=True, context=concurrency.FRESH)
@@ -204,15 +239,18 @@ class ResourceController:
 
         Its cache is empty when the service starts, so the first reply read the whole ~3,800-token prompt first (about
         18 s on this machine); primed, it reads only its own ~700 tokens (live stress test, 2026-11-15)."""
-        starter = getattr(getattr(self.runtime, "conversation", None), "prompt_start", None)
+        conversation = getattr(self.runtime, "conversation", None)
+        starter = getattr(conversation, "prompt_start", None)
         if not callable(starter):
             return False
+        offered = getattr(conversation, "offered_functions", None)
         try:
             from app.models.prompt_cache import PRIMER
 
             return PRIMER.prime_start(str(getattr(provider, "base_url", "") or ""), str(getattr(provider, "model", "")),
                                       starter(), num_ctx=int(getattr(provider, "num_ctx", 0) or 8192),
-                                      keep_alive=getattr(provider, "keep_alive", "10m"))
+                                      keep_alive=getattr(provider, "keep_alive", "10m"),
+                                      tools=offered(provider) if callable(offered) else None)
         except Exception:
             log_swallowed(_log, "keeping the conversation prompt ready after the brain loaded")
             return False

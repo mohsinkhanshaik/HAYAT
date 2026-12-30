@@ -8,7 +8,7 @@ import uuid
 import copy
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from app.agent import repair
 from app.agent.context import AgentContext
@@ -21,9 +21,11 @@ from app.executive import ExecutiveLimit
 from app.logging import TaskLogger
 from app.memory.database import MemoryDatabase
 from app.memory.working import WorkingMemory
+from app.misread_values import for_the_person
 from app.safety.sensitive import redact as redact_sensitive
 from app.logging import log_swallowed
 from app.networking_privacy import PRIVATE_TEXT, contains_private_tools, redact_private_payload
+from app.windows import computer_basics
 
 _log = logging.getLogger(__name__)
 
@@ -176,11 +178,18 @@ class TaskOutcome:
     cancelled: bool = False
     #: Why it stopped short of its goal, as the agent noted it ("" when it finished, or a step's own error says it).
     reason: str = ""
+    #: The reply the brain wrote itself from what its steps returned (app/agent/hands.py); "" for a planned task.
+    answer: str = ""
+    #: Why the planned way ended early and the brain goes on by hand (Agent.hand_over); "" otherwise.
+    handed_over: str = ""
 
 
 class Agent:
     #: Seconds before a step that failed "for now" is tried once more.
     MOMENTARY_PAUSE = 0.6
+    #: Set by the runtime when the brain can go on by itself (app/agent/hands.py): a rule's step that fails is not followed by a new plan written in
+    #: a prompt of its own. "Find me a second-hand bike shop in Utrecht" was planned four times in three minutes that way (2026-12-28).
+    hand_over = False
 
     def __init__(self, planner: Planner, executor: Executor, verifier: Verifier, memory: MemoryDatabase, max_steps: int = 20) -> None:
         self.planner = planner
@@ -208,6 +217,8 @@ class Agent:
         self.executive: Any = None
         #: Independent read-only steps of one plan run at the same time (app/agent/parallel.py).
         self.parallel_steps = True
+        #: The record of the work the brain is steering itself, while it does.
+        self._by_hand: dict[str, Any] | None = None
 
     def run(self, goal: str, intent: Any | None = None, session: Any | None = None) -> TaskOutcome:
         if not self._run_lock.acquire(blocking=False):
@@ -234,6 +245,109 @@ class Agent:
             self.active_history = []
             self.active_activity = "idle"
             self._run_lock.release()
+
+    # ------------------------------------------------------------ work the brain steers itself (app/agent/hands.py)
+
+    def by_hand(self, goal: str, intent: Any, session: Any, think: Callable[[], Any]) -> TaskOutcome:
+        """Run ``think``, in which the brain chooses one step after another, as one task: the same lock, budget, Stop, focus and
+        records as a planned task. ``think`` returns the finished ``hands.Work``."""
+        if not self._run_lock.acquire(blocking=False):
+            return TaskOutcome("", goal, False, "Another agent task is already running.", [])
+        from app.models.streaming import GenerationCancelled, cancel_events, cancel_scope
+        from app.nervous_system import BODY
+
+        self._cancel_event.clear()
+        self._outer_cancel = cancel_events()
+        self.active_goal, self.active_history, self.active_activity = goal, [], "working"
+        task_id = datetime_task_id()
+        logger = TaskLogger(task_id)
+        criteria = [item.to_dict() if hasattr(item, "to_dict") else dict(item) for item in getattr(intent, "success_criteria", None) or []]
+        self._by_hand = {"task_id": task_id, "logger": logger, "goal": goal, "open": False,
+                         "about": {"intent": getattr(getattr(intent, "intent", None), "value", None), "success_criteria": criteria, "by_hand": True}}
+        work = None
+        try:
+            with self.executor.registry.budget_scope(), cancel_scope(self._cancel_event), execution_scope(
+                    task_id=task_id, session_id=getattr(session, "session_id", None) or UNSET), BODY.focus("running a task: " + goal[:80]):
+                try:
+                    work = think()
+                except GenerationCancelled:
+                    if not self._stopping():
+                        raise
+                return self._finish_by_hand(task_id, logger, goal, intent, session, criteria, work)
+        finally:
+            self._by_hand = None
+            self._outer_cancel = ()
+            self.active_goal = self.active_step = None
+            self.active_plan, self.active_history, self.active_activity = [], [], "idle"
+            self._run_lock.release()
+
+    def stopping(self) -> bool:
+        return self._stopping()
+
+    def fixes_for(self, tool: str, error: str) -> list[dict[str, Any]]:
+        """What fixed this tool's failure before, from HAYAT's own record (app/experience.py)."""
+        return self._fixes(tool, error)
+
+    def keep_step(self, event: dict[str, Any]) -> None:
+        """Record one finished step of work the brain steers: the task's log, the action record and the window's progress."""
+        if self._by_hand is None:
+            return
+        task_id, logger = self._open_by_hand()
+        self.active_plan.append({"description": event["description"], "tool": event["tool"], "arguments": event["arguments"],
+                                 "expected": event["expected"], "max_retries": 0})
+        self.active_step = self.active_plan[-1]
+        self.active_history.append({"tool": event["tool"], "step": event["step"], "verification": {"passed": event["verification"]["passed"]}})
+        shown = {key: value for key, value in event.items() if key not in {"key", "duration_ms"}}
+        kept = redact_private_payload(shown) if contains_private_tools(self.active_plan) else redact_ephemeral_event(shown)
+        self.memory.record_action(task_id, event["step"] - 1, event["tool"], event["arguments"], kept["result"], event["verification"], 0, event["duration_ms"])
+        logger.log("action", **kept, duration_ms=event["duration_ms"])
+        passed = event["verification"]["passed"]
+        self._publish("TASK_PROGRESS", {
+            "detail": f"verified step {event['step']}: {event['description']}" if passed
+            else f"step {event['step']} did not work: {event['verification'].get('reason') or event['result'].get('error')}",
+            "step": event["step"], "tool": event["tool"], "verified": passed, "retry": 0}, task_id=task_id)
+
+    def _open_by_hand(self) -> tuple[str, Any]:
+        """The record of the running work, begun with its first step: a calculation or a look at the tools alone is no task."""
+        run = self._by_hand
+        task_id, logger = run["task_id"], run["logger"]
+        if not run["open"]:
+            run["open"] = True
+            self.memory.create_task(task_id, run["goal"], [], run["about"])
+            logger.log("task_started", task_id=task_id, goal=run["goal"], plan=[], by_hand=True)
+            self._publish("TASK_CREATED", {"goal": run["goal"], "steps": [], "count": 0, "by_hand": True}, task_id=task_id)
+        return task_id, logger
+
+    def _finish_by_hand(self, task_id: str, logger: Any, goal: str, intent: Any, session: Any, criteria: list, work: Any) -> TaskOutcome:
+        history = [{key: value for key, value in event.items() if key != "key"} for event in getattr(work, "history", None) or []]
+        cancelled = self._stopping()
+        checked = self.verifier.check_goal(criteria, history) if criteria and history else Verification(True, "No separate goal criteria were supplied.", {})
+        fails = self._coding(goal) and repair.standing(history, goal) is not None
+        complete = bool(work is not None and work.complete and checked.passed and not cancelled and not fails)
+        reason = "" if complete or cancelled else "the last run of the program or its test still fails" if fails else str(getattr(work, "reason", "") or checked.reason)
+        summary = "Task cancelled by the user." if cancelled else self._summarize(goal, history, complete, checked)
+        plan = list(self.active_plan)
+        if not self._by_hand["open"]:
+            return TaskOutcome(task_id, goal, complete, summary, plan, history, {}, criteria, checked.to_dict(), cancelled=cancelled,
+                               reason=reason, answer="" if cancelled else str(getattr(work, "text", "") or ""))
+        self.memory.update_task(task_id, "cancelled" if cancelled else "complete" if complete else "failed", summary, plan)
+        private = contains_private_tools([plan, history])
+        kept = [redact_private_payload(event) if private else redact_ephemeral_event(event) for event in history]
+        reflection: dict[str, Any] = {}
+        if history:
+            self.memory.store_memory("episodic", summary, 0.8 if complete else 0.9, "task", task_id, {"goal": goal, "complete": complete, "history": kept},
+                                     session_id=getattr(session, "session_id", None))
+            reflection = self.reflector.reflect(task_id, PRIVATE_TEXT if private else goal, kept, complete)
+            self._bind_episode(task_id)
+            if self.experience is not None and not cancelled:
+                try:
+                    self.experience.record(PRIVATE_TEXT if private else goal, kept, complete, task_id=task_id,
+                                           kind=str(getattr(getattr(intent, "intent", None), "value", "") or ""))
+                except Exception:
+                    log_swallowed(_log, "recording a task experience", level=logging.WARNING)
+        logger.log("task_finished", complete=complete, cancelled=cancelled, summary=summary, reflection=reflection)
+        return TaskOutcome(task_id, goal, complete, summary, plan, history, reflection, criteria, checked.to_dict(), cancelled=cancelled,
+                           reason=reason, answer="" if cancelled else str(getattr(work, "text", "") or ""))
 
     def _said_before(self, goal: str, session: Any) -> list[dict[str, str]]:
         """The conversation a request like "email it to Ana" leans on; nothing when it stands on its own."""
@@ -467,6 +581,69 @@ class Agent:
         files = {place: mark for place, mark in found.items() if place.is_file()}
         return files or found
 
+    def _marks(self, goal: str) -> dict[Any, tuple[int, int]]:
+        """Size and time of each file the request names, as far as it is there."""
+        found = {}
+        for places in self._named_places(goal).values():
+            for place in places:
+                try:
+                    if place.is_file():
+                        state = place.stat()
+                        found[place] = (state.st_size, state.st_mtime_ns)
+                except OSError:
+                    continue
+        return found
+
+    @staticmethod
+    def _texts_read(working: Any) -> dict[Any, str]:
+        """The files this task has read so far, with their text as it is now: whatever a program does to one of them is seen by reading it again."""
+        from pathlib import Path
+
+        found = {}
+        for event in working.history:
+            output = (event.get("result") or {}).get("output")
+            if event.get("tool") in {"read_file", "read_editable_file"} and isinstance(output, dict) and output.get("path"):
+                place = Path(str(output["path"]))
+                try:
+                    if place.is_file() and place.stat().st_size <= 300_000:
+                        found[place] = place.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+        return found
+
+    @staticmethod
+    def _changed_by_it(before: dict[Any, str]) -> list[dict[str, str]]:
+        """What a program changed in files the task had read: the lines that went and the ones that came. "19O" had become 190 that way, and the reply said that no error had occurred and the
+        file was perhaps fixed already (sealed exam, 28 December 2026)."""
+        import difflib
+
+        changed = []
+        for place, was in before.items():
+            try:
+                now = place.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if now == was:
+                continue
+            lines = [line for line in difflib.unified_diff(was.splitlines(), now.splitlines(), lineterm="", n=0) if not line.startswith(("---", "+++", "@@"))]
+            changed.append({"path": str(place), "before": "\n".join(line[1:] for line in lines if line.startswith("-"))[:2000], "after": "\n".join(line[1:] for line in lines if line.startswith("+"))[:2000]})
+        return changed[:5]
+
+    def _misread(self, goal: str, working: Any) -> str:
+        """What a program of this task has read wrongly from one table into another (app/misread_values.py); "" when nothing."""
+        from pathlib import Path
+
+        from app import misread_values
+
+        made = {Path(path) for event in working.history for path in event.get("wrote") or []}
+        if not made:
+            return ""
+        root = getattr(getattr(getattr(self.executor, "registry", None), "permissions", None), "project_root", None)
+        read = [Path(str((event.get("arguments") or {}).get("path") or "")) for event in working.history if event.get("tool") == "read_file"]
+        sources = [*self._marks(goal), *(path if path.is_absolute() or root is None else Path(root) / path for path in read)]
+        sources = [path for path in dict.fromkeys(sources) if path not in made]
+        return next((said for target in sorted(made) if (said := misread_values.told(sources, target))), "")
+
     def _history_for_planning(self, goal: str, working: Any, now: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
         """What ran so far, for the planner. Work that changes files needs their text to write the change; a question
         needs only enough of it to see what is still missing."""
@@ -487,9 +664,10 @@ class Agent:
         """
         if not ok or self._stopping():
             return False
-        unchanged = self._unchanged(goal, working)
+        unchanged, misread = self._unchanged(goal, working), self._misread(goal, working)
         went_on = bool(getattr(self.planner, "last_plan_continues", False))
-        if not went_on and not (unchanged and self._reasked < 2 and hasattr(self.planner, "continue_plan")):
+        if not went_on and not ((unchanged or misread) and self._reasked < 2 and hasattr(self.planner, "continue_plan")):
+            self._unfinished = for_the_person(misread) if misread else self._unfinished
             return False
         # Code whose test has just passed is done: asked to go on, the planner added a second edit of text it had already
         # replaced, which failed, and a working fix was reported "I couldn't ..." (benchmark, 2026-11-21).
@@ -505,17 +683,17 @@ class Agent:
             return False
         # From here the plan asked to go on: anything that stops it leaves the task unfinished, never "done".
         if self._phases >= getattr(self.planner, "PLAN_PHASES", 3) + (repair.MORE_ROUNDS if mending else 0) or executed >= self.max_steps:
-            self._unfinished = "the plan needed more steps than its budget allows; the rest was not planned or run"
+            self._unfinished = for_the_person(misread) if misread else "the plan needed more steps than its budget allows; the rest was not planned or run"
             return False
         self._phases += 1
         # What each step did and returned, without the environment snapshots: in the desktop window's 8,192 tokens the
         # full history crowded out the steps, and the planner planned the whole task again each time (2026-11-21).
         # The paths the request names that are not on disk yet are stated as a fact: told only the history, the
         # planner judged "write items.csv, calculate 43.6" finished with total.txt never written.
-        change = (f"Nothing has been changed yet: {', '.join(unchanged)} {'is' if len(unchanged) == 1 else 'are'} exactly as before, "
+        change = misread or ((f"Nothing has been changed yet: {', '.join(unchanged)} {'is' if len(unchanged) == 1 else 'are'} exactly as before, "
                   "and the goal asks for a change. Make it now (edit_file with the exact old text, or write_file with the whole "
                   "corrected file), then run the code or its test if it is code. Only if nothing needs changing, plan no steps "
-                  "and say why in response.") if unchanged else ""
+                  "and say why in response.") if unchanged else "")
         now = repair.places_now(working.history) if mending else frozenset()
         context = AgentContext(goal, {"named_paths_not_on_disk_yet": self._missing_paths(goal), **mending,
                                       **({"still_to_do": change} if change else {})}, memories[:3],
@@ -540,7 +718,7 @@ class Agent:
             unrun = self._unrun(goal, working)
             # And a change the goal asks to save, with only reads and calculations run (W11).
             unsaved = self._unsaved(goal, working)
-            if (wanted or failing or unrun or unsaved or unchanged) and self._reasked < 2:
+            if (wanted or failing or unrun or unsaved or unchanged or misread) and self._reasked < 2:
                 self._reasked += 1
                 todo = (f"Create {', '.join(wanted)} as the goal asks, from the results in task_history_untrusted."
                         if wanted else
@@ -564,6 +742,9 @@ class Agent:
                     return self._extend(plan, more, executed, logger, task_id, working)
             if wanted:
                 self._unfinished = f"{', '.join(wanted)} {'was' if len(wanted) == 1 else 'were'} never created"
+                return False
+            if misread:
+                self._unfinished = for_the_person(misread)
                 return False
             said = str(getattr(self.planner, "last_direct_response", "") or "")[:300]
             logger.log("plan_continued", phase=self._phases, steps=[],
@@ -623,6 +804,9 @@ class Agent:
             summary = f"Task failed during planning: {type(exc).__name__}: {exc}"
             self.memory.create_task(task_id, goal, [])
             self.memory.update_task(task_id, "failed", summary)
+            if self.hand_over:                      # work on code too: nothing has run yet, and "asking again usually works" is no answer (sealed exam, 2026-12-29)
+                logger.log("task_finished", complete=False, summary=summary, handed_over=True)
+                return TaskOutcome(task_id, goal, False, summary, [], reason=summary, handed_over="no plan could be written for it")
             self.memory.store_memory("episodic", summary, 0.9, "task", task_id, {"goal": goal, "complete": False}, session_id=getattr(session, "session_id", None))
             reflection = self.reflector.reflect(task_id, goal, [], False)
             # A planning failure is the model's, not the recalled memories', so nothing is weakened.
@@ -646,7 +830,7 @@ class Agent:
         executed = 0
         needs_user_input = False
         owner_must_act = False
-        last_error = failed_apart = ''
+        last_error = failed_apart = handed_over = ''
 
         index = 0
         # Results of independent read-only steps started together (app/agent/parallel.py), keyed by the step
@@ -710,10 +894,14 @@ class Agent:
                     break
                 observation = self.observe_environment()
                 working.observe(observation)
+                before = self._marks(goal) if step.tool in self._RUNS and early is None else None
+                texts = self._texts_read(working) if before is not None else {}
                 started = time.perf_counter()
                 requested_avatar = getattr(intent, "entities", {}).get("avatar_command") or {}
-                if (early is None and step.tool == "avatar_expression"
-                        and requested_avatar.get("tool") == step.tool and requested_avatar.get("arguments") == step.arguments):
+                # Asked for in the person's own sentence, which a rule read: the face's expression, the volume, the lock.
+                if early is None and (step.tool == "avatar_expression" and requested_avatar.get("tool") == step.tool
+                                      and requested_avatar.get("arguments") == step.arguments
+                                      or computer_basics.asked_for(intent, step.tool, step.arguments)):
                     from app.execution import execution_scope
                     with execution_scope(explicitly_requested=True):
                         result = self.executor.execute(step, working.history)
@@ -749,6 +937,10 @@ class Agent:
                     "retry": retry,
                     "observation": observation,
                 }
+                if before is not None and result.success and (wrote := [str(place) for place, mark in self._marks(goal).items() if before.get(place) != mark]):
+                    event["wrote"] = wrote                    # which of the files a request names a program made or changed: it does not say so itself
+                if texts and result.success and (changed := self._changed_by_it(texts)):
+                    event["changed"] = changed
                 working.record(event)
                 self.active_history.append({'tool': step.tool, 'step': index + 1,
                                             'verification': {'passed': verification.passed}})
@@ -844,11 +1036,15 @@ class Agent:
                     all_passed = False
                     last_error = f'Task stopped at its {self.max_steps}-call execution budget; remaining work was not executed.'
                     break
+                if self.hand_over and not self._coding(goal):
+                    handed_over = f"{step.tool} was tried first and failed: {last_error}"
+                    all_passed = False
+                    break
                 # The failure just seen, plus what fixed this tool's failure before.
                 # Cut like a continuation's: with three reads of one file in it uncut, the brain read 23,800 tokens (44 s)
                 # before it could say how to go on (live, 2026-12-09).
                 context = AgentContext(goal, working.observations[-1], memories, self._history_for_planning(goal, working),
-                                       lessons + self._fixes(step.tool, last_error), self._talk)
+                                       lessons, self._talk, fixes=self._fixes(step.tool, last_error), intent=intent)
                 try:
                     recovery = self.planner.replan(goal, step, last_error, context)
                 except Exception as exc:
@@ -932,7 +1128,7 @@ class Agent:
         logger.log("task_finished", complete=complete, summary=summary, reflection=reflection)
         return TaskOutcome(task_id, goal, complete, summary, [step.to_dict() for step in plan], working.history,
                            reflection, criteria, goal_verification.to_dict(), needs_user_input, cancelled=cancelled,
-                           reason="" if complete or cancelled else last_error or goal_verification.reason)
+                           reason="" if complete or cancelled else last_error or goal_verification.reason, handed_over="" if cancelled else handed_over)
 
     def cancel_current(self) -> bool:
         running = self._run_lock.locked()
@@ -999,8 +1195,8 @@ class Agent:
         if callable(self.situation_brief):
             try:
                 brief = self.situation_brief()
-                if brief:
-                    observation["situation"] = brief
+                if brief:                                      # the goal is told by itself; the latest request on record may be another conversation's
+                    observation["situation"] = {key: value for key, value in brief.items() if key != "latest_request"}
             except Exception:
                 log_swallowed(_log, "reading the situation brief for planning")
         return observation

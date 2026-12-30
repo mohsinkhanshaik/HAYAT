@@ -108,6 +108,21 @@ def test_each_audit_question_is_answered_with_what_was_said_before(tmp_path, tol
     assert "a hypothetical" in notes[0], "only what he stated as true counts"
 
 
+def test_a_sentence_about_another_file_is_no_fact_about_the_user(tmp_path, monkeypatch):
+    """Beside "april/minutes.txt is what was said in our meeting" the brain was told the same of nine older minutes, opened them all and answered from all of them together (30 December 2026)."""
+    told = ["march/minutes.txt is what was said in our meeting.", "Our meeting is always on a Tuesday."]
+    monkeypatch.setattr(ConversationService, "_said_elsewhere", lambda self, text: list(told))                          # near in meaning, as the real memory finds them
+
+    def note(folder, asked):
+        (tmp_path / folder).mkdir()
+        return next(note for note in _prompt(tmp_path / folder, told, asked) if note.startswith("In earlier conversations the user told you"))
+
+    own = note("own", "april/minutes.txt is what was said in our meeting. Who does what by when now?")
+    assert "- Our meeting is always on a Tuesday." in own and "march" not in own
+    # Asked about without a file of its own, where something lies is just what is wanted.
+    assert "- march/minutes.txt is what was said in our meeting." in note("asked", "Where are the minutes of our meeting in March?")
+
+
 def test_a_question_nobody_answered_before_gets_no_such_note(tmp_path):
     notes = _prompt(tmp_path, ["I am 182 cm tall."], "What is my blood type?")
     assert not any(note.startswith("In earlier conversations") for note in notes)

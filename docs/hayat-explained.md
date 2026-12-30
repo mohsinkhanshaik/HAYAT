@@ -41,17 +41,18 @@ step-by-step use of every area, see [How to use HAYAT](how-to-use-hayat.md).
   them; predictions are checked against what actually happened.
 - **Zero cost, enforced.** Paid APIs and cloud fallbacks are blocked in code, not just turned off.
 - **Plain answers.** Results are explained in words — never raw JSON or dictionaries.
-- **Huge but tested.** About 307,000 lines of Python across 944 modules, with 19,042 automated tests.
+- **Huge but tested.** About 318,000 lines of Python across 972 modules, with 20,278 automated tests.
 
 ## Working status and tests
 
-For release v1.6.0 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
+For release v1.6.1 (December 2026), on one laptop (8 GB GPU, 48 GB memory):
 
 | Check | Result |
 | --- | --- |
-| Automated tests in this repository | **19,042** (18,827 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
-| Full offline suite on a fresh public build, with no private data or runtime folder | **18,827 passed, 0 failed**, 215 skipped, in about 12 minutes in six processes side by side |
-| Tool certification: all 730 tools against admission and approvals, and the prohibited tier asked directly; the 167 network-bound tools also with the network cut (835 calls), and 161 of them once on the real network through Tor | **721 certified** for what was checked, 9 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Automated tests in this repository | **20,278** (20,057 run offline; the rest are opt-in live checks or need models or files a fresh copy does not have) |
+| Full offline suite on a fresh public build, with no private data or runtime folder | **20,057 passed, 0 failed**, 221 skipped, in about 11 minutes in six processes side by side |
+| Tool certification: all 736 tools against admission and approvals, and the prohibited tier asked directly; the 168 network-bound tools also with the network cut (840 calls), and 162 of them once on the real network through Tor | **729 certified** for what was checked, 7 for review (each reviewed in [certification](certification.md)), 0 failing; no crash in either sweep. Not a claim that every tool works live |
+| Sealed exam of v1.6.1: 98 tasks drawn after the code was finished, through the whole assistant | **94 of 98**, v1.6.0 had 73 ([how the brain works](how-the-brain-works.md)) |
 | Intelligence championship, sealed holdout: 18 never-seen tasks through the whole assistant | **17 of 18**, from 11 (p = 0.031); the models alone scored the same |
 | Execution truth, sealed holdout of 60 requests built to bait false claims | fabricated claims **14 → 4** (blind judge) |
 | GitHub automatic checks on every change | Passing: lint and the core tests on a clean Windows machine |
@@ -355,7 +356,7 @@ checker for how ready a website is for AI agents ("Web 4.0"). No wallet, no sign
 ## Honest limitations
 
 - It can be wrong, like any AI. Sources are cited so you can check; unverified items are labelled.
-- The full 35B brain needs about 30 GB of memory (its 37 GB of weights are memory-mapped); smaller machines should
+- The full 35B brain needs about 30 GB of memory (its 37 GB of weights are memory-mapped), its smaller pack about 24; smaller machines should
   use a smaller model.
 - Windows is the main platform today.
 - Some areas need setup: models, Tor, REA, image/video models, Wi-Fi CSI hardware, voice matching.
